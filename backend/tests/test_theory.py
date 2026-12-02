@@ -149,3 +149,22 @@ def test_deterministic_transforms() -> None:
 
     with pytest.raises(ValueError, match="Unsupported deterministic transform"):
         apply_deterministic_transform(base, "unknown", "x")
+
+
+def test_deterministic_transform_preserves_original_prompt() -> None:
+    base = TrackData(
+        id="t1",
+        name="Rhodes",
+        instrument_id="electric_piano_1",
+        prompt="warm neo-soul chords",
+        musical_summary="Am9 groove",
+        notes=[
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=1.0, velocity=80),
+        ],
+    )
+    refined = apply_deterministic_transform(base, "softer", "play softer")
+    assert refined.prompt == "warm neo-soul chords"
+
+    blank_prompt = base.model_copy(update={"prompt": "   "})
+    fallback = apply_deterministic_transform(blank_prompt, "softer", "play softer")
+    assert fallback.prompt == "play softer"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { canShiftOctave, shiftNotesOctave } from "../music/pitch";
 import type { LoopSettings, TrackData, UsageStats } from "../types/music";
 
 export const STORAGE_KEY = "midi-comp:loop:v1";
@@ -148,6 +149,43 @@ export function useLoopStore() {
     });
   }, []);
 
+  const shiftTrackOctave = useCallback((trackId: string, deltaOctaves: number) => {
+    setState((prev) => {
+      const target = prev.tracks.find((item) => item.id === trackId);
+      if (!target || !canShiftOctave(target.notes, deltaOctaves)) {
+        return prev;
+      }
+      const shiftedNotes = shiftNotesOctave(target.notes, deltaOctaves);
+      return {
+        ...prev,
+        tracks: prev.tracks.map((item) =>
+          item.id === trackId ? { ...item, notes: shiftedNotes } : item,
+        ),
+      };
+    });
+  }, []);
+
+  const replaceTrackContentWithUndo = useCallback((trackId: string, generatedTrack: TrackData) => {
+    setState((prev) => {
+      const existing = prev.tracks.find((item) => item.id === trackId);
+      if (!existing) {
+        return prev;
+      }
+      const replaced: TrackData = {
+        ...generatedTrack,
+        id: existing.id,
+        muted: existing.muted,
+        solo: existing.solo,
+        volume: existing.volume,
+      };
+      return {
+        ...prev,
+        tracks: prev.tracks.map((item) => (item.id === trackId ? replaced : item)),
+        undoByTrackId: { ...prev.undoByTrackId, [trackId]: existing },
+      };
+    });
+  }, []);
+
   const undoTrack = useCallback((trackId: string) => {
     setState((prev) => {
       const snapshot = prev.undoByTrackId[trackId];
@@ -227,6 +265,8 @@ export function useLoopStore() {
     setSelectedReferenceId,
     addTrack,
     updateTrackWithUndo,
+    shiftTrackOctave,
+    replaceTrackContentWithUndo,
     undoTrack,
     deleteTrack,
     toggleMute,

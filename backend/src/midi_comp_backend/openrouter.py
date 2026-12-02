@@ -390,7 +390,7 @@ class OpenRouterClient:
             model=chosen_model,
             user_prompt=user_prompt,
             requested_instrument=instrument,
-            prompt_text=refinement_prompt,
+            prompt_text=target_track.prompt.strip() or refinement_prompt,
             track_id=target_track.id,
             volume=target_track.volume,
             muted=target_track.muted,

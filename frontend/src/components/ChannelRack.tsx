@@ -10,6 +10,7 @@ export interface ChannelRackProps {
   selectedTrackId: string | null;
   undoByTrackId: Record<string, TrackData>;
   refiningTrackIds: ReadonlySet<string>;
+  regeneratingTrackIds?: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat: number;
   instrumentById(id: string): InstrumentOption | undefined;
@@ -19,6 +20,8 @@ export interface ChannelRackProps {
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onShiftOctave(trackId: string, deltaOctaves: number): void;
+  onRegenerate(track: TrackData): void;
   onUndo(trackId: string): void;
   onDelete(trackId: string): void;
   onDownloadMidi(track: TrackData): void;
@@ -39,6 +42,7 @@ export function ChannelRack({
   selectedTrackId,
   undoByTrackId,
   refiningTrackIds,
+  regeneratingTrackIds,
   isPlaying,
   currentBeat,
   instrumentById,
@@ -48,6 +52,8 @@ export function ChannelRack({
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onShiftOctave,
+  onRegenerate,
   onUndo,
   onDelete,
   onDownloadMidi,
@@ -139,27 +145,35 @@ export function ChannelRack({
           Rack is empty — describe your first part in the composer below
         </div>
       ) : (
-        tracks.map((track, index) => (
-          <ChannelRow
-            key={track.id}
-            track={track}
-            loopBars={loopBars}
-            index={index}
-            instrument={instrumentById(track.instrument_id)}
-            canUndo={Boolean(undoByTrackId[track.id])}
-            isBusy={refiningTrackIds.has(track.id)}
-            isSelected={selectedTrackId === track.id}
-            isPlaying={isPlaying}
-            currentBeat={currentBeat}
-            onToggleMute={onToggleMute}
-            onToggleSolo={onToggleSolo}
-            onVolumeChange={onVolumeChange}
-            onUndo={onUndo}
-            onDelete={onDelete}
-            onDownloadMidi={onDownloadMidi}
-            onSelect={onSelect}
-          />
-        ))
+        tracks.map((track, index) => {
+          const isRegenerating = regeneratingTrackIds?.has(track.id) ?? false;
+          const isBusy = refiningTrackIds.has(track.id) || isRegenerating;
+          const busyMode = isRegenerating ? "regenerate" : "refine";
+          return (
+            <ChannelRow
+              key={track.id}
+              track={track}
+              loopBars={loopBars}
+              index={index}
+              instrument={instrumentById(track.instrument_id)}
+              canUndo={Boolean(undoByTrackId[track.id])}
+              isBusy={isBusy}
+              busyMode={busyMode}
+              isSelected={selectedTrackId === track.id}
+              isPlaying={isPlaying}
+              currentBeat={currentBeat}
+              onToggleMute={onToggleMute}
+              onToggleSolo={onToggleSolo}
+              onVolumeChange={onVolumeChange}
+              onShiftOctave={onShiftOctave}
+              onRegenerate={onRegenerate}
+              onUndo={onUndo}
+              onDelete={onDelete}
+              onDownloadMidi={onDownloadMidi}
+              onSelect={onSelect}
+            />
+          );
+        })
       )}
     </section>
   );

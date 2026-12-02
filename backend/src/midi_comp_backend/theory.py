@@ -351,7 +351,7 @@ def apply_deterministic_transform(
     return track.model_copy(
         update={
             "notes": new_notes,
-            "prompt": refinement_prompt,
+            "prompt": track.prompt.strip() or refinement_prompt,
             "musical_summary": updated_summary[:500],
         }
     )

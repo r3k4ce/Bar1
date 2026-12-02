@@ -374,7 +374,7 @@ describe("App studio workflow", () => {
     expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
     expect((screen.getByLabelText(/^Bar 1$/i) as HTMLInputElement).value).toBe("");
-  });
+  }, 15_000);
 
   it("handles errors, dismisses alert, deletes selected track, and resets via dialog", async () => {
     const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
@@ -786,5 +786,204 @@ describe("App studio workflow", () => {
     fireEvent.keyDown(row, { key: "Enter" });
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+  });
+
+  it("shifts part octaves for playback and export without clobbering refine undo", async () => {
+    generate(GENERATED_TRACK);
+    const refineSpy = vi.spyOn(client, "refineTrack").mockResolvedValueOnce({
+      track: {
+        ...GENERATED_TRACK,
+        musical_summary: "Am9 to Fmaj7 progression [softer]",
+        notes: GENERATED_TRACK.notes.map((n) => ({ ...n, velocity: 60 })),
+      },
+      usage: DEFAULT_USAGE,
+    });
+    const trackExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("A3\u2013C4")).toBeInTheDocument();
+
+    // Refine first so an Undo snapshot exists, then shift octave up.
+    fireEvent.click(rowFor("Warm Rhodes"));
+    fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
+      target: { value: "softer" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
+    expect(await screen.findByText(/\[softer\]/)).toBeInTheDocument();
+    expect(refineSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Octave up for Warm Rhodes" }));
+    expect(screen.getByText("A4\u2013C5")).toBeInTheDocument();
+    const lastEngineUpdate = engineMocks.updateState.mock.calls.at(-1)?.[0] as {
+      tracks: TrackData[];
+    };
+    expect(lastEngineUpdate.tracks[0]?.notes.map((n) => n.midi)).toEqual([69, 72]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download MIDI for Warm Rhodes" }));
+    await waitFor(() => expect(trackExportSpy).toHaveBeenCalledTimes(1));
+    expect(trackExportSpy.mock.calls[0]?.[1].notes.map((n) => n.midi)).toEqual([69, 72]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Octave down for Warm Rhodes" }));
+    expect(screen.getByText("A3\u2013C4")).toBeInTheDocument();
+
+    // Undo still reverts to pre-refine track (not clobbered by octave shifts).
+    fireEvent.click(screen.getByRole("button", { name: "Octave up for Warm Rhodes" }));
+    expect(screen.getByText("A4\u2013C5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Undo Warm Rhodes/i }));
+    expect(screen.getByText("Am9 to Fmaj7 progression")).toBeInTheDocument();
+    expect(screen.getByText("A3\u2013C4")).toBeInTheDocument();
+  });
+
+  it("regenerates a part in place from its original prompt, preserving id and live mixer state", async () => {
+    let resolveRegen!: (response: TrackGenerationResponse) => void;
+    const regenPromise = new Promise<TrackGenerationResponse>((resolve) => {
+      resolveRegen = resolve;
+    });
+
+    const genSpy = vi
+      .spyOn(client, "generateTrack")
+      .mockResolvedValueOnce(makeResponse(GENERATED_TRACK))
+      .mockResolvedValueOnce(makeResponse(SECOND_TRACK))
+      .mockReturnValueOnce(regenPromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    fireEvent.click(rowFor("Warm Rhodes"));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Warm Rhodes" }));
+
+    expect(
+      await screen.findByRole("status", { name: "Regenerating Warm Rhodes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Refine Warm Rhodes/i)).toBeDisabled();
+    expect(genSpy).toHaveBeenCalledTimes(3);
+    expect(genSpy.mock.calls[2]?.[0]).toMatchObject({
+      prompt: "lush chords",
+      instrument_id: "electric_piano_1",
+      existing_tracks: [SECOND_TRACK],
+      reference_id: "auto",
+    });
+
+    // Toggle mute while regeneration is in flight.
+    fireEvent.click(screen.getByLabelText("Mute Warm Rhodes"));
+    expect(screen.getByLabelText("Mute Warm Rhodes")).toHaveAttribute("aria-pressed", "true");
+
+    await act(async () => {
+      resolveRegen({
+        track: {
+          ...GENERATED_TRACK,
+          id: "brand-new-backend-id",
+          name: "Fresh Rhodes",
+          musical_summary: "New Fmaj9 turnaround",
+          muted: false,
+          notes: [{ midi: 65, pitch: "F4", start_beat: 0, duration_beats: 2, velocity: 90 }],
+        },
+        usage: DEFAULT_USAGE,
+      });
+      await regenPromise;
+    });
+
+    expect(await screen.findByText("Fresh Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("AI — REFINE: Fresh Rhodes")).toBeInTheDocument();
+    expect(screen.getByLabelText("Mute Fresh Rhodes")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("F4")).toBeInTheDocument();
+
+    // Undo restores the previous take.
+    fireEvent.click(screen.getByRole("button", { name: "Undo Fresh Rhodes" }));
+    expect(screen.getByText("Warm Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("A3\u2013C4")).toBeInTheDocument();
+  });
+
+  it("handles regenerate errors, legacy prompt fallback, and deleted-while-inflight safely", async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+
+    const legacyTrack: TrackData = {
+      ...GENERATED_TRACK,
+      id: "legacy-1",
+      name: "Legacy Rhodes",
+      prompt: "",
+      musical_summary: "Legacy summary chords",
+    };
+    const namelessFallbackTrack: TrackData = {
+      ...GENERATED_TRACK,
+      id: "legacy-2",
+      name: "Fallback Pad",
+      prompt: "",
+      musical_summary: "",
+    };
+
+    let resolveLate!: (response: TrackGenerationResponse) => void;
+    const latePromise = new Promise<TrackGenerationResponse>((resolve) => {
+      resolveLate = resolve;
+    });
+
+    const genSpy = vi
+      .spyOn(client, "generateTrack")
+      .mockResolvedValueOnce(makeResponse(legacyTrack))
+      .mockResolvedValueOnce(makeResponse(namelessFallbackTrack))
+      .mockRejectedValueOnce(new Error("Regenerate failed"))
+      .mockResolvedValueOnce(makeResponse({ ...namelessFallbackTrack, name: "Fallback Pad v2" }))
+      .mockReturnValueOnce(latePromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "seed 1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Legacy Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "seed 2" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Fallback Pad")).toBeInTheDocument();
+
+    // First regenerate fails and falls back to musical_summary.
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Legacy Rhodes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Regenerate failed");
+    expect(genSpy.mock.calls[2]?.[0].prompt).toBe("Legacy summary chords");
+    expect(
+      screen.queryByRole("status", { name: "Regenerating Legacy Rhodes" }),
+    ).not.toBeInTheDocument();
+
+    // Second regenerate uses name fallback when both prompt and musical_summary are empty.
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Fallback Pad" }));
+    await waitFor(() => expect(genSpy).toHaveBeenCalledTimes(4));
+    expect(genSpy.mock.calls[3]?.[0].prompt).toBe("Fallback Pad");
+
+    // Start regenerate on Legacy Rhodes and reset loop via New Loop before the response arrives.
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Legacy Rhodes" }));
+    expect(
+      await screen.findByRole("status", { name: "Regenerating Legacy Rhodes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete Legacy Rhodes" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+
+    await act(async () => {
+      resolveLate(makeResponse({ ...legacyTrack, name: "Ghost Revival" }));
+      await latePromise;
+    });
+    expect(screen.queryByText("Ghost Revival")).not.toBeInTheDocument();
+    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
   });
 });

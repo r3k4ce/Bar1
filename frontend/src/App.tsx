@@ -69,6 +69,9 @@ export default function App() {
   const [refiningTrackIds, setRefiningTrackIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
+  const [regeneratingTrackIds, setRegeneratingTrackIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -166,7 +169,9 @@ export default function App() {
   const selectedInstrument = selectedTrack
     ? instrumentMap.get(selectedTrack.instrument_id)
     : undefined;
-  const isRefiningSelected = selectedTrack ? refiningTrackIds.has(selectedTrack.id) : false;
+  const isRefiningSelected = selectedTrack
+    ? refiningTrackIds.has(selectedTrack.id) || regeneratingTrackIds.has(selectedTrack.id)
+    : false;
 
   const effectiveModel = useMemo(() => {
     if (store.selectedModel === CUSTOM_MODEL_OPTION) {
@@ -343,6 +348,40 @@ export default function App() {
     }
   };
 
+  const handleRegenerateTrack = async (track: TrackData): Promise<void> => {
+    if (refiningTrackIds.has(track.id) || regeneratingTrackIds.has(track.id)) {
+      return;
+    }
+    setErrorMessage(null);
+    setRegeneratingTrackIds((current) => {
+      const next = new Set(current);
+      next.add(track.id);
+      return next;
+    });
+    try {
+      const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
+      const otherTracks = store.tracks.filter((item) => item.id !== track.id);
+      const response = await generateTrack({
+        settings: store.settings,
+        prompt,
+        instrument_id: track.instrument_id,
+        existing_tracks: otherTracks,
+        model: effectiveModel,
+        reference_id: store.selectedReferenceId,
+      });
+      store.replaceTrackContentWithUndo(track.id, response.track);
+      store.setLastUsage(response.usage);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to regenerate part.");
+    } finally {
+      setRegeneratingTrackIds((current) => {
+        const next = new Set(current);
+        next.delete(track.id);
+        return next;
+      });
+    }
+  };
+
   const handleDeleteTrack = (trackId: string) => {
     store.deleteTrack(trackId);
     setSelectedTrackId((current) => (current === trackId ? null : current));
@@ -450,6 +489,7 @@ export default function App() {
           selectedTrackId={selectedTrackId}
           undoByTrackId={store.undoByTrackId}
           refiningTrackIds={refiningTrackIds}
+          regeneratingTrackIds={regeneratingTrackIds}
           isPlaying={isPlaying}
           currentBeat={currentBeat}
           instrumentById={(id) => instrumentMap.get(id)}
@@ -459,6 +499,8 @@ export default function App() {
           onToggleMute={store.toggleMute}
           onToggleSolo={store.toggleSolo}
           onVolumeChange={store.setVolume}
+          onShiftOctave={store.shiftTrackOctave}
+          onRegenerate={(track) => void handleRegenerateTrack(track)}
           onUndo={store.undoTrack}
           onDelete={handleDeleteTrack}
           onDownloadMidi={(track) => void handleExportTrackMidi(track)}

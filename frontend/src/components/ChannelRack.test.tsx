@@ -84,6 +84,8 @@ function makeProps(overrides: Partial<ChannelRackProps> = {}): ChannelRackProps 
     onDelete: vi.fn(),
     onDownloadMidi: vi.fn(),
     onSelect: vi.fn(),
+    onShiftOctave: vi.fn(),
+    onRegenerate: vi.fn(),
     ...overrides,
   };
 }
@@ -155,5 +157,22 @@ describe("ChannelRack", () => {
 
     fireEvent.click(rowA);
     expect(props.onSelect).toHaveBeenCalledWith("track-1");
+  });
+
+  it("forwards octave shift, regenerate, and regeneratingTrackIds busy state to rows", () => {
+    const props = makeProps({
+      tracks: [TRACK_A, TRACK_B],
+      regeneratingTrackIds: new Set([TRACK_B.id]),
+    });
+    render(<ChannelRack {...props} />);
+
+    expect(screen.getByRole("status", { name: "Regenerating Finger Bass" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Regenerating Warm Rhodes" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Octave up for Warm Rhodes" }));
+    expect(props.onShiftOctave).toHaveBeenCalledWith("track-1", 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Warm Rhodes" }));
+    expect(props.onRegenerate).toHaveBeenCalledWith(TRACK_A);
   });
 });

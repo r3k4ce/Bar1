@@ -52,6 +52,8 @@ function makeProps(overrides: Partial<ChannelRowProps> = {}): ChannelRowProps {
     onDelete: vi.fn(),
     onDownloadMidi: vi.fn(),
     onSelect: vi.fn(),
+    onShiftOctave: vi.fn(),
+    onRegenerate: vi.fn(),
     ...overrides,
   };
 }
@@ -160,40 +162,97 @@ describe("ChannelRow", () => {
     expect(row).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("hover-or-selected reveals undo, download and delete with labels", () => {
+  it("always shows regenerate, undo, download and delete controls with labels", () => {
     const props = makeProps({ canUndo: false });
     const { rerender } = render(<ChannelRow {...props} />);
 
+    const regenerate = screen.getByRole("button", { name: "Regenerate Warm Rhodes" });
     const undo = screen.getByRole("button", { name: "Undo Warm Rhodes" });
     const download = screen.getByRole("button", { name: "Download MIDI for Warm Rhodes" });
     const remove = screen.getByRole("button", { name: "Delete Warm Rhodes" });
     const controls = undo.parentElement;
 
-    expect(controls).toHaveClass("opacity-0");
-    expect(controls).toHaveClass("group-hover:opacity-100");
+    expect(controls).not.toHaveClass("opacity-0");
+    expect(controls).not.toHaveClass("pointer-events-none");
+    expect(regenerate).toBeEnabled();
     expect(undo).toBeDisabled();
     expect(screen.getByTitle("Cm9 · Fm9 · G13 · A7b9")).toBeInTheDocument();
 
     rerender(<ChannelRow {...props} canUndo isSelected />);
 
-    expect(controls).toHaveClass("opacity-100");
+    expect(controls).not.toHaveClass("opacity-0");
+    expect(controls).not.toHaveClass("pointer-events-none");
     expect(undo).toBeEnabled();
 
+    fireEvent.click(regenerate);
     fireEvent.click(undo);
     fireEvent.click(download);
     fireEvent.click(remove);
+    expect(props.onRegenerate).toHaveBeenCalledWith(props.track);
     expect(props.onUndo).toHaveBeenCalledWith("track-1");
     expect(props.onDownloadMidi).toHaveBeenCalledWith(props.track);
     expect(props.onDelete).toHaveBeenCalledWith("track-1");
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
-  it("delete is disabled while busy", () => {
-    const props = makeProps({ canUndo: true, isBusy: true });
-    render(<ChannelRow {...props} isSelected />);
+  it("renders octave stepper with pitch range, shifts without selecting, and disables at MIDI bounds", () => {
+    const props = makeProps();
+    const { rerender } = render(<ChannelRow {...props} />);
 
+    expect(screen.getByText("C4\u2013G4")).toBeInTheDocument();
+    const downBtn = screen.getByRole("button", { name: "Octave down for Warm Rhodes" });
+    const upBtn = screen.getByRole("button", { name: "Octave up for Warm Rhodes" });
+    expect(downBtn).toBeEnabled();
+    expect(upBtn).toBeEnabled();
+
+    fireEvent.click(downBtn);
+    fireEvent.click(upBtn);
+    expect(props.onShiftOctave).toHaveBeenNthCalledWith(1, "track-1", -1);
+    expect(props.onShiftOctave).toHaveBeenNthCalledWith(2, "track-1", 1);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    rerender(
+      <ChannelRow
+        {...props}
+        track={makeTrack({
+          notes: [{ midi: 20, pitch: "G#0", start_beat: 0, duration_beats: 1, velocity: 80 }],
+        })}
+      />,
+    );
+    expect(screen.getByText("G#0")).toBeInTheDocument();
+    expect(downBtn).toBeDisabled();
+    expect(upBtn).toBeEnabled();
+
+    rerender(
+      <ChannelRow
+        {...props}
+        track={makeTrack({
+          notes: [{ midi: 120, pitch: "C9", start_beat: 0, duration_beats: 1, velocity: 80 }],
+        })}
+      />,
+    );
+    expect(screen.getByText("C9")).toBeInTheDocument();
+    expect(downBtn).toBeEnabled();
+    expect(upBtn).toBeDisabled();
+
+    rerender(<ChannelRow {...props} track={makeTrack({ notes: [] })} />);
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(downBtn).toBeDisabled();
+    expect(upBtn).toBeDisabled();
+  });
+
+  it("disables mutating controls while busy and announces refine or regenerate status", () => {
+    const props = makeProps({ canUndo: true, isBusy: true });
+    const { rerender } = render(<ChannelRow {...props} isSelected />);
+
+    expect(screen.getByRole("button", { name: "Octave down for Warm Rhodes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Octave up for Warm Rhodes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete Warm Rhodes" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Undo Warm Rhodes" })).toBeDisabled();
     expect(screen.getByRole("status", { name: "Refining Warm Rhodes" })).toBeInTheDocument();
+
+    rerender(<ChannelRow {...props} busyMode="regenerate" isSelected />);
+    expect(screen.getByRole("status", { name: "Regenerating Warm Rhodes" })).toBeInTheDocument();
   });
 });

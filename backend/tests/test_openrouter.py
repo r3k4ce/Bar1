@@ -11,7 +11,7 @@ from midi_comp_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
-from midi_comp_backend.schemas import LoopSettings
+from midi_comp_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:
@@ -107,3 +107,67 @@ async def test_openrouter_missing_key_and_upstream_error() -> None:
         )
         with pytest.raises(OpenRouterRequestError, match="HTTP 502"):
             await client.generate_track(LoopSettings(), "chords", None, [])
+
+
+@pytest.mark.anyio
+async def test_openrouter_refine_preserves_original_prompt() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Bass Pocket",
+                                    "instrument_id": "electric_bass_finger",
+                                    "musical_summary": "Syncopated root-fifth pocket",
+                                    "bars": {"1": [["A2", 0.0, 1.0, 90]]},
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 40},
+            },
+        )
+
+    target = TrackData(
+        id="track-bass",
+        name="Bass",
+        instrument_id="electric_bass_finger",
+        prompt="grooving fingerstyle bass",
+        musical_summary="Simple root bass",
+        notes=[NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=2.0, velocity=85)],
+        muted=True,
+        solo=True,
+        volume=0.65,
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        refined, _usage = await client.refine_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110),
+            target_track=target,
+            refinement_prompt="syncopate bars 3-4",
+            other_tracks=[],
+        )
+        assert refined.prompt == "grooving fingerstyle bass"
+        assert refined.id == "track-bass"
+        assert refined.volume == 0.65
+        assert refined.muted is True
+        assert refined.solo is True
+
+        blank_target = target.model_copy(update={"prompt": ""})
+        fallback, _ = await client.refine_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110),
+            target_track=blank_target,
+            refinement_prompt="syncopate bars 3-4",
+            other_tracks=[],
+        )
+        assert fallback.prompt == "syncopate bars 3-4"

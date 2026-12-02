@@ -1,5 +1,6 @@
-import { Download, Loader2, Trash2, Undo2 } from "lucide-react";
+import { Download, Loader2, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
+import { canShiftOctave, formatPitchRange } from "../music/pitch";
 import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
 import { NoteStrip } from "./NoteStrip";
 import { VolumeKnob } from "./VolumeKnob";
@@ -11,12 +12,15 @@ export interface ChannelRowProps {
   instrument?: InstrumentOption;
   canUndo: boolean;
   isBusy: boolean;
+  busyMode?: "refine" | "regenerate";
   isSelected: boolean;
   isPlaying: boolean;
   currentBeat: number;
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onShiftOctave(trackId: string, deltaOctaves: number): void;
+  onRegenerate(track: TrackData): void;
   onUndo(trackId: string): void;
   onDelete(trackId: string): void;
   onDownloadMidi(track: TrackData): void;
@@ -28,6 +32,9 @@ const ACCENT_PALETTE = ["#4fc76a", "#ff9e2c", "#58b7d8", "#e06fb4", "#ffd166", "
 const ACTION_BUTTON_CLASS =
   "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
 
+const OCTAVE_BUTTON_CLASS =
+  "mc-mono inline-flex h-[18px] w-[18px] items-center justify-center text-[11px] leading-none text-[#bdbdbd] transition hover:bg-[#353535] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-30";
+
 export function ChannelRow({
   track,
   loopBars,
@@ -35,12 +42,15 @@ export function ChannelRow({
   instrument,
   canUndo,
   isBusy,
+  busyMode = "refine",
   isSelected,
   isPlaying,
   currentBeat,
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onShiftOctave,
+  onRegenerate,
   onUndo,
   onDelete,
   onDownloadMidi,
@@ -48,6 +58,9 @@ export function ChannelRow({
 }: ChannelRowProps) {
   const accentColor = ACCENT_PALETTE[index % ACCENT_PALETTE.length] ?? "#4fc76a";
   const instrumentLabel = instrument?.label ?? track.instrument_id;
+  const pitchRange = formatPitchRange(track.notes);
+  const canShiftDown = canShiftOctave(track.notes, -1);
+  const canShiftUp = canShiftOctave(track.notes, 1);
 
   const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && event.target === event.currentTarget) {
@@ -142,7 +155,11 @@ export function ChannelRow({
         {isBusy && (
           <span
             role="status"
-            aria-label={`Refining ${track.name}`}
+            aria-label={
+              busyMode === "regenerate"
+                ? `Regenerating ${track.name}`
+                : `Refining ${track.name}`
+            }
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
@@ -151,12 +168,51 @@ export function ChannelRow({
       </div>
 
       <div
-        className={`ml-0.5 flex shrink-0 items-center gap-0.5 transition-opacity ${
-          isSelected
-            ? "opacity-100"
-            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
-        }`}
+        onClick={(event) => event.stopPropagation()}
+        className="flex shrink-0 items-center rounded-[2px] border border-[#242424] bg-[#222222]"
       >
+        <button
+          type="button"
+          disabled={isBusy || !canShiftDown}
+          onClick={() => onShiftOctave(track.id, -1)}
+          title="Shift down 1 octave"
+          aria-label={`Octave down for ${track.name}`}
+          className={OCTAVE_BUTTON_CLASS}
+        >
+          −
+        </button>
+        <span
+          title={`Pitch range: ${pitchRange}`}
+          className="mc-mono min-w-[46px] px-1 text-center text-[9px] leading-none text-[#a8a8a8]"
+        >
+          {pitchRange}
+        </span>
+        <button
+          type="button"
+          disabled={isBusy || !canShiftUp}
+          onClick={() => onShiftOctave(track.id, 1)}
+          title="Shift up 1 octave"
+          aria-label={`Octave up for ${track.name}`}
+          className={OCTAVE_BUTTON_CLASS}
+        >
+          +
+        </button>
+      </div>
+
+      <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRegenerate(track);
+          }}
+          title="Regenerate part from original prompt"
+          aria-label={`Regenerate ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+        </button>
         <button
           type="button"
           disabled={!canUndo || isBusy}
