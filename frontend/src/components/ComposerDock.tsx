@@ -1,5 +1,5 @@
 import { ChevronDown, Loader2, PlusCircle, Sparkles, Upload } from "lucide-react";
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
   InstrumentCategory,
   InstrumentOption,
@@ -22,7 +22,7 @@ export interface ComposerDockProps {
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
   onGenerate(instrumentId: string | null, prompt: string): Promise<void>;
-  onRefine(track: TrackData, prompt: string): Promise<void>;
+  onRefine(track: TrackData, prompt: string): Promise<boolean>;
   onClearSelection(): void;
 }
 
@@ -85,8 +85,19 @@ export function ComposerDock({
 }: ComposerDockProps) {
   const [instrumentId, setInstrumentId] = useState("auto");
   const [addPrompt, setAddPrompt] = useState("");
-  const [refinePrompt, setRefinePrompt] = useState("");
+  const [refineDrafts, setRefineDrafts] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
+
+  useEffect(() => {
+    selectedTrackIdRef.current = selectedTrack?.id ?? null;
+  }, [selectedTrack?.id]);
+
+  const refinePrompt = selectedTrack ? (refineDrafts[selectedTrack.id] ?? "") : "";
+
+  const setRefinePrompt = (trackId: string, value: string) => {
+    setRefineDrafts((current) => ({ ...current, [trackId]: value }));
+  };
 
   const handleGenerateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -103,12 +114,23 @@ export function ComposerDock({
     if (!selectedTrack) {
       return;
     }
-    const clean = refinePrompt.trim();
+    const target = selectedTrack;
+    const clean = (refineDrafts[target.id] ?? "").trim();
     if (!clean || isRefiningSelected) {
       return;
     }
-    await onRefine(selectedTrack, clean);
-    setRefinePrompt("");
+    const succeeded = await onRefine(target, clean);
+    if (!succeeded || selectedTrackIdRef.current !== target.id) {
+      return;
+    }
+    setRefineDrafts((current) => {
+      if (!(target.id in current)) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[target.id];
+      return next;
+    });
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -183,7 +205,7 @@ export function ComposerDock({
               disabled={isRefiningSelected}
               aria-label={`Refine ${selectedTrack.name}`}
               placeholder={refinePlaceholder}
-              onChange={(event) => setRefinePrompt(event.target.value)}
+              onChange={(event) => setRefinePrompt(selectedTrack.id, event.target.value)}
               className={PROMPT_CLASS}
             />
           </div>

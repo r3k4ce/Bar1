@@ -405,28 +405,31 @@ export function Toolbar({
       <dialog
         ref={dialogRef}
         aria-labelledby="reset-dialog-title"
-        className="m-auto w-full max-w-sm rounded-xl border border-zinc-700 bg-zinc-900 p-5 text-zinc-100 shadow-2xl backdrop:bg-black/70"
+        className="m-auto w-full max-w-sm rounded-[4px] border border-[var(--mc-seam-2)] bg-[var(--mc-panel)] p-4 text-[#e8e8e8] shadow-2xl backdrop:bg-black/70"
       >
-        <h2 id="reset-dialog-title" className="text-base font-semibold text-zinc-50">
-          Start a new {settings.bars}-bar loop?
+        <h2
+          id="reset-dialog-title"
+          className="text-[13px] font-bold uppercase tracking-[0.06em] text-[#f0f0f0]"
+        >
+          Start a new <span className="mc-mono">{settings.bars}</span>-bar loop?
         </h2>
-        <p className="mt-2 text-sm text-zinc-300">
+        <p className="mt-2 text-[11px] leading-snug text-[#bdbdbd]">
           This clears all current tracks from the workspace. Export your MIDI first if you want to
           keep them.
         </p>
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-4 flex justify-end gap-1.5">
           <button
             type="button"
             autoFocus
             onClick={() => closeDialogWithValue("cancel")}
-            className="rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700"
+            className="h-[24px] rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-caption-2)] px-3 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#dcdcdc] transition hover:bg-[var(--mc-caption-1)]"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={() => closeDialogWithValue("confirm")}
-            className="rounded-lg bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-400"
+            className="h-[24px] rounded-[2px] border border-rose-500/60 bg-rose-500 px-3 text-[10px] font-semibold uppercase tracking-[0.04em] text-white transition hover:bg-rose-400"
           >
             Clear Loop
           </button>

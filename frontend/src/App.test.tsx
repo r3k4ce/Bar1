@@ -198,6 +198,7 @@ describe("App studio workflow", () => {
     // Config load + missing API key warning strip.
     expect(await screen.findByText(/OPENROUTER_API_KEY/i)).toBeInTheDocument();
     expect(screen.getByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByRole("button", { name: /Export Full MIDI/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: "4 Bars" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/CHANNEL RACK — 4 Bars/i)).toBeInTheDocument();
 
@@ -427,6 +428,7 @@ describe("App studio workflow", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Refine failed");
+    expect(screen.getByLabelText(/Refine Warm Rhodes/i)).toHaveValue("more syncopation");
 
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Export failed");
@@ -444,6 +446,11 @@ describe("App studio workflow", () => {
     expect(closeSpy).toHaveBeenCalledWith("confirm");
     expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(engineMocks.stop).toHaveBeenCalled();
+    expect(screen.getByLabelText(/^Genre$/i)).toHaveValue("auto");
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
+    expect(screen.getByLabelText(/^Key$/i)).toHaveValue("A");
+    expect(screen.getByLabelText(/Scale mode/i)).toHaveValue("minor");
 
     // Re-add, select, and delete the selected track directly.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
@@ -657,6 +664,93 @@ describe("App studio workflow", () => {
     expect(screen.getByText("AI — REFINE: Finger Bass")).toBeInTheDocument();
     expect(rowFor("Finger Bass")).toHaveAttribute("aria-pressed", "true");
     expect(refineSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("overlapping refines stay busy until each track's own call settles", async () => {
+    generate(GENERATED_TRACK);
+    generate(SECOND_TRACK);
+
+    let resolveRhodes!: (response: TrackGenerationResponse) => void;
+    let resolveBass!: (response: TrackGenerationResponse) => void;
+    const rhodesPromise = new Promise<TrackGenerationResponse>((resolve) => {
+      resolveRhodes = resolve;
+    });
+    const bassPromise = new Promise<TrackGenerationResponse>((resolve) => {
+      resolveBass = resolve;
+    });
+    const refineSpy = vi
+      .spyOn(client, "refineTrack")
+      .mockReturnValueOnce(rhodesPromise)
+      .mockReturnValueOnce(bassPromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Start refining Warm Rhodes, then retarget and start Finger Bass while it is in flight.
+    fireEvent.click(rowFor("Warm Rhodes"));
+    fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
+      target: { value: "tighten Rhodes" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
+    expect(
+      await screen.findByRole("status", { name: "Refining Warm Rhodes" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(rowFor("Finger Bass"));
+    fireEvent.change(screen.getByLabelText(/Refine Finger Bass/i), {
+      target: { value: "add bass slides" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
+    expect(
+      await screen.findByRole("status", { name: "Refining Finger Bass" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Refining Warm Rhodes" })).toBeInTheDocument();
+    expect(refineSpy).toHaveBeenCalledTimes(2);
+
+    // Resolving Rhodes first must only clear Rhodes; Bass keeps its own busy state.
+    await act(async () => {
+      resolveRhodes({
+        track: {
+          ...GENERATED_TRACK,
+          musical_summary: "Am9 to Fmaj7 progression [refined]",
+        },
+        usage: DEFAULT_USAGE,
+      });
+      await rhodesPromise;
+    });
+
+    expect(
+      screen.queryByRole("status", { name: "Refining Warm Rhodes" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Refining Finger Bass" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Refine Finger Bass/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Refining…/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveBass({
+        track: {
+          ...SECOND_TRACK,
+          musical_summary: "Root-fifth pocket [refined]",
+        },
+        usage: DEFAULT_USAGE,
+      });
+      await bassPromise;
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("status", { name: "Refining Finger Bass" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText(/Refine Finger Bass/i)).toBeEnabled();
   });
 
   it("space toggles play while a channel row is focused", async () => {

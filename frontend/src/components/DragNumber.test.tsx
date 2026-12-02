@@ -41,11 +41,11 @@ describe("DragNumber", () => {
     expect(slider).toHaveClass("mc-mono");
   });
 
-  it("wheel up increases by step and clamps at max", () => {
+  it("wheel up increases by step without default scroll and clamps at max", () => {
     render(<Harness initialValue={198} />);
     const slider = screen.getByRole("slider", { name: "BPM" });
 
-    fireEvent.wheel(slider, { deltaY: -100 });
+    expect(fireEvent.wheel(slider, { deltaY: -100 })).toBe(false);
     expect(slider).toHaveAttribute("aria-valuenow", "199");
 
     fireEvent.wheel(slider, { deltaY: -100 });
@@ -60,14 +60,14 @@ describe("DragNumber", () => {
     const slider = screen.getByRole("slider", { name: "BPM" });
 
     fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientY: 100 });
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 8 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 108 });
     expect(slider).toHaveAttribute("aria-valuenow", "118");
 
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 400 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 500 });
     expect(slider).toHaveAttribute("aria-valuenow", "60");
 
     fireEvent.pointerUp(slider, { pointerId: 1 });
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: -8 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 92 });
     expect(slider).toHaveAttribute("aria-valuenow", "60");
   });
 

@@ -1,9 +1,4 @@
-import {
-  useRef,
-  type KeyboardEvent,
-  type PointerEvent,
-  type WheelEvent,
-} from "react";
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 
 export interface VolumeKnobProps {
   volume: number; // 0..1
@@ -22,16 +17,33 @@ function clamp(value: number, min: number, max: number) {
 interface DragState {
   pointerId: number;
   startPercent: number;
-  deltaY: number;
+  startY: number;
 }
 
 export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
   const dragRef = useRef<DragState | null>(null);
+  const elementRef = useRef<HTMLDivElement | null>(null);
   const percent = Math.round(volume * 100);
 
   const commitPercent = (next: number) => {
     onVolumeChange(clamp(next, MIN_PERCENT, MAX_PERCENT) / 100);
   };
+
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!element) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      commitPercent(percent + (event.deltaY < 0 ? 1 : -1));
+    };
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+  });
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
@@ -40,7 +52,7 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
     dragRef.current = {
       pointerId: event.pointerId,
       startPercent: percent,
-      deltaY: 0,
+      startY: event.clientY,
     };
     if (typeof event.currentTarget.setPointerCapture === "function") {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -52,8 +64,8 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
     if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
-    drag.deltaY += event.movementY;
-    const percentDelta = Math.round(drag.deltaY / PIXELS_PER_PERCENT);
+    const deltaY = event.clientY - drag.startY;
+    const percentDelta = Math.round(deltaY / PIXELS_PER_PERCENT);
     commitPercent(drag.startPercent - percentDelta);
   };
 
@@ -61,13 +73,6 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
     }
-  };
-
-  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (event.deltaY === 0) {
-      return;
-    }
-    commitPercent(percent + (event.deltaY < 0 ? 1 : -1));
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -84,6 +89,7 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
 
   return (
     <div
+      ref={elementRef}
       role="slider"
       tabIndex={0}
       aria-label={label}
@@ -94,7 +100,6 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onWheel={handleWheel}
       onKeyDown={handleKeyDown}
       className="relative h-[14px] w-[14px] shrink-0 cursor-ns-resize touch-none select-none rounded-full border border-[#232323] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
       style={{

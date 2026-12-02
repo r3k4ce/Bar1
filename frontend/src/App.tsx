@@ -66,7 +66,9 @@ export default function App() {
   const [isSuggestingChords, setIsSuggestingChords] = useState(false);
   const [isUploadingRef, setIsUploadingRef] = useState(false);
   const [chordVariation, setChordVariation] = useState(0);
-  const [refiningTrackId, setRefiningTrackId] = useState<string | null>(null);
+  const [refiningTrackIds, setRefiningTrackIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -164,7 +166,7 @@ export default function App() {
   const selectedInstrument = selectedTrack
     ? instrumentMap.get(selectedTrack.instrument_id)
     : undefined;
-  const isRefiningSelected = refiningTrackId === selectedTrack?.id;
+  const isRefiningSelected = selectedTrack ? refiningTrackIds.has(selectedTrack.id) : false;
 
   const effectiveModel = useMemo(() => {
     if (store.selectedModel === CUSTOM_MODEL_OPTION) {
@@ -305,9 +307,16 @@ export default function App() {
     }
   };
 
-  const handleRefineTrack = async (track: TrackData, refinementPrompt: string) => {
+  const handleRefineTrack = async (
+    track: TrackData,
+    refinementPrompt: string,
+  ): Promise<boolean> => {
     setErrorMessage(null);
-    setRefiningTrackId(track.id);
+    setRefiningTrackIds((current) => {
+      const next = new Set(current);
+      next.add(track.id);
+      return next;
+    });
     try {
       const otherTracks = store.tracks.filter((item) => item.id !== track.id);
       const response = await refineTrack({
@@ -321,10 +330,16 @@ export default function App() {
       });
       store.updateTrackWithUndo(response.track);
       store.setLastUsage(response.usage);
+      return true;
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to refine part.");
+      return false;
     } finally {
-      setRefiningTrackId(null);
+      setRefiningTrackIds((current) => {
+        const next = new Set(current);
+        next.delete(track.id);
+        return next;
+      });
     }
   };
 
@@ -434,7 +449,7 @@ export default function App() {
           tracks={store.tracks}
           selectedTrackId={selectedTrackId}
           undoByTrackId={store.undoByTrackId}
-          refiningTrackId={refiningTrackId}
+          refiningTrackIds={refiningTrackIds}
           isPlaying={isPlaying}
           currentBeat={currentBeat}
           instrumentById={(id) => instrumentMap.get(id)}

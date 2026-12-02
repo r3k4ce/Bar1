@@ -1,9 +1,9 @@
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent,
-  type WheelEvent,
 } from "react";
 
 export interface DragNumberProps {
@@ -27,7 +27,7 @@ function clamp(value: number, min: number, max: number) {
 interface DragState {
   pointerId: number;
   startValue: number;
-  deltaY: number;
+  startY: number;
 }
 
 export function DragNumber({
@@ -43,17 +43,34 @@ export function DragNumber({
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const elementRef = useRef<HTMLDivElement | null>(null);
   const formattedValue = value.toFixed(decimals);
 
   const commitValue = (next: number) => {
     onValueChange(clamp(next, min, max));
   };
 
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!element) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      commitValue(value + (event.deltaY < 0 ? step : -step));
+    };
+    element.addEventListener("wheel", handleWheel, { passive: false });
+    return () => element.removeEventListener("wheel", handleWheel);
+  });
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {
       return;
     }
-    dragRef.current = { pointerId: event.pointerId, startValue: value, deltaY: 0 };
+    dragRef.current = { pointerId: event.pointerId, startValue: value, startY: event.clientY };
     if (typeof event.currentTarget.setPointerCapture === "function") {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
@@ -64,8 +81,8 @@ export function DragNumber({
     if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
-    drag.deltaY += event.movementY;
-    const steps = Math.round(drag.deltaY / PIXELS_PER_STEP);
+    const deltaY = event.clientY - drag.startY;
+    const steps = Math.round(deltaY / PIXELS_PER_STEP);
     commitValue(drag.startValue - steps * step);
   };
 
@@ -73,13 +90,6 @@ export function DragNumber({
     if (dragRef.current?.pointerId === event.pointerId) {
       dragRef.current = null;
     }
-  };
-
-  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (event.deltaY === 0) {
-      return;
-    }
-    commitValue(value + (event.deltaY < 0 ? step : -step));
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -135,6 +145,7 @@ export function DragNumber({
 
   return (
     <div
+      ref={elementRef}
       id={id}
       role="slider"
       tabIndex={0}
@@ -146,7 +157,6 @@ export function DragNumber({
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onWheel={handleWheel}
       onKeyDown={handleKeyDown}
       onDoubleClick={beginTyping}
       className="mc-mono inline-flex h-5 w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[3px] border border-[var(--mc-seam-2)] bg-[var(--mc-panel)] px-1.5 text-[10px] leading-none text-[#e8e8e8] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"

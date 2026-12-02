@@ -29,14 +29,14 @@ describe("VolumeKnob", () => {
     const slider = screen.getByRole("slider", { name: LABEL });
 
     fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientY: 100 });
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 20 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 120 });
     expect(slider).toHaveAttribute("aria-valuenow", "70");
 
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 400 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 500 });
     expect(slider).toHaveAttribute("aria-valuenow", "0");
 
     fireEvent.pointerUp(slider, { pointerId: 1 });
-    fireEvent.pointerMove(slider, { pointerId: 1, movementY: -20 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 80 });
     expect(slider).toHaveAttribute("aria-valuenow", "0");
   });
 
@@ -54,11 +54,11 @@ describe("VolumeKnob", () => {
     expect(slider).toHaveAttribute("aria-valuenow", "49");
   });
 
-  it("wheel adjusts and clamps at 100", () => {
+  it("wheel adjusts and clamps at 100 without scrolling the rack", () => {
     render(<Harness initialVolume={0.98} />);
     const slider = screen.getByRole("slider", { name: LABEL });
 
-    fireEvent.wheel(slider, { deltaY: -100 });
+    expect(fireEvent.wheel(slider, { deltaY: -100 })).toBe(false);
     expect(slider).toHaveAttribute("aria-valuenow", "99");
 
     fireEvent.wheel(slider, { deltaY: -100 });

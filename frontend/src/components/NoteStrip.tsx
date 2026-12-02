@@ -104,7 +104,7 @@ export function NoteStrip({
             y1={0}
             x2={playheadX}
             y2={VIEW_HEIGHT}
-            stroke="#7ce654"
+            style={{ stroke: "var(--mc-playhead)" }}
             strokeWidth={1.5}
           />
         )}

@@ -70,7 +70,7 @@ function makeProps(overrides: Partial<ChannelRackProps> = {}): ChannelRackProps 
     tracks: [TRACK_A],
     selectedTrackId: null,
     undoByTrackId: {},
-    refiningTrackId: null,
+    refiningTrackIds: new Set<string>(),
     isPlaying: false,
     currentBeat: 0,
     instrumentById: (id) => INSTRUMENTS[id],

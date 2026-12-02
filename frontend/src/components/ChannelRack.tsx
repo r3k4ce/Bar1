@@ -9,7 +9,7 @@ export interface ChannelRackProps {
   tracks: TrackData[];
   selectedTrackId: string | null;
   undoByTrackId: Record<string, TrackData>;
-  refiningTrackId: string | null;
+  refiningTrackIds: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat: number;
   instrumentById(id: string): InstrumentOption | undefined;
@@ -29,7 +29,7 @@ const CAPTION_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#2a2a2a] px-1.5 py-0.5 text-[8.5px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
 
 const CHORD_CELL_CLASS =
-  "mc-mono h-[20px] w-full min-w-0 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1 text-center text-[9px] text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+  "mc-mono h-[24px] w-full min-w-0 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1 pb-0.5 pt-[9px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
 
 export function ChannelRack({
   loopBars,
@@ -38,7 +38,7 @@ export function ChannelRack({
   tracks,
   selectedTrackId,
   undoByTrackId,
-  refiningTrackId,
+  refiningTrackIds,
   isPlaying,
   currentBeat,
   instrumentById,
@@ -111,10 +111,10 @@ export function ChannelRack({
           }
         >
           {Array.from({ length: loopBars }, (_, idx) => (
-            <div key={idx} className="flex min-w-0 flex-col gap-0.5">
+            <div key={idx} className="relative min-w-0">
               <label
                 htmlFor={`chord-bar-${idx + 1}`}
-                className="mc-mono text-[8px] uppercase tracking-[0.06em] text-[#8b8b8b]"
+                className="mc-mono pointer-events-none absolute left-1 top-[1px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
               >
                 Bar {idx + 1}
               </label>
@@ -147,7 +147,7 @@ export function ChannelRack({
             index={index}
             instrument={instrumentById(track.instrument_id)}
             canUndo={Boolean(undoByTrackId[track.id])}
-            isBusy={refiningTrackId === track.id}
+            isBusy={refiningTrackIds.has(track.id)}
             isSelected={selectedTrackId === track.id}
             isPlaying={isPlaying}
             currentBeat={currentBeat}

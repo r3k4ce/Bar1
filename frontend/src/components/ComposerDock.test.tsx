@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   InstrumentCategory,
@@ -68,6 +68,14 @@ const TRACK: TrackData = {
   volume: 0.8,
 };
 
+const TRACK_B: TrackData = {
+  ...TRACK,
+  id: "track-2",
+  name: "Finger Bass",
+  instrument_id: "electric_bass_finger",
+  musical_summary: "Root-fifth pocket",
+};
+
 function makeProps(overrides: Partial<ComposerDockProps> = {}): ComposerDockProps {
   return {
     loopBars: 4,
@@ -82,7 +90,7 @@ function makeProps(overrides: Partial<ComposerDockProps> = {}): ComposerDockProp
     onSelectReferenceId: vi.fn(),
     onUploadReference: vi.fn(async () => {}),
     onGenerate: vi.fn(async () => {}),
-    onRefine: vi.fn(async () => {}),
+    onRefine: vi.fn(async () => true),
     onClearSelection: vi.fn(),
     ...overrides,
   };
@@ -207,6 +215,110 @@ describe("ComposerDock", () => {
     expect(screen.getByRole("button", { name: "Back to add layer" })).toHaveTextContent(
       "＋ back to ADD LAYER",
     );
+  });
+
+  it("refine mode: keeps a separate draft per target when retargeting", () => {
+    const { props, rerender } = renderDock({
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+    });
+
+    fireEvent.change(screen.getByLabelText("Refine Warm Rhodes"), {
+      target: { value: "draft for Rhodes" },
+    });
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK_B}
+        selectedInstrument={INSTRUMENTS[1]}
+      />,
+    );
+
+    const bassInput = screen.getByLabelText("Refine Finger Bass");
+    expect(bassInput).toHaveValue("");
+    fireEvent.change(bassInput, { target: { value: "draft for Bass" } });
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK}
+        selectedInstrument={INSTRUMENTS[0]}
+      />,
+    );
+    expect(screen.getByLabelText("Refine Warm Rhodes")).toHaveValue("draft for Rhodes");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK_B}
+        selectedInstrument={INSTRUMENTS[1]}
+      />,
+    );
+    expect(screen.getByLabelText("Refine Finger Bass")).toHaveValue("draft for Bass");
+  });
+
+  it("refine mode: an in-flight settle does not wipe another target's draft", async () => {
+    let resolveRefine!: (succeeded: boolean) => void;
+    const refinePromise = new Promise<boolean>((resolve) => {
+      resolveRefine = resolve;
+    });
+    const onRefine = vi.fn(() => refinePromise);
+    const { props, rerender } = renderDock({
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+      onRefine,
+    });
+
+    fireEvent.change(screen.getByLabelText("Refine Warm Rhodes"), {
+      target: { value: "tighten Rhodes" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refine" }));
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK_B}
+        selectedInstrument={INSTRUMENTS[1]}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Refine Finger Bass"), {
+      target: { value: "add bass slides" },
+    });
+
+    await act(async () => {
+      resolveRefine(true);
+      await refinePromise;
+    });
+
+    expect(screen.getByLabelText("Refine Finger Bass")).toHaveValue("add bass slides");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK}
+        selectedInstrument={INSTRUMENTS[0]}
+      />,
+    );
+    expect(screen.getByLabelText("Refine Warm Rhodes")).toHaveValue("tighten Rhodes");
+  });
+
+  it("refine mode: a failed refine keeps the prompt", async () => {
+    const onRefine = vi.fn(async () => false);
+    renderDock({
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+      onRefine,
+    });
+
+    const refineInput = screen.getByLabelText("Refine Warm Rhodes");
+    fireEvent.change(refineInput, { target: { value: "still needs work" } });
+    fireEvent.click(screen.getByRole("button", { name: "Refine" }));
+
+    await waitFor(() =>
+      expect(onRefine).toHaveBeenCalledWith(TRACK, "still needs work"),
+    );
+    expect(refineInput).toHaveValue("still needs work");
   });
 
   it("disables inputs while generating or refining the selected track", () => {
