@@ -1,4 +1,12 @@
-import { ChevronDown, Download, Play, RotateCcw, Square, Volume2 } from "lucide-react";
+import {
+  ChevronDown,
+  Download,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+} from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { barsToBeats, formatBarBeat } from "../audio/scheduler";
 import type {
@@ -41,55 +49,110 @@ export interface ToolbarProps {
   onConfirmResetLoop(): void;
 }
 
-interface ToolbarSelectProps {
+interface SelectTriggerProps {
   id: string;
+  name: string;
   label: string;
   value: string;
+  title?: string;
+  selectClassName?: string;
+  leadingIcon?: ReactNode;
   onChange: (value: string) => void;
   children: ReactNode;
-  hideLabel?: boolean;
 }
 
-function ToolbarSelect({
+function SelectTrigger({
   id,
+  name,
   label,
   value,
+  title,
+  selectClassName = "",
+  leadingIcon,
   onChange,
   children,
-  hideLabel = false,
-}: ToolbarSelectProps) {
+}: SelectTriggerProps) {
   return (
-    <span className="inline-flex items-center gap-1">
-      <label
-        htmlFor={id}
-        className={
-          hideLabel
-            ? "sr-only"
-            : "text-[9px] uppercase tracking-[0.08em] text-[#8b8b8b]"
-        }
+    <span className="relative inline-flex items-center">
+      {leadingIcon && (
+        <span className="pointer-events-none absolute left-2 z-10 flex items-center" aria-hidden="true">
+          {leadingIcon}
+        </span>
+      )}
+      <select
+        id={id}
+        name={name}
+        aria-label={label}
+        value={value}
+        title={title}
+        onChange={(event) => onChange(event.target.value)}
+        className={`mc-select appearance-none cursor-pointer bg-transparent py-0 text-[11.5px] font-medium leading-none text-[#e4e4e7] outline-none ${
+          leadingIcon ? "pl-6 pr-6" : "pl-2.5 pr-6"
+        } ${selectClassName}`}
       >
-        {label}
-      </label>
-      <span className="relative inline-flex items-center">
-        <select
-          id={id}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="h-[22px] appearance-none rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] py-0 pl-1.5 pr-4 text-[9px] leading-none text-[#d6d6d6] outline-none focus-visible:border-[var(--mc-orange)]"
-        >
-          {children}
-        </select>
-        <ChevronDown
-          className="pointer-events-none absolute right-1 h-2.5 w-2.5 text-[#7f7f7f]"
-          aria-hidden="true"
-        />
-      </span>
+        {children}
+      </select>
+      <ChevronDown
+        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
+        aria-hidden="true"
+      />
     </span>
   );
 }
 
-const BUTTON_CLASS =
-  "inline-flex h-[22px] items-center gap-1 rounded-[2px] border px-1.5 text-[9px] font-semibold uppercase tracking-[0.04em] transition disabled:cursor-not-allowed disabled:opacity-40";
+interface ToolbarSelectProps {
+  id: string;
+  name: string;
+  label: string;
+  value: string;
+  title?: string;
+  selectClassName?: string;
+  leadingIcon?: ReactNode;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}
+
+function ToolbarSelect({
+  id,
+  name,
+  label,
+  value,
+  title,
+  selectClassName = "",
+  leadingIcon,
+  onChange,
+  children,
+}: ToolbarSelectProps) {
+  return (
+    <div className="inline-flex items-center gap-1.5">
+      <label
+        htmlFor={id}
+        className="text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]"
+      >
+        {label}
+      </label>
+      <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+        <SelectTrigger
+          id={id}
+          name={name}
+          label={label}
+          value={value}
+          title={title}
+          selectClassName={`h-full ${selectClassName}`}
+          leadingIcon={leadingIcon}
+          onChange={onChange}
+        >
+          {children}
+        </SelectTrigger>
+      </div>
+    </div>
+  );
+}
+
+const SECTION_LABEL_CLASS = "text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]";
+const ROW_DIVIDER_CLASS = "hidden h-4 w-px bg-[#2c2c32] sm:block";
+const SEGMENT_GROUP_CLASS =
+  "inline-flex h-[28px] items-center rounded-[6px] border border-[#2b2b30] bg-[#121214] p-[2px]";
 
 export function Toolbar({
   settings,
@@ -157,48 +220,62 @@ export function Toolbar({
     }
   };
 
+  const activeModelOption = models.find((model) => model.id === selectedModel);
+  const selectedModelTitle =
+    selectedModel === CUSTOM_MODEL_OPTION
+      ? customModel || "Custom OpenRouter Model"
+      : activeModelOption
+        ? `${activeModelOption.label} (${activeModelOption.pricing_hint})`
+        : selectedModel;
+
   return (
-    <header className="border-b border-[var(--mc-seam)] bg-[var(--mc-shell)] text-[#e8e8e8]">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2 py-1.5">
-        <h1 className="text-[11px] font-bold tracking-[0.14em] text-[#d6d6d6]">
-          MIDI<span className="text-[var(--mc-orange)]">_</span>COMP
-        </h1>
-
-        <span className="h-4 w-px bg-[var(--mc-seam-2)]" aria-hidden="true" />
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            disabled={isPlaying || !hasTracks}
-            onClick={onPlay}
-            className={`${BUTTON_CLASS} border-[#c97a1d] bg-[var(--mc-orange)] text-[#1c1c1c] hover:bg-[#ffb057]`}
-          >
-            <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-            Play
-          </button>
-          <button
-            type="button"
-            disabled={!isPlaying}
-            onClick={onStop}
-            className={`${BUTTON_CLASS} border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[#e0e0e0] hover:bg-[#4a4a4a]`}
-          >
-            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-            Stop
-          </button>
+    <header className="border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] text-[#e8e8e8]">
+      {/* Tier 1: Brand, Transport Deck, and Primary File Actions */}
+      <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] px-3 py-1.5">
+        <div className="flex items-center gap-2">
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--mc-orange)] shadow-[0_0_8px_rgba(255,158,44,0.75)]"
+            aria-hidden="true"
+          />
+          <h1 className="text-[12px] font-bold tracking-[0.14em] text-[#f0f0f2]">
+            MIDI<span className="text-[var(--mc-orange)]">_</span>COMP
+          </h1>
         </div>
 
-        <div
-          className="mc-mono inline-flex h-[22px] min-w-[78px] items-center justify-center rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-2 text-[10px] leading-none text-[var(--mc-green)]"
-          aria-label="Loop playback position"
-        >
-          {isLoadingAudio
-            ? "Loading audio..."
-            : formatBarBeat(currentBeat, barsToBeats(settings.bars))}
-        </div>
+        <div className="inline-flex flex-wrap items-center gap-2 rounded-[8px] border border-[#26262b] bg-[var(--mc-header-well)] px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={isPlaying || !hasTracks}
+              onClick={onPlay}
+              className="inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border border-[#e0861c] bg-[var(--mc-orange)] px-2.5 text-[11px] font-bold text-[#161618] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+              Play
+            </button>
+            <button
+              type="button"
+              disabled={!isPlaying}
+              onClick={onStop}
+              className="inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border border-[var(--mc-header-border-strong)] bg-[#232327] px-2.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#2d2d33] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+              Stop
+            </button>
+          </div>
 
-        <div className="flex items-center gap-1">
-          <span className="text-[9px] uppercase tracking-[0.08em] text-[#8b8b8b]">BPM</span>
-          <span className="[&_[role=slider]]:text-[var(--mc-orange)]">
+          <div
+            className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
+            aria-label="Loop playback position"
+          >
+            {isLoadingAudio
+              ? "Loading audio..."
+              : formatBarBeat(currentBeat, barsToBeats(settings.bars))}
+          </div>
+
+          <span className="h-4 w-px bg-[#27272c]" aria-hidden="true" />
+
+          <div className="inline-flex items-center gap-1 rounded-[5px] border border-[#25252a] bg-[var(--mc-header-control)] px-1 py-0.5">
             <DragNumber
               id="bpm-control"
               label="BPM"
@@ -206,92 +283,135 @@ export function Toolbar({
               min={60}
               max={200}
               decimals={1}
+              showSteppers
+              className="h-[22px] w-[52px] border-0 bg-transparent px-1 text-[13px] font-bold text-[var(--mc-orange)]"
               onValueChange={(value) => onUpdateSettings({ bpm: Math.round(value) })}
             />
-          </span>
-        </div>
+            <span className="pr-1 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
+              BPM
+            </span>
+          </div>
 
-        <div
-          role="group"
-          aria-label="Loop length"
-          className="inline-flex rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] p-px"
-        >
-          {([4, 8] as const).map((barCount: LoopBars) => {
-            const active = settings.bars === barCount;
-            return (
-              <button
-                key={barCount}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onUpdateSettings({ bars: barCount })}
-                className={`h-5 rounded-[1px] px-1.5 text-[9px] font-semibold transition ${
-                  active
-                    ? "bg-[var(--mc-panel)] text-[#f2f2f2]"
-                    : "text-[#8c8c8c] hover:text-[#d0d0d0]"
-                }`}
-              >
-                {barCount} Bars
-              </button>
-            );
-          })}
-        </div>
+          <span className="mc-mono px-1 text-[11px] font-semibold text-[#8a8a93]">4/4</span>
 
-        <span className="inline-flex h-[22px] items-center rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 text-[9px] font-semibold text-[#9a9a9a]">
-          4/4
-        </span>
-
-        <button
-          type="button"
-          aria-pressed={metronomeEnabled}
-          onClick={onToggleMetronome}
-          className={`${BUTTON_CLASS} ${
-            metronomeEnabled
-              ? "border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[#e8e8e8]"
-              : "border-[var(--mc-seam-2)] bg-[var(--mc-lane)] text-[#9a9a9a] hover:text-[#d0d0d0]"
-          }`}
-        >
-          <Volume2 className="h-3 w-3" aria-hidden="true" />
-          <span
-            className={`h-1 w-1 rounded-full ${
-              metronomeEnabled ? "bg-[var(--mc-green)]" : "bg-[#4a4a4a]"
+          <button
+            type="button"
+            aria-pressed={metronomeEnabled}
+            onClick={onToggleMetronome}
+            className={`inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border px-2 text-[11px] font-medium transition ${
+              metronomeEnabled
+                ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
+                : "border-[#2a2a30] bg-[#16161a] text-[#9a9aa3] hover:border-[#383840] hover:text-[#e4e4e7]"
             }`}
-            aria-hidden="true"
-          />
-          Metronome
-        </button>
-
-        <div className="flex items-center gap-1">
-          <ToolbarSelect
-            id="key-root"
-            label="Key"
-            value={settings.key_root}
-            onChange={(value) => onUpdateSettings({ key_root: value })}
           >
-            {keyRoots.map((root) => (
-              <option key={root} value={root}>
-                {root}
-              </option>
-            ))}
-          </ToolbarSelect>
-          <ToolbarSelect
-            id="key-mode"
-            label="Scale mode"
-            hideLabel
-            value={settings.key_mode}
-            onChange={(value) => onUpdateSettings({ key_mode: value as KeyMode })}
-          >
-            {keyModes.map((mode) => (
-              <option key={mode} value={mode}>
-                {modeLabels[mode] ?? mode}
-              </option>
-            ))}
-          </ToolbarSelect>
+            <Volume2 className="h-3 w-3" aria-hidden="true" />
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                metronomeEnabled ? "bg-[var(--mc-green)]" : "bg-[#4a4a52]"
+              }`}
+              aria-hidden="true"
+            />
+            Metronome
+          </button>
         </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={!hasTracks}
+            onClick={onExportFullMidi}
+            className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download className="h-3 w-3" aria-hidden="true" />
+            Export Full MIDI
+          </button>
+          <button
+            type="button"
+            onClick={openResetDialog}
+            className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#2d2d32] bg-transparent px-2.5 text-[11px] font-medium text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2]"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            New Loop
+          </button>
+        </div>
+      </div>
+
+      {/* Tier 2: Session Musical Parameters and AI Model Selection */}
+      <div className="flex min-h-[40px] flex-wrap items-center gap-x-3 gap-y-1.5 bg-[var(--mc-header-sub)] px-3 py-1.5">
+        <div className="inline-flex items-center gap-1.5">
+          <span className={SECTION_LABEL_CLASS}>Bars</span>
+          <div role="group" aria-label="Loop length" className={SEGMENT_GROUP_CLASS}>
+            {([4, 8] as const).map((barCount: LoopBars) => {
+              const active = settings.bars === barCount;
+              return (
+                <button
+                  key={barCount}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onUpdateSettings({ bars: barCount })}
+                  className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
+                    active
+                      ? "bg-[#2f2f36] text-[#f4f4f5]"
+                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                  }`}
+                >
+                  {barCount} Bars
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
+
+        <div className="inline-flex items-center gap-1.5">
+          <label htmlFor="key-root" className={SECTION_LABEL_CLASS}>
+            Key
+          </label>
+          <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+            <SelectTrigger
+              id="key-root"
+              name="key_root"
+              label="Key"
+              value={settings.key_root}
+              selectClassName="h-full min-w-[46px]"
+              onChange={(value) => onUpdateSettings({ key_root: value })}
+            >
+              {keyRoots.map((root) => (
+                <option key={root} value={root}>
+                  {root}
+                </option>
+              ))}
+            </SelectTrigger>
+            <span className="h-4 w-px bg-[#28282e]" aria-hidden="true" />
+            <label htmlFor="key-mode" className="sr-only">
+              Scale mode
+            </label>
+            <SelectTrigger
+              id="key-mode"
+              name="key_mode"
+              label="Scale mode"
+              value={settings.key_mode}
+              selectClassName="h-full min-w-[84px]"
+              onChange={(value) => onUpdateSettings({ key_mode: value as KeyMode })}
+            >
+              {keyModes.map((mode) => (
+                <option key={mode} value={mode}>
+                  {modeLabels[mode] ?? mode}
+                </option>
+              ))}
+            </SelectTrigger>
+          </div>
+        </div>
+
+        <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
 
         <ToolbarSelect
           id="genre-select"
+          name="genre"
           label="Genre"
           value={settings.genre}
+          selectClassName="min-w-[138px] max-w-[195px] truncate"
           onChange={onSelectGenre}
         >
           <option value="auto">
@@ -304,8 +424,10 @@ export function Toolbar({
           ))}
         </ToolbarSelect>
 
-        <div className="flex items-center gap-1">
-          <span className="text-[9px] uppercase tracking-[0.08em] text-[#8b8b8b]">Swing</span>
+        <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
+
+        <div className="inline-flex items-center gap-1.5">
+          <span className={SECTION_LABEL_CLASS}>Swing</span>
           <DragNumber
             id="swing-control"
             label="Swing"
@@ -313,25 +435,40 @@ export function Toolbar({
             min={0}
             max={100}
             suffix="%"
+            className="w-[54px]"
             onValueChange={(value) => onUpdateSettings({ swing: value / 100 })}
           />
-          <ToolbarSelect
-            id="swing-grid"
-            label="Swing grid"
-            hideLabel
-            value={settings.swing_grid}
-            onChange={(value) => onUpdateSettings({ swing_grid: value as SwingGrid })}
-          >
-            <option value="16th">16th</option>
-            <option value="8th">8th</option>
-          </ToolbarSelect>
+          <div role="group" aria-label="Swing grid" className={SEGMENT_GROUP_CLASS}>
+            {(["16th", "8th"] as const).map((grid: SwingGrid) => {
+              const active = settings.swing_grid === grid;
+              return (
+                <button
+                  key={grid}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onUpdateSettings({ swing_grid: grid })}
+                  className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
+                    active
+                      ? "bg-[#2f2f36] text-[#f4f4f5]"
+                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                  }`}
+                >
+                  {grid}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <ToolbarSelect
             id="model-select"
+            name="model"
             label="Model"
             value={selectedModel}
+            title={selectedModelTitle}
+            selectClassName="min-w-[165px] max-w-[215px] truncate"
+            leadingIcon={<Sparkles className="h-3 w-3 text-[var(--mc-orange)]" />}
             onChange={onSelectModel}
           >
             {models.map((model) => (
@@ -353,83 +490,69 @@ export function Toolbar({
                 value={customModel}
                 onChange={(event) => onCustomModelChange(event.target.value)}
                 placeholder="provider/model-id"
-                className="h-[22px] w-40 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 text-[9px] text-[#d6d6d6] placeholder:text-[#6a6a6a] outline-none focus-visible:border-[var(--mc-orange)]"
+                className="h-[28px] w-44 rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] text-[#e4e4e7] placeholder:text-[#6a6a72] outline-none transition focus-visible:border-[var(--mc-orange)]"
               />
             </>
           )}
-        </div>
 
-        {lastUsage && (
-          <div
-            aria-live="polite"
-            className="mc-mono whitespace-nowrap text-[9px] leading-none text-[#8f8f8f]"
-          >
-            {lastUsage.routed_via === "jev_deterministic" ? (
-              <span className="font-semibold text-[var(--mc-green)]">
-                Jev Instant ({lastUsage.jev_action})
-              </span>
-            ) : (
-              <span>
-                {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
-                {lastUsage.model}
-                {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
-              </span>
-            )}
-            {" · "}
-            {lastUsage.total_tokens} tok
-            {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
-          </div>
-        )}
-
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            disabled={!hasTracks}
-            onClick={onExportFullMidi}
-            className={`${BUTTON_CLASS} border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[#dcdcdc] hover:bg-[#4a4a4a]`}
-          >
-            <Download className="h-3 w-3" aria-hidden="true" />
-            Export Full MIDI
-          </button>
-          <button
-            type="button"
-            onClick={openResetDialog}
-            className={`${BUTTON_CLASS} border-[var(--mc-seam-2)] bg-[var(--mc-caption-2)] text-[#e8e8e8] hover:bg-[var(--mc-caption-1)]`}
-          >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            New Loop
-          </button>
+          {lastUsage && (
+            <div
+              aria-live="polite"
+              className="mc-mono inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#28282d] bg-[var(--mc-header-control)] px-2.5 text-[10.5px] leading-none text-[#9ca3af]"
+            >
+              {lastUsage.routed_via === "jev_deterministic" ? (
+                <>
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
+                    aria-hidden="true"
+                  />
+                  <span className="font-semibold text-[var(--mc-green)]">
+                    Jev Instant ({lastUsage.jev_action})
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
+                  {lastUsage.model}
+                  {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
+                </span>
+              )}
+              {" · "}
+              {lastUsage.total_tokens} tok
+              {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
+            </div>
+          )}
         </div>
       </div>
 
       <dialog
         ref={dialogRef}
         aria-labelledby="reset-dialog-title"
-        className="m-auto w-full max-w-sm rounded-[4px] border border-[var(--mc-seam-2)] bg-[var(--mc-panel)] p-4 text-[#e8e8e8] shadow-2xl backdrop:bg-black/70"
+        className="m-auto w-full max-w-sm rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-5 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
       >
         <h2
           id="reset-dialog-title"
-          className="text-[13px] font-bold uppercase tracking-[0.06em] text-[#f0f0f0]"
+          className="text-[14px] font-bold tracking-[0.02em] text-[#f4f4f5]"
         >
           Start a new <span className="mc-mono">{settings.bars}</span>-bar loop?
         </h2>
-        <p className="mt-2 text-[11px] leading-snug text-[#bdbdbd]">
+        <p className="mt-2 text-[12px] leading-relaxed text-[#a1a1aa]">
           This clears all current tracks from the workspace. Export your MIDI first if you want to
           keep them.
         </p>
-        <div className="mt-4 flex justify-end gap-1.5">
+        <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             autoFocus
             onClick={() => closeDialogWithValue("cancel")}
-            className="h-[24px] rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-caption-2)] px-3 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#dcdcdc] transition hover:bg-[var(--mc-caption-1)]"
+            className="h-[30px] rounded-[6px] border border-[#34343a] bg-[#26262b] px-3.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#303036]"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={() => closeDialogWithValue("confirm")}
-            className="h-[24px] rounded-[2px] border border-rose-500/60 bg-rose-500 px-3 text-[10px] font-semibold uppercase tracking-[0.04em] text-white transition hover:bg-rose-400"
+            className="h-[30px] rounded-[6px] border border-rose-500/60 bg-rose-500 px-3.5 text-[11px] font-semibold text-white transition hover:bg-rose-400"
           >
             Clear Loop
           </button>

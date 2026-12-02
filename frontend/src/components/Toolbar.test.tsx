@@ -148,7 +148,7 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.36 });
   });
 
-  it("keeps Key, Mode, Genre, Swing grid, Model selects with labels", () => {
+  it("keeps Key, Mode, Genre, Model selects and Swing grid segmented toggle with labels", () => {
     const { props } = renderToolbar();
 
     const key = screen.getByLabelText("Key");
@@ -163,9 +163,12 @@ describe("Toolbar", () => {
     expect(genre).toHaveValue("auto");
     expect(genre).toHaveClass("appearance-none");
 
-    const swingGrid = screen.getByLabelText("Swing grid");
-    expect(swingGrid).toHaveValue("16th");
-    expect(swingGrid).toHaveClass("appearance-none");
+    const swingGridGroup = screen.getByRole("group", { name: "Swing grid" });
+    expect(swingGridGroup).toBeInTheDocument();
+    const sixteenth = screen.getByRole("button", { name: "16th" });
+    const eighth = screen.getByRole("button", { name: "8th" });
+    expect(sixteenth).toHaveAttribute("aria-pressed", "true");
+    expect(eighth).toHaveAttribute("aria-pressed", "false");
 
     const model = screen.getByLabelText("Model");
     expect(model).toHaveValue("deepseek/deepseek-v4.1-flash");
@@ -177,11 +180,39 @@ describe("Toolbar", () => {
     fireEvent.change(mode, { target: { value: "dorian" } });
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ key_mode: "dorian" });
 
-    fireEvent.change(swingGrid, { target: { value: "8th" } });
+    fireEvent.click(eighth);
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing_grid: "8th" });
 
     fireEvent.change(model, { target: { value: "qwen/qwen3.8-flash" } });
     expect(props.onSelectModel).toHaveBeenCalledWith("qwen/qwen3.8-flash");
+  });
+
+  it("supports BPM stepper buttons in the transport", () => {
+    const { props } = renderToolbar();
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase BPM" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 93 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Decrease BPM" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 91 });
+  });
+
+  it("renders custom model input when custom option is selected", () => {
+    const { props } = renderToolbar({
+      selectedModel: "__custom__",
+      customModel: "anthropic/claude-sonnet",
+    });
+
+    const input = screen.getByLabelText("Custom OpenRouter model ID");
+    expect(input).toHaveValue("anthropic/claude-sonnet");
+
+    fireEvent.change(input, { target: { value: "openai/gpt-5" } });
+    expect(props.onCustomModelChange).toHaveBeenCalledWith("openai/gpt-5");
+  });
+
+  it("renders Loading audio state in the position LCD", () => {
+    renderToolbar({ isLoadingAudio: true });
+    expect(screen.getByLabelText("Loop playback position")).toHaveTextContent("Loading audio...");
   });
 
   it("genre select applies genre defaults via onSelectGenre", () => {
@@ -204,13 +235,51 @@ describe("Toolbar", () => {
       jev_action: "transpose_up_octave",
     };
 
-    renderToolbar({ lastUsage });
+    const { rerender, props } = renderToolbar({ lastUsage });
 
     const readout = screen
       .getByText(/Jev Instant \(transpose_up_octave\)/)
       .closest("[aria-live='polite']");
     expect(readout).toHaveTextContent("1110 tok");
     expect(readout).toHaveTextContent("$0.00025");
+
+    rerender(
+      <Toolbar
+        {...props}
+        lastUsage={{
+          model: "deepseek/deepseek-v4.1-flash",
+          prompt_tokens: 400,
+          completion_tokens: 100,
+          total_tokens: 500,
+          cost_usd: null,
+          routed_via: "jev_assisted_llm",
+          jev_action: "chords",
+        }}
+      />,
+    );
+    const assistedReadout = screen
+      .getByText(/Jev \+ deepseek\/deepseek-v4\.1-flash \(chords\)/)
+      .closest("[aria-live='polite']");
+    expect(assistedReadout).toHaveTextContent("500 tok");
+    expect(assistedReadout).not.toHaveTextContent("$");
+
+    rerender(
+      <Toolbar
+        {...props}
+        lastUsage={{
+          model: "qwen/qwen3.8-flash",
+          prompt_tokens: 300,
+          completion_tokens: 100,
+          total_tokens: 400,
+          cost_usd: null,
+          routed_via: "llm",
+          jev_action: null,
+        }}
+      />,
+    );
+    const llmReadout = screen.getByText(/qwen\/qwen3\.8-flash/).closest("[aria-live='polite']");
+    expect(llmReadout).toHaveTextContent("400 tok");
+    expect(llmReadout).not.toHaveTextContent("Jev");
   });
 
   it("new loop button opens the confirm dialog", () => {

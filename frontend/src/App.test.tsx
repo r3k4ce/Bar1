@@ -301,9 +301,11 @@ describe("App studio workflow", () => {
     fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "dorian" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
     expect(screen.getByRole("slider", { name: "Swing" })).toHaveTextContent("85%");
+    expect(screen.getByRole("button", { name: "8th" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.keyDown(screen.getByRole("slider", { name: "Swing" }), { key: "ArrowUp" });
     expect(screen.getByRole("slider", { name: "Swing" })).toHaveTextContent("86%");
-    fireEvent.change(screen.getByLabelText(/Swing grid/i), { target: { value: "16th" } });
+    fireEvent.click(screen.getByRole("button", { name: "16th" }));
+    expect(screen.getByRole("button", { name: "16th" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
     fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("111.0");
