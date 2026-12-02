@@ -1,4 +1,4 @@
-import { AlertCircle, Music2, X } from "lucide-react";
+import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   downloadLoopMidi,
@@ -10,10 +10,9 @@ import {
   uploadReferenceMidi,
 } from "./api/client";
 import { LoopAudioEngine } from "./audio/engine";
-import { AddTrackComposer } from "./components/AddTrackComposer";
-import { ChordStrip } from "./components/ChordStrip";
+import { ChannelRack } from "./components/ChannelRack";
+import { ComposerDock } from "./components/ComposerDock";
 import { CUSTOM_MODEL_OPTION, Toolbar } from "./components/Toolbar";
-import { TrackCard } from "./components/TrackCard";
 import { useLoopStore } from "./state/useLoopStore";
 import type { AppConfig, InstrumentOption, KeyMode, TrackData } from "./types/music";
 
@@ -68,6 +67,7 @@ export default function App() {
   const [isUploadingRef, setIsUploadingRef] = useState(false);
   const [chordVariation, setChordVariation] = useState(0);
   const [refiningTrackId, setRefiningTrackId] = useState<string | null>(null);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
@@ -157,6 +157,15 @@ export default function App() {
     return map;
   }, [config.instruments]);
 
+  const selectedTrack = useMemo(
+    () => store.tracks.find((track) => track.id === selectedTrackId) ?? null,
+    [store.tracks, selectedTrackId],
+  );
+  const selectedInstrument = selectedTrack
+    ? instrumentMap.get(selectedTrack.instrument_id)
+    : undefined;
+  const isRefiningSelected = refiningTrackId === selectedTrack?.id;
+
   const effectiveModel = useMemo(() => {
     if (store.selectedModel === CUSTOM_MODEL_OPTION) {
       return store.customModel.trim() || config.default_model;
@@ -185,6 +194,14 @@ export default function App() {
     setCurrentBeat(0);
   }, [getEngine]);
 
+  const handleTogglePlay = useCallback(() => {
+    if (isPlaying) {
+      handleStop();
+    } else {
+      void handlePlay();
+    }
+  }, [handlePlay, handleStop, isPlaying]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.code !== "Space" && event.key !== " ") {
@@ -199,15 +216,11 @@ export default function App() {
         return;
       }
       event.preventDefault();
-      if (isPlaying) {
-        handleStop();
-      } else {
-        void handlePlay();
-      }
+      handleTogglePlay();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [handlePlay, handleStop, isPlaying, store.tracks.length]);
+  }, [handleTogglePlay, isPlaying, store.tracks.length]);
 
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
@@ -222,6 +235,14 @@ export default function App() {
       humanize: match.default_humanize,
     });
   };
+
+  const handleSelectTrack = useCallback((trackId: string) => {
+    setSelectedTrackId((current) => (current === trackId ? null : trackId));
+  }, []);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedTrackId(null);
+  }, []);
 
   const handleSuggestChords = async () => {
     setErrorMessage(null);
@@ -307,6 +328,16 @@ export default function App() {
     }
   };
 
+  const handleDeleteTrack = (trackId: string) => {
+    store.deleteTrack(trackId);
+    setSelectedTrackId((current) => (current === trackId ? null : current));
+    if (store.tracks.length === 1 && isPlaying) {
+      engineRef.current?.stop();
+      setIsPlaying(false);
+      setCurrentBeat(0);
+    }
+  };
+
   const handleExportFullMidi = async () => {
     setErrorMessage(null);
     try {
@@ -330,11 +361,12 @@ export default function App() {
     setIsPlaying(false);
     setCurrentBeat(0);
     setErrorMessage(null);
+    setSelectedTrackId(null);
     store.resetLoop();
   }, [store]);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
       <Toolbar
         settings={store.settings}
         keyRoots={config.key_roots}
@@ -365,102 +397,77 @@ export default function App() {
       {configLoaded && !config.api_key_configured && (
         <div
           role="status"
-          className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-[10px] text-amber-200"
+          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-tight text-amber-200"
         >
           <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
-          <code className="rounded bg-zinc-900 px-1 py-0.5">.env.example</code> to{" "}
-          <code className="rounded bg-zinc-900 px-1 py-0.5">.env</code>, add your key, and restart
-          uvicorn.
+          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
+          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your key,
+          and restart uvicorn.
         </div>
       )}
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
-            <button
-              type="button"
-              aria-label="Dismiss error"
-              onClick={() => setErrorMessage(null)}
-              className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+        >
+          <div className="flex items-center gap-1.5">
+            <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>{errorMessage}</span>
           </div>
-        )}
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setErrorMessage(null)}
+            className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
-        <ChordStrip
+      <main className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <ChannelRack
           loopBars={store.settings.bars}
           chords={store.settings.chords}
           isSuggesting={isSuggestingChords}
-          onUpdateBar={store.updateChordBar}
+          tracks={store.tracks}
+          selectedTrackId={selectedTrackId}
+          undoByTrackId={store.undoByTrackId}
+          refiningTrackId={refiningTrackId}
+          isPlaying={isPlaying}
+          currentBeat={currentBeat}
+          instrumentById={(id) => instrumentMap.get(id)}
+          onUpdateChordBar={store.updateChordBar}
           onSuggestChords={() => void handleSuggestChords()}
           onClearChords={() => store.setChords([])}
+          onToggleMute={store.toggleMute}
+          onToggleSolo={store.toggleSolo}
+          onVolumeChange={store.setVolume}
+          onUndo={store.undoTrack}
+          onDelete={handleDeleteTrack}
+          onDownloadMidi={(track) => void handleExportTrackMidi(track)}
+          onSelect={handleSelectTrack}
         />
-
-        <AddTrackComposer
-          loopBars={store.settings.bars}
-          instruments={config.instruments}
-          references={config.references}
-          selectedReferenceId={store.selectedReferenceId}
-          hasExistingTracks={store.tracks.length > 0}
-          isGenerating={isGenerating}
-          isUploadingRef={isUploadingRef}
-          jevEnabled={config.jev_enabled}
-          onSelectReferenceId={store.setSelectedReferenceId}
-          onUploadReference={handleUploadReference}
-          onGenerate={handleGenerateTrack}
-        />
-
-        {store.tracks.length === 0 ? (
-          <section className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 px-6 py-12 text-center">
-            <Music2 className="mb-3 h-10 w-10 text-zinc-600" aria-hidden="true" />
-            <h2 className="text-base font-semibold text-zinc-200">
-              Your {store.settings.bars}-bar loop is empty
-            </h2>
-            <p className="mt-1 max-w-md text-xs text-zinc-400">
-              Pick a Key, Mode, and Genre above (optionally click Suggest Chords), then prompt your
-              first part. Layer more instruments one by one and press Space to audition.
-            </p>
-          </section>
-        ) : (
-          <section aria-label="Loop tracks" className="flex flex-col gap-3">
-            {store.tracks.map((track, idx) => (
-              <TrackCard
-                key={track.id}
-                loopBars={store.settings.bars}
-                track={track}
-                index={idx}
-                instrument={instrumentMap.get(track.instrument_id)}
-                canUndo={Boolean(store.undoByTrackId[track.id])}
-                isBusy={refiningTrackId === track.id}
-                isPlaying={isPlaying}
-                currentBeat={currentBeat}
-                onToggleMute={store.toggleMute}
-                onToggleSolo={store.toggleSolo}
-                onVolumeChange={store.setVolume}
-                onUndo={store.undoTrack}
-                onDelete={(id) => {
-                  store.deleteTrack(id);
-                  if (store.tracks.length === 1 && isPlaying) {
-                    engineRef.current?.stop();
-                    setIsPlaying(false);
-                    setCurrentBeat(0);
-                  }
-                }}
-                onDownloadMidi={(target) => void handleExportTrackMidi(target)}
-                onRefine={handleRefineTrack}
-              />
-            ))}
-          </section>
-        )}
       </main>
+
+      <ComposerDock
+        loopBars={store.settings.bars}
+        instruments={config.instruments}
+        references={config.references}
+        selectedReferenceId={store.selectedReferenceId}
+        jevEnabled={config.jev_enabled}
+        selectedTrack={selectedTrack}
+        selectedInstrument={selectedInstrument}
+        isGenerating={isGenerating}
+        isUploadingRef={isUploadingRef}
+        isRefiningSelected={isRefiningSelected}
+        onSelectReferenceId={store.setSelectedReferenceId}
+        onUploadReference={handleUploadReference}
+        onGenerate={handleGenerateTrack}
+        onRefine={handleRefineTrack}
+        onClearSelection={handleClearSelection}
+      />
     </div>
   );
 }

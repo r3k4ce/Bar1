@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import * as client from "./api/client";
@@ -120,6 +120,44 @@ const GENERATED_TRACK: TrackData = {
   volume: 0.8,
 };
 
+const SECOND_TRACK: TrackData = {
+  id: "track-2",
+  name: "Finger Bass",
+  instrument_id: "electric_bass_finger",
+  prompt: "fingerstyle bassline",
+  musical_summary: "Root-fifth pocket",
+  notes: [
+    { midi: 36, pitch: "C2", start_beat: 0, duration_beats: 1, velocity: 104 },
+    { midi: 43, pitch: "G2", start_beat: 1, duration_beats: 0.5, velocity: 98 },
+    { midi: 36, pitch: "C2", start_beat: 1.5, duration_beats: 0.5, velocity: 92 },
+  ],
+  muted: false,
+  solo: false,
+  volume: 0.7,
+};
+
+const DEFAULT_USAGE: TrackGenerationResponse["usage"] = {
+  model: "deepseek/deepseek-v4.1-flash",
+  prompt_tokens: 900,
+  completion_tokens: 210,
+  total_tokens: 1110,
+  cost_usd: 0.00025,
+  routed_via: "jev_assisted_llm",
+  jev_action: "electric_piano_1, chords",
+};
+
+function makeResponse(track: TrackData): TrackGenerationResponse {
+  return { track, usage: DEFAULT_USAGE };
+}
+
+function generate(track: TrackData) {
+  return vi.spyOn(client, "generateTrack").mockResolvedValueOnce(makeResponse(track));
+}
+
+function rowFor(name: string) {
+  return screen.getByLabelText(`Select ${name}`);
+}
+
 describe("App studio workflow", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -132,19 +170,7 @@ describe("App studio workflow", () => {
     vi.restoreAllMocks();
   });
 
-  it("loads config, generates a track, plays, refines with Jev, undoes, and exports", async () => {
-    const genResponse: TrackGenerationResponse = {
-      track: GENERATED_TRACK,
-      usage: {
-        model: "deepseek/deepseek-v4.1-flash",
-        prompt_tokens: 900,
-        completion_tokens: 210,
-        total_tokens: 1110,
-        cost_usd: 0.00025,
-        routed_via: "jev_assisted_llm",
-        jev_action: "electric_piano_1, chords",
-      },
-    };
+  it("loads config, generates, plays, selects a channel, refines via dock, undoes, exports", async () => {
     const refineResponse: TrackGenerationResponse = {
       track: {
         ...GENERATED_TRACK,
@@ -162,36 +188,45 @@ describe("App studio workflow", () => {
       },
     };
 
-    const genSpy = vi.spyOn(client, "generateTrack").mockResolvedValue(genResponse);
+    const genSpy = generate(GENERATED_TRACK);
     const refineSpy = vi.spyOn(client, "refineTrack").mockResolvedValue(refineResponse);
     const fullExportSpy = vi.spyOn(client, "downloadLoopMidi").mockResolvedValue(undefined);
     const singleExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
 
+    // Config load + missing API key warning strip.
     expect(await screen.findByText(/OPENROUTER_API_KEY/i)).toBeInTheDocument();
-    expect(screen.getByText(/Your 4-bar loop is empty/i)).toBeInTheDocument();
+    expect(screen.getByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
     expect(screen.getByRole("button", { name: "4 Bars" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/4-Bar Chord Chart/i)).toBeInTheDocument();
+    expect(screen.getByText(/CHANNEL RACK — 4 Bars/i)).toBeInTheDocument();
 
-    // Switch to 8 Bars and back to 4 Bars
+    // Bars 4/8 segment flips the rack caption and the per-bar chord cells.
     fireEvent.click(screen.getByRole("button", { name: "8 Bars" }));
-    expect(screen.getByText(/Your 8-bar loop is empty/i)).toBeInTheDocument();
-    expect(screen.getByText(/8-Bar Chord Chart/i)).toBeInTheDocument();
+    expect(screen.getByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByText(/CHANNEL RACK — 8 Bars/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Bar 8$/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "4 Bars" }));
-    expect(screen.getByText(/Your 4-bar loop is empty/i)).toBeInTheDocument();
+    expect(screen.getByText(/CHANNEL RACK — 4 Bars/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Bar 5$/i)).not.toBeInTheDocument();
 
-    // Generate first track
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), {
-      target: { value: "lush neo-soul chords" },
-    });
+    // Quick-idea chip populates instrument & prompt; Space inside the input does not toggle play.
+    fireEvent.click(screen.getByRole("button", { name: /Pocket bass/i }));
+    const promptInput = screen.getByLabelText(/Part Prompt/i) as HTMLInputElement;
+    expect(promptInput.value).toContain("fingerstyle bassline");
+    expect(screen.getByLabelText(/^Instrument$/i)).toHaveValue("electric_bass_finger");
+    fireEvent.keyDown(promptInput, { key: " ", code: "Space", bubbles: true });
+    expect(engineMocks.start).not.toHaveBeenCalled();
+    expect(engineMocks.stop).not.toHaveBeenCalled();
+
+    // Generate first track via the dock.
+    fireEvent.change(promptInput, { target: { value: "lush neo-soul chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
 
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(genSpy).toHaveBeenCalledTimes(1);
 
-    // Play/Stop are separate buttons with inverse disabled states
+    // Play/Stop are separate buttons with inverse disabled states.
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
     const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
 
@@ -200,7 +235,7 @@ describe("App studio workflow", () => {
     expect(playButton()).toBeDisabled();
     expect(stopButton()).toBeEnabled();
 
-    // Stop via button click, then restart and test Spacebar shortcut
+    // Stop via button click, then restart and test Spacebar shortcut.
     fireEvent.click(stopButton());
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
     expect(playButton()).toBeEnabled();
@@ -213,7 +248,15 @@ describe("App studio workflow", () => {
     await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(2));
     expect(playButton()).toBeEnabled();
 
-    // Refine with Jev instant transform
+    // Click the channel row: selection reveals refine mode in the dock.
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(rowFor("Warm Rhodes")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("Am9 to Fmaj7 progression")).toBeInTheDocument();
+    expect(screen.getByText("2 notes")).toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+
+    // Refine with Jev instant transform.
     fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
       target: { value: "move up an octave" },
     });
@@ -223,16 +266,36 @@ describe("App studio workflow", () => {
       await screen.findByText(/Jev Instant \(transpose_up_octave\)/i),
     ).toBeInTheDocument();
     expect(refineSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/transposed \+1 octave/i)).toBeInTheDocument();
 
-    // Undo and mixer toggles
+    // Undo via the selected row's revealed control.
     fireEvent.click(screen.getByRole("button", { name: /Undo Warm Rhodes/i }));
     expect(screen.getByText("Am9 to Fmaj7 progression")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Undo Warm Rhodes/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: /Mute Warm Rhodes/i }));
+    // Mute LED aria state + dimmed strip, solo, and volume knob aria values.
+    const muteLed = screen.getByLabelText("Mute Warm Rhodes");
+    const noteStripContainer = screen
+      .getByLabelText("4-bar piano roll preview with 2 notes")
+      .parentElement?.parentElement;
+    expect(muteLed).toHaveAttribute("aria-pressed", "false");
+    expect(noteStripContainer).not.toHaveClass("opacity-50");
+    fireEvent.click(muteLed);
+    expect(muteLed).toHaveAttribute("aria-pressed", "true");
+    expect(noteStripContainer).toHaveClass("opacity-50");
+
     fireEvent.click(screen.getByRole("button", { name: /Solo Warm Rhodes/i }));
-    fireEvent.change(screen.getByLabelText(/Vol/i), { target: { value: "65" } });
+    expect(screen.getByRole("button", { name: /Solo Warm Rhodes/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
 
-    // Key, Mode, Genre, Swing, BPM, Metronome, and Custom Model controls
+    const volumeKnob = screen.getByRole("slider", { name: "Volume for Warm Rhodes" });
+    expect(volumeKnob).toHaveAttribute("aria-valuenow", "80");
+    fireEvent.keyDown(volumeKnob, { key: "ArrowUp" });
+    expect(volumeKnob).toHaveAttribute("aria-valuenow", "81");
+
+    // Key, Mode, Genre, Swing, BPM, Metronome, and Custom Model controls.
     fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "D" } });
     fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "dorian" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
@@ -244,12 +307,19 @@ describe("App studio workflow", () => {
     fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("111.0");
     fireEvent.click(screen.getByRole("button", { name: /Metronome/i }));
+    expect(screen.getByRole("button", { name: /Metronome/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     fireEvent.change(screen.getByLabelText(/^Model$/i), { target: { value: "__custom__" } });
     fireEvent.change(screen.getByLabelText(/Custom OpenRouter model ID/i), {
       target: { value: "qwen/qwen3.8-flash" },
     });
+    expect(screen.getByLabelText(/Custom OpenRouter model ID/i)).toHaveValue(
+      "qwen/qwen3.8-flash",
+    );
 
-    // Chord strip suggest, edit, and clear
+    // Chord suggest, inline edit, and clear via the rack caption.
     const suggestSpy = vi.spyOn(client, "suggestChords").mockResolvedValueOnce({
       chords: ["Dm9", "G13", "Cmaj9", "A7b9", "Dm9", "G13", "Em7", "A7"],
       chord_tones: [],
@@ -258,11 +328,18 @@ describe("App studio workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Suggest Chords/i }));
     await waitFor(() => expect(suggestSpy).toHaveBeenCalledTimes(1));
     expect((screen.getByLabelText(/^Bar 1$/i) as HTMLInputElement).value).toBe("Dm9");
+    expect(screen.getByRole("button", { name: /Shuffle Chords/i })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^Bar 2$/i), { target: { value: "G9sus4" } });
+    expect((screen.getByLabelText(/^Bar 2$/i) as HTMLInputElement).value).toBe("G9sus4");
     fireEvent.click(screen.getByRole("button", { name: /Clear chord chart/i }));
     expect((screen.getByLabelText(/^Bar 1$/i) as HTMLInputElement).value).toBe("");
 
-    // Click Upload .mid trigger button + upload & select reference
+    // Back button returns the dock to ADD LAYER and clears the row selection.
+    fireEvent.click(screen.getByRole("button", { name: /Back to add layer/i }));
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(rowFor("Warm Rhodes")).toHaveAttribute("aria-pressed", "false");
+
+    // Reference upload & select.
     const uploadSpy = vi.spyOn(client, "uploadReferenceMidi").mockResolvedValueOnce({
       id: "up-99",
       name: "My Groove",
@@ -282,27 +359,23 @@ describe("App studio workflow", () => {
     fireEvent.change(screen.getByLabelText(/Reference \.mid/i), { target: { value: "auto" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "auto" } });
 
-    // Quick idea chip populates instrument & prompt; Space inside input does not toggle play
-    fireEvent.click(screen.getByRole("button", { name: /Pocket bass/i }));
-    const promptInput = screen.getByLabelText(/Part Prompt/i) as HTMLInputElement;
-    expect(promptInput.value).toContain("fingerstyle bassline");
-    fireEvent.keyDown(promptInput, { key: " ", code: "Space", bubbles: true });
-    expect(engineMocks.stop).toHaveBeenCalledTimes(2);
-
-    // Export full & single MIDI
+    // Export full MIDI, then export the selected channel's .mid.
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Download MIDI for Warm Rhodes/i }));
-    await waitFor(() => {
-      expect(fullExportSpy).toHaveBeenCalledTimes(1);
-      expect(singleExportSpy).toHaveBeenCalledTimes(1);
-    });
+    await waitFor(() => expect(fullExportSpy).toHaveBeenCalledTimes(1));
 
-    // New loop reset via native dialog fallback (or showModal when mocked)
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Download MIDI for Warm Rhodes/i }));
+    await waitFor(() => expect(singleExportSpy).toHaveBeenCalledTimes(1));
+
+    // New loop reset via native dialog fallback (or showModal when mocked).
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
-    expect(await screen.findByText(/Your 4-bar loop is empty/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect((screen.getByLabelText(/^Bar 1$/i) as HTMLInputElement).value).toBe("");
   });
 
-  it("handles errors, dismisses alert, deletes track, and opens confirmation dialog", async () => {
+  it("handles errors, dismisses alert, deletes selected track, and resets via dialog", async () => {
     const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
@@ -334,19 +407,21 @@ describe("App studio workflow", () => {
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
 
-    // Trigger generate error and dismiss it
+    // Trigger generate error and dismiss it.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Rate limited");
     fireEvent.click(screen.getByRole("button", { name: /Dismiss error/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    // Generate successfully (non-Jev LLM path)
+    // Generate successfully (non-Jev LLM path), then select the channel.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
 
-    // Trigger refine & export errors
+    // Trigger refine & export errors.
     fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
       target: { value: "more syncopation" },
     });
@@ -356,24 +431,30 @@ describe("App studio workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Export failed");
 
-    // Confirmation dialog opens when tracks exist; Cancel keeps track, Clear Loop resets
+    // Confirmation dialog opens when tracks exist; Cancel keeps track, Clear Loop resets.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     expect(showModalSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }));
     expect(closeSpy).toHaveBeenCalledWith("cancel");
     expect(screen.getByText("Warm Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
     expect(closeSpy).toHaveBeenCalledWith("confirm");
-    expect(screen.getByText(/Your 4-bar loop is empty/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
 
-    // Re-add and delete track directly
+    // Re-add, select, and delete the selected track directly.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
-    expect(screen.getByText(/Your 4-bar loop is empty/i)).toBeInTheDocument();
+    expect(screen.getByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
   });
 
   it("handles config failure, playback errors, ignored keys, and stopping on last track delete", async () => {
@@ -395,12 +476,12 @@ describe("App studio workflow", () => {
     render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Backend offline");
 
-    // Ignored keys when loop is empty
+    // Ignored keys when loop is empty.
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true }));
     document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
     expect(engineMocks.start).not.toHaveBeenCalled();
 
-    // Generate track and test single-track export error
+    // Generate track and test single-track export error.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
@@ -408,7 +489,7 @@ describe("App studio workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Download MIDI for Warm Rhodes/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Track export error");
 
-    // Chord suggest & reference upload errors
+    // Chord suggest & reference upload errors.
     vi.spyOn(client, "suggestChords").mockRejectedValueOnce(new Error("Chord error"));
     fireEvent.click(screen.getByRole("button", { name: /Suggest Chords/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Chord error");
@@ -420,18 +501,196 @@ describe("App studio workflow", () => {
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Upload error");
 
-    // Playback failure shows error
+    // Playback failure shows error.
     engineMocks.start.mockRejectedValueOnce(new Error("Audio blocked"));
     fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Audio blocked");
 
-    // Successful play, then delete last track stops playback
+    // Successful play, then delete last track stops playback.
     engineMocks.start.mockResolvedValueOnce(undefined);
     fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled(),
     );
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
     expect(engineMocks.stop).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled();
+  });
+
+  it("selecting a channel toggles: second click deselects, back button clears, retarget follows clicks", async () => {
+    generate(GENERATED_TRACK);
+    generate(SECOND_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    const rowA = () => rowFor("Warm Rhodes");
+    const rowB = () => rowFor("Finger Bass");
+    expect(rowA()).toHaveAttribute("aria-pressed", "false");
+    expect(rowB()).toHaveAttribute("aria-pressed", "false");
+
+    // First click selects.
+    fireEvent.click(rowA());
+    expect(rowA()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+
+    // Second click on the same row deselects.
+    fireEvent.click(rowA());
+    expect(rowA()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
+
+    // Back button also clears the selection.
+    fireEvent.click(rowA());
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to add layer/i }));
+    expect(rowA()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+    // Retarget follows the clicked row.
+    fireEvent.click(rowA());
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(rowB());
+    expect(rowA()).toHaveAttribute("aria-pressed", "false");
+    expect(rowB()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AI — REFINE: Finger Bass")).toBeInTheDocument();
+    expect(screen.queryByText("AI — REFINE: Warm Rhodes")).not.toBeInTheDocument();
+    expect(screen.getByText("Root-fifth pocket")).toBeInTheDocument();
+    expect(screen.getByText("3 notes")).toBeInTheDocument();
+  });
+
+  it("deleting the selected channel returns the dock to add mode", async () => {
+    generate(GENERATED_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
+
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Part Prompt/i)).toBeInTheDocument();
+  });
+
+  it("selection retargets refine while another track is busy", async () => {
+    generate(GENERATED_TRACK);
+    generate(SECOND_TRACK);
+
+    let resolveRefine!: (response: TrackGenerationResponse) => void;
+    const refinePromise = new Promise<TrackGenerationResponse>((resolve) => {
+      resolveRefine = resolve;
+    });
+    const refineSpy = vi.spyOn(client, "refineTrack").mockReturnValue(refinePromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Start refining Warm Rhodes and leave it pending.
+    fireEvent.click(rowFor("Warm Rhodes"));
+    fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
+      target: { value: "more syncopation" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
+
+    expect(
+      await screen.findByRole("status", { name: "Refining Warm Rhodes" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Refine Warm Rhodes/i)).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Refining…/i })).toBeDisabled();
+    expect(refineSpy).toHaveBeenCalledTimes(1);
+
+    // Retarget to Finger Bass while Warm Rhodes is still busy.
+    fireEvent.click(rowFor("Finger Bass"));
+    expect(screen.getByText("AI — REFINE: Finger Bass")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Refining Finger Bass" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Refining Warm Rhodes" })).toBeInTheDocument();
+
+    const refineBass = screen.getByLabelText(/Refine Finger Bass/i);
+    expect(refineBass).toBeEnabled();
+    fireEvent.change(refineBass, { target: { value: "add slides" } });
+    expect(screen.getByRole("button", { name: /^Refine$/i })).toBeEnabled();
+
+    // Resolve the background refine: the busy row clears and the retarget stays put.
+    await act(async () => {
+      resolveRefine({
+        track: {
+          ...GENERATED_TRACK,
+          musical_summary: "Am9 to Fmaj7 progression [refined]",
+        },
+        usage: DEFAULT_USAGE,
+      });
+      await refinePromise;
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("status", { name: "Refining Warm Rhodes" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("AI — REFINE: Finger Bass")).toBeInTheDocument();
+    expect(rowFor("Finger Bass")).toHaveAttribute("aria-pressed", "true");
+    expect(refineSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("space toggles play while a channel row is focused", async () => {
+    generate(GENERATED_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    const row = rowFor("Warm Rhodes");
+    row.focus();
+    expect(row).toHaveFocus();
+
+    const playButton = () => screen.getByRole("button", { name: /^Play$/i });
+
+    // Space while the row is focused starts playback and must NOT select the row.
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await waitFor(() => expect(playButton()).toBeDisabled());
+    expect(engineMocks.start).toHaveBeenCalledTimes(1);
+    expect(row).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByText("AI — REFINE: Warm Rhodes")).not.toBeInTheDocument();
+
+    // Space again stops playback; still no selection.
+    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    await waitFor(() => expect(playButton()).toBeEnabled());
+    expect(engineMocks.stop).toHaveBeenCalledTimes(1);
+    expect(row).toHaveAttribute("aria-pressed", "false");
+
+    // Enter does select while the row is focused.
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(row).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
   });
 });
