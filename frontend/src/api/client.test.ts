@@ -1,0 +1,227 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  deleteReferenceMidi,
+  downloadLoopMidi,
+  downloadTrackMidi,
+  extractFilename,
+  fetchConfig,
+  generateTrack,
+  refineTrack,
+  suggestChords,
+  uploadReferenceMidi,
+} from "./client";
+
+describe("api client", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("extracts Content-Disposition filenames", () => {
+    expect(extractFilename('attachment; filename="loop.mid"', "fallback.mid")).toBe("loop.mid");
+    expect(extractFilename(null, "fallback.mid")).toBe("fallback.mid");
+  });
+
+  it("fetches config and posts generate/refine requests", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ default_model: "deepseek/deepseek-v4.1-flash" }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ track: { id: "t1" } }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "API key missing" }), { status: 503 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cfg = await fetchConfig();
+    expect(cfg.default_model).toBe("deepseek/deepseek-v4.1-flash");
+
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+
+    const gen = await generateTrack({
+      settings,
+      prompt: "chords",
+      instrument_id: null,
+      existing_tracks: [],
+      model: "deepseek/deepseek-v4.1-flash",
+    });
+    expect(gen.track.id).toBe("t1");
+
+    await expect(
+      refineTrack({
+        settings,
+        target_track: {
+          id: "t1",
+          name: "Track",
+          instrument_id: "electric_piano_1",
+          prompt: "chords",
+          musical_summary: "",
+          notes: [],
+          muted: false,
+          solo: false,
+          volume: 0.8,
+        },
+        refinement_prompt: "softer",
+        other_tracks: [],
+        model: "deepseek/deepseek-v4.1-flash",
+      }),
+    ).rejects.toThrow("API key missing");
+  });
+
+  it("downloads full loop and single-track MIDI blobs", async () => {
+    const createObjectUrl = vi.fn(() => "blob:mock-url");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrl,
+      revokeObjectURL: revokeObjectUrl,
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([77, 84, 104, 100]), {
+          status: 200,
+          headers: { "Content-Disposition": 'attachment; filename="full.mid"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([77, 84, 104, 100]), {
+          status: 200,
+          headers: { "Content-Disposition": 'attachment; filename="single.mid"' },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const settings = {
+      key_root: "C",
+      key_mode: "major" as const,
+      bpm: 120,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+    const track = {
+      id: "t1",
+      name: "Piano",
+      instrument_id: "acoustic_grand_piano",
+      prompt: "chords",
+      musical_summary: "",
+      notes: [],
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+
+    await downloadLoopMidi(settings, [track]);
+    await downloadTrackMidi(settings, track);
+
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws descriptive errors on failed requests and supports chords and references", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("not json", { status: 500 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Bad prompt" }), { status: 400 }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "No tracks" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 502 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ chords: ["Am9"], chord_tones: ["Am9 (A, C, E, G, B)"], genre_used: "lofi_neosoul" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ id: "up-1", name: "Clip", genre_id: "funk", key_root: "C", note_count: 4, source: "upload" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "deleted" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+
+    await expect(fetchConfig()).rejects.toThrow("Request failed with status 500");
+    await expect(
+      generateTrack({
+        settings,
+        prompt: "x",
+        instrument_id: null,
+        existing_tracks: [],
+        model: "m",
+      }),
+    ).rejects.toThrow("Bad prompt");
+
+    const track = {
+      id: "t1",
+      name: "Piano",
+      instrument_id: "acoustic_grand_piano",
+      prompt: "chords",
+      musical_summary: "",
+      notes: [],
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+    await expect(downloadLoopMidi(settings, [track])).rejects.toThrow("No tracks");
+    await expect(downloadTrackMidi(settings, track)).rejects.toThrow("Request failed with status 502");
+
+    const suggested = await suggestChords({
+      genre: "lofi_neosoul",
+      key_root: "A",
+      key_mode: "minor",
+      bars: 4,
+      variation: 0,
+    });
+    expect(suggested.chords).toEqual(["Am9"]);
+
+    const file = new File([new Uint8Array([77, 84, 104, 100])], "clip.mid", { type: "audio/midi" });
+    const uploaded = await uploadReferenceMidi({ file, genre_id: "funk", name: "Clip" });
+    expect(uploaded.id).toBe("up-1");
+    await deleteReferenceMidi("up-1");
+
+    const errFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad chords" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad MIDI" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Not found" }), { status: 404 }));
+    vi.stubGlobal("fetch", errFetch);
+
+    await expect(
+      suggestChords({ genre: "funk", key_root: "C", key_mode: "dorian", bars: 8, variation: 0 }),
+    ).rejects.toThrow("Bad chords");
+    await expect(uploadReferenceMidi({ file, genre_id: "auto" })).rejects.toThrow("Bad MIDI");
+    await expect(deleteReferenceMidi("missing")).rejects.toThrow("Not found");
+  });
+});

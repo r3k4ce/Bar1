@@ -1,0 +1,151 @@
+import mido
+import pytest
+
+from midi_comp_backend.catalog import KEY_MODES, KEY_ROOTS
+from midi_comp_backend.schemas import NoteEvent, TrackData
+from midi_comp_backend.theory import (
+    apply_deterministic_transform,
+    format_mido_key_signature,
+    midi_to_pitch,
+    normalize_llm_bars,
+    notes_to_compact_bars,
+    pitch_to_midi,
+    tracks_to_compact_context,
+)
+
+
+def test_pitch_conversion_roundtrip_and_boundaries() -> None:
+    assert pitch_to_midi("C-1") == 0
+    assert pitch_to_midi("C4") == 60
+    assert pitch_to_midi("Bb3") == 58
+    assert pitch_to_midi("f#2") == 42
+    assert pitch_to_midi("G9") == 127
+    assert midi_to_pitch(0) == "C-1"
+    assert midi_to_pitch(60) == "C4"
+    assert midi_to_pitch(61) == "C#4"
+
+    with pytest.raises(ValueError, match="Invalid pitch"):
+        pitch_to_midi("H4")
+    with pytest.raises(ValueError, match="out-of-range"):
+        pitch_to_midi("A9")
+    with pytest.raises(ValueError, match="out of range"):
+        midi_to_pitch(128)
+
+
+def test_all_24_key_signatures_accepted_by_mido() -> None:
+    for root in KEY_ROOTS:
+        for mode in KEY_MODES:
+            sig = format_mido_key_signature(root, mode)
+            msg = mido.MetaMessage("key_signature", key=sig, time=0)
+            assert getattr(msg, "key", None) == sig
+
+    with pytest.raises(ValueError, match="Unsupported key"):
+        format_mido_key_signature("H", "major")
+
+
+def test_normalize_llm_bars_clamps_and_sorts() -> None:
+    notes = normalize_llm_bars(
+        {
+            "1": [
+                ["E4", 2.0, 1.0, 90],
+                ["C4", 0.0, 2.0],  # default velocity 84
+                ["bad", 0.0, 1.0, 80],  # skipped
+                ["C4", 4.5, 1.0, 80],  # beat >= 4 skipped
+                ["C4", 0.0, -1.0, 80],  # non-positive duration skipped
+            ],
+            "8": [
+                [60, 3.0, 4.0, 200],  # clamped duration to 1.0, velocity to 127
+            ],
+            "9": [["C4", 0.0, 1.0, 80]],  # bar 9 ignored
+            "bad": [],
+        }
+    )
+    assert len(notes) == 3
+    assert notes[0].pitch == "C4"
+    assert notes[0].start_beat == 0.0
+    assert notes[0].velocity == 84
+    assert notes[1].start_beat == 2.0
+    assert notes[2].start_beat == 31.0
+    assert notes[2].duration_beats == 1.0
+    assert notes[2].velocity == 127
+
+
+def test_normalize_llm_bars_raises_when_empty() -> None:
+    with pytest.raises(ValueError, match="No valid notes"):
+        normalize_llm_bars({"1": [["invalid", 0.0, 1.0, 80]]})
+
+    four_bar_notes = normalize_llm_bars(
+        {
+            "1": [["C4", 0.0, 1.0, 80]],
+            "5": [["G4", 0.0, 1.0, 80]],  # ignored in 4-bar mode
+        },
+        loop_bars=4,
+    )
+    assert len(four_bar_notes) == 1
+    assert four_bar_notes[0].start_beat == 0.0
+
+
+def test_compact_context_roundtrip() -> None:
+    assert tracks_to_compact_context([]) == "None yet (this is the first layer)."
+    track = TrackData(
+        id="t1",
+        name="Rhodes",
+        instrument_id="electric_piano_1",
+        musical_summary="Am9 chord",
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=78),
+            NoteEvent(midi=60, pitch="C4", start_beat=4.5, duration_beats=1.0, velocity=82),
+        ],
+    )
+    bars = notes_to_compact_bars(track.notes)
+    assert bars == {"1": [["A3", 0.0, 2.0, 78]], "2": [["C4", 0.5, 1.0, 82]]}
+    ctx = tracks_to_compact_context([track])
+    assert '"instrument_id":"electric_piano_1"' in ctx
+    assert '"A3"' in ctx
+
+
+def test_deterministic_transforms() -> None:
+    base = TrackData(
+        id="t1",
+        name="Lead",
+        instrument_id="lead_2_sawtooth",
+        musical_summary="Simple motif",
+        notes=[
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=1.0, velocity=80),
+            NoteEvent(midi=60, pitch="C4", start_beat=2.0, duration_beats=1.0, velocity=80),
+        ],
+    )
+    up = apply_deterministic_transform(base, "transpose_up_octave", "up an octave")
+    assert [n.midi for n in up.notes] == [72, 72]
+    assert [n.pitch for n in up.notes] == ["C5", "C5"]
+
+    down = apply_deterministic_transform(base, "transpose_down_octave", "down an octave")
+    assert [n.midi for n in down.notes] == [48, 48]
+
+    softer = apply_deterministic_transform(base, "softer", "softer")
+    assert all(n.velocity == 60 for n in softer.notes)
+
+    louder = apply_deterministic_transform(base, "louder", "louder")
+    assert all(n.velocity == 100 for n in louder.notes)
+
+    legato = apply_deterministic_transform(base, "more_legato", "legato")
+    assert legato.notes[0].duration_beats == 1.35
+    assert legato.notes[1].duration_beats == 1.35
+
+    staccato = apply_deterministic_transform(base, "more_staccato", "staccato")
+    assert staccato.notes[0].duration_beats == 0.55
+
+    repeated_4 = apply_deterministic_transform(base, "repeat_first_half", "repeat bars 1-2")
+    assert len(repeated_4.notes) == 4
+    assert [n.start_beat for n in repeated_4.notes] == [0.0, 2.0, 8.0, 10.0]
+    assert "bars 1-2 into bars 3-4" in repeated_4.musical_summary
+
+    repeated_8 = apply_deterministic_transform(
+        base, "repeat_first_half", "repeat bars 1-4", loop_bars=8
+    )
+    assert len(repeated_8.notes) == 4
+    assert [n.start_beat for n in repeated_8.notes] == [0.0, 2.0, 16.0, 18.0]
+    assert "bars 1-4 into bars 5-8" in repeated_8.musical_summary
+
+    with pytest.raises(ValueError, match="Unsupported deterministic transform"):
+        apply_deterministic_transform(base, "unknown", "x")

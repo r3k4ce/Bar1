@@ -1,0 +1,140 @@
+import type { LoopBars, NoteEvent, SwingGrid, TrackData } from "../types/music";
+
+export const DEFAULT_LOOP_BARS: LoopBars = 4;
+export const LOOP_BARS = 8;
+export const BEATS_PER_BAR = 4;
+export const LOOP_BEATS = LOOP_BARS * BEATS_PER_BAR;
+
+export function barsToBeats(bars: LoopBars = DEFAULT_LOOP_BARS): number {
+  return bars * BEATS_PER_BAR;
+}
+
+export interface ScheduledTrackNote {
+  trackId: string;
+  instrumentId: string;
+  volume: number;
+  note: NoteEvent;
+  /** Beat offset relative to windowStart (0.0 .. windowDurationBeats). */
+  offsetBeats: number;
+}
+
+export interface ScheduledMetronomeBeat {
+  beatIndex: number;
+  isDownbeat: boolean;
+  offsetBeats: number;
+}
+
+export function beatsToSeconds(beats: number, bpm: number): number {
+  return (beats * 60) / bpm;
+}
+
+export function secondsToBeats(seconds: number, bpm: number): number {
+  return (seconds * bpm) / 60;
+}
+
+export function wrapBeat(beat: number, loopBeats = LOOP_BEATS): number {
+  const mod = beat % loopBeats;
+  return mod < 0 ? mod + loopBeats : mod;
+}
+
+export function applySwingToBeat(beat: number, swing: number, swingGrid: SwingGrid): number {
+  if (swing <= 0) {
+    return beat;
+  }
+  if (swingGrid === "8th") {
+    const frac = beat % 1.0;
+    if (Math.abs(frac - 0.5) <= 0.05) {
+      return beat + swing * (1 / 6);
+    }
+    return beat;
+  }
+  const frac = beat % 0.5;
+  if (Math.abs(frac - 0.25) <= 0.04) {
+    return beat + swing * (1 / 12);
+  }
+  return beat;
+}
+
+export function isTrackAudible(track: TrackData, allTracks: TrackData[]): boolean {
+  const hasSolo = allTracks.some((item) => item.solo);
+  if (hasSolo) {
+    return track.solo;
+  }
+  return !track.muted;
+}
+
+export function collectEventsInWindow(
+  tracks: TrackData[],
+  windowStartBeat: number,
+  windowEndBeat: number,
+  swing = 0,
+  swingGrid: SwingGrid = "16th",
+  loopBeats = LOOP_BEATS,
+): ScheduledTrackNote[] {
+  const span = windowEndBeat - windowStartBeat;
+  if (span <= 0) {
+    return [];
+  }
+
+  const events: ScheduledTrackNote[] = [];
+  for (const track of tracks) {
+    if (!isTrackAudible(track, tracks) || track.volume <= 0) {
+      continue;
+    }
+    for (const note of track.notes) {
+      if (note.start_beat >= loopBeats) {
+        continue;
+      }
+      const swungBeat = applySwingToBeat(note.start_beat, swing, swingGrid);
+      let delta = wrapBeat(swungBeat, loopBeats) - wrapBeat(windowStartBeat, loopBeats);
+      if (delta < 0) {
+        delta += loopBeats;
+      }
+      if (delta >= 0 && delta < span) {
+        events.push({
+          trackId: track.id,
+          instrumentId: track.instrument_id,
+          volume: track.volume,
+          note,
+          offsetBeats: delta,
+        });
+      }
+    }
+  }
+  return events;
+}
+
+export function collectMetronomeBeatsInWindow(
+  windowStartBeat: number,
+  windowEndBeat: number,
+  loopBeats = LOOP_BEATS,
+): ScheduledMetronomeBeat[] {
+  const span = windowEndBeat - windowStartBeat;
+  if (span <= 0) {
+    return [];
+  }
+
+  const beats: ScheduledMetronomeBeat[] = [];
+  const startWrapped = wrapBeat(windowStartBeat, loopBeats);
+  for (let beatIndex = 0; beatIndex < loopBeats; beatIndex += 1) {
+    let delta = beatIndex - startWrapped;
+    if (delta < 0) {
+      delta += loopBeats;
+    }
+    if (delta >= 0 && delta < span) {
+      beats.push({
+        beatIndex,
+        isDownbeat: beatIndex % BEATS_PER_BAR === 0,
+        offsetBeats: delta,
+      });
+    }
+  }
+  return beats;
+}
+
+export function formatBarBeat(beat: number, loopBeats = LOOP_BEATS): string {
+  const wrapped = wrapBeat(beat, loopBeats);
+  const bar = Math.floor(wrapped / BEATS_PER_BAR) + 1;
+  const beatInBar = Math.floor(wrapped % BEATS_PER_BAR) + 1;
+  return `Bar ${bar} · Beat ${beatInBar}`;
+}

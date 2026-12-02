@@ -1,0 +1,191 @@
+"""Pydantic schemas for loop settings, tracks, AI generation, genres, references, and export."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+from midi_comp_backend.catalog import (
+    DEFAULT_LOOP_BARS,
+    GENRE_IDS,
+    KEY_ROOTS,
+    InstrumentSpec,
+    KeyMode,
+    LoopBars,
+    ModelPreset,
+    SwingGrid,
+)
+
+
+class NoteEvent(BaseModel):
+    """Single MIDI note positioned inside an 8-bar 4/4 loop (beats 0.0 to <32.0)."""
+
+    midi: int = Field(ge=0, le=127)
+    pitch: str
+    start_beat: float = Field(ge=0.0, lt=32.0)
+    duration_beats: float = Field(gt=0.0, le=32.0)
+    velocity: int = Field(ge=1, le=127)
+
+
+class TrackData(BaseModel):
+    """One instrumental layer in the 8-bar loop."""
+
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    instrument_id: str
+    prompt: str = Field(default="", max_length=1000)
+    musical_summary: str = Field(default="", max_length=500)
+    notes: list[NoteEvent]
+    muted: bool = False
+    solo: bool = False
+    volume: float = Field(default=0.8, ge=0.0, le=1.0)
+
+
+class LoopSettings(BaseModel):
+    """Global musical parameters for the 4-bar or 8-bar 4/4 loop."""
+
+    key_root: str = "A"
+    key_mode: KeyMode = "minor"
+    bpm: int = Field(default=110, ge=60, le=200)
+    bars: LoopBars = DEFAULT_LOOP_BARS
+    genre: str = "auto"
+    swing: float = Field(default=0.0, ge=0.0, le=1.0)
+    swing_grid: SwingGrid = "16th"
+    humanize: float = Field(default=0.0, ge=0.0, le=0.04)
+    chords: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("key_root")
+    @classmethod
+    def validate_key_root(cls, value: str) -> str:
+        if value not in KEY_ROOTS:
+            raise ValueError(f"Unsupported key_root {value!r}; expected one of {KEY_ROOTS}")
+        return value
+
+    @field_validator("genre")
+    @classmethod
+    def validate_genre(cls, value: str) -> str:
+        clean = value.strip() or "auto"
+        if clean != "auto" and clean not in GENRE_IDS:
+            raise ValueError(f"Unsupported genre {value!r}")
+        return clean
+
+
+class GenerateTrackRequest(BaseModel):
+    """Request to compose a new 8-bar track via Jev + OpenRouter LLM."""
+
+    settings: LoopSettings
+    prompt: str = Field(min_length=1, max_length=1000)
+    instrument_id: str | None = None
+    existing_tracks: list[TrackData] = Field(default_factory=list)
+    model: str | None = None
+    reference_id: str | None = None
+
+
+class RefineTrackRequest(BaseModel):
+    """Request to refine an existing track in context of the rest of the loop."""
+
+    settings: LoopSettings
+    target_track: TrackData
+    refinement_prompt: str = Field(min_length=1, max_length=1000)
+    other_tracks: list[TrackData] = Field(default_factory=list)
+    instrument_id: str | None = None
+    model: str | None = None
+    reference_id: str | None = None
+
+
+class UsageStats(BaseModel):
+    """Token, cost, and routing telemetry returned with each track generation/refinement."""
+
+    model: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float | None = None
+    routed_via: Literal["llm", "jev_assisted_llm", "jev_deterministic"] = "llm"
+    jev_action: str | None = None
+
+
+class TrackGenerationResponse(BaseModel):
+    """Generated or refined track paired with usage telemetry."""
+
+    track: TrackData
+    usage: UsageStats
+
+
+class ExportMidiRequest(BaseModel):
+    """Request to compile a multi-track Standard MIDI File."""
+
+    settings: LoopSettings
+    tracks: list[TrackData] = Field(min_length=1)
+    include_muted: bool = False
+
+
+class ExportTrackMidiRequest(BaseModel):
+    """Request to compile a single-track Standard MIDI File."""
+
+    settings: LoopSettings
+    track: TrackData
+
+
+class GenreSummary(BaseModel):
+    """UI-facing summary for one curated genre pack."""
+
+    id: str
+    label: str
+    description: str
+    bpm_range: tuple[int, int]
+    recommended_modes: list[KeyMode]
+    default_swing: float
+    default_swing_grid: SwingGrid
+    default_humanize: float
+
+
+class SuggestChordsRequest(BaseModel):
+    """Request a 4-bar or 8-bar chord progression tailored to genre and key."""
+
+    genre: str = "lofi_neosoul"
+    key_root: str = "A"
+    key_mode: KeyMode = "minor"
+    bars: LoopBars = DEFAULT_LOOP_BARS
+    variation: int = Field(default=0, ge=0)
+
+    @field_validator("key_root")
+    @classmethod
+    def validate_key_root(cls, value: str) -> str:
+        if value not in KEY_ROOTS:
+            raise ValueError(f"Unsupported key_root {value!r}")
+        return value
+
+
+class SuggestChordsResponse(BaseModel):
+    """Suggested 8-bar chord chart and pychord tone expansions."""
+
+    chords: list[str]
+    chord_tones: list[str]
+    genre_used: str
+
+
+class ReferenceClipMeta(BaseModel):
+    """Metadata for a reference MIDI clip usable as a RAG stylistic anchor."""
+
+    id: str
+    name: str
+    genre_id: str | None = None
+    key_root: str = "C"
+    note_count: int
+    source: str
+
+
+class AppConfigResponse(BaseModel):
+    """Startup configuration exposed to the studio UI."""
+
+    instruments: list[InstrumentSpec]
+    models: list[ModelPreset]
+    default_model: str
+    jev_enabled: bool
+    jev_model: str
+    key_roots: list[str]
+    key_modes: list[KeyMode]
+    mode_labels: dict[KeyMode, str]
+    genres: list[GenreSummary]
+    references: list[ReferenceClipMeta]
+    api_key_configured: bool
