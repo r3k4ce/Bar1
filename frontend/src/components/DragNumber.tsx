@@ -1,3 +1,4 @@
+import { Minus, Plus } from "lucide-react";
 import {
   useEffect,
   useRef,
@@ -15,6 +16,8 @@ export interface DragNumberProps {
   step?: number;
   decimals?: number;
   suffix?: string;
+  className?: string;
+  showSteppers?: boolean;
   onValueChange: (value: number) => void;
 }
 
@@ -39,6 +42,8 @@ export function DragNumber({
   step = 1,
   decimals = 0,
   suffix = "",
+  className = "",
+  showSteppers = false,
   onValueChange,
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -126,8 +131,22 @@ export function DragNumber({
     }
   };
 
-  if (draft !== null) {
-    return (
+  const sliderClasses = [
+    "mc-mono inline-flex h-[28px] w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] font-medium leading-none text-[#e4e4e7] transition hover:border-[#3f3f48] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const inputClasses = [
+    "mc-mono h-[28px] w-14 rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 text-center text-[11.5px] font-medium leading-none text-[#f4f4f5] outline-none",
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const control =
+    draft !== null ? (
       <input
         id={id}
         type="text"
@@ -138,30 +157,58 @@ export function DragNumber({
         onFocus={(event) => event.currentTarget.select()}
         onBlur={commitDraft}
         onKeyDown={handleInputKeyDown}
-        className="mc-mono h-5 w-14 rounded-[3px] border border-[var(--mc-seam-2)] bg-[var(--mc-shell)] px-1.5 text-center text-[10px] text-[#e8e8e8] outline-none"
+        className={inputClasses}
       />
+    ) : (
+      <div
+        ref={elementRef}
+        id={id}
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onKeyDown={handleKeyDown}
+        onDoubleClick={beginTyping}
+        className={sliderClasses}
+      >
+        {`${formattedValue}${suffix}`}
+      </div>
     );
+
+  if (!showSteppers) {
+    return control;
   }
 
+  const stepperClass =
+    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+
   return (
-    <div
-      ref={elementRef}
-      id={id}
-      role="slider"
-      tabIndex={0}
-      aria-label={label}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={value}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onKeyDown={handleKeyDown}
-      onDoubleClick={beginTyping}
-      className="mc-mono inline-flex h-5 w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[3px] border border-[var(--mc-seam-2)] bg-[var(--mc-panel)] px-1.5 text-[10px] leading-none text-[#e8e8e8] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
-    >
-      {`${formattedValue}${suffix}`}
+    <div className="inline-flex items-center gap-0.5">
+      <button
+        type="button"
+        aria-label={`Decrease ${label}`}
+        disabled={draft !== null || value <= min}
+        onClick={() => commitValue(value - step)}
+        className={stepperClass}
+      >
+        <Minus className="h-2.5 w-2.5" aria-hidden="true" />
+      </button>
+      {control}
+      <button
+        type="button"
+        aria-label={`Increase ${label}`}
+        disabled={draft !== null || value >= max}
+        onClick={() => commitValue(value + step)}
+        className={stepperClass}
+      >
+        <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }

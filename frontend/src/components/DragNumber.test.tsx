@@ -128,4 +128,37 @@ describe("DragNumber", () => {
     fireEvent.keyDown(slider, { key: "ArrowDown" });
     expect(slider).toHaveAttribute("aria-valuenow", "118");
   });
+
+  it("renders optional decrement and increment stepper buttons that respect step and bounds", () => {
+    render(<Harness initialValue={61} min={60} max={200} step={1} showSteppers />);
+
+    const decrease = screen.getByRole("button", { name: "Decrease BPM" });
+    const increase = screen.getByRole("button", { name: "Increase BPM" });
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    expect(decrease).toBeEnabled();
+    expect(increase).toBeEnabled();
+
+    fireEvent.click(decrease);
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+    expect(decrease).toBeDisabled();
+
+    fireEvent.click(increase);
+    expect(slider).toHaveAttribute("aria-valuenow", "61");
+    expect(decrease).toBeEnabled();
+
+    cleanup();
+    render(<Harness initialValue={200} min={60} max={200} step={1} showSteppers />);
+    expect(screen.getByRole("button", { name: "Increase BPM" })).toBeDisabled();
+  });
+
+  it("merges custom className onto slider and typing input", () => {
+    render(<Harness initialValue={120} className="text-orange-400" />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+    expect(slider).toHaveClass("mc-mono", "text-orange-400");
+
+    fireEvent.doubleClick(slider);
+    const input = screen.getByRole("textbox", { name: "BPM" });
+    expect(input).toHaveClass("mc-mono");
+  });
 });
