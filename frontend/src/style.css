@@ -19,10 +19,82 @@
   --mc-orange: #ff9e2c;
   --mc-green: #8fe14f;
   --mc-playhead: #7ce654;
+  --mc-header-top: #151517;
+  --mc-header-sub: #1c1c20;
+  --mc-header-well: #0e0e10;
+  --mc-header-control: #141417;
+  --mc-header-border: #27272a;
+  --mc-header-border-strong: #34343a;
 }
 
 .mc-mono {
   font-family: ui-monospace, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (appearance: base-select) {
+  .mc-select,
+  .mc-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .mc-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding-inline-end: 0.5rem;
+  }
+
+  .mc-select + .mc-select-chevron {
+    display: none;
+  }
+
+  .mc-select::picker-icon {
+    color: #71717a;
+    font-size: 0.65rem;
+    margin-inline-start: auto;
+    transition: rotate 150ms ease;
+  }
+
+  .mc-select:open::picker-icon {
+    rotate: 180deg;
+    color: #d4d4d8;
+  }
+
+  .mc-select::picker(select) {
+    background-color: #18181c;
+    color: #e4e4e7;
+    border: 1px solid #34343a;
+    border-radius: 8px;
+    padding: 4px;
+    margin-top: 4px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  }
+
+  .mc-select option {
+    padding: 6px 8px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    color: #e4e4e7;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mc-select option:hover,
+  .mc-select option:focus-visible {
+    background-color: #26262c;
+  }
+
+  .mc-select option:checked {
+    background-color: rgba(255, 158, 44, 0.14);
+    color: #ffffff;
+  }
+
+  .mc-select option::checkmark {
+    color: var(--mc-orange);
+  }
 }
 
 body {
