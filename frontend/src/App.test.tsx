@@ -191,22 +191,27 @@ describe("App studio workflow", () => {
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(genSpy).toHaveBeenCalledTimes(1);
 
-    // Play and stop
-    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    // Play/Stop are separate buttons with inverse disabled states
+    const playButton = () => screen.getByRole("button", { name: /^Play$/i });
+    const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
+
+    fireEvent.click(playButton());
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("button", { name: /^Stop$/i })).toBeInTheDocument();
+    expect(playButton()).toBeDisabled();
+    expect(stopButton()).toBeEnabled();
 
     // Stop via button click, then restart and test Spacebar shortcut
-    fireEvent.click(screen.getByRole("button", { name: /^Stop$/i }));
+    fireEvent.click(stopButton());
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
+    expect(playButton()).toBeEnabled();
+    expect(stopButton()).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    fireEvent.click(playButton());
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Stop$/i })).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(playButton()).toBeDisabled());
     document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
     await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(2));
+    expect(playButton()).toBeEnabled();
 
     // Refine with Jev instant transform
     fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
@@ -231,11 +236,13 @@ describe("App studio workflow", () => {
     fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "D" } });
     fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "dorian" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
-    expect((screen.getByLabelText(/Swing amount/i) as HTMLInputElement).value).toBe("85");
-    fireEvent.change(screen.getByLabelText(/Swing amount/i), { target: { value: "40" } });
+    expect(screen.getByRole("slider", { name: "Swing" })).toHaveTextContent("85%");
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Swing" }), { key: "ArrowUp" });
+    expect(screen.getByRole("slider", { name: "Swing" })).toHaveTextContent("86%");
     fireEvent.change(screen.getByLabelText(/Swing grid/i), { target: { value: "16th" } });
-    fireEvent.change(screen.getByLabelText(/Tempo slider/i), { target: { value: "128" } });
-    fireEvent.change(screen.getByLabelText(/^BPM$/i), { target: { value: "132" } });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
+    fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("111.0");
     fireEvent.click(screen.getByRole("button", { name: /Metronome/i }));
     fireEvent.change(screen.getByLabelText(/^Model$/i), { target: { value: "__custom__" } });
     fireEvent.change(screen.getByLabelText(/Custom OpenRouter model ID/i), {
@@ -422,7 +429,7 @@ describe("App studio workflow", () => {
     engineMocks.start.mockResolvedValueOnce(undefined);
     fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Stop$/i })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled(),
     );
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
     expect(engineMocks.stop).toHaveBeenCalled();

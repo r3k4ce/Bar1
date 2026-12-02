@@ -12,7 +12,7 @@ import {
 import { LoopAudioEngine } from "./audio/engine";
 import { AddTrackComposer } from "./components/AddTrackComposer";
 import { ChordStrip } from "./components/ChordStrip";
-import { CUSTOM_MODEL_OPTION, TopBar } from "./components/TopBar";
+import { CUSTOM_MODEL_OPTION, Toolbar } from "./components/Toolbar";
 import { TrackCard } from "./components/TrackCard";
 import { useLoopStore } from "./state/useLoopStore";
 import type { AppConfig, InstrumentOption, KeyMode, TrackData } from "./types/music";
@@ -164,17 +164,11 @@ export default function App() {
     return store.selectedModel || config.default_model;
   }, [store.selectedModel, store.customModel, config.default_model]);
 
-  const handleTogglePlay = useCallback(async () => {
+  const handlePlay = useCallback(async () => {
+    if (isPlaying || store.tracks.length === 0) {
+      return;
+    }
     const engine = getEngine();
-    if (isPlaying) {
-      engine.stop();
-      setIsPlaying(false);
-      setCurrentBeat(0);
-      return;
-    }
-    if (store.tracks.length === 0) {
-      return;
-    }
     try {
       setErrorMessage(null);
       await engine.start();
@@ -184,6 +178,12 @@ export default function App() {
       setIsPlaying(false);
     }
   }, [getEngine, isPlaying, store.tracks.length]);
+
+  const handleStop = useCallback(() => {
+    getEngine().stop();
+    setIsPlaying(false);
+    setCurrentBeat(0);
+  }, [getEngine]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -199,11 +199,15 @@ export default function App() {
         return;
       }
       event.preventDefault();
-      void handleTogglePlay();
+      if (isPlaying) {
+        handleStop();
+      } else {
+        void handlePlay();
+      }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [handleTogglePlay, isPlaying, store.tracks.length]);
+  }, [handlePlay, handleStop, isPlaying, store.tracks.length]);
 
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
@@ -331,7 +335,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <TopBar
+      <Toolbar
         settings={store.settings}
         keyRoots={config.key_roots}
         keyModes={config.key_modes}
@@ -340,23 +344,35 @@ export default function App() {
         models={config.models}
         selectedModel={store.selectedModel}
         customModel={store.customModel}
-        metronomeEnabled={store.metronomeEnabled}
+        jevEnabled={config.jev_enabled}
         isPlaying={isPlaying}
         isLoadingAudio={isLoadingAudio}
         currentBeat={currentBeat}
+        metronomeEnabled={store.metronomeEnabled}
         hasTracks={store.tracks.length > 0}
-        apiKeyConfigured={configLoaded ? config.api_key_configured : true}
-        jevEnabled={config.jev_enabled}
         lastUsage={store.lastUsage}
+        onPlay={() => void handlePlay()}
+        onStop={handleStop}
         onUpdateSettings={store.updateSettings}
         onSelectGenre={handleSelectGenre}
-        onTogglePlay={() => void handleTogglePlay()}
         onToggleMetronome={() => store.setMetronomeEnabled(!store.metronomeEnabled)}
         onSelectModel={store.setSelectedModel}
         onCustomModelChange={store.setCustomModel}
         onExportFullMidi={() => void handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
       />
+
+      {configLoaded && !config.api_key_configured && (
+        <div
+          role="status"
+          className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-[10px] text-amber-200"
+        >
+          <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
+          <code className="rounded bg-zinc-900 px-1 py-0.5">.env.example</code> to{" "}
+          <code className="rounded bg-zinc-900 px-1 py-0.5">.env</code>, add your key, and restart
+          uvicorn.
+        </div>
+      )}
 
       <main className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5">
         {errorMessage && (
