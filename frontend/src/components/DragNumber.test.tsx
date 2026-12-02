@@ -1,0 +1,131 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { DragNumber, type DragNumberProps } from "./DragNumber";
+
+afterEach(cleanup);
+
+type HarnessProps = Omit<Partial<DragNumberProps>, "value" | "onValueChange"> & {
+  initialValue: number;
+};
+
+function Harness({ initialValue, ...props }: HarnessProps) {
+  const [value, setValue] = useState(initialValue);
+  return (
+    <DragNumber
+      id="drag-number"
+      label="BPM"
+      min={60}
+      max={200}
+      {...props}
+      value={value}
+      onValueChange={setValue}
+    />
+  );
+}
+
+describe("DragNumber", () => {
+  it("renders role=slider with aria values and label", () => {
+    render(
+      <Harness initialValue={50} label="Swing" min={0} max={100} decimals={1} suffix="%" />,
+    );
+
+    const slider = screen.getByRole("slider", { name: "Swing" });
+
+    expect(slider).toHaveAttribute("id", "drag-number");
+    expect(slider).toHaveAttribute("aria-valuemin", "0");
+    expect(slider).toHaveAttribute("aria-valuemax", "100");
+    expect(slider).toHaveAttribute("aria-valuenow", "50");
+    expect(slider).toHaveTextContent("50.0%");
+    expect(slider).toHaveAttribute("tabindex", "0");
+    expect(slider).toHaveClass("mc-mono");
+  });
+
+  it("wheel up increases by step and clamps at max", () => {
+    render(<Harness initialValue={198} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.wheel(slider, { deltaY: -100 });
+    expect(slider).toHaveAttribute("aria-valuenow", "199");
+
+    fireEvent.wheel(slider, { deltaY: -100 });
+    expect(slider).toHaveAttribute("aria-valuenow", "200");
+
+    fireEvent.wheel(slider, { deltaY: -100 });
+    expect(slider).toHaveAttribute("aria-valuenow", "200");
+  });
+
+  it("pointer drag downward decreases the value and clamps at min", () => {
+    render(<Harness initialValue={120} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientY: 100 });
+    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 8 });
+    expect(slider).toHaveAttribute("aria-valuenow", "118");
+
+    fireEvent.pointerMove(slider, { pointerId: 1, movementY: 400 });
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+
+    fireEvent.pointerUp(slider, { pointerId: 1 });
+    fireEvent.pointerMove(slider, { pointerId: 1, movementY: -8 });
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+  });
+
+  it("double-click enters typing mode; Enter commits a typed value", () => {
+    render(<Harness initialValue={120} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.doubleClick(slider);
+
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    const input = screen.getByRole("textbox", { name: "BPM" });
+    expect(input).toHaveValue("120");
+
+    fireEvent.change(input, { target: { value: "140" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    const committed = screen.getByRole("slider", { name: "BPM" });
+    expect(committed).toHaveAttribute("aria-valuenow", "140");
+    expect(committed).toHaveTextContent("140");
+  });
+
+  it("reverts to last valid value when typing is abandoned", () => {
+    render(<Harness initialValue={120} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.doubleClick(slider);
+    fireEvent.change(screen.getByRole("textbox", { name: "BPM" }), {
+      target: { value: "" },
+    });
+    fireEvent.blur(screen.getByRole("textbox", { name: "BPM" }));
+
+    const afterEmpty = screen.getByRole("slider", { name: "BPM" });
+    expect(afterEmpty).toHaveAttribute("aria-valuenow", "120");
+    expect(afterEmpty).toHaveTextContent("120");
+
+    fireEvent.doubleClick(afterEmpty);
+    fireEvent.change(screen.getByRole("textbox", { name: "BPM" }), {
+      target: { value: "abc" },
+    });
+    fireEvent.blur(screen.getByRole("textbox", { name: "BPM" }));
+
+    const afterJunk = screen.getByRole("slider", { name: "BPM" });
+    expect(afterJunk).toHaveAttribute("aria-valuenow", "120");
+    expect(afterJunk).toHaveTextContent("120");
+  });
+
+  it("arrow keys change the value by step", () => {
+    render(<Harness initialValue={120} step={2} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(slider).toHaveAttribute("aria-valuenow", "122");
+
+    fireEvent.keyDown(slider, { key: "ArrowDown" });
+    expect(slider).toHaveAttribute("aria-valuenow", "120");
+
+    fireEvent.keyDown(slider, { key: "ArrowDown" });
+    expect(slider).toHaveAttribute("aria-valuenow", "118");
+  });
+});
