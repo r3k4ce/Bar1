@@ -1,0 +1,201 @@
+import { Download, Loader2, Trash2, Undo2 } from "lucide-react";
+import type { KeyboardEvent } from "react";
+import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
+import { NoteStrip } from "./NoteStrip";
+import { VolumeKnob } from "./VolumeKnob";
+
+export interface ChannelRowProps {
+  track: TrackData;
+  loopBars: LoopBars;
+  index: number;
+  instrument?: InstrumentOption;
+  canUndo: boolean;
+  isBusy: boolean;
+  isSelected: boolean;
+  isPlaying: boolean;
+  currentBeat: number;
+  onToggleMute(trackId: string): void;
+  onToggleSolo(trackId: string): void;
+  onVolumeChange(trackId: string, volume: number): void;
+  onUndo(trackId: string): void;
+  onDelete(trackId: string): void;
+  onDownloadMidi(track: TrackData): void;
+  onSelect(trackId: string): void;
+}
+
+const ACCENT_PALETTE = ["#4fc76a", "#ff9e2c", "#58b7d8", "#e06fb4", "#ffd166", "#9d8cff"];
+
+const ACTION_BUTTON_CLASS =
+  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
+
+export function ChannelRow({
+  track,
+  loopBars,
+  index,
+  instrument,
+  canUndo,
+  isBusy,
+  isSelected,
+  isPlaying,
+  currentBeat,
+  onToggleMute,
+  onToggleSolo,
+  onVolumeChange,
+  onUndo,
+  onDelete,
+  onDownloadMidi,
+  onSelect,
+}: ChannelRowProps) {
+  const accentColor = ACCENT_PALETTE[index % ACCENT_PALETTE.length] ?? "#4fc76a";
+  const instrumentLabel = instrument?.label ?? track.instrument_id;
+
+  const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && event.target === event.currentTarget) {
+      event.preventDefault();
+      onSelect(track.id);
+    }
+  };
+
+  return (
+    <div
+      tabIndex={0}
+      aria-pressed={isSelected}
+      aria-label={`Select ${track.name}`}
+      onClick={() => onSelect(track.id)}
+      onKeyDown={handleRowKeyDown}
+      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+        isSelected
+          ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
+          : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
+      }`}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-pressed={track.muted}
+        aria-label={`Mute ${track.name}`}
+        title={track.muted ? `Unmute ${track.name}` : `Mute ${track.name}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleMute(track.id);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleMute(track.id);
+          }
+        }}
+        className={`h-[9px] w-[9px] shrink-0 cursor-pointer rounded-[2px] border outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+          track.muted ? "border-[#5c2f36]" : "border-[#3f6d24]"
+        }`}
+        style={
+          track.muted
+            ? { backgroundColor: "#46252a" }
+            : { backgroundColor: "#57b447", boxShadow: "0 0 4px rgba(87, 180, 71, 0.6)" }
+        }
+      />
+
+      <button
+        type="button"
+        aria-pressed={track.solo}
+        aria-label={`Solo ${track.name}`}
+        title={track.solo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleSolo(track.id);
+        }}
+        className={`h-[14px] w-[14px] shrink-0 rounded-[2px] border text-[8.5px] font-bold leading-none transition ${
+          track.solo
+            ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
+            : "border-[#2a2a2a] bg-[#3a3a3a] text-[#8a8a8a] hover:text-[#d6d6d6]"
+        }`}
+      >
+        S
+      </button>
+
+      <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+        <VolumeKnob
+          volume={track.volume}
+          label={`Volume for ${track.name}`}
+          onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
+        />
+      </span>
+
+      <div
+        className="w-[150px] min-w-0 shrink-0 truncate text-[10px] leading-tight text-[#e2e2e2]"
+        title={track.musical_summary || undefined}
+      >
+        <b className="font-semibold">{track.name}</b>
+        <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+      </div>
+
+      <div className={`relative min-w-0 flex-1 ${track.muted ? "opacity-50" : ""}`}>
+        <NoteStrip
+          loopBars={loopBars}
+          notes={track.notes}
+          currentBeat={currentBeat}
+          isPlaying={isPlaying}
+          muted={track.muted}
+          accentColor={accentColor}
+        />
+        {isBusy && (
+          <span
+            role="status"
+            aria-label={`Refining ${track.name}`}
+            className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
+          >
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
+          </span>
+        )}
+      </div>
+
+      <div
+        className={`ml-0.5 flex shrink-0 items-center gap-0.5 transition-opacity ${
+          isSelected
+            ? "opacity-100"
+            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+        }`}
+      >
+        <button
+          type="button"
+          disabled={!canUndo || isBusy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onUndo(track.id);
+          }}
+          title="Undo last edit"
+          aria-label={`Undo ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <Undo2 className="h-3 w-3" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDownloadMidi(track);
+          }}
+          title="Download single-track .mid"
+          aria-label={`Download MIDI for ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <Download className="h-3 w-3" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete(track.id);
+          }}
+          title="Remove track"
+          aria-label={`Delete ${track.name}`}
+          className={`${ACTION_BUTTON_CLASS} hover:text-[#ff9e9e]`}
+        >
+          <Trash2 className="h-3 w-3" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}

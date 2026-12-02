@@ -11,8 +11,8 @@ interface NoteStripProps {
 }
 
 const VIEW_WIDTH = 960;
-const VIEW_HEIGHT = 76;
-const PAD_Y = 8;
+const VIEW_HEIGHT = 40;
+const PAD_Y = 4;
 
 export function NoteStrip({
   loopBars,
@@ -32,10 +32,11 @@ export function NoteStrip({
   const playheadX = (currentBeat / loopBeats) * VIEW_WIDTH;
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950/80">
+    <div className="relative overflow-hidden rounded-[2px] border border-[#202020] bg-[#262626]">
       <svg
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        className="block h-20 w-full"
+        preserveAspectRatio="none"
+        className="block h-10 w-full"
         aria-label={`${loopBars}-bar piano roll preview with ${visibleNotes.length} notes`}
       >
         {/* Beat & Bar Grid */}
@@ -49,8 +50,8 @@ export function NoteStrip({
               y1={0}
               x2={x}
               y2={VIEW_HEIGHT}
-              stroke={isBarStart ? "#3f3f46" : "#27272a"}
-              strokeWidth={isBarStart ? 1.5 : 0.75}
+              stroke={isBarStart ? "#383838" : "#2e2e2e"}
+              strokeWidth={isBarStart ? 1 : 0.75}
             />
           );
         })}
@@ -62,9 +63,9 @@ export function NoteStrip({
             <text
               key={idx}
               x={x}
-              y={12}
-              fill="#71717a"
-              fontSize="10"
+              y={11}
+              fill="#8b8b8b"
+              fontSize="8"
               fontFamily="ui-monospace, monospace"
             >
               {idx + 1}
@@ -79,17 +80,17 @@ export function NoteStrip({
           const width = Math.max(4, (clippedDuration / loopBeats) * VIEW_WIDTH);
           const normalizedY = (note.midi - lowMidi) / span;
           const usableHeight = VIEW_HEIGHT - PAD_Y * 2;
-          const y = PAD_Y + (1 - normalizedY) * usableHeight - 3;
+          const y = PAD_Y + (1 - normalizedY) * usableHeight - 2;
           const opacity = muted ? 0.28 : 0.45 + (note.velocity / 127) * 0.55;
 
           return (
             <rect
               key={`${note.start_beat}-${note.midi}-${idx}`}
               x={x}
-              y={Math.max(2, Math.min(VIEW_HEIGHT - 8, y))}
+              y={Math.max(1, Math.min(VIEW_HEIGHT - 5, y))}
               width={width}
-              height={6}
-              rx={2}
+              height={4}
+              rx={1}
               fill={accentColor}
               fillOpacity={opacity}
             />
@@ -103,8 +104,8 @@ export function NoteStrip({
             y1={0}
             x2={playheadX}
             y2={VIEW_HEIGHT}
-            stroke="#34d399"
-            strokeWidth={2}
+            stroke="#7ce654"
+            strokeWidth={1.5}
           />
         )}
       </svg>
