@@ -12,8 +12,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from midi_comp_backend.catalog import LoopBars
-from midi_comp_backend.schemas import (
+from barone_backend.catalog import LoopBars
+from barone_backend.schemas import (
     LoopSettings,
     SavedArrangement,
     SavedArrangementSummary,

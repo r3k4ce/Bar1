@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from midi_comp_backend.arrangements import ArrangementLibrary
-from midi_comp_backend.schemas import (
+from barone_backend.arrangements import ArrangementLibrary
+from barone_backend.schemas import (
     LoopSettings,
     NoteEvent,
     RenameArrangementRequest,

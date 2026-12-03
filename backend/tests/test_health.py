@@ -1,11 +1,14 @@
 from fastapi.testclient import TestClient
 
-from midi_comp_backend.catalog import DEFAULT_JEV_MODEL, DEFAULT_MODEL
-from midi_comp_backend.main import app, health
+from barone_backend import project_name
+from barone_backend.catalog import DEFAULT_JEV_MODEL, DEFAULT_MODEL
+from barone_backend.main import app, health
 
 
 def test_health() -> None:
-    assert health() == {"status": "ok", "project": "midi-comp"}
+    assert project_name() == "barone"
+    assert app.title == "BarOne"
+    assert health() == {"status": "ok", "project": "barone"}
 
 
 def test_config_endpoint(monkeypatch) -> None:

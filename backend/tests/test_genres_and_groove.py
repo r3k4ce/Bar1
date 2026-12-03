@@ -3,7 +3,7 @@ import io
 import mido
 import pytest
 
-from midi_comp_backend.genres import (
+from barone_backend.genres import (
     GENRES,
     describe_chord_tones,
     format_chord_chart_for_prompt,
@@ -12,9 +12,9 @@ from midi_comp_backend.genres import (
     suggest_chord_progression,
     transpose_bars_from_c,
 )
-from midi_comp_backend.groove import apply_groove, apply_swing_to_beat
-from midi_comp_backend.midi_compiler import compile_loop_midi
-from midi_comp_backend.schemas import LoopSettings, NoteEvent, TrackData
+from barone_backend.groove import apply_groove, apply_swing_to_beat
+from barone_backend.midi_compiler import compile_loop_midi
+from barone_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
 def test_all_12_genre_packs_and_transposition() -> None:

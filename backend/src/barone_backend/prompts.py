@@ -2,15 +2,15 @@
 
 import json
 
-from midi_comp_backend.catalog import INSTRUMENTS, INSTRUMENTS_BY_ID, MODE_LABELS, InstrumentSpec
-from midi_comp_backend.genres import (
+from barone_backend.catalog import INSTRUMENTS, INSTRUMENTS_BY_ID, MODE_LABELS, InstrumentSpec
+from barone_backend.genres import (
     GENRES_BY_ID,
     GenrePack,
     format_chord_chart_for_prompt,
     format_few_shot_example,
 )
-from midi_comp_backend.schemas import LoopSettings, TrackData
-from midi_comp_backend.theory import notes_to_compact_bars, tracks_to_compact_context
+from barone_backend.schemas import LoopSettings, TrackData
+from barone_backend.theory import notes_to_compact_bars, tracks_to_compact_context
 
 _INSTRUMENT_TABLE = "\n".join(
     f"- {inst.id} ({inst.label}, {inst.category}, range {inst.octave_range}): {inst.role_hint}"

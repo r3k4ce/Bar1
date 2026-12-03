@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from midi_comp_backend.jev import JevClient, JevConfig
-from midi_comp_backend.schemas import LoopSettings, NoteEvent, TrackData
+from barone_backend.jev import JevClient, JevConfig
+from barone_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
 def _track() -> TrackData:

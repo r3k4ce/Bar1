@@ -3,7 +3,7 @@ import io
 import mido
 import pytest
 
-from midi_comp_backend.references import ReferenceLibrary, parse_midi_reference_bytes
+from barone_backend.references import ReferenceLibrary, parse_midi_reference_bytes
 
 
 def _make_test_midi(key: str = "D", notes: list[tuple[int, int, int]] | None = None) -> bytes:

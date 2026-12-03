@@ -7,8 +7,8 @@ import json
 from pychord import Chord
 from pydantic import BaseModel
 
-from midi_comp_backend.catalog import KeyMode, SwingGrid
-from midi_comp_backend.theory import root_semitone, transpose_pitch_name
+from barone_backend.catalog import KeyMode, SwingGrid
+from barone_backend.theory import root_semitone, transpose_pitch_name
 
 BarTuples = dict[str, list[list[str | float | int]]]
 

@@ -9,14 +9,14 @@ from typing import Any
 
 import httpx
 
-from midi_comp_backend.catalog import (
+from barone_backend.catalog import (
     DEFAULT_JEV_MODEL,
     DEFAULT_OPENROUTER_DECISIONS_URL,
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
 )
-from midi_comp_backend.genres import GENRES, GENRES_BY_ID
-from midi_comp_backend.schemas import LoopSettings, TrackData
+from barone_backend.genres import GENRES, GENRES_BY_ID
+from barone_backend.schemas import LoopSettings, TrackData
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +160,7 @@ class JevClient:
             "Authorization": f"Bearer {self._config.api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "MIDI_Comp",
+            "X-Title": "BarOne",
         }
         body = {
             "model": self._config.model,

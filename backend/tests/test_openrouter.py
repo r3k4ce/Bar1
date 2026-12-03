@@ -4,8 +4,8 @@ from typing import Any
 import httpx
 import pytest
 
-from midi_comp_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
-from midi_comp_backend.openrouter import (
+from barone_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
+from barone_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
     OpenRouterClient,
@@ -13,7 +13,7 @@ from midi_comp_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
-from midi_comp_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
+from barone_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:

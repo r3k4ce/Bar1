@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from midi_comp_backend.catalog import (
+from barone_backend.catalog import (
     DEFAULT_LOOP_BARS,
     GENRE_IDS,
     KEY_ROOTS,

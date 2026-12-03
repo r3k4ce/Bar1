@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 
-from midi_comp_backend.catalog import SwingGrid
-from midi_comp_backend.schemas import NoteEvent
-from midi_comp_backend.theory import LOOP_BARS, MIN_DURATION_BEATS, loop_beats_for_bars
+from barone_backend.catalog import SwingGrid
+from barone_backend.schemas import NoteEvent
+from barone_backend.theory import LOOP_BARS, MIN_DURATION_BEATS, loop_beats_for_bars
 
 
 def _deterministic_unit(track_seed: str, index: int, channel: str) -> float:

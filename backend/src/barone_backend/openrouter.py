@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from midi_comp_backend.catalog import (
+from barone_backend.catalog import (
     DEFAULT_MODEL,
     DEFAULT_OPENROUTER_BASE_URL,
     DEFAULT_SUGGESTIONS_MODEL,
@@ -22,8 +22,8 @@ from midi_comp_backend.catalog import (
     QuickIdea,
     get_instrument,
 )
-from midi_comp_backend.genres import GenrePack
-from midi_comp_backend.prompts import (
+from barone_backend.genres import GenrePack
+from barone_backend.prompts import (
     EXTEND_SYSTEM_PROMPT,
     SUGGESTIONS_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
@@ -32,8 +32,8 @@ from midi_comp_backend.prompts import (
     build_refine_user_prompt,
     build_suggestions_user_prompt,
 )
-from midi_comp_backend.schemas import LoopSettings, TrackData, UsageStats
-from midi_comp_backend.theory import (
+from barone_backend.schemas import LoopSettings, TrackData, UsageStats
+from barone_backend.theory import (
     normalize_extend_bars,
     normalize_llm_bars,
     splice_extended_notes,
@@ -204,7 +204,7 @@ class OpenRouterClient:
             "Authorization": f"Bearer {self._config.api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "MIDI_Comp",
+            "X-Title": "BarOne",
         }
         body: dict[str, Any] = {
             "model": model,
