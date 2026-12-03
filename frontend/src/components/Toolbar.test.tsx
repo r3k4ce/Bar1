@@ -246,4 +246,9 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: /Library/i })).toHaveTextContent("Library");
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
+
+  it("renders the BarOne studio wordmark", () => {
+    renderToolbar();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("BARONE");
+  });
 });

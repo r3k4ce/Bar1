@@ -147,6 +147,44 @@ describe("api client", () => {
     expect(revokeObjectUrl).toHaveBeenCalledTimes(2);
   });
 
+  it("falls back to barone-<bpm>bpm.mid when Content-Disposition header is missing", async () => {
+    const createObjectUrl = vi.fn(() => "blob:mock-url");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrl,
+      revokeObjectURL: revokeObjectUrl,
+    });
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloads.push(this.download);
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(new Uint8Array([77, 84, 104, 100]), { status: 200 }),
+      ),
+    );
+
+    const settings = {
+      key_root: "C",
+      key_mode: "major" as const,
+      bpm: 120,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+    await downloadLoopMidi(settings, []);
+
+    expect(downloads).toEqual(["barone-120bpm.mid"]);
+  });
+
   it("throws descriptive errors on failed requests and supports chords and references", async () => {
     const fetchMock = vi
       .fn()

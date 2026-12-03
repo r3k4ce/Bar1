@@ -215,7 +215,7 @@ export function Toolbar({
             aria-hidden="true"
           />
           <h1 className="shrink-0 text-[12px] font-bold tracking-[0.14em] text-[#f0f0f2]">
-            MIDI<span className="text-[var(--mc-orange)]">_</span>COMP
+            BAR<span className="text-[var(--mc-orange)]">ONE</span>
           </h1>
           {activeArrangementName && (
             <span
