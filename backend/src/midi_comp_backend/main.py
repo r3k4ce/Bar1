@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -12,6 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 
 from midi_comp_backend.arrangements import ArrangementLibrary
 from midi_comp_backend.catalog import (
+    DEFAULT_QUICK_IDEAS,
     INSTRUMENTS,
     KEY_MODES,
     KEY_ROOTS,
@@ -42,6 +44,7 @@ from midi_comp_backend.schemas import (
     ExtendTrackRequest,
     GenerateTrackRequest,
     GenreSummary,
+    QuickIdea,
     RefineTrackRequest,
     RenameArrangementRequest,
     SaveArrangementRequest,
@@ -49,6 +52,8 @@ from midi_comp_backend.schemas import (
     SavedArrangementSummary,
     SuggestChordsRequest,
     SuggestChordsResponse,
+    SuggestIdeasRequest,
+    SuggestIdeasResponse,
     TrackGenerationResponse,
     UsageStats,
 )
@@ -62,6 +67,22 @@ else:
     load_dotenv()
 
 app = FastAPI(title="midi-comp")
+logger = logging.getLogger(__name__)
+
+
+def _fallback_quick_ideas(exclude_labels: list[str]) -> list[QuickIdea]:
+    excluded = {label.strip().lower() for label in exclude_labels if label.strip()}
+    remaining = [idea for idea in DEFAULT_QUICK_IDEAS if idea.label.lower() not in excluded]
+    if len(remaining) >= 4:
+        return remaining[:4]
+    seen = {idea.label.lower() for idea in remaining}
+    for idea in DEFAULT_QUICK_IDEAS:
+        if idea.label.lower() not in seen:
+            remaining.append(idea)
+            seen.add(idea.label.lower())
+        if len(remaining) >= 4:
+            break
+    return remaining[:4]
 
 
 def _slugify_filename(name: str) -> str:
@@ -136,6 +157,35 @@ def suggest_chords(request: SuggestChordsRequest) -> SuggestChordsResponse:
         chords=chords,
         chord_tones=describe_chord_tones(chords, bars=request.bars),
         genre_used=genre_used,
+    )
+
+
+@app.post("/api/suggestions", response_model=SuggestIdeasResponse)
+async def suggest_ideas(request: SuggestIdeasRequest) -> SuggestIdeasResponse:
+    """Suggest 4 complementary next-layer prompt chips, failing open to curated ideas."""
+    or_config = OpenRouterConfig.from_env()
+    llm_client = OpenRouterClient(config=or_config)
+    try:
+        ideas = await llm_client.suggest_next_ideas(
+            settings=request.settings,
+            existing_tracks=request.existing_tracks,
+            exclude_labels=request.exclude_labels,
+        )
+        if ideas:
+            return SuggestIdeasResponse(
+                ideas=ideas,
+                model_used=or_config.suggestions_model,
+                fallback_used=False,
+            )
+    except MissingApiKeyError:
+        pass
+    except (OpenRouterRequestError, GenerationParseError) as exc:
+        logger.warning("Suggestions request failed open to curated fallback: %s", exc)
+
+    return SuggestIdeasResponse(
+        ideas=_fallback_quick_ideas(request.exclude_labels),
+        model_used=None,
+        fallback_used=True,
     )
 
 

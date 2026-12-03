@@ -2,8 +2,9 @@
 
 import json
 
-from midi_comp_backend.catalog import INSTRUMENTS, MODE_LABELS, InstrumentSpec
+from midi_comp_backend.catalog import INSTRUMENTS, INSTRUMENTS_BY_ID, MODE_LABELS, InstrumentSpec
 from midi_comp_backend.genres import (
+    GENRES_BY_ID,
     GenrePack,
     format_chord_chart_for_prompt,
     format_few_shot_example,
@@ -228,4 +229,74 @@ def build_extend_user_prompt(
         f"(summary: {target_track.musical_summary}) — KEPT VERBATIM:\n{original_bars}\n\n"
         "Compose ONLY bars '5'..'8' as a musical A' continuation and variation of bars 1-4 "
         "with a satisfying bar-8 turnaround back into bar 1."
+    )
+
+
+SUGGESTIONS_SYSTEM_PROMPT = f"""You are a music producer suggesting 4 complementary next-layer \
+ideas for a 4-bar or 8-bar MIDI loop.
+
+Return ONLY valid JSON (no markdown, no explanation) matching this exact schema:
+{{
+  "ideas": [
+    {{
+      "label": "Short 2-4 word chip title",
+      "instrument_id": "one valid instrument_id from the curated list below",
+      "prompt": "1 concise musical instruction describing rhythm, register, and harmonic role"
+    }}
+  ]
+}}
+
+Rules:
+1. Return exactly 4 diverse, complementary layer ideas tailored to the loop's key, tempo, \
+genre, chord chart, and whatever musical roles are still missing.
+2. Each `instrument_id` MUST be an exact ID from this curated list (NO drums):
+{_INSTRUMENT_TABLE}
+3. Keep each `label` short (2-4 words, <= 32 characters) for a compact UI chip.
+4. Keep each `prompt` concise (<= 20 words) and musically specific (rhythmic pocket, register, \
+chord-root or counter-melody role)."""
+
+
+def build_suggestions_user_prompt(
+    settings: LoopSettings,
+    existing_tracks: list[TrackData],
+    exclude_labels: list[str] | None = None,
+) -> str:
+    """Build a compact user prompt asking for 4 next-layer quick ideas."""
+    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
+    genre_pack = GENRES_BY_ID.get(settings.genre) if settings.genre != "auto" else None
+    genre_text = genre_pack.label if genre_pack is not None else "Auto / Open"
+    chord_block = format_chord_chart_for_prompt(settings.chords, bars=settings.bars)
+    chord_section = f"\n{chord_block}\n" if chord_block else ""
+
+    if existing_tracks:
+        layer_lines: list[str] = []
+        for idx, track in enumerate(existing_tracks, start=1):
+            inst = INSTRUMENTS_BY_ID.get(track.instrument_id)
+            inst_desc = (
+                f"{inst.label} ({inst.category})" if inst is not None else track.instrument_id
+            )
+            detail = (track.musical_summary or track.prompt or "no summary").strip()
+            muted_tag = ", muted" if track.muted else ""
+            layer_lines.append(
+                f"{idx}. {track.name} [{inst_desc}, {track.bars} bars, "
+                f"{len(track.notes)} notes{muted_tag}]: {detail}"
+            )
+        layers_block = "\n".join(layer_lines)
+    else:
+        layers_block = "None yet — this will be the foundation layer."
+
+    clean_excluded = [label.strip() for label in (exclude_labels or []) if label.strip()]
+    exclude_section = (
+        f"\nAvoid repeating or reusing these labels: {', '.join(clean_excluded)}\n"
+        if clean_excluded
+        else ""
+    )
+
+    return (
+        f"Loop settings: Key = {settings.key_root} {mode_label}, "
+        f"Tempo = {settings.bpm} BPM, {settings.bars} bars of 4/4, Genre = {genre_text}."
+        f"{chord_section}\n"
+        f"Existing layers:\n{layers_block}"
+        f"{exclude_section}\n"
+        "Suggest 4 complementary next-layer ideas as JSON."
     )

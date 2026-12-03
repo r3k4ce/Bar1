@@ -15,6 +15,7 @@ import {
   refineTrack,
   renameArrangement,
   suggestChords,
+  suggestIdeas,
   updateArrangement,
   uploadReferenceMidi,
 } from "./client";
@@ -385,5 +386,91 @@ describe("api client", () => {
       expect((err as ApiError).status).toBe(404);
       expect((err as ApiError).message).toBe("Saved arrangement not found.");
     }
+  });
+
+  it("posts suggestIdeas to /api/suggestions with AbortSignal and parses response", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ideas: [
+              {
+                label: "Funk guitar",
+                instrument_id: "electric_guitar_clean",
+                prompt: "Tight 16th-note skank on beats 2 and 4",
+              },
+            ],
+            model_used: "openai/gpt-5.4-nano",
+            fallback_used: false,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad request" }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+    const track = {
+      id: "t1",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      prompt: "chords",
+      musical_summary: "Am9",
+      notes: [],
+      bars: 4 as const,
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+
+    const controller = new AbortController();
+    const res = await suggestIdeas(
+      {
+        settings,
+        existing_tracks: [track],
+        exclude_labels: ["Pocket bass"],
+      },
+      controller.signal,
+    );
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/suggestions",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          settings,
+          existing_tracks: [track],
+          exclude_labels: ["Pocket bass"],
+        }),
+        signal: controller.signal,
+      }),
+    );
+    expect(res).toEqual({
+      ideas: [
+        {
+          label: "Funk guitar",
+          instrument_id: "electric_guitar_clean",
+          prompt: "Tight 16th-note skank on beats 2 and 4",
+        },
+      ],
+      model_used: "openai/gpt-5.4-nano",
+      fallback_used: false,
+    });
+
+    await expect(
+      suggestIdeas({ settings, existing_tracks: [] }),
+    ).rejects.toThrow("Bad request");
   });
 });

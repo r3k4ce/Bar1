@@ -14,6 +14,7 @@ import {
   refineTrack,
   renameArrangement,
   suggestChords,
+  suggestIdeas,
   updateArrangement,
   uploadReferenceMidi,
 } from "./api/client";
@@ -21,13 +22,15 @@ import { LoopAudioEngine } from "./audio/engine";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog, type ArrangementsDialogMode } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
-import { ComposerDock } from "./components/ComposerDock";
-import { CUSTOM_MODEL_OPTION, Toolbar } from "./components/Toolbar";
+import { ComposerDock, CUSTOM_MODEL_OPTION, QUICK_IDEAS } from "./components/ComposerDock";
+import { Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
 import type {
   AppConfig,
   InstrumentOption,
   KeyMode,
+  LoopSettings,
+  QuickIdea,
   SavedArrangement,
   SavedArrangementSummary,
   TrackData,
@@ -96,6 +99,8 @@ export default function App() {
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSuggestingChords, setIsSuggestingChords] = useState(false);
+  const [quickIdeas, setQuickIdeas] = useState<QuickIdea[]>(QUICK_IDEAS);
+  const [isSuggestingIdeas, setIsSuggestingIdeas] = useState(false);
   const [isUploadingRef, setIsUploadingRef] = useState(false);
   const [chordVariation, setChordVariation] = useState(0);
   const [refiningTrackIds, setRefiningTrackIds] = useState<ReadonlySet<string>>(
@@ -112,6 +117,8 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(0);
+  const [isPreviewingChords, setIsPreviewingChords] = useState(false);
+  const [previewChordBarIndex, setPreviewChordBarIndex] = useState<number | null>(null);
   const [arrangements, setArrangements] = useState<SavedArrangementSummary[]>([]);
   const [dialogMode, setDialogMode] = useState<ArrangementsDialogMode>("closed");
   const [saveDefaultName, setSaveDefaultName] = useState("");
@@ -120,6 +127,13 @@ export default function App() {
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   const engineRef = useRef<LoopAudioEngine | null>(null);
+  const spaceHandledRef = useRef(false);
+  const suggestionRequestIdRef = useRef(0);
+  const suggestionAbortRef = useRef<AbortController | null>(null);
+  const prevTrackSignatureRef = useRef("");
+  const latestLoopRef = useRef({ settings: store.settings, tracks: store.tracks });
+  const chordPreviewRequestIdRef = useRef(0);
+  const isPreviewingChordsRef = useRef(false);
 
   const getEngine = useCallback((): LoopAudioEngine => {
     if (engineRef.current == null) {
@@ -213,10 +227,118 @@ export default function App() {
     return map;
   }, [config.instruments]);
 
+  const trackSignature = useMemo(
+    () => store.tracks.map((track) => track.id).join(","),
+    [store.tracks],
+  );
+  const suggestionsEnabled = configLoaded && config.api_key_configured;
+
+  const startSuggestionFetch = useCallback(
+    (params: {
+      settings: LoopSettings;
+      existing_tracks: TrackData[];
+      exclude_labels?: string[];
+    }) => {
+      suggestionAbortRef.current?.abort();
+      const controller = new AbortController();
+      suggestionAbortRef.current = controller;
+      const requestId = ++suggestionRequestIdRef.current;
+      setIsSuggestingIdeas(true);
+
+      void suggestIdeas(params, controller.signal)
+        .then((response) => {
+          if (suggestionRequestIdRef.current !== requestId) {
+            return;
+          }
+          if (response.ideas.length > 0) {
+            setQuickIdeas(response.ideas);
+          }
+        })
+        .catch(() => {
+          // Fail open silently: keep existing quick-idea chips on abort or transient failure.
+        })
+        .finally(() => {
+          if (suggestionRequestIdRef.current !== requestId) {
+            return;
+          }
+          setIsSuggestingIdeas(false);
+          if (suggestionAbortRef.current === controller) {
+            suggestionAbortRef.current = null;
+          }
+        });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    latestLoopRef.current = { settings: store.settings, tracks: store.tracks };
+  });
+
+  useEffect(() => {
+    return () => {
+      suggestionRequestIdRef.current += 1;
+      suggestionAbortRef.current?.abort();
+      suggestionAbortRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!trackSignature) {
+      if (prevTrackSignatureRef.current) {
+        prevTrackSignatureRef.current = "";
+        suggestionRequestIdRef.current += 1;
+        suggestionAbortRef.current?.abort();
+        suggestionAbortRef.current = null;
+        setIsSuggestingIdeas(false);
+        setQuickIdeas(QUICK_IDEAS);
+      }
+      return;
+    }
+
+    prevTrackSignatureRef.current = trackSignature;
+    if (!suggestionsEnabled) {
+      return;
+    }
+
+    const { settings, tracks } = latestLoopRef.current;
+    startSuggestionFetch({
+      settings,
+      existing_tracks: tracks,
+    });
+
+    return () => {
+      suggestionRequestIdRef.current += 1;
+      suggestionAbortRef.current?.abort();
+      suggestionAbortRef.current = null;
+    };
+  }, [trackSignature, suggestionsEnabled, startSuggestionFetch]);
+
+  const handleRefreshIdeas = useCallback(() => {
+    startSuggestionFetch({
+      settings: store.settings,
+      existing_tracks: store.tracks,
+      exclude_labels: quickIdeas.map((item) => item.label),
+    });
+  }, [quickIdeas, startSuggestionFetch, store.settings, store.tracks]);
+
   const masterBars = useMemo(
     () => getMasterBars(store.tracks, store.settings.bars),
     [store.tracks, store.settings.bars],
   );
+  const hasVisibleChords = useMemo(
+    () => store.settings.chords.slice(0, masterBars).some((chord) => chord.trim().length > 0),
+    [masterBars, store.settings.chords],
+  );
+
+  const stopChordPreview = useCallback(() => {
+    chordPreviewRequestIdRef.current += 1;
+    if (isPreviewingChordsRef.current) {
+      isPreviewingChordsRef.current = false;
+      engineRef.current?.stopPreview();
+    }
+    setIsPreviewingChords(false);
+    setPreviewChordBarIndex(null);
+  }, []);
 
   const selectedTrack = useMemo(
     () => store.tracks.find((track) => track.id === selectedTrackId) ?? null,
@@ -242,6 +364,7 @@ export default function App() {
     if (isPlaying || store.tracks.length === 0) {
       return;
     }
+    stopChordPreview();
     const engine = getEngine();
     try {
       setErrorMessage(null);
@@ -251,13 +374,78 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : "Audio playback failed.");
       setIsPlaying(false);
     }
-  }, [getEngine, isPlaying, store.tracks.length]);
+  }, [getEngine, isPlaying, stopChordPreview, store.tracks.length]);
 
   const handleStop = useCallback(() => {
     getEngine().stop();
     setIsPlaying(false);
     setCurrentBeat(0);
   }, [getEngine]);
+
+  const handleToggleChordPreview = useCallback(async () => {
+    if (isPreviewingChords) {
+      stopChordPreview();
+      return;
+    }
+    if (isPlaying) {
+      handleStop();
+    }
+    const requestId = ++chordPreviewRequestIdRef.current;
+    setErrorMessage(null);
+    isPreviewingChordsRef.current = true;
+    setIsPreviewingChords(true);
+    setPreviewChordBarIndex(null);
+
+    try {
+      const started = await getEngine().previewChords(store.settings.chords, {
+        bars: masterBars,
+        bpm: store.settings.bpm,
+        onBarChange: (barIndex) => {
+          if (chordPreviewRequestIdRef.current !== requestId) {
+            return;
+          }
+          setPreviewChordBarIndex(barIndex);
+        },
+        onComplete: () => {
+          if (chordPreviewRequestIdRef.current !== requestId) {
+            return;
+          }
+          isPreviewingChordsRef.current = false;
+          setIsPreviewingChords(false);
+          setPreviewChordBarIndex(null);
+        },
+      });
+      if (chordPreviewRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (!started) {
+        isPreviewingChordsRef.current = false;
+        setIsPreviewingChords(false);
+        setPreviewChordBarIndex(null);
+        if (hasVisibleChords) {
+          setErrorMessage("Could not parse any chord symbols to preview.");
+        }
+      }
+    } catch (err: unknown) {
+      if (chordPreviewRequestIdRef.current !== requestId) {
+        return;
+      }
+      isPreviewingChordsRef.current = false;
+      setIsPreviewingChords(false);
+      setPreviewChordBarIndex(null);
+      setErrorMessage(err instanceof Error ? err.message : "Chord preview failed.");
+    }
+  }, [
+    getEngine,
+    handleStop,
+    hasVisibleChords,
+    isPlaying,
+    isPreviewingChords,
+    masterBars,
+    stopChordPreview,
+    store.settings.bpm,
+    store.settings.chords,
+  ]);
 
   const handleTogglePlay = useCallback(() => {
     if (isPlaying) {
@@ -268,8 +456,10 @@ export default function App() {
   }, [handlePlay, handleStop, isPlaying]);
 
   useEffect(() => {
+    const isSpace = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== "Space" && event.key !== " ") {
+      if (!isSpace(event)) {
         return;
       }
       if (dialogMode !== "closed") {
@@ -289,11 +479,28 @@ export default function App() {
       if (store.tracks.length === 0 && !isPlaying) {
         return;
       }
+      spaceHandledRef.current = true;
       event.preventDefault();
       handleTogglePlay();
     };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (!isSpace(event) || !spaceHandledRef.current) {
+        return;
+      }
+      spaceHandledRef.current = false;
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === "BUTTON") {
+        event.preventDefault();
+      }
+    };
+
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("keyup", handleKeyUp);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keyup", handleKeyUp);
+    };
   }, [dialogMode, handleTogglePlay, isPlaying, store.tracks.length]);
 
   const handleSelectGenre = (genreId: string) => {
@@ -318,6 +525,37 @@ export default function App() {
     setSelectedTrackId(null);
   }, []);
 
+  const handleClearChords = useCallback(() => {
+    stopChordPreview();
+    store.setChords([]);
+  }, [stopChordPreview, store]);
+
+  const handleUpdateChordBar = useCallback(
+    (barIndex: number, symbol: string) => {
+      const anyVisibleAfter = Array.from({ length: masterBars }, (_, idx) =>
+        idx === barIndex ? symbol : (store.settings.chords[idx] ?? ""),
+      ).some((chord) => chord.trim().length > 0);
+      if (!anyVisibleAfter) {
+        stopChordPreview();
+      }
+      store.updateChordBar(barIndex, symbol);
+    },
+    [masterBars, stopChordPreview, store],
+  );
+
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<LoopSettings>) => {
+      if (
+        patch.bars !== undefined &&
+        getMasterBars(store.tracks, patch.bars) !== masterBars
+      ) {
+        stopChordPreview();
+      }
+      store.updateSettings(patch);
+    },
+    [masterBars, stopChordPreview, store],
+  );
+
   const handleSuggestChords = async () => {
     setErrorMessage(null);
     setIsSuggestingChords(true);
@@ -329,6 +567,7 @@ export default function App() {
         bars: masterBars,
         variation: chordVariation,
       });
+      stopChordPreview();
       store.setChords(result.chords);
       setChordVariation((prev) => prev + 1);
     } catch (err: unknown) {
@@ -440,6 +679,9 @@ export default function App() {
         model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
+      if (response.track.bars > masterBars) {
+        stopChordPreview();
+      }
       store.replaceTrackContentWithUndo(track.id, response.track);
       store.setLastUsage(response.usage);
     } catch (err: unknown) {
@@ -477,6 +719,9 @@ export default function App() {
         model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
+      if (response.track.bars > masterBars) {
+        stopChordPreview();
+      }
       store.replaceTrackContentWithUndo(track.id, response.track);
       store.setLastUsage(response.usage);
     } catch (err: unknown) {
@@ -490,7 +735,24 @@ export default function App() {
     }
   };
 
+  const handleUndoTrack = useCallback(
+    (trackId: string) => {
+      const remaining = store.tracks.map((item) =>
+        item.id === trackId && store.undoByTrackId[trackId] ? store.undoByTrackId[trackId] : item,
+      );
+      if (getMasterBars(remaining, store.settings.bars) !== masterBars) {
+        stopChordPreview();
+      }
+      store.undoTrack(trackId);
+    },
+    [masterBars, stopChordPreview, store],
+  );
+
   const handleDeleteTrack = (trackId: string) => {
+    const remaining = store.tracks.filter((item) => item.id !== trackId);
+    if (getMasterBars(remaining, store.settings.bars) !== masterBars) {
+      stopChordPreview();
+    }
     store.deleteTrack(trackId);
     setSelectedTrackId((current) => (current === trackId ? null : current));
     if (store.tracks.length === 1 && isPlaying) {
@@ -519,13 +781,14 @@ export default function App() {
   };
 
   const handleResetLoop = useCallback(() => {
+    stopChordPreview();
     engineRef.current?.stop();
     setIsPlaying(false);
     setCurrentBeat(0);
     setErrorMessage(null);
     setSelectedTrackId(null);
     store.resetLoop();
-  }, [store]);
+  }, [stopChordPreview, store]);
 
   const computeDefaultArrangementName = useCallback((): string => {
     const modeLabel = config.mode_labels[store.settings.key_mode] ?? store.settings.key_mode;
@@ -621,6 +884,7 @@ export default function App() {
     setArrangementBusy(true);
     try {
       const loaded = await getArrangement(id);
+      stopChordPreview();
       engineRef.current?.stop();
       setIsPlaying(false);
       setCurrentBeat(0);
@@ -684,27 +948,20 @@ export default function App() {
         keyModes={config.key_modes}
         modeLabels={config.mode_labels}
         genres={config.genres}
-        models={config.models}
-        selectedModel={store.selectedModel}
-        customModel={store.customModel}
         jevEnabled={config.jev_enabled}
         isPlaying={isPlaying}
         isLoadingAudio={isLoadingAudio}
         currentBeat={currentBeat}
         metronomeEnabled={store.metronomeEnabled}
         hasTracks={store.tracks.length > 0}
-        lastUsage={store.lastUsage}
         activeArrangementName={store.activeArrangementName}
         isDirty={store.isDirty}
         savedCount={arrangements.length}
         isSaving={isSavingArrangement}
-        onPlay={() => void handlePlay()}
-        onStop={handleStop}
-        onUpdateSettings={store.updateSettings}
+        onTogglePlay={handleTogglePlay}
+        onUpdateSettings={handleUpdateSettings}
         onSelectGenre={handleSelectGenre}
         onToggleMetronome={() => store.setMetronomeEnabled(!store.metronomeEnabled)}
-        onSelectModel={store.setSelectedModel}
-        onCustomModelChange={store.setCustomModel}
         onSave={() => void handleToolbarSave()}
         onOpenLibrary={handleOpenLibrary}
         onExportFullMidi={() => void handleExportFullMidi()}
@@ -748,6 +1005,8 @@ export default function App() {
           displayBars={masterBars}
           chords={store.settings.chords}
           isSuggesting={isSuggestingChords}
+          isPreviewingChords={isPreviewingChords}
+          previewChordBarIndex={previewChordBarIndex}
           tracks={store.tracks}
           selectedTrackId={selectedTrackId}
           undoByTrackId={store.undoByTrackId}
@@ -757,16 +1016,17 @@ export default function App() {
           isPlaying={isPlaying}
           currentBeat={currentBeat}
           instrumentById={(id) => instrumentMap.get(id)}
-          onUpdateChordBar={store.updateChordBar}
+          onUpdateChordBar={handleUpdateChordBar}
           onSuggestChords={() => void handleSuggestChords()}
-          onClearChords={() => store.setChords([])}
+          onClearChords={handleClearChords}
+          onToggleChordPreview={() => void handleToggleChordPreview()}
           onToggleMute={store.toggleMute}
           onToggleSolo={store.toggleSolo}
           onVolumeChange={store.setVolume}
           onShiftOctave={store.shiftTrackOctave}
           onExtend={(track) => void handleExtendTrack(track)}
           onRegenerate={(track) => void handleRegenerateTrack(track)}
-          onUndo={store.undoTrack}
+          onUndo={handleUndoTrack}
           onDelete={handleDeleteTrack}
           onDownloadMidi={(track) => void handleExportTrackMidi(track)}
           onSelect={handleSelectTrack}
@@ -777,6 +1037,10 @@ export default function App() {
         loopBars={store.settings.bars}
         instruments={config.instruments}
         references={config.references}
+        models={config.models}
+        selectedModel={store.selectedModel}
+        customModel={store.customModel}
+        lastUsage={store.lastUsage}
         selectedReferenceId={store.selectedReferenceId}
         jevEnabled={config.jev_enabled}
         selectedTrack={selectedTrack}
@@ -784,6 +1048,11 @@ export default function App() {
         isGenerating={isGenerating}
         isUploadingRef={isUploadingRef}
         isRefiningSelected={isRefiningSelected}
+        ideas={quickIdeas}
+        isSuggestingIdeas={isSuggestingIdeas}
+        onRefreshIdeas={handleRefreshIdeas}
+        onSelectModel={store.setSelectedModel}
+        onCustomModelChange={store.setCustomModel}
         onSelectReferenceId={store.setSelectedReferenceId}
         onUploadReference={handleUploadReference}
         onGenerate={handleGenerateTrack}

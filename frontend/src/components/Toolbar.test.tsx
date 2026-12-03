@@ -1,12 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  GenreOption,
-  KeyMode,
-  LoopSettings,
-  ModelOption,
-  UsageStats,
-} from "../types/music";
+import type { GenreOption, KeyMode, LoopSettings } from "../types/music";
 import { Toolbar, type ToolbarProps } from "./Toolbar";
 
 afterEach(cleanup);
@@ -57,23 +51,6 @@ const GENRES: GenreOption[] = [
   },
 ];
 
-const MODELS: ModelOption[] = [
-  {
-    id: "deepseek/deepseek-v4.1-flash",
-    label: "DeepSeek V4.1 Flash",
-    provider: "DeepSeek",
-    pricing_hint: "$0.05/$0.20",
-    notes: "Default",
-  },
-  {
-    id: "qwen/qwen3.8-flash",
-    label: "Qwen 3.8 Flash",
-    provider: "Qwen",
-    pricing_hint: "$0.15/$0.47",
-    notes: "Fast",
-  },
-];
-
 function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
   return {
     settings: SETTINGS,
@@ -81,23 +58,16 @@ function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
     keyModes: ["major", "minor", "dorian"],
     modeLabels: MODE_LABELS,
     genres: GENRES,
-    models: MODELS,
-    selectedModel: "deepseek/deepseek-v4.1-flash",
-    customModel: "",
     jevEnabled: true,
     isPlaying: false,
     isLoadingAudio: false,
     currentBeat: 0,
     metronomeEnabled: false,
     hasTracks: true,
-    lastUsage: null,
-    onPlay: vi.fn(),
-    onStop: vi.fn(),
+    onTogglePlay: vi.fn(),
     onUpdateSettings: vi.fn(),
     onSelectGenre: vi.fn(),
     onToggleMetronome: vi.fn(),
-    onSelectModel: vi.fn(),
-    onCustomModelChange: vi.fn(),
     onExportFullMidi: vi.fn(),
     onConfirmResetLoop: vi.fn(),
     ...overrides,
@@ -111,19 +81,25 @@ function renderToolbar(overrides: Partial<ToolbarProps> = {}) {
 }
 
 describe("Toolbar", () => {
-  it("disables play while playing and stop while stopped", () => {
-    const { props, rerender } = renderToolbar({ isPlaying: true });
+  it("renders a single Play/Stop toggle button and disables Play only when stopped with no tracks", () => {
+    const { props, rerender } = renderToolbar({ isPlaying: false, hasTracks: true });
 
+    const playBtn = screen.getByRole("button", { name: "Play" });
+    expect(playBtn).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    fireEvent.click(playBtn);
+    expect(props.onTogglePlay).toHaveBeenCalledTimes(1);
+
+    rerender(<Toolbar {...props} isPlaying hasTracks={false} />);
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    expect(stopBtn).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Play" })).not.toBeInTheDocument();
+    fireEvent.click(stopBtn);
+    expect(props.onTogglePlay).toHaveBeenCalledTimes(2);
+
+    rerender(<Toolbar {...props} isPlaying={false} hasTracks={false} />);
     expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
-
-    rerender(<Toolbar {...props} isPlaying={false} />);
-    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
-
-    // Keep today's guard: no tracks means nothing to play.
-    rerender(<Toolbar {...props} hasTracks={false} />);
-    expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
 
   it("renders BPM and Swing as role=slider with clamped ranges", () => {
@@ -148,7 +124,7 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.36 });
   });
 
-  it("keeps Key, Mode, Genre, Model selects and Swing grid segmented toggle with labels", () => {
+  it("keeps Key, Mode, Genre selects and Swing grid segmented toggle with labels, without Model picker", () => {
     const { props } = renderToolbar();
 
     const key = screen.getByLabelText("Key");
@@ -170,9 +146,7 @@ describe("Toolbar", () => {
     expect(sixteenth).toHaveAttribute("aria-pressed", "true");
     expect(eighth).toHaveAttribute("aria-pressed", "false");
 
-    const model = screen.getByLabelText("Model");
-    expect(model).toHaveValue("deepseek/deepseek-v4.1-flash");
-    expect(model).toHaveClass("appearance-none");
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
 
     fireEvent.change(key, { target: { value: "D" } });
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ key_root: "D" });
@@ -182,9 +156,6 @@ describe("Toolbar", () => {
 
     fireEvent.click(eighth);
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing_grid: "8th" });
-
-    fireEvent.change(model, { target: { value: "qwen/qwen3.8-flash" } });
-    expect(props.onSelectModel).toHaveBeenCalledWith("qwen/qwen3.8-flash");
   });
 
   it("supports BPM stepper buttons in the transport", () => {
@@ -195,19 +166,6 @@ describe("Toolbar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Decrease BPM" }));
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 91 });
-  });
-
-  it("renders custom model input when custom option is selected", () => {
-    const { props } = renderToolbar({
-      selectedModel: "__custom__",
-      customModel: "anthropic/claude-sonnet",
-    });
-
-    const input = screen.getByLabelText("Custom OpenRouter model ID");
-    expect(input).toHaveValue("anthropic/claude-sonnet");
-
-    fireEvent.change(input, { target: { value: "openai/gpt-5" } });
-    expect(props.onCustomModelChange).toHaveBeenCalledWith("openai/gpt-5");
   });
 
   it("renders Loading audio state in the position LCD", () => {
@@ -222,64 +180,6 @@ describe("Toolbar", () => {
 
     expect(props.onSelectGenre).toHaveBeenCalledWith("jazz_swing");
     expect(props.onUpdateSettings).not.toHaveBeenCalled();
-  });
-
-  it("usage readout shows jev routing, tokens and cost", () => {
-    const lastUsage: UsageStats = {
-      model: "typesafe/jev-latest",
-      prompt_tokens: 110,
-      completion_tokens: 0,
-      total_tokens: 1110,
-      cost_usd: 0.00025,
-      routed_via: "jev_deterministic",
-      jev_action: "transpose_up_octave",
-    };
-
-    const { rerender, props } = renderToolbar({ lastUsage });
-
-    const readout = screen
-      .getByText(/Jev Instant \(transpose_up_octave\)/)
-      .closest("[aria-live='polite']");
-    expect(readout).toHaveTextContent("1110 tok");
-    expect(readout).toHaveTextContent("$0.00025");
-
-    rerender(
-      <Toolbar
-        {...props}
-        lastUsage={{
-          model: "deepseek/deepseek-v4.1-flash",
-          prompt_tokens: 400,
-          completion_tokens: 100,
-          total_tokens: 500,
-          cost_usd: null,
-          routed_via: "jev_assisted_llm",
-          jev_action: "chords",
-        }}
-      />,
-    );
-    const assistedReadout = screen
-      .getByText(/Jev \+ deepseek\/deepseek-v4\.1-flash \(chords\)/)
-      .closest("[aria-live='polite']");
-    expect(assistedReadout).toHaveTextContent("500 tok");
-    expect(assistedReadout).not.toHaveTextContent("$");
-
-    rerender(
-      <Toolbar
-        {...props}
-        lastUsage={{
-          model: "qwen/qwen3.8-flash",
-          prompt_tokens: 300,
-          completion_tokens: 100,
-          total_tokens: 400,
-          cost_usd: null,
-          routed_via: "llm",
-          jev_action: null,
-        }}
-      />,
-    );
-    const llmReadout = screen.getByText(/qwen\/qwen3\.8-flash/).closest("[aria-live='polite']");
-    expect(llmReadout).toHaveTextContent("400 tok");
-    expect(llmReadout).not.toHaveTextContent("Jev");
   });
 
   it("new loop button opens the confirm dialog", () => {

@@ -15,18 +15,22 @@ from pydantic import BaseModel, ValidationError
 from midi_comp_backend.catalog import (
     DEFAULT_MODEL,
     DEFAULT_OPENROUTER_BASE_URL,
+    DEFAULT_SUGGESTIONS_MODEL,
     INSTRUMENTS_BY_ID,
     InstrumentSpec,
     LoopBars,
+    QuickIdea,
     get_instrument,
 )
 from midi_comp_backend.genres import GenrePack
 from midi_comp_backend.prompts import (
     EXTEND_SYSTEM_PROMPT,
+    SUGGESTIONS_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     build_extend_user_prompt,
     build_generate_user_prompt,
     build_refine_user_prompt,
+    build_suggestions_user_prompt,
 )
 from midi_comp_backend.schemas import LoopSettings, TrackData, UsageStats
 from midi_comp_backend.theory import (
@@ -68,6 +72,7 @@ class OpenRouterConfig:
 
     api_key: str
     default_model: str = DEFAULT_MODEL
+    suggestions_model: str = DEFAULT_SUGGESTIONS_MODEL
     base_url: str = DEFAULT_OPENROUTER_BASE_URL
     timeout_seconds: float = 45.0
 
@@ -82,6 +87,9 @@ class OpenRouterConfig:
         return cls(
             api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
             default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "").strip() or DEFAULT_MODEL,
+            suggestions_model=(
+                os.getenv("OPENROUTER_SUGGESTIONS_MODEL", "").strip() or DEFAULT_SUGGESTIONS_MODEL
+            ),
             base_url=os.getenv("OPENROUTER_BASE_URL", "").strip() or DEFAULT_OPENROUTER_BASE_URL,
             timeout_seconds=timeout,
         )
@@ -184,6 +192,7 @@ class OpenRouterClient:
         model: str,
         messages: list[dict[str, str]],
         include_reasoning: bool = True,
+        include_response_format: bool = True,
     ) -> dict[str, Any]:
         if not self._config.api_key:
             raise MissingApiKeyError(
@@ -201,8 +210,9 @@ class OpenRouterClient:
             "model": model,
             "messages": messages,
             "temperature": 0.7,
-            "response_format": {"type": "json_object"},
         }
+        if include_response_format:
+            body["response_format"] = {"type": "json_object"}
         if include_reasoning:
             body["reasoning"] = {"effort": "minimal", "exclude": True}
 
@@ -220,9 +230,34 @@ class OpenRouterClient:
         except httpx.HTTPError as exc:
             raise OpenRouterRequestError(f"OpenRouter network request failed: {exc}") from exc
 
-        # Some model hosts reject the `reasoning` parameter with HTTP 400; retry without it.
-        if response.status_code == 400 and include_reasoning:
-            return await self._post_completion(model, messages, include_reasoning=False)
+        # Some model hosts reject `reasoning` or `response_format` with HTTP 400; retry without.
+        if response.status_code == 400 and (include_reasoning or include_response_format):
+            detail_lower = response.text.lower()
+            if (
+                include_response_format
+                and "response_format" in detail_lower
+                and "reasoning" not in detail_lower
+            ):
+                return await self._post_completion(
+                    model,
+                    messages,
+                    include_reasoning=include_reasoning,
+                    include_response_format=False,
+                )
+            if include_reasoning:
+                return await self._post_completion(
+                    model,
+                    messages,
+                    include_reasoning=False,
+                    include_response_format=include_response_format,
+                )
+            if include_response_format:
+                return await self._post_completion(
+                    model,
+                    messages,
+                    include_reasoning=False,
+                    include_response_format=False,
+                )
 
         if response.status_code >= 400:
             detail = response.text[:300].strip()
@@ -484,3 +519,66 @@ class OpenRouterClient:
             total_usage = _merge_usage(total_usage, _parse_usage(chosen_model, repair_payload))
             extended = self._parse_extend_response(repair_text, target_track=target_track)
             return extended, total_usage
+
+    def _parse_suggestions_response(
+        self,
+        raw_text: str,
+        exclude_labels: list[str],
+    ) -> list[QuickIdea]:
+        raw_obj = extract_json_object(raw_text)
+        raw_ideas = raw_obj.get("ideas")
+        if not isinstance(raw_ideas, list):
+            raise GenerationParseError("Model response did not include an 'ideas' list.")
+
+        excluded = {label.strip().lower() for label in exclude_labels if label.strip()}
+        seen_labels: set[str] = set()
+        ideas: list[QuickIdea] = []
+
+        for item in raw_ideas:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()[:60]
+            instrument_id = str(item.get("instrument_id") or "").strip()
+            prompt = str(item.get("prompt") or "").strip()[:500]
+            if not label or not prompt or instrument_id not in INSTRUMENTS_BY_ID:
+                continue
+            label_key = label.lower()
+            if label_key in excluded or label_key in seen_labels:
+                continue
+            seen_labels.add(label_key)
+            ideas.append(
+                QuickIdea(
+                    label=label,
+                    instrument_id=instrument_id,
+                    prompt=prompt,
+                )
+            )
+            if len(ideas) >= 4:
+                break
+
+        if not ideas:
+            raise GenerationParseError("Model returned no valid quick ideas.")
+        return ideas
+
+    async def suggest_next_ideas(
+        self,
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        exclude_labels: list[str] | None = None,
+        model: str | None = None,
+    ) -> list[QuickIdea]:
+        """Suggest 1-4 complementary next-layer prompt chips using the configured free router."""
+        chosen_model = (model or "").strip() or self._config.suggestions_model
+        clean_excluded = [label.strip() for label in (exclude_labels or []) if label.strip()]
+        user_prompt = build_suggestions_user_prompt(
+            settings=settings,
+            existing_tracks=existing_tracks,
+            exclude_labels=clean_excluded,
+        )
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": SUGGESTIONS_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        payload = await self._post_completion(chosen_model, messages)
+        raw_text = _coerce_message_text(payload)
+        return self._parse_suggestions_response(raw_text, exclude_labels=clean_excluded)

@@ -1,6 +1,8 @@
 import { Soundfont } from "smplr";
+import { buildChordPreviewNotes } from "../music/chords";
 import type { LoopBars, SwingGrid, TrackData } from "../types/music";
 import {
+  BEATS_PER_BAR,
   DEFAULT_LOOP_BARS,
   barsToBeats,
   beatsToSeconds,
@@ -25,8 +27,20 @@ export interface EngineOptions {
   createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
 }
 
+export interface ChordPreviewOptions {
+  bars: LoopBars;
+  bpm: number;
+  onBarChange?: (barIndex: number | null) => void;
+  onComplete?: () => void;
+}
+
 const SCHEDULER_INTERVAL_MS = 25;
 const LOOKAHEAD_SECONDS = 0.1;
+const PREVIEW_INSTRUMENT_ID = "electric_piano_1";
+const PREVIEW_ROLL_STEP_SECONDS = 0.015;
+const PREVIEW_NOTE_DURATION_BEATS = 3.85;
+const PREVIEW_BASE_VELOCITY = 74;
+const PREVIEW_MAX_VELOCITY = 82;
 
 function defaultSoundfontFactory(context: AudioContext, instrumentName: string): Soundfont {
   return Soundfont(context, {
@@ -57,6 +71,8 @@ export class LoopAudioEngine {
   private anchorBeat = 0;
   private scheduledUntilBeat = 0;
   private loadingCount = 0;
+  private previewToken = 0;
+  private previewTimerIds: number[] = [];
 
   constructor(options: EngineOptions = {}) {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
@@ -130,6 +146,7 @@ export class LoopAudioEngine {
   }
 
   async start(): Promise<void> {
+    this.stopPreview();
     const context = this.ensureContext();
     if (context.state === "suspended") {
       await context.resume();
@@ -148,6 +165,7 @@ export class LoopAudioEngine {
   }
 
   stop(): void {
+    this.stopPreview();
     this.isPlaying = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -156,6 +174,92 @@ export class LoopAudioEngine {
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
+  }
+
+  stopPreview(): void {
+    this.previewToken += 1;
+    for (const timerId of this.previewTimerIds) {
+      window.clearTimeout(timerId);
+    }
+    this.previewTimerIds = [];
+    if (!this.isPlaying) {
+      this.instruments.get(PREVIEW_INSTRUMENT_ID)?.stop();
+    }
+  }
+
+  async previewChords(
+    chords: readonly string[],
+    options: ChordPreviewOptions,
+  ): Promise<boolean> {
+    const entries = buildChordPreviewNotes(chords, options.bars);
+    if (!entries.some((entry) => entry.midiNotes.length > 0)) {
+      return false;
+    }
+
+    this.stop();
+    const token = ++this.previewToken;
+
+    const context = this.ensureContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    if (token !== this.previewToken) {
+      return false;
+    }
+
+    await this.preloadInstruments([PREVIEW_INSTRUMENT_ID]);
+    if (token !== this.previewToken) {
+      return false;
+    }
+
+    const sf = this.instruments.get(PREVIEW_INSTRUMENT_ID);
+    if (!sf || !this.readyFlags.has(PREVIEW_INSTRUMENT_ID)) {
+      return false;
+    }
+
+    const bpm = options.bpm > 0 ? options.bpm : 110;
+    const startTime = context.currentTime + 0.03;
+    const noteDurationSeconds = beatsToSeconds(PREVIEW_NOTE_DURATION_BEATS, bpm);
+
+    for (const entry of entries) {
+      const barOffsetSeconds = beatsToSeconds(entry.barIndex * BEATS_PER_BAR, bpm);
+      const barAudioTime = startTime + barOffsetSeconds;
+
+      for (let voiceIndex = 0; voiceIndex < entry.midiNotes.length; voiceIndex += 1) {
+        const midi = entry.midiNotes[voiceIndex]!;
+        const velocity = Math.min(
+          PREVIEW_MAX_VELOCITY,
+          PREVIEW_BASE_VELOCITY + voiceIndex * 2,
+        );
+        sf.start({
+          note: midi,
+          velocity,
+          time: barAudioTime + voiceIndex * PREVIEW_ROLL_STEP_SECONDS,
+          duration: noteDurationSeconds,
+        });
+      }
+
+      const barTimerId = window.setTimeout(() => {
+        if (token !== this.previewToken) {
+          return;
+        }
+        options.onBarChange?.(entry.barIndex);
+      }, Math.round(barOffsetSeconds * 1000));
+      this.previewTimerIds.push(barTimerId);
+    }
+
+    const totalDurationMs = Math.round(beatsToSeconds(barsToBeats(options.bars), bpm) * 1000);
+    const completeTimerId = window.setTimeout(() => {
+      if (token !== this.previewToken) {
+        return;
+      }
+      this.previewTimerIds = [];
+      options.onBarChange?.(null);
+      options.onComplete?.();
+    }, totalDurationMs);
+    this.previewTimerIds.push(completeTimerId);
+
+    return true;
   }
 
   private getMasterBeats(): number {

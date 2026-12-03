@@ -1,17 +1,26 @@
-import { ChevronDown, Loader2, PlusCircle, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, Loader2, PlusCircle, RefreshCw, Sparkles, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
   InstrumentCategory,
   InstrumentOption,
   LoopBars,
+  ModelOption,
+  QuickIdea,
   ReferenceClip,
   TrackData,
+  UsageStats,
 } from "../types/music";
+
+export const CUSTOM_MODEL_OPTION = "__custom__";
 
 export interface ComposerDockProps {
   loopBars: LoopBars;
   instruments: InstrumentOption[];
   references: ReferenceClip[];
+  models: ModelOption[];
+  selectedModel: string;
+  customModel: string;
+  lastUsage: UsageStats | null;
   selectedReferenceId: string;
   jevEnabled: boolean;
   selectedTrack: TrackData | null;
@@ -19,6 +28,11 @@ export interface ComposerDockProps {
   isGenerating: boolean;
   isUploadingRef: boolean;
   isRefiningSelected: boolean;
+  ideas?: QuickIdea[];
+  isSuggestingIdeas?: boolean;
+  onRefreshIdeas?: () => void;
+  onSelectModel(model: string): void;
+  onCustomModelChange(model: string): void;
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
   onGenerate(instrumentId: string | null, prompt: string): Promise<void>;
@@ -28,25 +42,26 @@ export interface ComposerDockProps {
 
 const CATEGORIES: InstrumentCategory[] = ["Keys", "Bass", "Guitar", "Orchestral", "Synth"];
 
-const QUICK_IDEAS = [
+// eslint-disable-next-line react-refresh/only-export-components -- Static fallback presets shared with App and tests.
+export const QUICK_IDEAS: QuickIdea[] = [
   {
     label: "Neo-soul chords",
-    instrumentId: "electric_piano_1",
+    instrument_id: "electric_piano_1",
     prompt: "Warm lush 9th chords with subtle beat-4.5 syncopated anticipations",
   },
   {
     label: "Pocket bass",
-    instrumentId: "electric_bass_finger",
+    instrument_id: "electric_bass_finger",
     prompt: "Grooving fingerstyle bassline locking tightly to chord roots and octaves",
   },
   {
     label: "Top-line lead",
-    instrumentId: "lead_2_sawtooth",
+    instrument_id: "lead_2_sawtooth",
     prompt: "Catchy melodic hook with call-and-response phrasing and final-bar turnaround",
   },
   {
     label: "Warm pad bed",
-    instrumentId: "pad_2_warm",
+    instrument_id: "pad_2_warm",
     prompt: "Sparse sustained atmospheric chord bed leaving space for rhythm",
   },
 ];
@@ -70,6 +85,10 @@ export function ComposerDock({
   loopBars,
   instruments,
   references,
+  models,
+  selectedModel,
+  customModel,
+  lastUsage,
   selectedReferenceId,
   jevEnabled,
   selectedTrack,
@@ -77,6 +96,11 @@ export function ComposerDock({
   isGenerating,
   isUploadingRef,
   isRefiningSelected,
+  ideas,
+  isSuggestingIdeas = false,
+  onRefreshIdeas,
+  onSelectModel,
+  onCustomModelChange,
   onSelectReferenceId,
   onUploadReference,
   onGenerate,
@@ -147,35 +171,130 @@ export function ComposerDock({
       ? 'Refine this part (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
       : 'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
 
+  const activeModelOption = models.find((model) => model.id === selectedModel);
+  const selectedModelTitle =
+    selectedModel === CUSTOM_MODEL_OPTION
+      ? customModel || "Custom OpenRouter Model"
+      : activeModelOption
+        ? `${activeModelOption.label} (${activeModelOption.pricing_hint})`
+        : selectedModel;
+
   return (
     <section
       aria-label="AI composer"
       className="border-t border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[#e8e8e8]"
     >
       <div
-        className="flex flex-wrap items-center gap-1.5 px-2 py-1"
+        className="flex flex-wrap items-center gap-2 px-2 py-1"
         style={{
           backgroundImage:
             "linear-gradient(to right, var(--mc-caption-1), var(--mc-caption-2))",
         }}
       >
-        <span
-          className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
-          aria-hidden="true"
-        />
-        <h2 className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#e6e6e6]">
-          {selectedTrack ? `AI — REFINE: ${selectedTrack.name}` : "AI — ADD LAYER"}
-        </h2>
-        {selectedTrack && (
-          <button
-            type="button"
-            aria-label="Back to add layer"
-            onClick={onClearSelection}
-            className="ml-auto text-[9px] font-semibold uppercase tracking-[0.04em] text-[#bdbdbd] transition hover:text-[#f0f0f0]"
-          >
-            ＋ back to ADD LAYER
-          </button>
-        )}
+        <div className="flex items-center gap-1.5">
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
+            aria-hidden="true"
+          />
+          <h2 className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#e6e6e6]">
+            {selectedTrack ? `AI — REFINE: ${selectedTrack.name}` : "AI — ADD LAYER"}
+          </h2>
+          {selectedTrack && (
+            <button
+              type="button"
+              aria-label="Back to add layer"
+              onClick={onClearSelection}
+              className="ml-1.5 rounded-[3px] border border-[#6a6a6a]/60 bg-[#2a2a2a]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#d4d4d4] transition hover:border-[#9a9a9a] hover:text-[#ffffff]"
+            >
+              ＋ back to ADD LAYER
+            </button>
+          )}
+        </div>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5">
+            <label
+              htmlFor="model-select"
+              className="text-[10px] font-semibold tracking-[0.03em] text-[#d4d4d8]"
+            >
+              Model
+            </label>
+            <div className="inline-flex h-[24px] items-center rounded-[5px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+              <span className="relative inline-flex h-full items-center">
+                <span
+                  className="pointer-events-none absolute left-2 z-10 flex items-center"
+                  aria-hidden="true"
+                >
+                  <Sparkles className="h-3 w-3 text-[var(--mc-orange)]" />
+                </span>
+                <select
+                  id="model-select"
+                  name="model"
+                  aria-label="Model"
+                  value={selectedModel}
+                  title={selectedModelTitle}
+                  onChange={(event) => onSelectModel(event.target.value)}
+                  className="mc-select h-full min-w-[165px] max-w-[225px] cursor-pointer appearance-none truncate bg-transparent py-0 pl-6 pr-6 text-[11px] font-medium leading-none text-[#e4e4e7] outline-none"
+                >
+                  {models.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.label} ({model.pricing_hint})
+                    </option>
+                  ))}
+                  <option value={CUSTOM_MODEL_OPTION}>Custom OpenRouter Model...</option>
+                </select>
+                <ChevronDown
+                  className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
+                  aria-hidden="true"
+                />
+              </span>
+            </div>
+          </div>
+
+          {selectedModel === CUSTOM_MODEL_OPTION && (
+            <>
+              <label htmlFor="custom-model-input" className="sr-only">
+                Custom OpenRouter model ID
+              </label>
+              <input
+                id="custom-model-input"
+                type="text"
+                value={customModel}
+                onChange={(event) => onCustomModelChange(event.target.value)}
+                placeholder="provider/model-id"
+                className="h-[24px] w-44 rounded-[5px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11px] text-[#e4e4e7] placeholder:text-[#6a6a72] outline-none transition focus-visible:border-[var(--mc-orange)]"
+              />
+            </>
+          )}
+
+          {lastUsage && (
+            <div
+              aria-live="polite"
+              className="mc-mono inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#28282d] bg-[var(--mc-header-control)] px-2.5 text-[10px] leading-none text-[#b4b4bc]"
+            >
+              {lastUsage.routed_via === "jev_deterministic" ? (
+                <>
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
+                    aria-hidden="true"
+                  />
+                  <span className="font-semibold text-[var(--mc-green)]">
+                    Jev Instant ({lastUsage.jev_action})
+                  </span>
+                </>
+              ) : (
+                <span>
+                  {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
+                  {lastUsage.model}
+                  {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
+                </span>
+              )}
+              {" · "}
+              {lastUsage.total_tokens} tok
+              {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
+            </div>
+          )}
+        </div>
       </div>
 
       {selectedTrack && (
@@ -351,13 +470,13 @@ export function ComposerDock({
           </form>
 
           <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1.5">
-            {QUICK_IDEAS.map((idea) => (
+            {(ideas ?? QUICK_IDEAS).map((idea, index) => (
               <button
-                key={idea.label}
+                key={`${idea.label}-${index}`}
                 type="button"
                 disabled={isGenerating}
                 onClick={() => {
-                  setInstrumentId(idea.instrumentId);
+                  setInstrumentId(idea.instrument_id);
                   setAddPrompt(idea.prompt);
                 }}
                 className={CHIP_CLASS}
@@ -365,6 +484,21 @@ export function ComposerDock({
                 {idea.label}
               </button>
             ))}
+            {onRefreshIdeas && (
+              <button
+                type="button"
+                aria-label="Refresh prompt ideas"
+                title="Refresh prompt ideas"
+                disabled={isGenerating || isSuggestingIdeas}
+                onClick={onRefreshIdeas}
+                className="inline-flex h-[19px] items-center justify-center rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 text-[9px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-2.5 w-2.5 ${isSuggestingIdeas ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
           </div>
         </>
       )}

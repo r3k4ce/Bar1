@@ -195,4 +195,57 @@ describe("ChannelRack", () => {
     expect(screen.getByLabelText("8-bar track")).toBeInTheDocument();
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
   });
+
+  it("renders chord preview toggle in CHORDS label cell and highlights active preview bar", () => {
+    const onToggleChordPreview = vi.fn();
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["   ", ""],
+          onToggleChordPreview,
+        })}
+      />,
+    );
+
+    const previewBtn = screen.getByRole("button", { name: "Preview chord progression" });
+    expect(previewBtn).toBeDisabled();
+
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Cm9", "", "G7", ""],
+          isPreviewingChords: false,
+          previewChordBarIndex: null,
+          onToggleChordPreview,
+        })}
+      />,
+    );
+
+    const enabledBtn = screen.getByRole("button", { name: "Preview chord progression" });
+    expect(enabledBtn).toBeEnabled();
+    expect(screen.getByLabelText("Bar 1")).not.toHaveClass("border-[var(--mc-orange)]");
+    expect(screen.getByLabelText("Bar 2")).not.toHaveClass("border-[var(--mc-orange)]");
+
+    fireEvent.click(enabledBtn);
+    expect(onToggleChordPreview).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Cm9", "", "G7", ""],
+          isPreviewingChords: true,
+          previewChordBarIndex: 1,
+          onToggleChordPreview,
+        })}
+      />,
+    );
+
+    const stopBtn = screen.getByRole("button", { name: "Stop chord preview" });
+    expect(stopBtn).toBeEnabled();
+    expect(screen.getByLabelText("Bar 2")).toHaveClass("border-[var(--mc-orange)]", "ring-1");
+    expect(screen.getByLabelText("Bar 1")).not.toHaveClass("border-[var(--mc-orange)]");
+
+    fireEvent.click(stopBtn);
+    expect(onToggleChordPreview).toHaveBeenCalledTimes(2);
+  });
 });

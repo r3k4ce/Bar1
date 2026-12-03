@@ -1,4 +1,4 @@
-import { Shuffle, Trash2 } from "lucide-react";
+import { Play, Shuffle, Square, Trash2 } from "lucide-react";
 import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
 import { ChannelRow } from "./ChannelRow";
 
@@ -6,6 +6,8 @@ export interface ChannelRackProps {
   displayBars: LoopBars;
   chords: string[];
   isSuggesting: boolean;
+  isPreviewingChords?: boolean;
+  previewChordBarIndex?: number | null;
   tracks: TrackData[];
   selectedTrackId: string | null;
   undoByTrackId: Record<string, TrackData>;
@@ -18,6 +20,7 @@ export interface ChannelRackProps {
   onUpdateChordBar(barIndex: number, symbol: string): void;
   onSuggestChords(): void;
   onClearChords(): void;
+  onToggleChordPreview?: () => void;
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
@@ -34,12 +37,14 @@ const CAPTION_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#2a2a2a] px-1.5 py-0.5 text-[8.5px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
 
 const CHORD_CELL_CLASS =
-  "mc-mono h-[24px] w-full min-w-0 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1 pb-0.5 pt-[9px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+  "mc-mono h-[24px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[9px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
 
 export function ChannelRack({
   displayBars,
   chords,
   isSuggesting,
+  isPreviewingChords = false,
+  previewChordBarIndex = null,
   tracks,
   selectedTrackId,
   undoByTrackId,
@@ -52,6 +57,7 @@ export function ChannelRack({
   onUpdateChordBar,
   onSuggestChords,
   onClearChords,
+  onToggleChordPreview,
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
@@ -110,8 +116,26 @@ export function ChannelRack({
       </div>
 
       <div className="flex items-stretch gap-1 border-b border-[#2e2e2e] bg-[#2f2f2f] px-1.5 py-1">
-        <div className="flex w-[150px] shrink-0 items-center rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
-          CHORDS
+        <div className="flex w-[150px] shrink-0 items-center justify-between rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
+          <span>CHORDS</span>
+          <button
+            type="button"
+            aria-label={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
+            title={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
+            disabled={!isPreviewingChords && !hasChords}
+            onClick={onToggleChordPreview}
+            className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              isPreviewingChords
+                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
+                : "border-[#2a2a2a] bg-[#3b3b3b] text-[#d4d4d4] hover:border-[#6a6a6a] hover:text-white"
+            }`}
+          >
+            {isPreviewingChords ? (
+              <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+            )}
+          </button>
         </div>
         <div
           className={
@@ -122,6 +146,7 @@ export function ChannelRack({
         >
           {Array.from({ length: displayBars }, (_, idx) => {
             const value = chords[idx] ?? "";
+            const isActivePreviewBar = previewChordBarIndex === idx;
             const mirroredPlaceholder =
               displayBars === 8 && idx >= 4 && !value.trim() && chords[idx - 4]?.trim()
                 ? chords[idx - 4]!.trim()
@@ -140,7 +165,11 @@ export function ChannelRack({
                   value={value}
                   onChange={(event) => onUpdateChordBar(idx, event.target.value)}
                   placeholder={mirroredPlaceholder}
-                  className={CHORD_CELL_CLASS}
+                  className={`${CHORD_CELL_CLASS} ${
+                    isActivePreviewBar
+                      ? "border-[var(--mc-orange)] ring-1 ring-[var(--mc-orange)]/40"
+                      : "border-[var(--mc-seam-2)]"
+                  }`}
                 />
               </div>
             );

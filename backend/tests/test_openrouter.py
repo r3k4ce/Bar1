@@ -4,6 +4,7 @@ from typing import Any
 import httpx
 import pytest
 
+from midi_comp_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
 from midi_comp_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
@@ -12,7 +13,7 @@ from midi_comp_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
-from midi_comp_backend.schemas import LoopSettings, NoteEvent, TrackData
+from midi_comp_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:
@@ -409,3 +410,198 @@ async def test_refine_track_uses_target_track_bars_not_settings_bars() -> None:
     assert "8 bars of 4/4" in captured_prompt
     assert refined.bars == 8
     assert any(n.start_beat == 26.0 for n in refined.notes)
+
+
+@pytest.mark.anyio
+async def test_suggest_next_ideas_uses_free_model_and_skips_unknown_instruments() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured_bodies.append(body)
+        payload = {
+            "ideas": [
+                {
+                    "label": "Pocket bass",
+                    "instrument_id": "electric_bass_finger",
+                    "prompt": "Syncopated root-fifth bass locking to bar 1.",
+                },
+                {
+                    "label": "Bogus instrument",
+                    "instrument_id": "laser_kazoo",
+                    "prompt": "Should be skipped because id is invalid.",
+                },
+                {
+                    "label": "Bell shimmer",
+                    "instrument_id": "vibraphone",
+                    "prompt": "Sparse upper-register vibraphone color tones.",
+                },
+                {
+                    "label": "Clean guitar skank",
+                    "instrument_id": "electric_guitar_clean",
+                    "prompt": "Offbeat R&B double-stops on beats 2 and 4.",
+                },
+                {
+                    "label": "Warm string swell",
+                    "instrument_id": "string_ensemble_1",
+                    "prompt": "Legato counter-line rising into bar 4.",
+                },
+            ]
+        }
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemma-3-27b-it:free",
+                "choices": [{"message": {"content": json.dumps(payload)}}],
+            },
+        )
+
+    existing = [
+        TrackData(
+            id="t1",
+            name="Warm Rhodes",
+            instrument_id="electric_piano_1",
+            musical_summary="Lush Am9 chords",
+            notes=[NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=80)],
+        )
+    ]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        ideas = await client.suggest_next_ideas(
+            settings=LoopSettings(
+                key_root="A",
+                key_mode="minor",
+                bpm=92,
+                bars=4,
+                genre="lofi_neosoul",
+                chords=["Am9", "Fmaj7", "Dm9", "E7alt"],
+            ),
+            existing_tracks=existing,
+            exclude_labels=["Neo-soul chords"],
+        )
+
+    assert len(captured_bodies) == 1
+    assert captured_bodies[0]["model"] == DEFAULT_SUGGESTIONS_MODEL
+    assert DEFAULT_SUGGESTIONS_MODEL == "openrouter/free"
+    user_msg = captured_bodies[0]["messages"][-1]["content"]
+    assert "Warm Rhodes" in user_msg
+    assert "Neo-soul chords" in user_msg
+    assert "Am9" in user_msg
+
+    assert len(ideas) == 4
+    assert all(isinstance(idea, QuickIdea) for idea in ideas)
+    assert [idea.instrument_id for idea in ideas] == [
+        "electric_bass_finger",
+        "vibraphone",
+        "electric_guitar_clean",
+        "string_ensemble_1",
+    ]
+
+
+@pytest.mark.anyio
+async def test_suggest_next_ideas_retries_without_response_format_and_reasoning_on_400() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            assert "response_format" in body
+            assert "reasoning" in body
+            return httpx.Response(400, text="unsupported parameter: response_format")
+        if len(calls) == 2:
+            assert "response_format" not in body
+            assert "reasoning" in body
+            return httpx.Response(400, text="unsupported parameter: reasoning")
+        assert "response_format" not in body
+        assert "reasoning" not in body
+        return httpx.Response(
+            200,
+            json={
+                "model": "openrouter/free",
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "Here are two ideas:\n```json\n"
+                                + json.dumps(
+                                    {
+                                        "ideas": [
+                                            {
+                                                "label": "Sub bass pulse",
+                                                "instrument_id": "synth_bass_1",
+                                                "prompt": "Driving 8th-note sub roots.",
+                                            },
+                                            {
+                                                "label": "Hook lead",
+                                                "instrument_id": "lead_2_sawtooth",
+                                                "prompt": "Call-and-response synth hook.",
+                                            },
+                                        ]
+                                    }
+                                )
+                                + "\n```"
+                            )
+                        }
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        ideas = await client.suggest_next_ideas(
+            settings=LoopSettings(),
+            existing_tracks=[],
+            exclude_labels=[],
+        )
+
+    assert len(calls) == 3
+    assert [idea.label for idea in ideas] == ["Sub bass pulse", "Hook lead"]
+
+
+@pytest.mark.anyio
+async def test_suggest_next_ideas_errors_on_missing_key_or_zero_valid_ideas() -> None:
+    no_key = OpenRouterClient(config=OpenRouterConfig(api_key=""))
+    with pytest.raises(MissingApiKeyError):
+        await no_key.suggest_next_ideas(LoopSettings(), [], [])
+
+    def bad_ideas_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "openrouter/free",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "ideas": [
+                                        {
+                                            "label": "Bad",
+                                            "instrument_id": "not_real",
+                                            "prompt": "Nope",
+                                        }
+                                    ]
+                                }
+                            )
+                        }
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(bad_ideas_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        with pytest.raises(GenerationParseError):
+            await client.suggest_next_ideas(LoopSettings(), [], [])

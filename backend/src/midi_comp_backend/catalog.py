@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 KeyMode = Literal[
     "major",
@@ -40,6 +40,14 @@ class ModelPreset(BaseModel):
     provider: str
     pricing_hint: str
     notes: str
+
+
+class QuickIdea(BaseModel):
+    """Suggested next-layer composition prompt chip."""
+
+    label: str = Field(min_length=1, max_length=60)
+    instrument_id: str
+    prompt: str = Field(min_length=1, max_length=500)
 
 
 INSTRUMENTS: tuple[InstrumentSpec, ...] = (
@@ -174,6 +182,7 @@ INSTRUMENTS: tuple[InstrumentSpec, ...] = (
 INSTRUMENTS_BY_ID: dict[str, InstrumentSpec] = {inst.id: inst for inst in INSTRUMENTS}
 
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+DEFAULT_SUGGESTIONS_MODEL = "openrouter/free"
 DEFAULT_JEV_MODEL = "typesafe/jev-latest"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
@@ -271,3 +280,47 @@ def get_instrument(instrument_id: str) -> InstrumentSpec:
     if instrument_id not in INSTRUMENTS_BY_ID:
         raise ValueError(f"Unknown instrument_id: {instrument_id!r}")
     return INSTRUMENTS_BY_ID[instrument_id]
+
+
+DEFAULT_QUICK_IDEAS: tuple[QuickIdea, ...] = (
+    QuickIdea(
+        label="Neo-soul chords",
+        instrument_id="electric_piano_1",
+        prompt="Warm lush 9th chords with subtle beat-4.5 syncopated anticipations",
+    ),
+    QuickIdea(
+        label="Pocket bass",
+        instrument_id="electric_bass_finger",
+        prompt="Grooving fingerstyle bassline locking tightly to chord roots and octaves",
+    ),
+    QuickIdea(
+        label="Top-line lead",
+        instrument_id="lead_2_sawtooth",
+        prompt="Catchy melodic hook with call-and-response phrasing and final-bar turnaround",
+    ),
+    QuickIdea(
+        label="Warm pad bed",
+        instrument_id="pad_2_warm",
+        prompt="Sparse sustained atmospheric chord bed leaving space for rhythm",
+    ),
+    QuickIdea(
+        label="Funky guitar skank",
+        instrument_id="electric_guitar_clean",
+        prompt="Tight syncopated chord stabs on the offbeats leaving room on beat 1",
+    ),
+    QuickIdea(
+        label="Pizzicato bounce",
+        instrument_id="pizzicato_strings",
+        prompt="Playful plucked rhythmic ostinato weaving around the harmonic changes",
+    ),
+    QuickIdea(
+        label="Brass horn stabs",
+        instrument_id="brass_section",
+        prompt="Punchy soulful horn accents answering phrases at bar endings",
+    ),
+    QuickIdea(
+        label="Bell shimmer",
+        instrument_id="vibraphone",
+        prompt="Airy upper-register mallet chord extensions and gentle turnaround fills",
+    ),
+)

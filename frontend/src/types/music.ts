@@ -90,6 +90,18 @@ export interface SuggestChordsResponse {
   genre_used: string;
 }
 
+export interface QuickIdea {
+  label: string;
+  instrument_id: string;
+  prompt: string;
+}
+
+export interface SuggestIdeasResponse {
+  ideas: QuickIdea[];
+  model_used: string | null;
+  fallback_used: boolean;
+}
+
 export interface UsageStats {
   model: string;
   prompt_tokens: number;

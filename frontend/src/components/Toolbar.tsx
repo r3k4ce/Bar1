@@ -5,7 +5,6 @@ import {
   Play,
   RotateCcw,
   Save,
-  Sparkles,
   Square,
   Volume2,
 } from "lucide-react";
@@ -16,13 +15,9 @@ import type {
   KeyMode,
   LoopBars,
   LoopSettings,
-  ModelOption,
   SwingGrid,
-  UsageStats,
 } from "../types/music";
 import { DragNumber } from "./DragNumber";
-
-export const CUSTOM_MODEL_OPTION = "__custom__";
 
 export interface ToolbarProps {
   settings: LoopSettings;
@@ -31,27 +26,20 @@ export interface ToolbarProps {
   keyModes: KeyMode[];
   modeLabels: Record<KeyMode, string>;
   genres: GenreOption[];
-  models: ModelOption[];
-  selectedModel: string;
-  customModel: string;
   jevEnabled: boolean;
   isPlaying: boolean;
   isLoadingAudio: boolean;
   currentBeat: number;
   metronomeEnabled: boolean;
   hasTracks: boolean;
-  lastUsage: UsageStats | null;
   activeArrangementName?: string | null;
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
-  onPlay(): void;
-  onStop(): void;
+  onTogglePlay(): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
   onSelectGenre(genreId: string): void;
   onToggleMetronome(): void;
-  onSelectModel(model: string): void;
-  onCustomModelChange(model: string): void;
   onSave?(): void;
   onOpenLibrary?(): void;
   onExportFullMidi(): void;
@@ -65,7 +53,6 @@ interface SelectTriggerProps {
   value: string;
   title?: string;
   selectClassName?: string;
-  leadingIcon?: ReactNode;
   onChange: (value: string) => void;
   children: ReactNode;
 }
@@ -77,17 +64,11 @@ function SelectTrigger({
   value,
   title,
   selectClassName = "",
-  leadingIcon,
   onChange,
   children,
 }: SelectTriggerProps) {
   return (
     <span className="relative inline-flex items-center">
-      {leadingIcon && (
-        <span className="pointer-events-none absolute left-2 z-10 flex items-center" aria-hidden="true">
-          {leadingIcon}
-        </span>
-      )}
       <select
         id={id}
         name={name}
@@ -95,9 +76,7 @@ function SelectTrigger({
         value={value}
         title={title}
         onChange={(event) => onChange(event.target.value)}
-        className={`mc-select appearance-none cursor-pointer bg-transparent py-0 text-[11.5px] font-medium leading-none text-[#e4e4e7] outline-none ${
-          leadingIcon ? "pl-6 pr-6" : "pl-2.5 pr-6"
-        } ${selectClassName}`}
+        className={`mc-select appearance-none cursor-pointer bg-transparent py-0 pl-2.5 pr-6 text-[11.5px] font-medium leading-none text-[#e4e4e7] outline-none ${selectClassName}`}
       >
         {children}
       </select>
@@ -116,7 +95,6 @@ interface ToolbarSelectProps {
   value: string;
   title?: string;
   selectClassName?: string;
-  leadingIcon?: ReactNode;
   onChange: (value: string) => void;
   children: ReactNode;
 }
@@ -128,7 +106,6 @@ function ToolbarSelect({
   value,
   title,
   selectClassName = "",
-  leadingIcon,
   onChange,
   children,
 }: ToolbarSelectProps) {
@@ -148,7 +125,6 @@ function ToolbarSelect({
           value={value}
           title={title}
           selectClassName={`h-full ${selectClassName}`}
-          leadingIcon={leadingIcon}
           onChange={onChange}
         >
           {children}
@@ -170,27 +146,20 @@ export function Toolbar({
   keyModes,
   modeLabels,
   genres,
-  models,
-  selectedModel,
-  customModel,
   jevEnabled,
   isPlaying,
   isLoadingAudio,
   currentBeat,
   metronomeEnabled,
   hasTracks,
-  lastUsage,
   activeArrangementName = null,
   isDirty = false,
   savedCount = 0,
   isSaving = false,
-  onPlay,
-  onStop,
+  onTogglePlay,
   onUpdateSettings,
   onSelectGenre,
   onToggleMetronome,
-  onSelectModel,
-  onCustomModelChange,
   onSave,
   onOpenLibrary,
   onExportFullMidi,
@@ -236,14 +205,6 @@ export function Toolbar({
     }
   };
 
-  const activeModelOption = models.find((model) => model.id === selectedModel);
-  const selectedModelTitle =
-    selectedModel === CUSTOM_MODEL_OPTION
-      ? customModel || "Custom OpenRouter Model"
-      : activeModelOption
-        ? `${activeModelOption.label} (${activeModelOption.pricing_hint})`
-        : selectedModel;
-
   return (
     <header className="border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] text-[#e8e8e8]">
       {/* Tier 1: Brand, Transport Deck, and Primary File Actions */}
@@ -276,26 +237,28 @@ export function Toolbar({
         </div>
 
         <div className="inline-flex flex-wrap items-center gap-2 rounded-[8px] border border-[#26262b] bg-[var(--mc-header-well)] px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={isPlaying || !hasTracks}
-              onClick={onPlay}
-              className="inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border border-[#e0861c] bg-[var(--mc-orange)] px-2.5 text-[11px] font-bold text-[#161618] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-              Play
-            </button>
-            <button
-              type="button"
-              disabled={!isPlaying}
-              onClick={onStop}
-              className="inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border border-[var(--mc-header-border-strong)] bg-[#232327] px-2.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#2d2d33] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-              Stop
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={!isPlaying && !hasTracks}
+            onClick={onTogglePlay}
+            className={`inline-flex h-[26px] min-w-[64px] items-center justify-center gap-1.5 rounded-[5px] border px-2.5 text-[11px] transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              isPlaying
+                ? "border-[var(--mc-header-border-strong)] bg-[#232327] font-semibold text-[#f4f4f5] hover:border-[#4b4b56] hover:bg-[#2d2d33]"
+                : "border-[#e0861c] bg-[var(--mc-orange)] font-bold text-[#161618] hover:bg-[#ffb057]"
+            }`}
+          >
+            {isPlaying ? (
+              <>
+                <Square className="h-3 w-3 fill-current text-[var(--mc-orange)]" aria-hidden="true" />
+                Stop
+              </>
+            ) : (
+              <>
+                <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                Play
+              </>
+            )}
+          </button>
 
           <div
             className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
@@ -391,8 +354,8 @@ export function Toolbar({
         </div>
       </div>
 
-      {/* Tier 2: Session Musical Parameters and AI Model Selection */}
-      <div className="flex min-h-[40px] flex-wrap items-center gap-x-3 gap-y-1.5 bg-[var(--mc-header-sub)] px-3 py-1.5">
+      {/* Tier 2: Session Musical Parameters */}
+      <div className="flex min-h-[40px] flex-wrap items-center justify-center gap-x-3 gap-y-1.5 bg-[var(--mc-header-sub)] px-3 py-1.5">
         <div className="inline-flex items-center gap-1.5">
           <span className={SECTION_LABEL_CLASS}>Bars</span>
           <div role="group" aria-label="Loop length" className={SEGMENT_GROUP_CLASS}>
@@ -513,70 +476,6 @@ export function Toolbar({
               );
             })}
           </div>
-        </div>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <ToolbarSelect
-            id="model-select"
-            name="model"
-            label="Model"
-            value={selectedModel}
-            title={selectedModelTitle}
-            selectClassName="min-w-[165px] max-w-[215px] truncate"
-            leadingIcon={<Sparkles className="h-3 w-3 text-[var(--mc-orange)]" />}
-            onChange={onSelectModel}
-          >
-            {models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.label} ({model.pricing_hint})
-              </option>
-            ))}
-            <option value={CUSTOM_MODEL_OPTION}>Custom OpenRouter Model...</option>
-          </ToolbarSelect>
-
-          {selectedModel === CUSTOM_MODEL_OPTION && (
-            <>
-              <label htmlFor="custom-model-input" className="sr-only">
-                Custom OpenRouter model ID
-              </label>
-              <input
-                id="custom-model-input"
-                type="text"
-                value={customModel}
-                onChange={(event) => onCustomModelChange(event.target.value)}
-                placeholder="provider/model-id"
-                className="h-[28px] w-44 rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] text-[#e4e4e7] placeholder:text-[#6a6a72] outline-none transition focus-visible:border-[var(--mc-orange)]"
-              />
-            </>
-          )}
-
-          {lastUsage && (
-            <div
-              aria-live="polite"
-              className="mc-mono inline-flex h-[24px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#28282d] bg-[var(--mc-header-control)] px-2.5 text-[10.5px] leading-none text-[#9ca3af]"
-            >
-              {lastUsage.routed_via === "jev_deterministic" ? (
-                <>
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
-                    aria-hidden="true"
-                  />
-                  <span className="font-semibold text-[var(--mc-green)]">
-                    Jev Instant ({lastUsage.jev_action})
-                  </span>
-                </>
-              ) : (
-                <span>
-                  {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
-                  {lastUsage.model}
-                  {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
-                </span>
-              )}
-              {" · "}
-              {lastUsage.total_tokens} tok
-              {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
-            </div>
-          )}
         </div>
       </div>
 

@@ -2,7 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import * as client from "./api/client";
-import type { AppConfig, TrackData, TrackGenerationResponse } from "./types/music";
+import type {
+  AppConfig,
+  SuggestIdeasResponse,
+  TrackData,
+  TrackGenerationResponse,
+} from "./types/music";
 
 const engineMocks = vi.hoisted(() => ({
   start: vi.fn().mockResolvedValue(undefined),
@@ -10,6 +15,8 @@ const engineMocks = vi.hoisted(() => ({
   dispose: vi.fn(),
   updateState: vi.fn(),
   getCurrentBeat: vi.fn().mockReturnValue(2.0),
+  previewChords: vi.fn().mockResolvedValue(true),
+  stopPreview: vi.fn(),
 }));
 
 vi.mock("./audio/engine", () => ({
@@ -230,27 +237,28 @@ describe("App studio workflow", () => {
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(genSpy).toHaveBeenCalledTimes(1);
 
-    // Play/Stop are separate buttons with inverse disabled states.
+    // Play/Stop is a single button that toggles between Play and Stop.
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
     const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
 
     fireEvent.click(playButton());
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
-    expect(playButton()).toBeDisabled();
     expect(stopButton()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Play$/i })).not.toBeInTheDocument();
 
     // Stop via button click, then restart and test Spacebar shortcut.
     fireEvent.click(stopButton());
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
     expect(playButton()).toBeEnabled();
-    expect(stopButton()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).not.toBeInTheDocument();
 
     fireEvent.click(playButton());
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(playButton()).toBeDisabled());
+    await waitFor(() => expect(stopButton()).toBeEnabled());
     document.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
     await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(2));
     expect(playButton()).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).not.toBeInTheDocument();
 
     // Click the channel row: selection reveals refine mode in the dock.
     fireEvent.click(rowFor("Warm Rhodes"));
@@ -522,7 +530,7 @@ describe("App studio workflow", () => {
     engineMocks.start.mockResolvedValueOnce(undefined);
     fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Play$/i })).toBeDisabled(),
+      expect(screen.getByRole("button", { name: /^Stop$/i })).toBeEnabled(),
     );
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
     expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
@@ -773,10 +781,11 @@ describe("App studio workflow", () => {
     expect(row).toHaveFocus();
 
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
+    const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
 
     // Space while the row is focused starts playback and must NOT select the row.
     fireEvent.keyDown(row, { key: " ", code: "Space" });
-    await waitFor(() => expect(playButton()).toBeDisabled());
+    await waitFor(() => expect(stopButton()).toBeEnabled());
     expect(engineMocks.start).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("AI — REFINE: Warm Rhodes")).not.toBeInTheDocument();
@@ -1152,8 +1161,10 @@ describe("App studio workflow", () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
-    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
       this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
     });
 
     const savedOne = {
@@ -1283,7 +1294,8 @@ describe("App studio workflow", () => {
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith("arr-2"));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
     expect(screen.queryByText("Warm Rhodes")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
 
@@ -1291,8 +1303,10 @@ describe("App studio workflow", () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
-    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
       this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
     });
 
     const saved = {
@@ -1356,8 +1370,10 @@ describe("App studio workflow", () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
       this.setAttribute("open", "");
     });
-    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
       this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
     });
 
     generate(GENERATED_TRACK);
@@ -1381,5 +1397,429 @@ describe("App studio workflow", () => {
 
     expect(spaceEvent.defaultPrevented).toBe(false);
     expect(engineMocks.start).not.toHaveBeenCalled();
+  });
+
+  it("prevents Spacebar keyup button activation after global shortcut toggles focused Play/Stop button", async () => {
+    generate(GENERATED_TRACK);
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    const transportButton = screen.getByRole("button", { name: /^Play$/i });
+    transportButton.focus();
+    fireEvent.click(transportButton);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Stop$/i })).toBeEnabled(),
+    );
+
+    const keyDownEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    transportButton.dispatchEvent(keyDownEvent);
+    expect(keyDownEvent.defaultPrevented).toBe(true);
+    await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(1));
+
+    const keyUpEvent = new KeyboardEvent("keyup", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    transportButton.dispatchEvent(keyUpEvent);
+    expect(keyUpEvent.defaultPrevented).toBe(true);
+  });
+
+  it("auto-refreshes quick-idea chips after generating tracks and resets on loop clear/delete while ignoring late responses", async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: true,
+    });
+
+    let resolveFirstSuggest!: (value: SuggestIdeasResponse) => void;
+    const firstSuggestPromise = new Promise<SuggestIdeasResponse>((resolve) => {
+      resolveFirstSuggest = resolve;
+    });
+    let resolveStaleSuggest!: (value: SuggestIdeasResponse) => void;
+    const staleSuggestPromise = new Promise<SuggestIdeasResponse>((resolve) => {
+      resolveStaleSuggest = resolve;
+    });
+
+    const suggestIdeasSpy = vi
+      .spyOn(client, "suggestIdeas")
+      .mockReturnValueOnce(firstSuggestPromise)
+      .mockReturnValueOnce(staleSuggestPromise);
+
+    generate(GENERATED_TRACK);
+    generate(SECOND_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+    expect(suggestIdeasSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
+
+    // Generating first track triggers background suggestIdeas with existing_tracks.
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(1));
+    expect(suggestIdeasSpy.mock.calls[0]?.[0]).toMatchObject({
+      existing_tracks: [GENERATED_TRACK],
+    });
+    expect(suggestIdeasSpy.mock.calls[0]?.[1]).toBeInstanceOf(AbortSignal);
+
+    await act(async () => {
+      resolveFirstSuggest({
+        ideas: [
+          {
+            label: "Walking bass",
+            instrument_id: "electric_bass_finger",
+            prompt: "Lock a walking bassline under the Rhodes chords",
+          },
+        ],
+        model_used: "openai/gpt-5.4-nano",
+        fallback_used: false,
+      });
+      await firstSuggestPromise;
+    });
+
+    expect(await screen.findByRole("button", { name: "Walking bass" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Neo-soul chords" })).not.toBeInTheDocument();
+
+    // Generate second track, triggering an in-flight suggestion request, then clear loop before it settles.
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+    await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(2));
+    const staleSignal = suggestIdeasSpy.mock.calls[1]?.[1];
+    expect(staleSignal?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
+    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(staleSignal?.aborted).toBe(true);
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Walking bass" })).not.toBeInTheDocument();
+
+    // Resolving the stale response afterwards must NOT overwrite QUICK_IDEAS.
+    await act(async () => {
+      resolveStaleSuggest({
+        ideas: [
+          {
+            label: "Stale ghost idea",
+            instrument_id: "electric_piano_1",
+            prompt: "Should be ignored",
+          },
+        ],
+        model_used: "openai/gpt-5.4-nano",
+        fallback_used: false,
+      });
+      await staleSuggestPromise;
+    });
+    expect(screen.queryByRole("button", { name: "Stale ghost idea" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
+  });
+
+  it("manual refresh passes current chip labels as exclude_labels even with zero tracks and resets on last track delete", async () => {
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: true,
+    });
+
+    const suggestIdeasSpy = vi
+      .spyOn(client, "suggestIdeas")
+      .mockResolvedValueOnce({
+        ideas: [
+          {
+            label: "Bouncy clav",
+            instrument_id: "electric_piano_1",
+            prompt: "Syncopated funk clavinet comp",
+          },
+        ],
+        model_used: null,
+        fallback_used: true,
+      })
+      .mockResolvedValueOnce({
+        ideas: [
+          {
+            label: "Sub bass drop",
+            instrument_id: "electric_bass_finger",
+            prompt: "Deep sub bass groove",
+          },
+        ],
+        model_used: "openai/gpt-5.4-nano",
+        fallback_used: false,
+      });
+    generate(GENERATED_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    // Manual refresh works even when tracks.length === 0 and excludes current labels.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
+    await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(1));
+    expect(suggestIdeasSpy.mock.calls[0]?.[0]).toMatchObject({
+      existing_tracks: [],
+      exclude_labels: ["Neo-soul chords", "Pocket bass", "Top-line lead", "Warm pad bed"],
+    });
+    expect(await screen.findByRole("button", { name: "Bouncy clav" })).toBeInTheDocument();
+
+    // Generate a track -> auto-refreshes -> then delete last track -> resets back to QUICK_IDEAS.
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Sub bass drop" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
+    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sub bass drop" })).not.toBeInTheDocument();
+  });
+
+  it("previews chords with active bar highlight, stops main playback, and cancels on transport/reset/clear/load", async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement, value?: string) {
+      this.returnValue = value ?? "";
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+
+    const savedArrangement = {
+      id: "arr-preview",
+      name: "Saved Groove",
+      created_at: "2026-12-02T20:00:00Z",
+      updated_at: "2026-12-02T20:00:00Z",
+      settings: {
+        key_root: "C",
+        key_mode: "major" as const,
+        bpm: 96,
+        bars: 4 as const,
+        genre: "auto",
+        swing: 0,
+        swing_grid: "16th" as const,
+        humanize: 0,
+        chords: ["Cmaj9", "Am9", "Dm9", "G13"],
+      },
+      tracks: [GENERATED_TRACK],
+      metronome_enabled: false,
+    };
+    vi.spyOn(client, "listArrangements").mockResolvedValue([
+      {
+        id: savedArrangement.id,
+        name: savedArrangement.name,
+        created_at: savedArrangement.created_at,
+        updated_at: savedArrangement.updated_at,
+        key_root: "C",
+        key_mode: "major",
+        bpm: 96,
+        bars: 4,
+        genre: "auto",
+        track_count: 1,
+      },
+    ]);
+    vi.spyOn(client, "getArrangement").mockResolvedValueOnce(savedArrangement);
+    generate(GENERATED_TRACK);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    // Disabled when no chords exist.
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
+
+    // Enter chords and generate a track so we can test transport interaction too.
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
+    fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "Fmaj7" } });
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    // Start main playback first, then start chord preview -> stops main playback.
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Stop$/i })).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    expect(engineMocks.stop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /^Play$/i })).toBeEnabled();
+    await waitFor(() => expect(engineMocks.previewChords).toHaveBeenCalledTimes(1));
+    expect(engineMocks.previewChords.mock.calls[0]?.[0]).toEqual(["Am9", "Fmaj7", "", ""]);
+    expect(engineMocks.previewChords.mock.calls[0]?.[1]).toMatchObject({
+      bars: 4,
+      bpm: 110,
+    });
+    expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument();
+
+    // Active bar highlight follows onBarChange and clears on onComplete.
+    const firstCallOpts = engineMocks.previewChords.mock.calls[0]?.[1] as {
+      onBarChange?: (barIndex: number | null) => void;
+      onComplete?: () => void;
+    };
+    act(() => {
+      firstCallOpts.onBarChange?.(1);
+    });
+    expect(screen.getByLabelText("Bar 2")).toHaveClass("border-[var(--mc-orange)]");
+
+    act(() => {
+      firstCallOpts.onComplete?.();
+    });
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Bar 2")).not.toHaveClass("border-[var(--mc-orange)]");
+
+    // Clicking Stop chord preview stops active preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop chord preview" }));
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+
+    // Starting main Play stops active chord preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(2));
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Stop$/i }));
+
+    // Changing bars stops active chord preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "8 Bars" }));
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+
+    // Loading an arrangement stops active chord preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Library (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Saved Groove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
+    await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+
+    // Clearing chords stops active chord preview.
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear chord chart" }));
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(5);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
+
+    // New Loop stops active chord preview.
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Dm9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
+    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(6);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
+  });
+
+  it("resets cleanly when previewChords returns false and ignores stale callbacks after stop", async () => {
+    let resolvePending!: (started: boolean) => void;
+    const pendingPromise = new Promise<boolean>((resolve) => {
+      resolvePending = resolve;
+    });
+    engineMocks.previewChords
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(pendingPromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "???bad" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeEnabled(),
+    );
+    expect(screen.queryByRole("button", { name: "Stop chord preview" })).not.toBeInTheDocument();
+
+    // Start a second preview, cancel via Clear before previewChords resolves, then resolve late.
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Cm9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear chord chart" }));
+    expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
+
+    const secondCallOpts = engineMocks.previewChords.mock.calls[1]?.[1] as {
+      onBarChange?: (barIndex: number | null) => void;
+    };
+    await act(async () => {
+      resolvePending(true);
+      await pendingPromise;
+    });
+    act(() => {
+      secondCallOpts.onBarChange?.(0);
+    });
+
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
+    expect(screen.getByLabelText("Bar 1")).not.toHaveClass("border-[var(--mc-orange)]");
+  });
+
+  it("stops active chord preview when Shuffle Chords replaces the chart", async () => {
+    const suggestSpy = vi.spyOn(client, "suggestChords").mockResolvedValueOnce({
+      chords: ["Dm9", "G13", "Cmaj9", "A7b9"],
+      chord_tones: [],
+      genre_used: "lofi_neosoul",
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
+    fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "Fmaj7" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
+    await waitFor(() => expect(engineMocks.previewChords).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument();
+
+    const callOpts = engineMocks.previewChords.mock.calls[0]?.[1] as {
+      onBarChange?: (barIndex: number | null) => void;
+    };
+    act(() => {
+      callOpts.onBarChange?.(0);
+    });
+    expect(screen.getByLabelText("Bar 1")).toHaveClass("border-[var(--mc-orange)]");
+
+    fireEvent.click(screen.getByRole("button", { name: /Shuffle Chords/i }));
+    await waitFor(() => expect(suggestSpy).toHaveBeenCalledTimes(1));
+
+    await waitFor(() => expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop chord preview" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Bar 1")).not.toHaveClass("border-[var(--mc-orange)]");
+    expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Dm9");
   });
 });

@@ -175,4 +175,259 @@ describe("LoopAudioEngine", () => {
 
     engine.dispose();
   });
+
+  it("previews a 4-bar chord progression with rolled electric_piano_1 notes and bar callbacks", async () => {
+    const requestedInstruments: string[] = [];
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: (_ctx, instrumentName) => {
+        requestedInstruments.push(instrumentName);
+        return sf;
+      },
+    });
+
+    const barChanges: Array<number | null> = [];
+    const onComplete = vi.fn();
+
+    const started = await engine.previewChords(["Cmaj7", "Am7", "Dm7", "G7"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChanges.push(barIndex),
+      onComplete,
+    });
+
+    expect(started).toBe(true);
+    expect(mockContext.resume).toHaveBeenCalledTimes(1);
+    expect(requestedInstruments).toEqual(["electric_piano_1"]);
+
+    // 4 chords x 5 notes (bass C3/A3/D3/G3 + 4 upper tones each) = 20 notes
+    expect(sf.start).toHaveBeenCalledTimes(20);
+    const firstBarCalls = sf.start.mock.calls.slice(0, 5).map((call) => call[0]);
+    expect(firstBarCalls.map((c) => c.note)).toEqual([48, 60, 64, 67, 71]);
+    expect(firstBarCalls[0].time).toBeCloseTo(10.03, 5);
+    expect(firstBarCalls[1].time).toBeCloseTo(10.045, 5);
+    expect(firstBarCalls[2].time).toBeCloseTo(10.06, 5);
+    for (const call of firstBarCalls) {
+      expect(call.duration).toBeCloseTo((3.85 * 60) / 120, 5);
+      expect(call.velocity).toBeGreaterThanOrEqual(74);
+      expect(call.velocity).toBeLessThanOrEqual(82);
+    }
+
+    // Bar 1 (index 1, Am7) starts at beat 4 -> +2.0s at 120 BPM
+    const secondBarCalls = sf.start.mock.calls.slice(5, 10).map((call) => call[0]);
+    expect(secondBarCalls[0].time).toBeCloseTo(12.03, 5);
+
+    vi.advanceTimersByTime(0);
+    expect(barChanges).toEqual([0]);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1]);
+
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1, 2]);
+
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1, 2, 3]);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1, 2, 3, null]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
+
+  it("mirrors 4-bar chord charts across 8 bars during previewChords", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+    const barChanges: Array<number | null> = [];
+    const onComplete = vi.fn();
+
+    const started = await engine.previewChords(["C", "G", "Am", "F"], {
+      bars: 8,
+      bpm: 120,
+      onBarChange: (barIndex) => barChanges.push(barIndex),
+      onComplete,
+    });
+
+    expect(started).toBe(true);
+    // 8 bars x 4 notes each = 32 notes
+    expect(sf.start).toHaveBeenCalledTimes(32);
+    // Bar 5 (index 4) mirrors Bar 1 (index 0) at beat 16 -> +8.0s at 120 BPM
+    const bar0Notes = sf.start.mock.calls.slice(0, 4).map((c) => c[0].note);
+    const bar4Calls = sf.start.mock.calls.slice(16, 20).map((c) => c[0]);
+    expect(bar4Calls.map((c) => c.note)).toEqual(bar0Notes);
+    expect(bar4Calls[0].time).toBeCloseTo(18.03, 5);
+
+    vi.advanceTimersByTime(16000);
+    expect(barChanges).toEqual([0, 1, 2, 3, 4, 5, 6, 7, null]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
+
+  it("stops soundfont and clears scheduled timers on stopPreview, stop, start, and dispose", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+
+    const barChanges: Array<number | null> = [];
+    const onComplete = vi.fn();
+
+    await engine.previewChords(["C", "F", "G", "C"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChanges.push(barIndex),
+      onComplete,
+    });
+
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1]);
+
+    engine.stopPreview();
+    expect(sf.stop).toHaveBeenCalled();
+
+    vi.advanceTimersByTime(10000);
+    expect(barChanges).toEqual([0, 1]);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Starting main loop also cancels an active preview
+    const barChangesBeforeStart: Array<number | null> = [];
+    const onCompleteBeforeStart = vi.fn();
+    await engine.previewChords(["C", "F", "G", "C"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChangesBeforeStart.push(barIndex),
+      onComplete: onCompleteBeforeStart,
+    });
+    vi.advanceTimersByTime(0);
+    expect(barChangesBeforeStart).toEqual([0]);
+
+    await engine.start();
+    vi.advanceTimersByTime(10000);
+    expect(barChangesBeforeStart).toEqual([0]);
+    expect(onCompleteBeforeStart).not.toHaveBeenCalled();
+
+    // stop() and dispose() also clear active preview timers
+    const barChangesBeforeStop: Array<number | null> = [];
+    await engine.previewChords(["C", "F", "G", "C"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChangesBeforeStop.push(barIndex),
+    });
+    engine.stop();
+    vi.advanceTimersByTime(10000);
+    expect(barChangesBeforeStop).toEqual([]);
+
+    const barChangesBeforeDispose: Array<number | null> = [];
+    await engine.previewChords(["C", "F", "G", "C"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChangesBeforeDispose.push(barIndex),
+    });
+    engine.dispose();
+    vi.advanceTimersByTime(10000);
+    expect(barChangesBeforeDispose).toEqual([]);
+  });
+
+  it("cancels pending previewChords if stopPreview or start is called while electric_piano_1 is loading", async () => {
+    let resolveReady!: () => void;
+    const deferredReady = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+    const sf = createMockSoundfont();
+    (sf as unknown as { ready: Promise<void> }).ready = deferredReady;
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+
+    const onBarChange = vi.fn();
+    const onComplete = vi.fn();
+    const previewPromise = engine.previewChords(["Cmaj7", "Fmaj7", "G7", "Cmaj7"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange,
+      onComplete,
+    });
+
+    // Cancel while still awaiting soundfont load
+    engine.stopPreview();
+    resolveReady();
+    const result = await previewPromise;
+
+    expect(result).toBe(false);
+    expect(sf.start).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(10000);
+    expect(onBarChange).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Also verify start() cancels a pending preview while loading
+    let resolveSecondReady!: () => void;
+    const secondDeferredReady = new Promise<void>((resolve) => {
+      resolveSecondReady = resolve;
+    });
+    const engine2 = new LoopAudioEngine({
+      createSoundfont: (_ctx, name) => {
+        const inst = createMockSoundfont();
+        if (name === "electric_piano_1") {
+          (inst as unknown as { ready: Promise<void> }).ready = secondDeferredReady;
+        }
+        return inst;
+      },
+    });
+    const onBarChange2 = vi.fn();
+    const pendingPreview = engine2.previewChords(["C", "G", "Am", "F"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: onBarChange2,
+    });
+    const startPromise = engine2.start();
+    resolveSecondReady();
+    expect(await pendingPreview).toBe(false);
+    await startPromise;
+    vi.advanceTimersByTime(10000);
+    expect(onBarChange2).not.toHaveBeenCalled();
+
+    engine.dispose();
+    engine2.dispose();
+  });
+
+  it("returns false cleanly without starting audio or timers when all bars are blank or unparseable", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+    const onBarChange = vi.fn();
+    const onComplete = vi.fn();
+
+    const blankResult = await engine.previewChords(["", "   ", "", ""], {
+      bars: 4,
+      bpm: 120,
+      onBarChange,
+      onComplete,
+    });
+    const invalidResult = await engine.previewChords(["Hmaj7", "notachord", "??", ""], {
+      bars: 4,
+      bpm: 120,
+      onBarChange,
+      onComplete,
+    });
+
+    expect(blankResult).toBe(false);
+    expect(invalidResult).toBe(false);
+    expect(mockContext.resume).not.toHaveBeenCalled();
+    expect(sf.start).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(10000);
+    expect(onBarChange).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    engine.dispose();
+  });
 });

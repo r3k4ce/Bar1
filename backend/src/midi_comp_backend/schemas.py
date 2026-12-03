@@ -12,6 +12,7 @@ from midi_comp_backend.catalog import (
     KeyMode,
     LoopBars,
     ModelPreset,
+    QuickIdea,
     SwingGrid,
 )
 
@@ -192,6 +193,22 @@ class SuggestChordsResponse(BaseModel):
     chords: list[str]
     chord_tones: list[str]
     genre_used: str
+
+
+class SuggestIdeasRequest(BaseModel):
+    """Request dynamic next-layer prompt suggestions for the current loop."""
+
+    settings: LoopSettings
+    existing_tracks: list[TrackData] = Field(default_factory=list)
+    exclude_labels: list[str] = Field(default_factory=list)
+
+
+class SuggestIdeasResponse(BaseModel):
+    """Suggested next-layer prompt chips and fallback metadata."""
+
+    ideas: list[QuickIdea]
+    model_used: str | None = None
+    fallback_used: bool = False
 
 
 class ReferenceClipMeta(BaseModel):

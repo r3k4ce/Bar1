@@ -4,11 +4,17 @@ import mido
 from fastapi.testclient import TestClient
 
 from midi_comp_backend.arrangements import ArrangementLibrary
+from midi_comp_backend.catalog import INSTRUMENTS_BY_ID
 from midi_comp_backend.jev import JevClient, JevPlanResult, JevRefineDecision
 from midi_comp_backend.main import app
-from midi_comp_backend.openrouter import GenerationParseError, MissingApiKeyError, OpenRouterClient
+from midi_comp_backend.openrouter import (
+    GenerationParseError,
+    MissingApiKeyError,
+    OpenRouterClient,
+    OpenRouterRequestError,
+)
 from midi_comp_backend.references import ReferenceLibrary
-from midi_comp_backend.schemas import NoteEvent, TrackData, UsageStats
+from midi_comp_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def _sample_track() -> TrackData:
@@ -410,3 +416,110 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
     assert del_res.json() == {"status": "deleted", "id": arr_id}
     assert client.delete(f"/api/arrangements/{arr_id}").status_code == 404
     assert client.delete("/api/arrangements/bad%20id!").status_code == 400
+
+
+def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(monkeypatch) -> None:
+    expected_ideas = [
+        QuickIdea(
+            label="Pocket bass",
+            instrument_id="electric_bass_finger",
+            prompt="Grooving fingerstyle bassline locking to chord roots",
+        ),
+        QuickIdea(
+            label="Silky counter-line",
+            instrument_id="string_ensemble_1",
+            prompt="Sustained upper-mid string harmonies",
+        ),
+        QuickIdea(
+            label="Offbeat guitar",
+            instrument_id="electric_guitar_clean",
+            prompt="Syncopated R&B chord stabs on beats 2 and 4",
+        ),
+        QuickIdea(
+            label="Bell sparkle",
+            instrument_id="vibraphone",
+            prompt="Gentle bell arpeggio filling bar 4 turnaround",
+        ),
+    ]
+
+    async def fake_suggest(self, settings, existing_tracks, exclude_labels=None, model=None):
+        assert settings.key_root == "A"
+        assert len(existing_tracks) == 1
+        assert exclude_labels == ["Neo-soul chords"]
+        return expected_ideas
+
+    monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_suggest)
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "existing_tracks": [_sample_track().model_dump()],
+            "exclude_labels": ["Neo-soul chords"],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fallback_used"] is False
+    assert body["model_used"] == "openrouter/free"
+    assert body["ideas"] == [idea.model_dump() for idea in expected_ideas]
+
+
+def test_suggestions_endpoint_fails_open_when_api_key_missing(monkeypatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    client = TestClient(app)
+    res = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "C", "key_mode": "major", "bpm": 110, "bars": 4},
+            "existing_tracks": [],
+            "exclude_labels": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fallback_used"] is True
+    assert body["model_used"] is None
+    assert len(body["ideas"]) == 4
+    assert all(idea["instrument_id"] in INSTRUMENTS_BY_ID for idea in body["ideas"])
+
+
+def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch) -> None:
+    async def fake_rate_limited(self, **_kwargs):
+        raise OpenRouterRequestError("OpenRouter returned HTTP 429: rate limited")
+
+    monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_rate_limited)
+    client = TestClient(app)
+    res_429 = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "existing_tracks": [],
+            "exclude_labels": ["Neo-soul chords"],
+        },
+    )
+    assert res_429.status_code == 200
+    body_429 = res_429.json()
+    assert body_429["fallback_used"] is True
+    assert body_429["model_used"] is None
+    assert len(body_429["ideas"]) == 4
+    assert all(idea["label"] != "Neo-soul chords" for idea in body_429["ideas"])
+
+    async def fake_malformed(self, **_kwargs):
+        raise GenerationParseError("Malformed JSON from model")
+
+    monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_malformed)
+    res_bad = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "existing_tracks": [],
+            "exclude_labels": [],
+        },
+    )
+    assert res_bad.status_code == 200
+    body_bad = res_bad.json()
+    assert body_bad["fallback_used"] is True
+    assert body_bad["model_used"] is None
+    assert len(body_bad["ideas"]) == 4

@@ -7,6 +7,7 @@ import type {
   SavedArrangement,
   SavedArrangementSummary,
   SuggestChordsResponse,
+  SuggestIdeasResponse,
   TrackData,
   TrackGenerationResponse,
 } from "../types/music";
@@ -173,6 +174,26 @@ export async function suggestChords(params: {
     throw new Error(await parseErrorDetail(response));
   }
   return (await response.json()) as SuggestChordsResponse;
+}
+
+export async function suggestIdeas(
+  params: {
+    settings: LoopSettings;
+    existing_tracks: TrackData[];
+    exclude_labels?: string[];
+  },
+  signal?: AbortSignal,
+): Promise<SuggestIdeasResponse> {
+  const response = await fetch("/api/suggestions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
+  return (await response.json()) as SuggestIdeasResponse;
 }
 
 export async function uploadReferenceMidi(params: {

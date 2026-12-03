@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   InstrumentCategory,
   InstrumentOption,
+  ModelOption,
+  QuickIdea,
   ReferenceClip,
   TrackData,
+  UsageStats,
 } from "../types/music";
-import { ComposerDock, type ComposerDockProps } from "./ComposerDock";
+import { ComposerDock, QUICK_IDEAS, type ComposerDockProps } from "./ComposerDock";
 
 afterEach(cleanup);
 
@@ -77,17 +80,40 @@ const TRACK_B: TrackData = {
   musical_summary: "Root-fifth pocket",
 };
 
+const MODELS: ModelOption[] = [
+  {
+    id: "deepseek/deepseek-v4.1-flash",
+    label: "DeepSeek V4.1 Flash",
+    provider: "DeepSeek",
+    pricing_hint: "$0.05/$0.20",
+    notes: "Default",
+  },
+  {
+    id: "qwen/qwen3.8-flash",
+    label: "Qwen 3.8 Flash",
+    provider: "Qwen",
+    pricing_hint: "$0.15/$0.47",
+    notes: "Fast",
+  },
+];
+
 function makeProps(overrides: Partial<ComposerDockProps> = {}): ComposerDockProps {
   return {
     loopBars: 4,
     instruments: INSTRUMENTS,
     references: REFERENCES,
+    models: MODELS,
+    selectedModel: "deepseek/deepseek-v4.1-flash",
+    customModel: "",
+    lastUsage: null,
     selectedReferenceId: "auto",
     jevEnabled: true,
     selectedTrack: null,
     isGenerating: false,
     isUploadingRef: false,
     isRefiningSelected: false,
+    onSelectModel: vi.fn(),
+    onCustomModelChange: vi.fn(),
     onSelectReferenceId: vi.fn(),
     onUploadReference: vi.fn(async () => {}),
     onGenerate: vi.fn(async () => {}),
@@ -374,5 +400,153 @@ describe("ComposerDock", () => {
       "placeholder",
       'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")',
     );
+  });
+
+  it("renders model select in both add and refine modes and notifies onSelectModel", () => {
+    const { props, rerender } = renderDock();
+
+    const model = screen.getByLabelText("Model");
+    expect(model).toHaveValue("deepseek/deepseek-v4.1-flash");
+    expect(model).toHaveClass("mc-select", "appearance-none");
+
+    fireEvent.change(model, { target: { value: "qwen/qwen3.8-flash" } });
+    expect(props.onSelectModel).toHaveBeenCalledWith("qwen/qwen3.8-flash");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={TRACK}
+        selectedInstrument={INSTRUMENTS[0]}
+      />,
+    );
+
+    expect(screen.getByLabelText("Model")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to add layer" })).toBeInTheDocument();
+  });
+
+  it("renders custom model input only when custom option is selected", () => {
+    const { props, rerender } = renderDock({
+      selectedModel: "deepseek/deepseek-v4.1-flash",
+    });
+
+    expect(screen.queryByLabelText("Custom OpenRouter model ID")).not.toBeInTheDocument();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedModel="__custom__"
+        customModel="anthropic/claude-sonnet"
+      />,
+    );
+
+    const input = screen.getByLabelText("Custom OpenRouter model ID");
+    expect(input).toHaveValue("anthropic/claude-sonnet");
+
+    fireEvent.change(input, { target: { value: "openai/gpt-5" } });
+    expect(props.onCustomModelChange).toHaveBeenCalledWith("openai/gpt-5");
+  });
+
+  it("usage readout shows jev routing, tokens, and optional cost", () => {
+    const lastUsage: UsageStats = {
+      model: "typesafe/jev-latest",
+      prompt_tokens: 110,
+      completion_tokens: 0,
+      total_tokens: 1110,
+      cost_usd: 0.00025,
+      routed_via: "jev_deterministic",
+      jev_action: "transpose_up_octave",
+    };
+
+    const { rerender, props } = renderDock({ lastUsage });
+
+    const readout = screen
+      .getByText(/Jev Instant \(transpose_up_octave\)/)
+      .closest("[aria-live='polite']");
+    expect(readout).toHaveTextContent("1110 tok");
+    expect(readout).toHaveTextContent("$0.00025");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        lastUsage={{
+          model: "deepseek/deepseek-v4.1-flash",
+          prompt_tokens: 400,
+          completion_tokens: 100,
+          total_tokens: 500,
+          cost_usd: null,
+          routed_via: "jev_assisted_llm",
+          jev_action: "chords",
+        }}
+      />,
+    );
+    const assistedReadout = screen
+      .getByText(/Jev \+ deepseek\/deepseek-v4\.1-flash \(chords\)/)
+      .closest("[aria-live='polite']");
+    expect(assistedReadout).toHaveTextContent("500 tok");
+    expect(assistedReadout).not.toHaveTextContent("$");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        lastUsage={{
+          model: "qwen/qwen3.8-flash",
+          prompt_tokens: 300,
+          completion_tokens: 100,
+          total_tokens: 400,
+          cost_usd: null,
+          routed_via: "llm",
+          jev_action: null,
+        }}
+      />,
+    );
+    const llmReadout = screen.getByText(/qwen\/qwen3\.8-flash/).closest("[aria-live='polite']");
+    expect(llmReadout).toHaveTextContent("400 tok");
+    expect(llmReadout).not.toHaveTextContent("Jev");
+  });
+
+  it("add mode: renders custom ideas chips instead of QUICK_IDEAS and populates instrument_id and prompt", () => {
+    const customIdeas: QuickIdea[] = [
+      {
+        label: "Muted nylon pluck",
+        instrument_id: "guitar_nylon",
+        prompt: "Syncopated nylon guitar plucks on upbeats",
+      },
+      {
+        label: "Warm pad swell",
+        instrument_id: "pad_2_warm",
+        prompt: "Airy sustained pad bed",
+      },
+    ];
+
+    renderDock({ ideas: customIdeas });
+
+    expect(screen.queryByRole("button", { name: QUICK_IDEAS[0].label })).not.toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "Muted nylon pluck" });
+    fireEvent.click(chip);
+
+    expect(screen.getByLabelText("Instrument")).toHaveValue("guitar_nylon");
+    expect(screen.getByLabelText("Part Prompt")).toHaveValue(
+      "Syncopated nylon guitar plucks on upbeats",
+    );
+  });
+
+  it("add mode: refresh prompt ideas button calls onRefreshIdeas and disables with spinner while suggesting", () => {
+    const onRefreshIdeas = vi.fn();
+    const { props, rerender } = renderDock();
+
+    expect(
+      screen.queryByRole("button", { name: "Refresh prompt ideas" }),
+    ).not.toBeInTheDocument();
+
+    rerender(<ComposerDock {...props} onRefreshIdeas={onRefreshIdeas} />);
+    const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(refreshButton).toBeEnabled();
+    fireEvent.click(refreshButton);
+    expect(onRefreshIdeas).toHaveBeenCalledTimes(1);
+
+    rerender(<ComposerDock {...props} onRefreshIdeas={onRefreshIdeas} isSuggestingIdeas />);
+    const busyButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(busyButton).toBeDisabled();
+    expect(busyButton.querySelector("svg")).toHaveClass("animate-spin");
   });
 });
