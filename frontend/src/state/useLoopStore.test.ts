@@ -11,6 +11,7 @@ function makeTrack(id = "t1", name = "Rhodes"): TrackData {
     prompt: "chords",
     musical_summary: "Am9",
     notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 2, velocity: 80 }],
+    bars: 4,
     muted: false,
     solo: false,
     volume: 0.8,
@@ -176,6 +177,7 @@ describe("useLoopStore", () => {
       prompt: "chords",
       musical_summary: "Fmaj9 -> Em7",
       notes: [{ midi: 65, pitch: "F4", start_beat: 0, duration_beats: 2, velocity: 88 }],
+      bars: 4,
       muted: false,
       solo: false,
       volume: 0.8,
@@ -208,5 +210,144 @@ describe("useLoopStore", () => {
     });
     expect(result.current.tracks.map((item) => item.id)).toEqual(["t2"]);
     expect(result.current.undoByTrackId.t1).toBeUndefined();
+  });
+
+  it("migrates legacy persisted tracks without bars and allows editing chords beyond 4 bars", () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        settings: { key_root: "A", key_mode: "minor", bpm: 110, bars: 4, chords: ["Am9"] },
+        tracks: [
+          {
+            id: "legacy-4",
+            name: "Bass",
+            instrument_id: "electric_bass_finger",
+            prompt: "bass",
+            musical_summary: "",
+            notes: [{ midi: 45, pitch: "A2", start_beat: 0, duration_beats: 1, velocity: 85 }],
+            muted: false,
+            solo: false,
+            volume: 0.8,
+          },
+          {
+            id: "legacy-8",
+            name: "Lead",
+            instrument_id: "lead_2_sawtooth",
+            prompt: "lead",
+            musical_summary: "",
+            notes: [{ midi: 69, pitch: "A4", start_beat: 20, duration_beats: 1, velocity: 90 }],
+            muted: false,
+            solo: false,
+            volume: 0.8,
+          },
+        ],
+        undoByTrackId: {
+          "legacy-8": {
+            id: "legacy-8",
+            name: "Lead v0",
+            instrument_id: "lead_2_sawtooth",
+            prompt: "lead",
+            musical_summary: "",
+            notes: [{ midi: 69, pitch: "A4", start_beat: 4, duration_beats: 1, velocity: 80 }],
+            muted: false,
+            solo: false,
+            volume: 0.8,
+          },
+        },
+      }),
+    );
+
+    const { result } = renderHook(() => useLoopStore());
+    expect(result.current.tracks[0]?.bars).toBe(4);
+    expect(result.current.tracks[1]?.bars).toBe(8);
+    expect(result.current.undoByTrackId["legacy-8"]?.bars).toBe(4);
+
+    act(() => {
+      result.current.updateChordBar(5, "G13");
+    });
+    expect(result.current.settings.chords[0]).toBe("Am9");
+    expect(result.current.settings.chords[5]).toBe("G13");
+  });
+
+  it("tracks active arrangement identity, dirty state, load, rename sync, and detach across persistence", () => {
+    const { result } = renderHook(() => useLoopStore());
+    expect(result.current.activeArrangementId).toBeNull();
+    expect(result.current.activeArrangementName).toBeNull();
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.addTrack(makeTrack("t1", "Rhodes"));
+    });
+    expect(result.current.isDirty).toBe(true);
+
+    act(() => {
+      result.current.markArrangementSaved("arr-1", "Late Night");
+    });
+    expect(result.current.activeArrangementId).toBe("arr-1");
+    expect(result.current.activeArrangementName).toBe("Late Night");
+    expect(result.current.isDirty).toBe(false);
+
+    // Any musical edit flips isDirty back to true.
+    act(() => {
+      result.current.updateSettings({ bpm: 124 });
+    });
+    expect(result.current.isDirty).toBe(true);
+
+    // Persisted active arrangement metadata hydrates cleanly.
+    const { result: rehydrated } = renderHook(() => useLoopStore());
+    expect(rehydrated.current.activeArrangementId).toBe("arr-1");
+    expect(rehydrated.current.activeArrangementName).toBe("Late Night");
+    expect(rehydrated.current.isDirty).toBe(true);
+
+    // Loading a saved arrangement replaces workspace, clears undo, and starts clean.
+    act(() => {
+      result.current.updateTrackWithUndo({ ...makeTrack("t1", "Rhodes"), name: "Edited" });
+      result.current.loadArrangement({
+        id: "arr-2",
+        name: "Funk Jam",
+        created_at: "2026-12-02T20:00:00Z",
+        updated_at: "2026-12-02T20:00:00Z",
+        settings: {
+          key_root: "D",
+          key_mode: "dorian",
+          bpm: 104,
+          bars: 4,
+          genre: "funk",
+          swing: 0.25,
+          swing_grid: "16th",
+          humanize: 0.01,
+          chords: ["Dm9"],
+        },
+        tracks: [makeTrack("t9", "Funk Bass")],
+        metronome_enabled: true,
+      });
+    });
+    expect(result.current.activeArrangementId).toBe("arr-2");
+    expect(result.current.activeArrangementName).toBe("Funk Jam");
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t9"]);
+    expect(result.current.settings.bpm).toBe(104);
+    expect(result.current.metronomeEnabled).toBe(true);
+    expect(result.current.undoByTrackId).toEqual({});
+    expect(result.current.isDirty).toBe(false);
+
+    // Sync rename updates active name only when ID matches.
+    act(() => {
+      result.current.syncActiveArrangementName("other", "Nope");
+      result.current.syncActiveArrangementName("arr-2", "Funk Jam v2");
+    });
+    expect(result.current.activeArrangementName).toBe("Funk Jam v2");
+
+    // Detaching active arrangement preserves tracks in editor as unsaved work.
+    act(() => {
+      result.current.detachArrangementIfActive("other");
+    });
+    expect(result.current.activeArrangementId).toBe("arr-2");
+    act(() => {
+      result.current.detachArrangementIfActive("arr-2");
+    });
+    expect(result.current.activeArrangementId).toBeNull();
+    expect(result.current.activeArrangementName).toBeNull();
+    expect(result.current.tracks).toHaveLength(1);
+    expect(result.current.isDirty).toBe(true);
   });
 });

@@ -63,6 +63,7 @@ const TRACK: TrackData = {
     { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
     { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.5, velocity: 88 },
   ],
+  bars: 4,
   muted: false,
   solo: false,
   volume: 0.8,
@@ -359,5 +360,19 @@ describe("ComposerDock", () => {
 
     expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refining…" })).toBeDisabled();
+  });
+
+  it("refine mode uses the selected track's own bar count for metadata and placeholder", () => {
+    renderDock({
+      loopBars: 4,
+      selectedTrack: { ...TRACK, bars: 8 },
+      selectedInstrument: INSTRUMENTS[0],
+    });
+
+    expect(screen.getByText("8 bars")).toBeInTheDocument();
+    expect(screen.getByLabelText("Refine Warm Rhodes")).toHaveAttribute(
+      "placeholder",
+      'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")',
+    );
   });
 });

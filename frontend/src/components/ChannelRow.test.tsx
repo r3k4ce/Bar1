@@ -27,6 +27,7 @@ function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
       { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
       { midi: 67, pitch: "G4", start_beat: 0.5, duration_beats: 0.5, velocity: 82 },
     ],
+    bars: 4,
     muted: false,
     solo: false,
     volume: 0.8,
@@ -37,7 +38,7 @@ function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
 function makeProps(overrides: Partial<ChannelRowProps> = {}): ChannelRowProps {
   return {
     track: makeTrack(),
-    loopBars: 4,
+    displayBars: 4,
     index: 0,
     instrument: INSTRUMENT,
     canUndo: false,
@@ -54,6 +55,7 @@ function makeProps(overrides: Partial<ChannelRowProps> = {}): ChannelRowProps {
     onSelect: vi.fn(),
     onShiftOctave: vi.fn(),
     onRegenerate: vi.fn(),
+    onExtend: vi.fn(),
     ...overrides,
   };
 }
@@ -254,5 +256,35 @@ describe("ChannelRow", () => {
 
     rerender(<ChannelRow {...props} busyMode="regenerate" isSelected />);
     expect(screen.getByRole("status", { name: "Regenerating Warm Rhodes" })).toBeInTheDocument();
+
+    rerender(<ChannelRow {...props} busyMode="extend" isSelected />);
+    expect(screen.getByRole("status", { name: "Extending Warm Rhodes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" })).toBeDisabled();
+  });
+
+  it("shows +4 extend button on 4-bar tracks, 8B badge on 8-bar tracks, and ghosted repeat in 8-bar display", () => {
+    const props = makeProps({ displayBars: 8 });
+    const { rerender } = render(<ChannelRow {...props} />);
+
+    const extendBtn = screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" });
+    expect(extendBtn).toHaveTextContent("+4");
+    fireEvent.click(extendBtn);
+    expect(props.onExtend).toHaveBeenCalledWith(props.track);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("4-bar loop repeated across 8 bars with 2 notes"),
+    ).toBeInTheDocument();
+
+    rerender(<ChannelRow {...props} track={makeTrack({ bars: 8 })} displayBars={8} />);
+    expect(
+      screen.queryByRole("button", { name: "Extend Warm Rhodes to 8 bars" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText("8-bar track")).toHaveTextContent("8B");
+    expect(screen.queryByTestId("loop-repeat-overlay")).not.toBeInTheDocument();
+    expect(
+      screen.getByLabelText("8-bar piano roll preview with 2 notes"),
+    ).toBeInTheDocument();
   });
 });

@@ -41,6 +41,7 @@ function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
       { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
       { midi: 67, pitch: "G4", start_beat: 0.5, duration_beats: 0.5, velocity: 82 },
     ],
+    bars: 4,
     muted: false,
     solo: false,
     volume: 0.8,
@@ -64,7 +65,7 @@ const TRACK_B = makeTrack({
 
 function makeProps(overrides: Partial<ChannelRackProps> = {}): ChannelRackProps {
   return {
-    loopBars: 4,
+    displayBars: 4,
     chords: [],
     isSuggesting: false,
     tracks: [TRACK_A],
@@ -86,6 +87,7 @@ function makeProps(overrides: Partial<ChannelRackProps> = {}): ChannelRackProps 
     onSelect: vi.fn(),
     onShiftOctave: vi.fn(),
     onRegenerate: vi.fn(),
+    onExtend: vi.fn(),
     ...overrides,
   };
 }
@@ -174,5 +176,23 @@ describe("ChannelRack", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Regenerate Warm Rhodes" }));
     expect(props.onRegenerate).toHaveBeenCalledWith(TRACK_A);
+  });
+
+  it("forwards extendingTrackIds, onExtend, mixed 4/8 bar tracks, and mirrored chord placeholders", () => {
+    const track8 = makeTrack({ id: "track-8", name: "Lead 8B", bars: 8 });
+    const props = makeProps({
+      displayBars: 8,
+      chords: ["Am9", "Fmaj7", "Dm9", "E7"],
+      tracks: [track8, TRACK_B],
+      extendingTrackIds: new Set([TRACK_B.id]),
+    });
+    render(<ChannelRack {...props} />);
+
+    expect(screen.getByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
+    expect(screen.getByLabelText("Bar 5")).toHaveAttribute("placeholder", "Am9");
+    expect(screen.getByLabelText("Bar 8")).toHaveAttribute("placeholder", "E7");
+    expect(screen.getByRole("status", { name: "Extending Finger Bass" })).toBeInTheDocument();
+    expect(screen.getByLabelText("8-bar track")).toBeInTheDocument();
+    expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
   });
 });

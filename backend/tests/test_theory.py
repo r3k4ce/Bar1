@@ -1,3 +1,5 @@
+import json
+
 import mido
 import pytest
 
@@ -7,9 +9,12 @@ from midi_comp_backend.theory import (
     apply_deterministic_transform,
     format_mido_key_signature,
     midi_to_pitch,
+    normalize_extend_bars,
     normalize_llm_bars,
     notes_to_compact_bars,
     pitch_to_midi,
+    splice_extended_notes,
+    tile_notes_to_bars,
     tracks_to_compact_context,
 )
 
@@ -168,3 +173,65 @@ def test_deterministic_transform_preserves_original_prompt() -> None:
     blank_prompt = base.model_copy(update={"prompt": "   "})
     fallback = apply_deterministic_transform(blank_prompt, "softer", "play softer")
     assert fallback.prompt == "play softer"
+
+
+def test_track_data_infers_bars_when_omitted_and_respects_explicit() -> None:
+    note_bar1 = NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=1.0, velocity=80)
+    note_bar6 = NoteEvent(midi=64, pitch="E4", start_beat=20.0, duration_beats=1.0, velocity=80)
+    inferred_4 = TrackData(id="a", name="A", instrument_id="electric_piano_1", notes=[note_bar1])
+    inferred_8 = TrackData(
+        id="b", name="B", instrument_id="electric_piano_1", notes=[note_bar1, note_bar6]
+    )
+    explicit_4 = TrackData(
+        id="c", name="C", instrument_id="electric_piano_1", notes=[note_bar1, note_bar6], bars=4
+    )
+    assert inferred_4.bars == 4
+    assert inferred_8.bars == 8
+    assert explicit_4.bars == 4
+
+
+def test_normalize_extend_bars_parses_only_bars_5_to_8() -> None:
+    parsed = normalize_extend_bars(
+        {
+            "1": [["C4", 0.0, 1.0, 80]],
+            "5": [["D4", 0.5, 1.0, 85]],
+            "8": [["G4", 3.0, 2.0, 90]],
+        }
+    )
+    assert [(n.pitch, n.start_beat, n.duration_beats) for n in parsed] == [
+        ("D4", 16.5, 1.0),
+        ("G4", 31.0, 1.0),
+    ]
+    with pytest.raises(ValueError, match="bars 5-8"):
+        normalize_extend_bars({"1": [["C4", 0.0, 1.0, 80]]})
+
+
+def test_splice_extended_notes_preserves_bars_1_to_4_and_clamps_overhang() -> None:
+    orig = [
+        NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.0, velocity=80),
+        NoteEvent(midi=62, pitch="D4", start_beat=15.0, duration_beats=2.0, velocity=82),
+    ]
+    ext = [NoteEvent(midi=64, pitch="E4", start_beat=16.0, duration_beats=1.5, velocity=86)]
+    combined = splice_extended_notes(orig, ext)
+    assert [(n.pitch, n.start_beat, n.duration_beats, n.velocity) for n in combined] == [
+        ("C4", 0.0, 2.0, 80),
+        ("D4", 15.0, 1.0, 82),
+        ("E4", 16.0, 1.5, 86),
+    ]
+
+
+def test_tile_notes_to_bars_and_compact_context_expansion() -> None:
+    t4 = TrackData(
+        id="bass",
+        name="Bass",
+        instrument_id="electric_bass_finger",
+        bars=4,
+        notes=[NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=1.0, velocity=88)],
+    )
+    tiled = tile_notes_to_bars(t4.notes, source_bars=4, target_bars=8)
+    assert [n.start_beat for n in tiled] == [0.0, 16.0]
+
+    payload = json.loads(tracks_to_compact_context([t4], loop_bars=8))
+    assert payload[0]["bars_length"] == 4
+    assert payload[0]["bars"]["1"] == [["A2", 0.0, 1.0, 88]]
+    assert payload[0]["bars"]["5"] == [["A2", 0.0, 1.0, 88]]

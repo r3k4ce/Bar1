@@ -11,7 +11,11 @@ from midi_comp_backend.catalog import get_instrument
 from midi_comp_backend.genres import GENRES_BY_ID
 from midi_comp_backend.groove import apply_groove
 from midi_comp_backend.schemas import LoopSettings, TrackData
-from midi_comp_backend.theory import format_mido_key_signature, loop_beats_for_bars
+from midi_comp_backend.theory import (
+    format_mido_key_signature,
+    loop_beats_for_bars,
+    tile_notes_to_bars,
+)
 
 TICKS_PER_BEAT = 480
 
@@ -70,6 +74,7 @@ def _build_music_track(
     track: TrackData,
     channel: int,
     settings: LoopSettings,
+    export_bars: int,
 ) -> mido.MidiTrack:
     spec = get_instrument(track.instrument_id)
     midi_track = mido.MidiTrack()
@@ -78,18 +83,23 @@ def _build_music_track(
         mido.Message("program_change", program=spec.gm_program, channel=channel, time=0)
     )
 
-    loop_beats = loop_beats_for_bars(settings.bars)
+    loop_beats = loop_beats_for_bars(export_bars)
     loop_ticks = int(loop_beats * TICKS_PER_BEAT)
     genre_pack = GENRES_BY_ID.get(settings.genre)
     pocket = genre_pack.default_pocket_beats if genre_pack is not None else 0.0
-    grooved_notes = apply_groove(
+    grooved_cycle = apply_groove(
         track.notes,
         swing_amount=settings.swing,
         swing_grid=settings.swing_grid,
         humanize=settings.humanize,
         pocket_offset_beats=pocket,
         track_seed=track.id,
-        loop_bars=settings.bars,
+        loop_bars=track.bars,
+    )
+    grooved_notes = (
+        tile_notes_to_bars(grooved_cycle, source_bars=track.bars, target_bars=export_bars)
+        if track.bars < export_bars
+        else grooved_cycle
     )
 
     # Build overlap-safe on/off pairs per pitch so retriggers never leave stuck notes.
@@ -164,11 +174,17 @@ def compile_loop_midi(
     if not selected:
         raise ValueError("No audible tracks available to export.")
 
+    export_bars = max(track.bars for track in selected)
     midi_file = mido.MidiFile(type=1, ticks_per_beat=TICKS_PER_BEAT)
     midi_file.tracks.append(_build_meta_track(settings))
     for idx, track in enumerate(selected):
         midi_file.tracks.append(
-            _build_music_track(track, channel=allocate_channel(idx), settings=settings)
+            _build_music_track(
+                track,
+                channel=allocate_channel(idx),
+                settings=settings,
+                export_bars=export_bars,
+            )
         )
 
     buffer = io.BytesIO()

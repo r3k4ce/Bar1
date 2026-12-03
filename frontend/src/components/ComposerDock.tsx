@@ -141,8 +141,9 @@ export function ComposerDock({
     }
   };
 
+  const refineBars = selectedTrack?.bars ?? loopBars;
   const refinePlaceholder =
-    loopBars === 4
+    refineBars === 4
       ? 'Refine this part (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
       : 'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
 
@@ -184,6 +185,9 @@ export function ComposerDock({
               {selectedInstrument.category}
             </span>
           )}
+          <span className="mc-mono rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 py-px text-[9px] text-[#c8c8c8]">
+            {selectedTrack.bars} bars
+          </span>
           <span className="mc-mono text-[#b8b8b8]">{selectedTrack.notes.length} notes</span>
           {selectedTrack.musical_summary && (
             <span className="min-w-0 flex-1 truncate text-[#b8b8b8]">

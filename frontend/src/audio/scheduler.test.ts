@@ -8,6 +8,7 @@ import {
   collectEventsInWindow,
   collectMetronomeBeatsInWindow,
   formatBarBeat,
+  getMasterBars,
   isTrackAudible,
   secondsToBeats,
   wrapBeat,
@@ -24,6 +25,7 @@ function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
       { midi: 57, pitch: "A3", start_beat: 0.0, duration_beats: 2.0, velocity: 80 },
       { midi: 60, pitch: "C4", start_beat: 31.5, duration_beats: 0.5, velocity: 90 },
     ],
+    bars: 8,
     muted: false,
     solo: false,
     volume: 0.8,
@@ -45,12 +47,47 @@ describe("scheduler", () => {
     expect(formatBarBeat(15.5, 16)).toBe("Bar 4 · Beat 4");
   });
 
-  it("skips bar 5-8 notes when loopBeats is 16 (4 bars)", () => {
-    const track = makeTrack();
+  it("skips bar 5-8 notes when track.bars is 4", () => {
+    const track = makeTrack({ bars: 4 });
     const events = collectEventsInWindow([track], 15.25, 16.25, 0, "16th", 16);
     expect(events).toHaveLength(1);
     expect(events[0]?.note.start_beat).toBe(0);
     expect(events[0]?.offsetBeats).toBeCloseTo(0.75);
+  });
+
+  it("derives master bars and wraps 4-bar tracks alongside 8-bar tracks", () => {
+    const bass4 = makeTrack({
+      id: "bass",
+      bars: 4,
+      notes: [{ midi: 45, pitch: "A2", start_beat: 0.0, duration_beats: 1.0, velocity: 88 }],
+    });
+    const lead8 = makeTrack({
+      id: "lead",
+      bars: 8,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0.0, duration_beats: 1.0, velocity: 80 },
+        { midi: 67, pitch: "G4", start_beat: 16.0, duration_beats: 1.0, velocity: 86 },
+      ],
+    });
+
+    expect(getMasterBars([], 4)).toBe(4);
+    expect(getMasterBars([bass4], 4)).toBe(4);
+    expect(getMasterBars([bass4, lead8], 4)).toBe(8);
+    expect(getMasterBars([bass4], 8)).toBe(8);
+
+    // At bar 5 downbeat (beat 16): 4-bar bass loops back to beat 0 while 8-bar lead plays beat 16.
+    const bar5Events = collectEventsInWindow([bass4, lead8], 15.5, 16.5, 0, "16th", 32);
+    expect(bar5Events.map((e) => [e.trackId, e.note.midi, e.offsetBeats])).toEqual([
+      ["bass", 45, 0.5],
+      ["lead", 67, 0.5],
+    ]);
+
+    // At bar 1 wrap (beat 32): both fire beat 0.
+    const bar1Events = collectEventsInWindow([bass4, lead8], 31.5, 32.5, 0, "16th", 32);
+    expect(bar1Events.map((e) => [e.trackId, e.note.midi, e.offsetBeats])).toEqual([
+      ["bass", 45, 0.5],
+      ["lead", 60, 0.5],
+    ]);
   });
 
   it("resolves solo and mute audibility", () => {

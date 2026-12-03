@@ -1,20 +1,52 @@
 import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ApiError,
+  createArrangement,
+  deleteArrangement,
   downloadLoopMidi,
   downloadTrackMidi,
+  extendTrack,
   fetchConfig,
   generateTrack,
+  getArrangement,
+  listArrangements,
   refineTrack,
+  renameArrangement,
   suggestChords,
+  updateArrangement,
   uploadReferenceMidi,
 } from "./api/client";
 import { LoopAudioEngine } from "./audio/engine";
+import { getMasterBars } from "./audio/scheduler";
+import { ArrangementsDialog, type ArrangementsDialogMode } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
 import { CUSTOM_MODEL_OPTION, Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
-import type { AppConfig, InstrumentOption, KeyMode, TrackData } from "./types/music";
+import type {
+  AppConfig,
+  InstrumentOption,
+  KeyMode,
+  SavedArrangement,
+  SavedArrangementSummary,
+  TrackData,
+} from "./types/music";
+
+function toArrangementSummary(saved: SavedArrangement): SavedArrangementSummary {
+  return {
+    id: saved.id,
+    name: saved.name,
+    created_at: saved.created_at,
+    updated_at: saved.updated_at,
+    key_root: saved.settings.key_root,
+    key_mode: saved.settings.key_mode,
+    bpm: saved.settings.bpm,
+    bars: getMasterBars(saved.tracks, saved.settings.bars),
+    genre: saved.settings.genre,
+    track_count: saved.tracks.length,
+  };
+}
 
 const DEFAULT_MODE_LABELS: Record<KeyMode, string> = {
   major: "Major",
@@ -72,11 +104,20 @@ export default function App() {
   const [regeneratingTrackIds, setRegeneratingTrackIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
+  const [extendingTrackIds, setExtendingTrackIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(0);
+  const [arrangements, setArrangements] = useState<SavedArrangementSummary[]>([]);
+  const [dialogMode, setDialogMode] = useState<ArrangementsDialogMode>("closed");
+  const [saveDefaultName, setSaveDefaultName] = useState("");
+  const [isSavingArrangement, setIsSavingArrangement] = useState(false);
+  const [arrangementBusy, setArrangementBusy] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
 
   const engineRef = useRef<LoopAudioEngine | null>(null);
 
@@ -114,6 +155,16 @@ export default function App() {
         setErrorMessage(
           err instanceof Error ? err.message : "Could not reach backend /api/config.",
         );
+      });
+    listArrangements()
+      .then((items) => {
+        if (!active) {
+          return;
+        }
+        setArrangements(items);
+      })
+      .catch(() => {
+        // Soft-fail on startup; user sees errors if they open Library or save.
       });
     return () => {
       active = false;
@@ -162,6 +213,11 @@ export default function App() {
     return map;
   }, [config.instruments]);
 
+  const masterBars = useMemo(
+    () => getMasterBars(store.tracks, store.settings.bars),
+    [store.tracks, store.settings.bars],
+  );
+
   const selectedTrack = useMemo(
     () => store.tracks.find((track) => track.id === selectedTrackId) ?? null,
     [store.tracks, selectedTrackId],
@@ -170,7 +226,9 @@ export default function App() {
     ? instrumentMap.get(selectedTrack.instrument_id)
     : undefined;
   const isRefiningSelected = selectedTrack
-    ? refiningTrackIds.has(selectedTrack.id) || regeneratingTrackIds.has(selectedTrack.id)
+    ? refiningTrackIds.has(selectedTrack.id) ||
+      regeneratingTrackIds.has(selectedTrack.id) ||
+      extendingTrackIds.has(selectedTrack.id)
     : false;
 
   const effectiveModel = useMemo(() => {
@@ -214,9 +272,18 @@ export default function App() {
       if (event.code !== "Space" && event.key !== " ") {
         return;
       }
+      if (dialogMode !== "closed") {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName ?? "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable ||
+        (typeof target?.closest === "function" && target.closest("dialog"))
+      ) {
         return;
       }
       if (store.tracks.length === 0 && !isPlaying) {
@@ -227,7 +294,7 @@ export default function App() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [handleTogglePlay, isPlaying, store.tracks.length]);
+  }, [dialogMode, handleTogglePlay, isPlaying, store.tracks.length]);
 
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
@@ -259,7 +326,7 @@ export default function App() {
         genre: store.settings.genre === "auto" ? "lofi_neosoul" : store.settings.genre,
         key_root: store.settings.key_root,
         key_mode: store.settings.key_mode,
-        bars: store.settings.bars,
+        bars: masterBars,
         variation: chordVariation,
       });
       store.setChords(result.chords);
@@ -349,7 +416,11 @@ export default function App() {
   };
 
   const handleRegenerateTrack = async (track: TrackData): Promise<void> => {
-    if (refiningTrackIds.has(track.id) || regeneratingTrackIds.has(track.id)) {
+    if (
+      refiningTrackIds.has(track.id) ||
+      regeneratingTrackIds.has(track.id) ||
+      extendingTrackIds.has(track.id)
+    ) {
       return;
     }
     setErrorMessage(null);
@@ -362,7 +433,7 @@ export default function App() {
       const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
       const otherTracks = store.tracks.filter((item) => item.id !== track.id);
       const response = await generateTrack({
-        settings: store.settings,
+        settings: { ...store.settings, bars: track.bars },
         prompt,
         instrument_id: track.instrument_id,
         existing_tracks: otherTracks,
@@ -375,6 +446,43 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : "Failed to regenerate part.");
     } finally {
       setRegeneratingTrackIds((current) => {
+        const next = new Set(current);
+        next.delete(track.id);
+        return next;
+      });
+    }
+  };
+
+  const handleExtendTrack = async (track: TrackData): Promise<void> => {
+    if (
+      track.bars !== 4 ||
+      refiningTrackIds.has(track.id) ||
+      regeneratingTrackIds.has(track.id) ||
+      extendingTrackIds.has(track.id)
+    ) {
+      return;
+    }
+    setErrorMessage(null);
+    setExtendingTrackIds((current) => {
+      const next = new Set(current);
+      next.add(track.id);
+      return next;
+    });
+    try {
+      const otherTracks = store.tracks.filter((item) => item.id !== track.id);
+      const response = await extendTrack({
+        settings: store.settings,
+        target_track: track,
+        other_tracks: otherTracks,
+        model: effectiveModel,
+        reference_id: store.selectedReferenceId,
+      });
+      store.replaceTrackContentWithUndo(track.id, response.track);
+      store.setLastUsage(response.usage);
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to extend part.");
+    } finally {
+      setExtendingTrackIds((current) => {
         const next = new Set(current);
         next.delete(track.id);
         return next;
@@ -419,10 +527,159 @@ export default function App() {
     store.resetLoop();
   }, [store]);
 
+  const computeDefaultArrangementName = useCallback((): string => {
+    const modeLabel = config.mode_labels[store.settings.key_mode] ?? store.settings.key_mode;
+    return `${store.settings.key_root} ${modeLabel} · ${store.settings.bpm} BPM`;
+  }, [config.mode_labels, store.settings.bpm, store.settings.key_mode, store.settings.key_root]);
+
+  const upsertArrangementSummary = useCallback((summary: SavedArrangementSummary) => {
+    setArrangements((prev) => {
+      const filtered = prev.filter((item) => item.id !== summary.id);
+      return [summary, ...filtered].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    });
+  }, []);
+
+  const handleToolbarSave = async (): Promise<void> => {
+    if (store.tracks.length === 0 || isSavingArrangement) {
+      return;
+    }
+    setErrorMessage(null);
+    setDialogError(null);
+    if (!store.activeArrangementId || !store.activeArrangementName) {
+      setSaveDefaultName(computeDefaultArrangementName());
+      setDialogMode("save-new");
+      return;
+    }
+
+    const activeId = store.activeArrangementId;
+    const activeName = store.activeArrangementName;
+    setIsSavingArrangement(true);
+    try {
+      const updated = await updateArrangement(activeId, {
+        name: activeName,
+        settings: store.settings,
+        tracks: store.tracks,
+        metronome_enabled: store.metronomeEnabled,
+      });
+      upsertArrangementSummary(toArrangementSummary(updated));
+      store.markArrangementSaved(updated.id, updated.name);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        store.detachArrangementIfActive(activeId);
+        setArrangements((prev) => prev.filter((item) => item.id !== activeId));
+        setSaveDefaultName(activeName);
+        setDialogMode("save-new");
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to save arrangement.");
+    } finally {
+      setIsSavingArrangement(false);
+    }
+  };
+
+  const handleOpenLibrary = () => {
+    setDialogError(null);
+    setSaveDefaultName(store.activeArrangementName || computeDefaultArrangementName());
+    setDialogMode("library");
+    void listArrangements()
+      .then((items) => setArrangements(items))
+      .catch((err: unknown) => {
+        setDialogError(err instanceof Error ? err.message : "Failed to load saved library.");
+      });
+  };
+
+  const handleSaveNewArrangement = async (name: string): Promise<boolean> => {
+    if (store.tracks.length === 0 || arrangementBusy) {
+      return false;
+    }
+    setDialogError(null);
+    setArrangementBusy(true);
+    try {
+      const saved = await createArrangement({
+        name,
+        settings: store.settings,
+        tracks: store.tracks,
+        metronome_enabled: store.metronomeEnabled,
+      });
+      upsertArrangementSummary(toArrangementSummary(saved));
+      store.markArrangementSaved(saved.id, saved.name);
+      setDialogMode("closed");
+      return true;
+    } catch (err: unknown) {
+      setDialogError(err instanceof Error ? err.message : "Failed to save arrangement.");
+      return false;
+    } finally {
+      setArrangementBusy(false);
+    }
+  };
+
+  const handleLoadArrangement = async (id: string): Promise<boolean> => {
+    if (arrangementBusy) {
+      return false;
+    }
+    setDialogError(null);
+    setArrangementBusy(true);
+    try {
+      const loaded = await getArrangement(id);
+      engineRef.current?.stop();
+      setIsPlaying(false);
+      setCurrentBeat(0);
+      setSelectedTrackId(null);
+      setErrorMessage(null);
+      store.loadArrangement(loaded);
+      setDialogMode("closed");
+      return true;
+    } catch (err: unknown) {
+      setDialogError(err instanceof Error ? err.message : "Failed to load arrangement.");
+      return false;
+    } finally {
+      setArrangementBusy(false);
+    }
+  };
+
+  const handleRenameArrangement = async (id: string, name: string): Promise<boolean> => {
+    if (arrangementBusy) {
+      return false;
+    }
+    setDialogError(null);
+    setArrangementBusy(true);
+    try {
+      const summary = await renameArrangement(id, name);
+      upsertArrangementSummary(summary);
+      store.syncActiveArrangementName(id, summary.name);
+      return true;
+    } catch (err: unknown) {
+      setDialogError(err instanceof Error ? err.message : "Failed to rename arrangement.");
+      return false;
+    } finally {
+      setArrangementBusy(false);
+    }
+  };
+
+  const handleDeleteArrangement = async (id: string): Promise<boolean> => {
+    if (arrangementBusy) {
+      return false;
+    }
+    setDialogError(null);
+    setArrangementBusy(true);
+    try {
+      await deleteArrangement(id);
+      setArrangements((prev) => prev.filter((item) => item.id !== id));
+      store.detachArrangementIfActive(id);
+      return true;
+    } catch (err: unknown) {
+      setDialogError(err instanceof Error ? err.message : "Failed to delete arrangement.");
+      return false;
+    } finally {
+      setArrangementBusy(false);
+    }
+  };
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
       <Toolbar
         settings={store.settings}
+        displayBars={masterBars}
         keyRoots={config.key_roots}
         keyModes={config.key_modes}
         modeLabels={config.mode_labels}
@@ -437,6 +694,10 @@ export default function App() {
         metronomeEnabled={store.metronomeEnabled}
         hasTracks={store.tracks.length > 0}
         lastUsage={store.lastUsage}
+        activeArrangementName={store.activeArrangementName}
+        isDirty={store.isDirty}
+        savedCount={arrangements.length}
+        isSaving={isSavingArrangement}
         onPlay={() => void handlePlay()}
         onStop={handleStop}
         onUpdateSettings={store.updateSettings}
@@ -444,6 +705,8 @@ export default function App() {
         onToggleMetronome={() => store.setMetronomeEnabled(!store.metronomeEnabled)}
         onSelectModel={store.setSelectedModel}
         onCustomModelChange={store.setCustomModel}
+        onSave={() => void handleToolbarSave()}
+        onOpenLibrary={handleOpenLibrary}
         onExportFullMidi={() => void handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
       />
@@ -482,7 +745,7 @@ export default function App() {
 
       <main className="min-h-0 flex-1 overflow-y-auto p-1.5">
         <ChannelRack
-          loopBars={store.settings.bars}
+          displayBars={masterBars}
           chords={store.settings.chords}
           isSuggesting={isSuggestingChords}
           tracks={store.tracks}
@@ -490,6 +753,7 @@ export default function App() {
           undoByTrackId={store.undoByTrackId}
           refiningTrackIds={refiningTrackIds}
           regeneratingTrackIds={regeneratingTrackIds}
+          extendingTrackIds={extendingTrackIds}
           isPlaying={isPlaying}
           currentBeat={currentBeat}
           instrumentById={(id) => instrumentMap.get(id)}
@@ -500,6 +764,7 @@ export default function App() {
           onToggleSolo={store.toggleSolo}
           onVolumeChange={store.setVolume}
           onShiftOctave={store.shiftTrackOctave}
+          onExtend={(track) => void handleExtendTrack(track)}
           onRegenerate={(track) => void handleRegenerateTrack(track)}
           onUndo={store.undoTrack}
           onDelete={handleDeleteTrack}
@@ -524,6 +789,26 @@ export default function App() {
         onGenerate={handleGenerateTrack}
         onRefine={handleRefineTrack}
         onClearSelection={handleClearSelection}
+      />
+
+      <ArrangementsDialog
+        openMode={dialogMode}
+        arrangements={arrangements}
+        activeArrangementId={store.activeArrangementId}
+        hasTracks={store.tracks.length > 0}
+        isDirty={store.isDirty}
+        defaultSaveName={saveDefaultName}
+        modeLabels={config.mode_labels}
+        isBusy={arrangementBusy}
+        errorMessage={dialogError}
+        onClose={() => {
+          setDialogError(null);
+          setDialogMode("closed");
+        }}
+        onSaveNew={handleSaveNewArrangement}
+        onLoad={handleLoadArrangement}
+        onRename={handleRenameArrangement}
+        onDelete={handleDeleteArrangement}
       />
     </div>
   );

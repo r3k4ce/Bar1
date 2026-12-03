@@ -17,16 +17,23 @@ from midi_comp_backend.catalog import (
     DEFAULT_OPENROUTER_BASE_URL,
     INSTRUMENTS_BY_ID,
     InstrumentSpec,
+    LoopBars,
     get_instrument,
 )
 from midi_comp_backend.genres import GenrePack
 from midi_comp_backend.prompts import (
+    EXTEND_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
+    build_extend_user_prompt,
     build_generate_user_prompt,
     build_refine_user_prompt,
 )
 from midi_comp_backend.schemas import LoopSettings, TrackData, UsageStats
-from midi_comp_backend.theory import normalize_llm_bars
+from midi_comp_backend.theory import (
+    normalize_extend_bars,
+    normalize_llm_bars,
+    splice_extended_notes,
+)
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -46,6 +53,11 @@ class GenerationParseError(ValueError):
 class _RawGeneratedTrack(BaseModel):
     name: str
     instrument_id: str | None = None
+    musical_summary: str = ""
+    bars: dict[str, Any]
+
+
+class _RawExtendedTrack(BaseModel):
     musical_summary: str = ""
     bars: dict[str, Any]
 
@@ -236,7 +248,7 @@ class OpenRouterClient:
         volume: float = 0.8,
         muted: bool = False,
         solo: bool = False,
-        loop_bars: int = 8,
+        loop_bars: LoopBars = 8,
     ) -> TrackData:
         raw_obj = extract_json_object(raw_text)
         try:
@@ -260,9 +272,32 @@ class OpenRouterClient:
             prompt=prompt,
             musical_summary=parsed.musical_summary.strip()[:500],
             notes=notes,
+            bars=loop_bars,
             muted=muted,
             solo=solo,
             volume=volume,
+        )
+
+    def _parse_extend_response(
+        self,
+        raw_text: str,
+        target_track: TrackData,
+    ) -> TrackData:
+        raw_obj = extract_json_object(raw_text)
+        try:
+            parsed = _RawExtendedTrack.model_validate(raw_obj)
+            extension_notes = normalize_extend_bars(parsed.bars)
+        except (ValidationError, ValueError) as exc:
+            raise GenerationParseError(str(exc)) from exc
+
+        combined_notes = splice_extended_notes(target_track.notes, extension_notes)
+        summary = parsed.musical_summary.strip()[:500] or target_track.musical_summary
+        return target_track.model_copy(
+            update={
+                "notes": combined_notes,
+                "bars": 8,
+                "musical_summary": summary,
+            }
         )
 
     async def _complete_with_repair(
@@ -275,7 +310,7 @@ class OpenRouterClient:
         volume: float = 0.8,
         muted: bool = False,
         solo: bool = False,
-        loop_bars: int = 8,
+        loop_bars: LoopBars = 8,
     ) -> tuple[TrackData, UsageStats]:
         messages: list[dict[str, str]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -395,5 +430,57 @@ class OpenRouterClient:
             volume=target_track.volume,
             muted=target_track.muted,
             solo=target_track.solo,
-            loop_bars=settings.bars,
+            loop_bars=target_track.bars,
         )
+
+    async def extend_track(
+        self,
+        settings: LoopSettings,
+        target_track: TrackData,
+        other_tracks: list[TrackData],
+        model: str | None = None,
+        genre: GenrePack | None = None,
+        reference_name: str | None = None,
+        reference_bars_json: str | None = None,
+    ) -> tuple[TrackData, UsageStats]:
+        """Extend a 4-bar track to 8 bars by composing bars 5-8 and splicing onto bars 1-4."""
+        chosen_model = (model or "").strip() or self._config.default_model
+        instrument = get_instrument(target_track.instrument_id)
+        user_prompt = build_extend_user_prompt(
+            settings=settings,
+            target_track=target_track,
+            other_tracks=other_tracks,
+            instrument=instrument,
+            genre=genre,
+            reference_name=reference_name,
+            reference_bars_json=reference_bars_json,
+        )
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": EXTEND_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        first_payload = await self._post_completion(chosen_model, messages)
+        first_text = _coerce_message_text(first_payload)
+        total_usage = _parse_usage(chosen_model, first_payload)
+
+        try:
+            extended = self._parse_extend_response(first_text, target_track=target_track)
+            return extended, total_usage
+        except GenerationParseError as first_err:
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": first_text},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Your previous JSON failed validation ({first_err}). "
+                        "Return ONLY valid JSON matching the schema with bars '5'..'8' "
+                        "and non-empty [pitch, beat_in_bar, duration_beats, velocity] tuples."
+                    ),
+                },
+            ]
+            repair_payload = await self._post_completion(chosen_model, repair_messages)
+            repair_text = _coerce_message_text(repair_payload)
+            total_usage = _merge_usage(total_usage, _parse_usage(chosen_model, repair_payload))
+            extended = self._parse_extend_response(repair_text, target_track=target_track)
+            return extended, total_usage

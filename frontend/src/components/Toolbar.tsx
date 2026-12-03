@@ -1,8 +1,10 @@
 import {
   ChevronDown,
   Download,
+  FolderOpen,
   Play,
   RotateCcw,
+  Save,
   Sparkles,
   Square,
   Volume2,
@@ -24,6 +26,7 @@ export const CUSTOM_MODEL_OPTION = "__custom__";
 
 export interface ToolbarProps {
   settings: LoopSettings;
+  displayBars?: LoopBars;
   keyRoots: string[];
   keyModes: KeyMode[];
   modeLabels: Record<KeyMode, string>;
@@ -38,6 +41,10 @@ export interface ToolbarProps {
   metronomeEnabled: boolean;
   hasTracks: boolean;
   lastUsage: UsageStats | null;
+  activeArrangementName?: string | null;
+  isDirty?: boolean;
+  savedCount?: number;
+  isSaving?: boolean;
   onPlay(): void;
   onStop(): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
@@ -45,6 +52,8 @@ export interface ToolbarProps {
   onToggleMetronome(): void;
   onSelectModel(model: string): void;
   onCustomModelChange(model: string): void;
+  onSave?(): void;
+  onOpenLibrary?(): void;
   onExportFullMidi(): void;
   onConfirmResetLoop(): void;
 }
@@ -156,6 +165,7 @@ const SEGMENT_GROUP_CLASS =
 
 export function Toolbar({
   settings,
+  displayBars,
   keyRoots,
   keyModes,
   modeLabels,
@@ -170,6 +180,10 @@ export function Toolbar({
   metronomeEnabled,
   hasTracks,
   lastUsage,
+  activeArrangementName = null,
+  isDirty = false,
+  savedCount = 0,
+  isSaving = false,
   onPlay,
   onStop,
   onUpdateSettings,
@@ -177,6 +191,8 @@ export function Toolbar({
   onToggleMetronome,
   onSelectModel,
   onCustomModelChange,
+  onSave,
+  onOpenLibrary,
   onExportFullMidi,
   onConfirmResetLoop,
 }: ToolbarProps) {
@@ -232,14 +248,31 @@ export function Toolbar({
     <header className="border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] text-[#e8e8e8]">
       {/* Tier 1: Brand, Transport Deck, and Primary File Actions */}
       <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] px-3 py-1.5">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span
-            className="h-1.5 w-1.5 rounded-full bg-[var(--mc-orange)] shadow-[0_0_8px_rgba(255,158,44,0.75)]"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--mc-orange)] shadow-[0_0_8px_rgba(255,158,44,0.75)]"
             aria-hidden="true"
           />
-          <h1 className="text-[12px] font-bold tracking-[0.14em] text-[#f0f0f2]">
+          <h1 className="shrink-0 text-[12px] font-bold tracking-[0.14em] text-[#f0f0f2]">
             MIDI<span className="text-[var(--mc-orange)]">_</span>COMP
           </h1>
+          {activeArrangementName && (
+            <span
+              title={activeArrangementName}
+              className="inline-flex max-w-[180px] items-center gap-1 rounded-[5px] border border-[#2c2c34] bg-[#16161a] px-2 py-0.5 text-[11px] font-medium text-[#d4d4d8]"
+            >
+              <span className="truncate">{activeArrangementName}</span>
+              {isDirty && (
+                <span
+                  aria-label="Unsaved changes"
+                  title="Unsaved changes"
+                  className="shrink-0 font-bold text-[var(--mc-orange)]"
+                >
+                  *
+                </span>
+              )}
+            </span>
+          )}
         </div>
 
         <div className="inline-flex flex-wrap items-center gap-2 rounded-[8px] border border-[#26262b] bg-[var(--mc-header-well)] px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]">
@@ -270,7 +303,7 @@ export function Toolbar({
           >
             {isLoadingAudio
               ? "Loading audio..."
-              : formatBarBeat(currentBeat, barsToBeats(settings.bars))}
+              : formatBarBeat(currentBeat, barsToBeats(displayBars ?? settings.bars))}
           </div>
 
           <span className="h-4 w-px bg-[#27272c]" aria-hidden="true" />
@@ -316,6 +349,28 @@ export function Toolbar({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onSave && (
+            <button
+              type="button"
+              disabled={!hasTracks || isSaving}
+              onClick={onSave}
+              title={hasTracks ? "Save current arrangement" : "Add at least one track to save"}
+              className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Save className="h-3 w-3" aria-hidden="true" />
+              Save
+            </button>
+          )}
+          {onOpenLibrary && (
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#323238] bg-[#1d1d22] px-2.5 text-[11px] font-medium text-[#d4d4d8] transition hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
+            >
+              <FolderOpen className="h-3 w-3" aria-hidden="true" />
+              {savedCount > 0 ? `Library (${savedCount})` : "Library"}
+            </button>
+          )}
           <button
             type="button"
             disabled={!hasTracks}

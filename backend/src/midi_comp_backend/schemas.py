@@ -1,8 +1,8 @@
 """Pydantic schemas for loop settings, tracks, AI generation, genres, references, and export."""
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from midi_comp_backend.catalog import (
     DEFAULT_LOOP_BARS,
@@ -27,7 +27,7 @@ class NoteEvent(BaseModel):
 
 
 class TrackData(BaseModel):
-    """One instrumental layer in the 8-bar loop."""
+    """One instrumental layer in the 4-bar or 8-bar loop."""
 
     id: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=120)
@@ -35,9 +35,29 @@ class TrackData(BaseModel):
     prompt: str = Field(default="", max_length=1000)
     musical_summary: str = Field(default="", max_length=500)
     notes: list[NoteEvent]
+    bars: LoopBars = DEFAULT_LOOP_BARS
     muted: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=1.0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def infer_bars_when_omitted(cls, value: Any) -> Any:
+        if not isinstance(value, dict) or value.get("bars") is not None:
+            return value
+        raw_notes = value.get("notes")
+        inferred: LoopBars = 4
+        if isinstance(raw_notes, list):
+            for item in raw_notes:
+                start = (
+                    item.start_beat
+                    if isinstance(item, NoteEvent)
+                    else (item.get("start_beat") if isinstance(item, dict) else None)
+                )
+                if isinstance(start, (int, float)) and float(start) >= 16.0:
+                    inferred = 8
+                    break
+        return {**value, "bars": inferred}
 
 
 class LoopSettings(BaseModel):
@@ -88,6 +108,16 @@ class RefineTrackRequest(BaseModel):
     refinement_prompt: str = Field(min_length=1, max_length=1000)
     other_tracks: list[TrackData] = Field(default_factory=list)
     instrument_id: str | None = None
+    model: str | None = None
+    reference_id: str | None = None
+
+
+class ExtendTrackRequest(BaseModel):
+    """Request to extend a 4-bar track to 8 bars with a musical variation in bars 5-8."""
+
+    settings: LoopSettings
+    target_track: TrackData
+    other_tracks: list[TrackData] = Field(default_factory=list)
     model: str | None = None
     reference_id: str | None = None
 
@@ -173,6 +203,67 @@ class ReferenceClipMeta(BaseModel):
     key_root: str = "C"
     note_count: int
     source: str
+
+
+def _validate_clean_name(value: str) -> str:
+    clean = value.strip()
+    if not clean:
+        raise ValueError("Arrangement name cannot be blank.")
+    if len(clean) > 120:
+        raise ValueError("Arrangement name must be 120 characters or fewer.")
+    return clean
+
+
+class SavedArrangementSummary(BaseModel):
+    """Library listing summary for a saved arrangement."""
+
+    id: str
+    name: str
+    created_at: str
+    updated_at: str
+    key_root: str
+    key_mode: KeyMode
+    bpm: int
+    bars: LoopBars
+    genre: str
+    track_count: int
+
+
+class SavedArrangement(BaseModel):
+    """Full persisted arrangement payload stored on disk and returned on load."""
+
+    id: str
+    name: str
+    created_at: str
+    updated_at: str
+    settings: LoopSettings
+    tracks: list[TrackData]
+    metronome_enabled: bool = False
+
+
+class SaveArrangementRequest(BaseModel):
+    """Request to create or overwrite a saved arrangement."""
+
+    name: str = Field(min_length=1, max_length=120)
+    settings: LoopSettings
+    tracks: list[TrackData]
+    metronome_enabled: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _validate_clean_name(value)
+
+
+class RenameArrangementRequest(BaseModel):
+    """Request to rename an existing saved arrangement."""
+
+    name: str = Field(min_length=1, max_length=120)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _validate_clean_name(value)
 
 
 class AppConfigResponse(BaseModel):

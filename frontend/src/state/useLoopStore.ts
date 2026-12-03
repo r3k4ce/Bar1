@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { canShiftOctave, shiftNotesOctave } from "../music/pitch";
-import type { LoopSettings, TrackData, UsageStats } from "../types/music";
+import type {
+  LoopBars,
+  LoopSettings,
+  SavedArrangement,
+  TrackData,
+  UsageStats,
+} from "../types/music";
 
 export const STORAGE_KEY = "midi-comp:loop:v1";
 
@@ -24,6 +30,9 @@ export interface PersistedLoopState {
   selectedReferenceId: string;
   tracks: TrackData[];
   undoByTrackId: Record<string, TrackData>;
+  activeArrangementId: string | null;
+  activeArrangementName: string | null;
+  savedSignature: string | null;
 }
 
 const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
@@ -34,7 +43,28 @@ const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   selectedReferenceId: "auto",
   tracks: [],
   undoByTrackId: {},
+  activeArrangementId: null,
+  activeArrangementName: null,
+  savedSignature: null,
 };
+
+function computeArrangementSignature(
+  settings: LoopSettings,
+  tracks: TrackData[],
+  metronomeEnabled: boolean,
+): string {
+  return JSON.stringify({ settings, tracks, metronomeEnabled });
+}
+
+function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData {
+  const rawBars = (track as Partial<TrackData>).bars;
+  if (rawBars === 4 || rawBars === 8) {
+    return track;
+  }
+  const hasLateNotes = Array.isArray(track.notes) && track.notes.some((n) => n.start_beat >= 16);
+  const inferred: LoopBars = hasLateNotes ? 8 : fallbackBars;
+  return { ...track, bars: inferred };
+}
 
 function loadInitialState(): PersistedLoopState {
   try {
@@ -49,6 +79,18 @@ function loadInitialState(): PersistedLoopState {
       bars: parsed.settings?.bars === 8 ? 8 : 4,
       chords: Array.isArray(parsed.settings?.chords) ? parsed.settings.chords.slice(0, 8) : [],
     };
+    const rawTracks = Array.isArray(parsed.tracks) ? parsed.tracks : [];
+    const normalizedTracks = rawTracks.map((track) =>
+      normalizeTrackBars(track, mergedSettings.bars),
+    );
+    const normalizedUndo: Record<string, TrackData> = {};
+    if (parsed.undoByTrackId && typeof parsed.undoByTrackId === "object") {
+      for (const [trackId, snapshot] of Object.entries(parsed.undoByTrackId)) {
+        if (snapshot && typeof snapshot === "object") {
+          normalizedUndo[trackId] = normalizeTrackBars(snapshot, mergedSettings.bars);
+        }
+      }
+    }
     return {
       settings: mergedSettings,
       metronomeEnabled: Boolean(parsed.metronomeEnabled),
@@ -61,11 +103,17 @@ function loadInitialState(): PersistedLoopState {
         typeof parsed.selectedReferenceId === "string" && parsed.selectedReferenceId.trim()
           ? parsed.selectedReferenceId
           : "auto",
-      tracks: Array.isArray(parsed.tracks) ? parsed.tracks : [],
-      undoByTrackId:
-        parsed.undoByTrackId && typeof parsed.undoByTrackId === "object"
-          ? parsed.undoByTrackId
-          : {},
+      tracks: normalizedTracks,
+      undoByTrackId: normalizedUndo,
+      activeArrangementId:
+        typeof parsed.activeArrangementId === "string" && parsed.activeArrangementId.trim()
+          ? parsed.activeArrangementId
+          : null,
+      activeArrangementName:
+        typeof parsed.activeArrangementName === "string" && parsed.activeArrangementName.trim()
+          ? parsed.activeArrangementName
+          : null,
+      savedSignature: typeof parsed.savedSignature === "string" ? parsed.savedSignature : null,
     };
   } catch {
     return DEFAULT_PERSISTED_STATE;
@@ -99,11 +147,12 @@ export function useLoopStore() {
   }, []);
 
   const updateChordBar = useCallback((barIndex: number, symbol: string) => {
+    if (barIndex < 0 || barIndex >= 8) {
+      return;
+    }
     setState((prev) => {
-      const next = Array.from(
-        { length: prev.settings.bars },
-        (_, idx) => prev.settings.chords[idx] ?? "",
-      );
+      const length = Math.min(8, Math.max(prev.settings.bars, prev.settings.chords.length, barIndex + 1));
+      const next = Array.from({ length }, (_, idx) => prev.settings.chords[idx] ?? "");
       next[barIndex] = symbol;
       return {
         ...prev,
@@ -252,8 +301,86 @@ export function useLoopStore() {
     }));
   }, []);
 
+  const markArrangementSaved = useCallback((id: string, name: string) => {
+    setState((prev) => ({
+      ...prev,
+      activeArrangementId: id,
+      activeArrangementName: name,
+      savedSignature: computeArrangementSignature(
+        prev.settings,
+        prev.tracks,
+        prev.metronomeEnabled,
+      ),
+    }));
+  }, []);
+
+  const loadArrangement = useCallback((arrangement: SavedArrangement) => {
+    setLastUsage(null);
+    setState((prev) => {
+      const normalizedSettings: LoopSettings = {
+        ...DEFAULT_SETTINGS,
+        ...arrangement.settings,
+        bars: arrangement.settings.bars === 8 ? 8 : 4,
+        chords: Array.isArray(arrangement.settings.chords)
+          ? arrangement.settings.chords.slice(0, 8)
+          : [],
+      };
+      const normalizedTracks = arrangement.tracks.map((track) =>
+        normalizeTrackBars(track, normalizedSettings.bars),
+      );
+      const metronomeEnabled = Boolean(arrangement.metronome_enabled);
+      return {
+        ...prev,
+        settings: normalizedSettings,
+        tracks: normalizedTracks,
+        metronomeEnabled,
+        undoByTrackId: {},
+        activeArrangementId: arrangement.id,
+        activeArrangementName: arrangement.name,
+        savedSignature: computeArrangementSignature(
+          normalizedSettings,
+          normalizedTracks,
+          metronomeEnabled,
+        ),
+      };
+    });
+  }, []);
+
+  const syncActiveArrangementName = useCallback((id: string, name: string) => {
+    setState((prev) => {
+      if (prev.activeArrangementId !== id) {
+        return prev;
+      }
+      return { ...prev, activeArrangementName: name };
+    });
+  }, []);
+
+  const detachArrangementIfActive = useCallback((id: string) => {
+    setState((prev) => {
+      if (prev.activeArrangementId !== id) {
+        return prev;
+      }
+      return {
+        ...prev,
+        activeArrangementId: null,
+        activeArrangementName: null,
+        savedSignature: null,
+      };
+    });
+  }, []);
+
+  const currentSignature = useMemo(
+    () => computeArrangementSignature(state.settings, state.tracks, state.metronomeEnabled),
+    [state.settings, state.tracks, state.metronomeEnabled],
+  );
+  const isDirty =
+    state.activeArrangementId !== null
+      ? currentSignature !== state.savedSignature
+      : state.tracks.length > 0;
+
   return {
     ...state,
+    isDirty,
     lastUsage,
     setLastUsage,
     updateSettings,
@@ -273,5 +400,9 @@ export function useLoopStore() {
     toggleSolo,
     setVolume,
     resetLoop,
+    markArrangementSaved,
+    loadArrangement,
+    syncActiveArrangementName,
+    detachArrangementIfActive,
   };
 }

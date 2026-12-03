@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ApiError,
+  createArrangement,
+  deleteArrangement,
   deleteReferenceMidi,
   downloadLoopMidi,
   downloadTrackMidi,
+  extendTrack,
   extractFilename,
   fetchConfig,
   generateTrack,
+  getArrangement,
+  listArrangements,
   refineTrack,
+  renameArrangement,
   suggestChords,
+  updateArrangement,
   uploadReferenceMidi,
 } from "./client";
 
@@ -69,6 +77,7 @@ describe("api client", () => {
           prompt: "chords",
           musical_summary: "",
           notes: [],
+          bars: 4,
           muted: false,
           solo: false,
           volume: 0.8,
@@ -124,6 +133,7 @@ describe("api client", () => {
       prompt: "chords",
       musical_summary: "",
       notes: [],
+      bars: 4 as const,
       muted: false,
       solo: false,
       volume: 0.8,
@@ -190,6 +200,7 @@ describe("api client", () => {
       prompt: "chords",
       musical_summary: "",
       notes: [],
+      bars: 4 as const,
       muted: false,
       solo: false,
       volume: 0.8,
@@ -223,5 +234,156 @@ describe("api client", () => {
     ).rejects.toThrow("Bad chords");
     await expect(uploadReferenceMidi({ file, genre_id: "auto" })).rejects.toThrow("Bad MIDI");
     await expect(deleteReferenceMidi("missing")).rejects.toThrow("Not found");
+  });
+
+  it("posts extendTrack to /api/tracks/extend and surfaces error details", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ track: { id: "t1", bars: 8 }, usage: { total_tokens: 100 } }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Track is already 8 bars." }), { status: 400 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+    const track = {
+      id: "t1",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      prompt: "chords",
+      musical_summary: "Am9",
+      notes: [],
+      bars: 4 as const,
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+
+    const res = await extendTrack({
+      settings,
+      target_track: track,
+      other_tracks: [],
+      model: "deepseek/deepseek-v4.1-flash",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/tracks/extend",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(res.track.bars).toBe(8);
+
+    await expect(
+      extendTrack({
+        settings,
+        target_track: { ...track, bars: 8 },
+        other_tracks: [],
+        model: "deepseek/deepseek-v4.1-flash",
+      }),
+    ).rejects.toThrow("Track is already 8 bars.");
+  });
+
+  it("supports arrangement library CRUD and exposes HTTP status via ApiError", async () => {
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: [],
+    };
+    const track = {
+      id: "t1",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      prompt: "chords",
+      musical_summary: "Am9",
+      notes: [],
+      bars: 4 as const,
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+    const summary = {
+      id: "arr-1",
+      name: "Late Night",
+      created_at: "2026-12-02T20:00:00Z",
+      updated_at: "2026-12-02T20:00:00Z",
+      key_root: "A",
+      key_mode: "minor",
+      bpm: 110,
+      bars: 4,
+      genre: "auto",
+      track_count: 1,
+    };
+    const full = {
+      id: "arr-1",
+      name: "Late Night",
+      created_at: "2026-12-02T20:00:00Z",
+      updated_at: "2026-12-02T20:00:00Z",
+      settings,
+      tracks: [track],
+      metronome_enabled: false,
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([summary]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(full), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(full), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(full), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...summary, name: "Renamed" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "deleted" }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Saved arrangement not found." }), { status: 404 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await listArrangements()).toEqual([summary]);
+    expect(await getArrangement("arr-1")).toEqual(full);
+    expect(
+      await createArrangement({ name: "Late Night", settings, tracks: [track], metronome_enabled: false }),
+    ).toEqual(full);
+    expect(
+      await updateArrangement("arr-1", {
+        name: "Late Night",
+        settings,
+        tracks: [track],
+        metronome_enabled: false,
+      }),
+    ).toEqual(full);
+    expect((await renameArrangement("arr-1", "Renamed")).name).toBe("Renamed");
+    await deleteArrangement("arr-1");
+
+    try {
+      await updateArrangement("arr-missing", {
+        name: "Late Night",
+        settings,
+        tracks: [track],
+        metronome_enabled: false,
+      });
+      expect.unreachable("should throw ApiError");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(404);
+      expect((err as ApiError).message).toBe("Saved arrangement not found.");
+    }
   });
 });

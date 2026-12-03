@@ -1,0 +1,148 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { KeyMode, SavedArrangementSummary } from "../types/music";
+import { ArrangementsDialog, type ArrangementsDialogProps } from "./ArrangementsDialog";
+
+const MODE_LABELS: Record<KeyMode, string> = {
+  major: "Major",
+  minor: "Minor",
+  dorian: "Dorian",
+  phrygian: "Phrygian",
+  lydian: "Lydian",
+  mixolydian: "Mixolydian",
+  harmonic_minor: "Harmonic Minor",
+  pentatonic_minor: "Minor Pentatonic",
+};
+
+const ITEMS: SavedArrangementSummary[] = [
+  {
+    id: "arr-1",
+    name: "Late Night Rhodes",
+    created_at: "2026-12-02T19:00:00Z",
+    updated_at: "2026-12-02T20:15:00Z",
+    key_root: "A",
+    key_mode: "minor",
+    bpm: 110,
+    bars: 8,
+    genre: "lofi_neosoul",
+    track_count: 3,
+  },
+  {
+    id: "arr-2",
+    name: "Funk Pocket",
+    created_at: "2026-12-02T18:00:00Z",
+    updated_at: "2026-12-02T18:30:00Z",
+    key_root: "D",
+    key_mode: "dorian",
+    bpm: 104,
+    bars: 4,
+    genre: "funk",
+    track_count: 2,
+  },
+];
+
+function makeProps(overrides: Partial<ArrangementsDialogProps> = {}): ArrangementsDialogProps {
+  return {
+    openMode: "library",
+    arrangements: ITEMS,
+    activeArrangementId: "arr-1",
+    hasTracks: true,
+    isDirty: false,
+    defaultSaveName: "A Minor · 110 BPM",
+    modeLabels: MODE_LABELS,
+    isBusy: false,
+    errorMessage: null,
+    onClose: vi.fn(),
+    onSaveNew: vi.fn(async () => true),
+    onLoad: vi.fn(async () => true),
+    onRename: vi.fn(async () => true),
+    onDelete: vi.fn(async () => true),
+    ...overrides,
+  };
+}
+
+describe("ArrangementsDialog", () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+      // Mirror HTML dialog focusing steps: focus [autofocus] descendant or first focusable element.
+      const auto = this.querySelector<HTMLElement>("[autofocus]");
+      const firstFocusable =
+        auto ?? this.querySelector<HTMLElement>("button, input, select, textarea, [tabindex]");
+      firstFocusable?.focus();
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    });
+  });
+
+  afterEach(cleanup);
+
+  it("save-new mode pre-fills default name, focuses the input after showModal, blocks blank input, and submits trimmed name", async () => {
+    const props = makeProps({ openMode: "save-new", arrangements: [] });
+    render(<ArrangementsDialog {...props} />);
+
+    const input = screen.getByLabelText("Arrangement name");
+    expect(input).toHaveValue("A Minor · 110 BPM");
+    expect(input).toHaveFocus();
+
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(screen.getByRole("button", { name: "Save Arrangement" })).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "  Midnight Groove  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Arrangement" }));
+
+    await waitFor(() => expect(props.onSaveNew).toHaveBeenCalledWith("Midnight Groove"));
+  });
+
+  it("library mode lists arrangements, supports Save Current As, immediate load, and dirty load confirm", async () => {
+    const props = makeProps({ isDirty: false });
+    const { rerender } = render(<ArrangementsDialog {...props} />);
+
+    expect(screen.getByText("Late Night Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(screen.getByText(/A Minor · 110 BPM · 3 tracks · 8B/)).toBeInTheDocument();
+    expect(screen.getByText(/D Dorian · 104 BPM · 2 tracks · 4B/)).toBeInTheDocument();
+
+    // Immediate load when workspace is clean.
+    fireEvent.click(screen.getByRole("button", { name: "Load Funk Pocket" }));
+    await waitFor(() => expect(props.onLoad).toHaveBeenCalledWith("arr-2"));
+
+    // Dirty workspace requires inline confirmation before loading.
+    const onLoadDirty = vi.fn(async () => true);
+    rerender(<ArrangementsDialog {...props} isDirty onLoad={onLoadDirty} />);
+    fireEvent.click(screen.getByRole("button", { name: "Load Funk Pocket" }));
+    expect(onLoadDirty).not.toHaveBeenCalled();
+    expect(screen.getByText(/Replace unsaved changes/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm load Funk Pocket" }));
+    await waitFor(() => expect(onLoadDirty).toHaveBeenCalledWith("arr-2"));
+
+    // Save Current As opens inline form and calls onSaveNew.
+    fireEvent.click(screen.getByRole("button", { name: /Save Current As/i }));
+    const saveAsInput = screen.getByLabelText("Save as name");
+    fireEvent.change(saveAsInput, { target: { value: "Rhodes Alt Take" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Copy" }));
+    await waitFor(() => expect(props.onSaveNew).toHaveBeenCalledWith("Rhodes Alt Take"));
+  });
+
+  it("supports inline rename, inline delete confirm, and empty state", async () => {
+    const props = makeProps();
+    const { rerender } = render(<ArrangementsDialog {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename Funk Pocket" }));
+    const renameInput = screen.getByLabelText("New name for Funk Pocket");
+    expect(renameInput).toHaveValue("Funk Pocket");
+    fireEvent.change(renameInput, { target: { value: "Tight Funk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rename" }));
+    await waitFor(() => expect(props.onRename).toHaveBeenCalledWith("arr-2", "Tight Funk"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Funk Pocket" }));
+    expect(props.onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete Funk Pocket" }));
+    await waitFor(() => expect(props.onDelete).toHaveBeenCalledWith("arr-2"));
+
+    rerender(<ArrangementsDialog {...props} arrangements={[]} />);
+    expect(screen.getByText(/No saved arrangements yet/i)).toBeInTheDocument();
+  });
+});

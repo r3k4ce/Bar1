@@ -3,9 +3,10 @@ import io
 import mido
 from fastapi.testclient import TestClient
 
+from midi_comp_backend.arrangements import ArrangementLibrary
 from midi_comp_backend.jev import JevClient, JevPlanResult, JevRefineDecision
 from midi_comp_backend.main import app
-from midi_comp_backend.openrouter import MissingApiKeyError, OpenRouterClient
+from midi_comp_backend.openrouter import GenerationParseError, MissingApiKeyError, OpenRouterClient
 from midi_comp_backend.references import ReferenceLibrary
 from midi_comp_backend.schemas import NoteEvent, TrackData, UsageStats
 
@@ -221,3 +222,191 @@ def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
     del_res = client.delete(f"/api/references/{ref_id}")
     assert del_res.status_code == 200
     assert client.delete(f"/api/references/{ref_id}").status_code == 404
+
+
+def test_extend_track_endpoint_returns_8_bar_track_and_skips_jev(monkeypatch) -> None:
+    async def fail_jev(*_args, **_kwargs):
+        raise AssertionError("Jev must not be called on /api/tracks/extend")
+
+    async def fake_extend(
+        self,
+        settings,
+        target_track,
+        other_tracks,
+        model=None,
+        genre=None,
+        reference_name=None,
+        reference_bars_json=None,
+    ):
+        assert target_track.bars == 4
+        extended = target_track.model_copy(
+            update={
+                "bars": 8,
+                "notes": [
+                    *target_track.notes,
+                    NoteEvent(
+                        midi=64, pitch="E4", start_beat=16.0, duration_beats=2.0, velocity=84
+                    ),
+                ],
+            }
+        )
+        return extended, UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=300,
+            completion_tokens=90,
+            total_tokens=390,
+            cost_usd=0.0001,
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", fail_jev)
+    monkeypatch.setattr(JevClient, "classify_refinement", fail_jev)
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/tracks/extend",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "target_track": _sample_track().model_dump(),
+            "other_tracks": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["track"]["bars"] == 8
+    assert len(body["track"]["notes"]) == 3
+    assert body["usage"]["routed_via"] == "llm"
+
+
+def test_extend_track_endpoint_rejects_already_8_bar_track() -> None:
+    client = TestClient(app)
+    track_8 = _sample_track().model_copy(update={"bars": 8})
+    res = client.post(
+        "/api/tracks/extend",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "target_track": track_8.model_dump(),
+            "other_tracks": [],
+        },
+    )
+    assert res.status_code == 400
+    assert "already 8 bars" in res.json()["detail"].lower()
+
+
+def test_extend_track_endpoint_maps_parse_error_to_422(monkeypatch) -> None:
+    async def fake_parse_error(self, **_kwargs):
+        raise GenerationParseError("No valid notes remained for bars 5-8.")
+
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_parse_error)
+    client = TestClient(app)
+    res = client.post(
+        "/api/tracks/extend",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "target_track": _sample_track().model_dump(),
+            "other_tracks": [],
+        },
+    )
+    assert res.status_code == 422
+
+
+def test_refine_track_deterministic_uses_target_track_bars(monkeypatch) -> None:
+    async def fake_classify(self, target_track, refinement_prompt):
+        return JevRefineDecision(
+            is_deterministic=True,
+            transform="repeat_first_half",
+            noul_probability=0.95,
+            transform_confidence=0.92,
+            prompt_tokens=90,
+            cost_usd=0.000004,
+        )
+
+    monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
+    client = TestClient(app)
+    track_8 = _sample_track().model_copy(update={"bars": 8})
+    res = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "target_track": track_8.model_dump(),
+            "refinement_prompt": "repeat first half",
+            "other_tracks": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["track"]["bars"] == 8
+    assert any(n["start_beat"] == 16.0 for n in body["track"]["notes"])
+
+
+def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+    monkeypatch.setattr("midi_comp_backend.main._get_arrangement_library", lambda: lib)
+    client = TestClient(app)
+
+    assert client.get("/api/arrangements").json() == []
+
+    create_res = client.post(
+        "/api/arrangements",
+        json={
+            "name": "Late Night Rhodes",
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 108, "bars": 4},
+            "tracks": [_sample_track().model_dump()],
+            "metronome_enabled": True,
+        },
+    )
+    assert create_res.status_code == 200
+    created = create_res.json()
+    arr_id = created["id"]
+    assert created["name"] == "Late Night Rhodes"
+    assert created["metronome_enabled"] is True
+
+    list_res = client.get("/api/arrangements")
+    assert list_res.status_code == 200
+    summaries = list_res.json()
+    assert len(summaries) == 1
+    assert summaries[0]["id"] == arr_id
+    assert summaries[0]["track_count"] == 1
+    assert summaries[0]["bars"] == 4
+
+    get_res = client.get(f"/api/arrangements/{arr_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["id"] == arr_id
+    assert client.get("/api/arrangements/arr-missing").status_code == 404
+    assert client.get("/api/arrangements/bad%20id!").status_code == 400
+
+    put_res = client.put(
+        f"/api/arrangements/{arr_id}",
+        json={
+            "name": "Late Night Rhodes",
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 114, "bars": 4},
+            "tracks": [_sample_track().model_copy(update={"bars": 8}).model_dump()],
+            "metronome_enabled": False,
+        },
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["settings"]["bpm"] == 114
+    assert (
+        client.put(
+            "/api/arrangements/arr-missing",
+            json={
+                "name": "Missing",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
+                "tracks": [],
+            },
+        ).status_code
+        == 404
+    )
+
+    patch_res = client.patch(f"/api/arrangements/{arr_id}", json={"name": "Midnight Rhodes"})
+    assert patch_res.status_code == 200
+    assert patch_res.json()["name"] == "Midnight Rhodes"
+    assert patch_res.json()["bars"] == 8
+    assert client.patch(f"/api/arrangements/{arr_id}", json={"name": "   "}).status_code == 422
+    assert client.patch("/api/arrangements/arr-missing", json={"name": "X"}).status_code == 404
+
+    del_res = client.delete(f"/api/arrangements/{arr_id}")
+    assert del_res.status_code == 200
+    assert del_res.json() == {"status": "deleted", "id": arr_id}
+    assert client.delete(f"/api/arrangements/{arr_id}").status_code == 404
+    assert client.delete("/api/arrangements/bad%20id!").status_code == 400

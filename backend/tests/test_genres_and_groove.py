@@ -108,3 +108,16 @@ def test_grooved_midi_export_shifts_swung_notes() -> None:
         return 0
 
     assert first_note_tick(swung_mid) > first_note_tick(straight_mid)
+
+
+def test_format_chord_chart_mirrors_4_bar_chords_into_empty_bars_5_to_8() -> None:
+    chart = format_chord_chart_for_prompt(["Am9", "Fmaj7", "Dm9", "E7"], bars=8)
+    assert "Bar 1: Am9" in chart
+    assert "Bar 5: Am9" in chart
+    assert "Bar 8: E7" in chart
+
+    explicit_8 = format_chord_chart_for_prompt(
+        ["Am9", "Fmaj7", "Dm9", "E7", "Cmaj7", "", "", ""], bars=8
+    )
+    assert "Bar 5: Cmaj7" in explicit_8
+    assert "Bar 6: Fmaj7" in explicit_8

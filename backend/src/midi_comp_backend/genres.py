@@ -840,11 +840,21 @@ def describe_chord_tones(chords: list[str], bars: int = 8) -> list[str]:
     return descriptions
 
 
+def expand_chords_for_bars(chords: list[str], bars: int = 4) -> list[str]:
+    """Return a chord list sized to `bars`, mirroring bars 1-4 into blank bars 5-8 when needed."""
+    padded = [chords[idx].strip() if idx < len(chords) else "" for idx in range(bars)]
+    if bars == 8 and any(padded[:4]):
+        for idx in range(4, 8):
+            if not padded[idx] and padded[idx - 4]:
+                padded[idx] = padded[idx - 4]
+    return padded
+
+
 def format_chord_chart_for_prompt(chords: list[str], bars: int = 4) -> str:
     """Format a 4-bar or 8-bar chord chart with pychord tones for prompt conditioning."""
-    sliced = chords[:bars]
-    if not any(sliced):
+    if not any(symbol.strip() for symbol in chords[:bars]):
         return ""
+    sliced = chords[:4] if bars == 4 else expand_chords_for_bars(chords, bars=bars)
     described = describe_chord_tones(sliced, bars=bars)
     lines = [f"Bar {idx}: {text or '(free)'}" for idx, text in enumerate(described, start=1)]
     return (

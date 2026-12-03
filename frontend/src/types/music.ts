@@ -66,6 +66,7 @@ export interface TrackData {
   prompt: string;
   musical_summary: string;
   notes: NoteEvent[];
+  bars: LoopBars;
   muted: boolean;
   solo: boolean;
   volume: number;
@@ -116,4 +117,27 @@ export interface AppConfig {
   genres: GenreOption[];
   references: ReferenceClip[];
   api_key_configured: boolean;
+}
+
+export interface SavedArrangementSummary {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  key_root: string;
+  key_mode: KeyMode;
+  bpm: number;
+  bars: LoopBars;
+  genre: string;
+  track_count: number;
+}
+
+export interface SavedArrangement {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  settings: LoopSettings;
+  tracks: TrackData[];
+  metronome_enabled: boolean;
 }

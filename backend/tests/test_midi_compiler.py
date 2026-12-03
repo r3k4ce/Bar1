@@ -3,6 +3,7 @@ import io
 import mido
 import pytest
 
+from midi_comp_backend.catalog import LoopBars
 from midi_comp_backend.midi_compiler import (
     TICKS_PER_BEAT,
     allocate_channel,
@@ -17,6 +18,7 @@ def _sample_track(
     instrument_id: str = "electric_piano_1",
     muted: bool = False,
     solo: bool = False,
+    bars: LoopBars = 8,
 ) -> TrackData:
     return TrackData(
         id=track_id,
@@ -28,6 +30,7 @@ def _sample_track(
             NoteEvent(midi=60, pitch="C4", start_beat=2.0, duration_beats=2.0, velocity=85),
             NoteEvent(midi=64, pitch="E4", start_beat=28.0, duration_beats=4.0, velocity=80),
         ],
+        bars=bars,
         muted=muted,
         solo=solo,
         volume=1.0,
@@ -83,12 +86,60 @@ def test_compile_loop_midi_defaults_to_4_bars_and_drops_later_notes() -> None:
     settings = LoopSettings(key_root="A", key_mode="minor", bpm=110)
     assert settings.bars == 4
     expected_ticks = 4 * 4 * TICKS_PER_BEAT
-    raw = compile_loop_midi(settings, [_sample_track("keys")])
+    raw = compile_loop_midi(settings, [_sample_track("keys", bars=4)])
     parsed = mido.MidiFile(file=io.BytesIO(raw))
     tr = parsed.tracks[1]
     assert sum(m.time for m in tr) == expected_ticks
     note_ons = [m.note for m in tr if m.type == "note_on" and m.velocity > 0]
     assert note_ons == [60, 60]  # E4 at beat 28.0 omitted in 4-bar export
+
+
+def test_compile_loop_midi_tiles_4_bar_track_in_mixed_8_bar_session() -> None:
+    settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4)
+    track_4 = TrackData(
+        id="bass",
+        name="Bass",
+        instrument_id="electric_bass_finger",
+        bars=4,
+        notes=[NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=1.0, velocity=90)],
+        volume=1.0,
+    )
+    track_8 = TrackData(
+        id="keys",
+        name="Keys",
+        instrument_id="electric_piano_1",
+        bars=8,
+        notes=[
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=1.0, velocity=85),
+            NoteEvent(midi=67, pitch="G4", start_beat=20.0, duration_beats=1.0, velocity=85),
+        ],
+        volume=1.0,
+    )
+
+    # Mixed 4+8 session exports 8 bars and tiles the 4-bar track at beat 0 and beat 16
+    raw = compile_loop_midi(settings, [track_4, track_8])
+    parsed = mido.MidiFile(file=io.BytesIO(raw))
+    assert sum(m.time for m in parsed.tracks[1]) == 8 * 4 * TICKS_PER_BEAT
+    assert sum(m.time for m in parsed.tracks[2]) == 8 * 4 * TICKS_PER_BEAT
+    bass_on_ticks: list[int] = []
+    cursor = 0
+    for msg in parsed.tracks[1]:
+        cursor += msg.time
+        if msg.type == "note_on" and msg.velocity > 0:
+            bass_on_ticks.append(cursor)
+    assert bass_on_ticks == [0, 16 * TICKS_PER_BEAT]
+
+    # Soloing only the 4-bar track exports 4 bars (max of selected tracks)
+    solo_raw = compile_loop_midi(settings, [track_4.model_copy(update={"solo": True}), track_8])
+    solo_parsed = mido.MidiFile(file=io.BytesIO(solo_raw))
+    assert len(solo_parsed.tracks) == 2
+    assert sum(m.time for m in solo_parsed.tracks[1]) == 4 * 4 * TICKS_PER_BEAT
+
+    # Single-track export preserves each track's own bar length
+    single_4 = mido.MidiFile(file=io.BytesIO(compile_track_midi(settings, track_4)))
+    single_8 = mido.MidiFile(file=io.BytesIO(compile_track_midi(settings, track_8)))
+    assert sum(m.time for m in single_4.tracks[1]) == 4 * 4 * TICKS_PER_BEAT
+    assert sum(m.time for m in single_8.tracks[1]) == 8 * 4 * TICKS_PER_BEAT
 
 
 def test_compile_loop_midi_respects_solo_and_mute() -> None:

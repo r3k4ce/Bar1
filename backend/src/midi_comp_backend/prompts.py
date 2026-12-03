@@ -49,6 +49,39 @@ Rules:
      pocket while leaving frequency/rhythmic space so layers complement each other."""
 
 
+EXTEND_SYSTEM_PROMPT = """You are a seasoned session musician extending a 4-bar loop into an
+8-bar A-A' phrase in 4/4 time.
+
+Return ONLY valid JSON (no markdown, no explanation) matching this exact schema:
+{
+  "musical_summary": "1 concise sentence describing the full 8-bar A-A' phrase and bar-8 variation",
+  "bars": {
+    "5": [["C4", 0.0, 1.5, 82], ...],
+    "6": [...],
+    "7": [...],
+    "8": [...]
+  }
+}
+
+Rules:
+1. Return ONLY bars "5", "6", "7", and "8" (do NOT repeat bars "1".."4" — they are kept verbatim).
+   4/4 meter (beat_in_bar in [0.0, 4.0)).
+2. Note tuple format: [pitch_name, beat_in_bar, duration_beats, velocity].
+   - pitch_name: scientific pitch like "C4", "F#3", "Bb2".
+   - beat_in_bar: float 0.0 <= beat < 4.0 (e.g. 0.0, 0.5, 1.25, 2.5, 3.75).
+   - duration_beats: positive float (e.g. 0.25, 0.5, 1.0, 2.0, 3.5).
+   - velocity: integer 1..127 with subtle human dynamics (avoid flat identical velocities).
+   - Write notes on a clean straight grid; the app's groove engine applies swing afterward.
+3. Musical craft for A -> A' extension:
+   - Treat bars 1-4 as the established A section: preserve its core motif, register, idiom,
+     and rhythmic pocket so bars 5-8 sound unmistakably like the same part continuing.
+   - Add tasteful musical variation (e.g., rhythmic embellishment, passing tones, higher/lower
+     voicing lift, call-and-response answer in bars 5-7, and a fresh bar-8 turnaround/fill
+     leading smoothly back into bar 1). Do NOT copy bars 1-4 verbatim or abandon the motif.
+   - Lock tightly to the 8-bar Chord Chart and companion tracks (4-bar companion tracks loop
+     verbatim across bars 5-8)."""
+
+
 def _genre_guidance_block(
     genre: GenrePack | None,
     key_root: str,
@@ -129,20 +162,21 @@ def build_refine_user_prompt(
     reference_bars_json: str | None = None,
 ) -> str:
     """Build the user message for refining an existing track while preserving loop lock."""
+    target_bars_count = target_track.bars
     target_bars = json.dumps(
-        notes_to_compact_bars(target_track.notes, loop_bars=settings.bars),
+        notes_to_compact_bars(target_track.notes, loop_bars=target_bars_count),
         separators=(",", ":"),
     )
     mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_block = format_chord_chart_for_prompt(settings.chords, bars=settings.bars)
+    chord_block = format_chord_chart_for_prompt(settings.chords, bars=target_bars_count)
     chord_section = f"\n{chord_block}\n" if chord_block else ""
     genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
     ref_section = _reference_block(reference_name, reference_bars_json)
-    others_json = tracks_to_compact_context(other_tracks, loop_bars=settings.bars)
+    others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
 
     return (
         f"Loop settings: Key = {settings.key_root} {mode_label}, "
-        f"Tempo = {settings.bpm} BPM, {settings.bars} bars of 4/4.\n"
+        f"Tempo = {settings.bpm} BPM, {target_bars_count} bars of 4/4.\n"
         f"Target instrument_id: {instrument.id!r} "
         f"({instrument.label}, range {instrument.octave_range})."
         f"{genre_section}{chord_section}{ref_section}"
@@ -150,6 +184,48 @@ def build_refine_user_prompt(
         f"Current target track '{target_track.name}' "
         f"(summary: {target_track.musical_summary}):\n{target_bars}\n\n"
         f"Refinement instruction: {refinement_prompt.strip()}\n"
-        f"Return the complete updated {settings.bars}-bar JSON "
-        f"(bars '1'..'{settings.bars}') for this target track."
+        f"Return the complete updated {target_bars_count}-bar JSON "
+        f"(bars '1'..'{target_bars_count}') for this target track."
+    )
+
+
+def build_extend_user_prompt(
+    settings: LoopSettings,
+    target_track: TrackData,
+    other_tracks: list[TrackData],
+    instrument: InstrumentSpec,
+    genre: GenrePack | None = None,
+    reference_name: str | None = None,
+    reference_bars_json: str | None = None,
+) -> str:
+    """Build the user message for extending a 4-bar track into bars 5-8 with A' variation."""
+    original_bars = json.dumps(
+        notes_to_compact_bars(target_track.notes, loop_bars=4),
+        separators=(",", ":"),
+    )
+    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
+    chord_block = format_chord_chart_for_prompt(settings.chords, bars=8)
+    chord_section = f"\n{chord_block}\n" if chord_block else ""
+    genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
+    ref_section = _reference_block(reference_name, reference_bars_json)
+    others_json = tracks_to_compact_context(other_tracks, loop_bars=8)
+    original_prompt_line = (
+        f"Original part prompt: {target_track.prompt.strip()}\n"
+        if target_track.prompt.strip()
+        else ""
+    )
+
+    return (
+        f"Loop settings: Key = {settings.key_root} {mode_label}, "
+        f"Tempo = {settings.bpm} BPM, extending from 4 bars to 8 bars of 4/4.\n"
+        f"Target instrument_id: {instrument.id!r} "
+        f"({instrument.label}, range {instrument.octave_range}).\n"
+        f"{original_prompt_line}"
+        f"{genre_section}{chord_section}{ref_section}"
+        f"\nOther tracks across bars 1-8 (4-bar tracks repeat verbatim in bars 5-8):\n"
+        f"{others_json}\n\n"
+        f"Existing bars 1-4 of '{target_track.name}' "
+        f"(summary: {target_track.musical_summary}) — KEPT VERBATIM:\n{original_bars}\n\n"
+        "Compose ONLY bars '5'..'8' as a musical A' continuation and variation of bars 1-4 "
+        "with a satisfying bar-8 turnaround back into bar 1."
     )

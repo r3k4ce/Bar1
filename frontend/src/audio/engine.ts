@@ -6,6 +6,7 @@ import {
   beatsToSeconds,
   collectEventsInWindow,
   collectMetronomeBeatsInWindow,
+  getMasterBars,
   secondsToBeats,
   wrapBeat,
 } from "./scheduler";
@@ -157,12 +158,16 @@ export class LoopAudioEngine {
     }
   }
 
+  private getMasterBeats(): number {
+    return barsToBeats(getMasterBars(this.state.tracks, this.state.bars));
+  }
+
   getCurrentBeat(): number {
     if (!this.isPlaying || !this.context) {
       return 0;
     }
     const elapsedSeconds = Math.max(0, this.context.currentTime - this.anchorTime);
-    const loopBeats = barsToBeats(this.state.bars);
+    const loopBeats = this.getMasterBeats();
     return wrapBeat(this.anchorBeat + secondsToBeats(elapsedSeconds, this.state.bpm), loopBeats);
   }
 
@@ -199,7 +204,7 @@ export class LoopAudioEngine {
     const windowStartTime =
       this.anchorTime + beatsToSeconds(windowStart - this.anchorBeat, this.state.bpm);
 
-    const loopBeats = barsToBeats(this.state.bars);
+    const loopBeats = this.getMasterBeats();
     const events = collectEventsInWindow(
       this.state.tracks,
       windowStart,

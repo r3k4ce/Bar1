@@ -7,12 +7,12 @@ import { VolumeKnob } from "./VolumeKnob";
 
 export interface ChannelRowProps {
   track: TrackData;
-  loopBars: LoopBars;
+  displayBars: LoopBars;
   index: number;
   instrument?: InstrumentOption;
   canUndo: boolean;
   isBusy: boolean;
-  busyMode?: "refine" | "regenerate";
+  busyMode?: "refine" | "regenerate" | "extend";
   isSelected: boolean;
   isPlaying: boolean;
   currentBeat: number;
@@ -20,6 +20,7 @@ export interface ChannelRowProps {
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
+  onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
   onUndo(trackId: string): void;
   onDelete(trackId: string): void;
@@ -37,7 +38,7 @@ const OCTAVE_BUTTON_CLASS =
 
 export function ChannelRow({
   track,
-  loopBars,
+  displayBars,
   index,
   instrument,
   canUndo,
@@ -50,6 +51,7 @@ export function ChannelRow({
   onToggleSolo,
   onVolumeChange,
   onShiftOctave,
+  onExtend,
   onRegenerate,
   onUndo,
   onDelete,
@@ -145,7 +147,8 @@ export function ChannelRow({
 
       <div className={`relative min-w-0 flex-1 ${track.muted ? "opacity-50" : ""}`}>
         <NoteStrip
-          loopBars={loopBars}
+          trackBars={track.bars}
+          displayBars={displayBars}
           notes={track.notes}
           currentBeat={currentBeat}
           isPlaying={isPlaying}
@@ -156,13 +159,41 @@ export function ChannelRow({
           <span
             role="status"
             aria-label={
-              busyMode === "regenerate"
-                ? `Regenerating ${track.name}`
-                : `Refining ${track.name}`
+              busyMode === "extend"
+                ? `Extending ${track.name}`
+                : busyMode === "regenerate"
+                  ? `Regenerating ${track.name}`
+                  : `Refining ${track.name}`
             }
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
+          </span>
+        )}
+      </div>
+
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className="flex w-[28px] shrink-0 items-center justify-center"
+      >
+        {track.bars === 4 ? (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onExtend(track)}
+            title="Extend to 8 bars with AI variation"
+            aria-label={`Extend ${track.name} to 8 bars`}
+            className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] text-[9px] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            +4
+          </button>
+        ) : (
+          <span
+            aria-label="8-bar track"
+            title="8-bar track"
+            className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[8.5px] font-semibold leading-none text-[#8a8a8a]"
+          >
+            8B
           </span>
         )}
       </div>

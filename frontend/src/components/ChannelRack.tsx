@@ -3,7 +3,7 @@ import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
 import { ChannelRow } from "./ChannelRow";
 
 export interface ChannelRackProps {
-  loopBars: LoopBars;
+  displayBars: LoopBars;
   chords: string[];
   isSuggesting: boolean;
   tracks: TrackData[];
@@ -11,6 +11,7 @@ export interface ChannelRackProps {
   undoByTrackId: Record<string, TrackData>;
   refiningTrackIds: ReadonlySet<string>;
   regeneratingTrackIds?: ReadonlySet<string>;
+  extendingTrackIds?: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat: number;
   instrumentById(id: string): InstrumentOption | undefined;
@@ -21,6 +22,7 @@ export interface ChannelRackProps {
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
+  onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
   onUndo(trackId: string): void;
   onDelete(trackId: string): void;
@@ -35,7 +37,7 @@ const CHORD_CELL_CLASS =
   "mc-mono h-[24px] w-full min-w-0 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1 pb-0.5 pt-[9px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
 
 export function ChannelRack({
-  loopBars,
+  displayBars,
   chords,
   isSuggesting,
   tracks,
@@ -43,6 +45,7 @@ export function ChannelRack({
   undoByTrackId,
   refiningTrackIds,
   regeneratingTrackIds,
+  extendingTrackIds,
   isPlaying,
   currentBeat,
   instrumentById,
@@ -53,13 +56,14 @@ export function ChannelRack({
   onToggleSolo,
   onVolumeChange,
   onShiftOctave,
+  onExtend,
   onRegenerate,
   onUndo,
   onDelete,
   onDownloadMidi,
   onSelect,
 }: ChannelRackProps) {
-  const visibleChords = chords.slice(0, loopBars);
+  const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
 
   return (
@@ -79,7 +83,7 @@ export function ChannelRack({
           id="channel-rack-heading"
           className="mc-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dcdcdc]"
         >
-          CHANNEL RACK — {loopBars} BARS
+          CHANNEL RACK — {displayBars} BARS
         </h2>
         <div className="ml-auto flex items-center gap-1">
           <button
@@ -111,29 +115,36 @@ export function ChannelRack({
         </div>
         <div
           className={
-            loopBars === 4
+            displayBars === 4
               ? "grid min-w-0 flex-1 grid-cols-4 gap-1"
               : "grid min-w-0 flex-1 grid-cols-4 gap-1 sm:grid-cols-8"
           }
         >
-          {Array.from({ length: loopBars }, (_, idx) => (
-            <div key={idx} className="relative min-w-0">
-              <label
-                htmlFor={`chord-bar-${idx + 1}`}
-                className="mc-mono pointer-events-none absolute left-1 top-[1px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
-              >
-                Bar {idx + 1}
-              </label>
-              <input
-                id={`chord-bar-${idx + 1}`}
-                type="text"
-                value={chords[idx] ?? ""}
-                onChange={(event) => onUpdateChordBar(idx, event.target.value)}
-                placeholder="—"
-                className={CHORD_CELL_CLASS}
-              />
-            </div>
-          ))}
+          {Array.from({ length: displayBars }, (_, idx) => {
+            const value = chords[idx] ?? "";
+            const mirroredPlaceholder =
+              displayBars === 8 && idx >= 4 && !value.trim() && chords[idx - 4]?.trim()
+                ? chords[idx - 4]!.trim()
+                : "—";
+            return (
+              <div key={idx} className="relative min-w-0">
+                <label
+                  htmlFor={`chord-bar-${idx + 1}`}
+                  className="mc-mono pointer-events-none absolute left-1 top-[1px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
+                >
+                  Bar {idx + 1}
+                </label>
+                <input
+                  id={`chord-bar-${idx + 1}`}
+                  type="text"
+                  value={value}
+                  onChange={(event) => onUpdateChordBar(idx, event.target.value)}
+                  placeholder={mirroredPlaceholder}
+                  className={CHORD_CELL_CLASS}
+                />
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -146,14 +157,15 @@ export function ChannelRack({
         </div>
       ) : (
         tracks.map((track, index) => {
+          const isExtending = extendingTrackIds?.has(track.id) ?? false;
           const isRegenerating = regeneratingTrackIds?.has(track.id) ?? false;
-          const isBusy = refiningTrackIds.has(track.id) || isRegenerating;
-          const busyMode = isRegenerating ? "regenerate" : "refine";
+          const isBusy = refiningTrackIds.has(track.id) || isRegenerating || isExtending;
+          const busyMode = isExtending ? "extend" : isRegenerating ? "regenerate" : "refine";
           return (
             <ChannelRow
               key={track.id}
               track={track}
-              loopBars={loopBars}
+              displayBars={displayBars}
               index={index}
               instrument={instrumentById(track.instrument_id)}
               canUndo={Boolean(undoByTrackId[track.id])}
@@ -166,6 +178,7 @@ export function ChannelRack({
               onToggleSolo={onToggleSolo}
               onVolumeChange={onVolumeChange}
               onShiftOctave={onShiftOctave}
+              onExtend={onExtend}
               onRegenerate={onRegenerate}
               onUndo={onUndo}
               onDelete={onDelete}

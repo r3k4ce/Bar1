@@ -37,5 +37,8 @@ Thumbs.db
 # User-uploaded reference MIDI files
 reference_midis/uploads/
 
+# User-saved arrangements
+saved_arrangements/
+
 # Superpowers scratch (SDD workspaces, brainstorm mockups)
 .superpowers/

@@ -193,6 +193,86 @@ def normalize_llm_bars(
     return notes
 
 
+def normalize_extend_bars(bars_payload: Mapping[str, Any]) -> list[NoteEvent]:
+    """Parse only bars '5'..'8' from an extend LLM response into sorted NoteEvents."""
+    notes: list[NoteEvent] = []
+    for bar_key, raw_events in bars_payload.items():
+        try:
+            bar_num = int(str(bar_key).strip())
+        except ValueError:
+            continue
+        if not 5 <= bar_num <= LOOP_BARS or not isinstance(raw_events, list):
+            continue
+        for raw_item in raw_events:
+            parsed = _parse_note_tuple(bar_num, raw_item, loop_bars=LOOP_BARS)
+            if parsed is not None:
+                notes.append(parsed)
+
+    if not notes:
+        raise ValueError("No valid notes remained for bars 5-8.")
+    notes.sort(key=lambda note: (note.start_beat, note.midi))
+    return notes
+
+
+def splice_extended_notes(
+    original_notes: list[NoteEvent],
+    extension_notes: list[NoteEvent],
+) -> list[NoteEvent]:
+    """Preserve bars 1-4 verbatim (clamping any beat-16 overhang) and append bars 5-8."""
+    first_half_beats = loop_beats_for_bars(4)
+    full_beats = loop_beats_for_bars(8)
+    combined: list[NoteEvent] = []
+    for note in original_notes:
+        if note.start_beat >= first_half_beats:
+            continue
+        max_dur = round(first_half_beats - note.start_beat, 4)
+        if note.duration_beats > max_dur:
+            clamped = round(max(MIN_DURATION_BEATS, max_dur), 4)
+            combined.append(note.model_copy(update={"duration_beats": clamped}))
+        else:
+            combined.append(note)
+
+    for note in extension_notes:
+        if not first_half_beats <= note.start_beat < full_beats:
+            continue
+        max_dur = round(full_beats - note.start_beat, 4)
+        if note.duration_beats > max_dur:
+            clamped = round(max(MIN_DURATION_BEATS, max_dur), 4)
+            combined.append(note.model_copy(update={"duration_beats": clamped}))
+        else:
+            combined.append(note)
+
+    combined.sort(key=lambda item: (item.start_beat, item.midi))
+    return combined
+
+
+def tile_notes_to_bars(
+    notes: list[NoteEvent],
+    source_bars: int,
+    target_bars: int,
+) -> list[NoteEvent]:
+    """Repeat notes from a shorter loop (`source_bars`) across `target_bars`."""
+    source_beats = loop_beats_for_bars(source_bars)
+    base_notes = [note for note in notes if note.start_beat < source_beats]
+    if target_bars <= source_bars:
+        return sorted(base_notes, key=lambda item: (item.start_beat, item.midi))
+
+    cycles = target_bars // source_bars
+    target_beats = loop_beats_for_bars(target_bars)
+    tiled: list[NoteEvent] = []
+    for cycle in range(cycles):
+        offset = cycle * source_beats
+        for note in base_notes:
+            start = round(note.start_beat + offset, 4)
+            if start >= target_beats:
+                continue
+            max_dur = round(min(source_beats - note.start_beat, target_beats - start), 4)
+            dur = round(max(MIN_DURATION_BEATS, min(note.duration_beats, max_dur)), 4)
+            tiled.append(note.model_copy(update={"start_beat": start, "duration_beats": dur}))
+    tiled.sort(key=lambda item: (item.start_beat, item.midi))
+    return tiled
+
+
 def notes_to_compact_bars(
     notes: list[NoteEvent], loop_bars: int = LOOP_BARS
 ) -> dict[str, list[list[str | float | int]]]:
@@ -219,8 +299,14 @@ def tracks_to_compact_context(tracks: list[TrackData], loop_bars: int = LOOP_BAR
         {
             "name": track.name,
             "instrument_id": track.instrument_id,
+            "bars_length": track.bars,
             "musical_summary": track.musical_summary,
-            "bars": notes_to_compact_bars(track.notes, loop_bars=loop_bars),
+            "bars": notes_to_compact_bars(
+                tile_notes_to_bars(track.notes, source_bars=track.bars, target_bars=loop_bars)
+                if track.bars < loop_bars
+                else track.notes,
+                loop_bars=loop_bars,
+            ),
         }
         for track in tracks
     ]

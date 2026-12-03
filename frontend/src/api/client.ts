@@ -4,10 +4,22 @@ import type {
   LoopBars,
   LoopSettings,
   ReferenceClip,
+  SavedArrangement,
+  SavedArrangementSummary,
   SuggestChordsResponse,
   TrackData,
   TrackGenerationResponse,
 } from "../types/music";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 async function parseErrorDetail(response: Response): Promise<string> {
   try {
@@ -77,6 +89,24 @@ export async function refineTrack(params: {
   reference_id?: string | null;
 }): Promise<TrackGenerationResponse> {
   const response = await fetch("/api/tracks/refine", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
+  return (await response.json()) as TrackGenerationResponse;
+}
+
+export async function extendTrack(params: {
+  settings: LoopSettings;
+  target_track: TrackData;
+  other_tracks: TrackData[];
+  model: string;
+  reference_id?: string | null;
+}): Promise<TrackGenerationResponse> {
+  const response = await fetch("/api/tracks/extend", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
@@ -174,5 +204,81 @@ export async function deleteReferenceMidi(refId: string): Promise<void> {
   });
   if (!response.ok) {
     throw new Error(await parseErrorDetail(response));
+  }
+}
+
+export interface SaveArrangementPayload {
+  name: string;
+  settings: LoopSettings;
+  tracks: TrackData[];
+  metronome_enabled: boolean;
+}
+
+export async function listArrangements(): Promise<SavedArrangementSummary[]> {
+  const response = await fetch("/api/arrangements");
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+  return (await response.json()) as SavedArrangementSummary[];
+}
+
+export async function getArrangement(arrangementId: string): Promise<SavedArrangement> {
+  const response = await fetch(`/api/arrangements/${encodeURIComponent(arrangementId)}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+  return (await response.json()) as SavedArrangement;
+}
+
+export async function createArrangement(
+  payload: SaveArrangementPayload,
+): Promise<SavedArrangement> {
+  const response = await fetch("/api/arrangements", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+  return (await response.json()) as SavedArrangement;
+}
+
+export async function updateArrangement(
+  arrangementId: string,
+  payload: SaveArrangementPayload,
+): Promise<SavedArrangement> {
+  const response = await fetch(`/api/arrangements/${encodeURIComponent(arrangementId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+  return (await response.json()) as SavedArrangement;
+}
+
+export async function renameArrangement(
+  arrangementId: string,
+  name: string,
+): Promise<SavedArrangementSummary> {
+  const response = await fetch(`/api/arrangements/${encodeURIComponent(arrangementId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
+  }
+  return (await response.json()) as SavedArrangementSummary;
+}
+
+export async function deleteArrangement(arrangementId: string): Promise<void> {
+  const response = await fetch(`/api/arrangements/${encodeURIComponent(arrangementId)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorDetail(response), response.status);
   }
 }

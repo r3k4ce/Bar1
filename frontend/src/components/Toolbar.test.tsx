@@ -308,4 +308,42 @@ describe("Toolbar", () => {
       HTMLDialogElement.prototype.showModal = originalShowModal;
     }
   });
+
+  it("renders Save, Library count, active arrangement name, and unsaved indicator", () => {
+    const onSave = vi.fn();
+    const onOpenLibrary = vi.fn();
+    const { props, rerender } = renderToolbar({
+      activeArrangementName: "Late Night Rhodes",
+      isDirty: true,
+      savedCount: 3,
+      onSave,
+      onOpenLibrary,
+    });
+
+    expect(screen.getByText("Late Night Rhodes")).toBeInTheDocument();
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    const libBtn = screen.getByRole("button", { name: /Library/i });
+    expect(saveBtn).toBeEnabled();
+    expect(libBtn).toHaveTextContent("Library (3)");
+
+    fireEvent.click(saveBtn);
+    fireEvent.click(libBtn);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onOpenLibrary).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        hasTracks={false}
+        activeArrangementName={null}
+        isDirty={false}
+        savedCount={0}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Library/i })).toHaveTextContent("Library");
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
 });

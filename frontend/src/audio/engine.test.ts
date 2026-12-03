@@ -55,6 +55,7 @@ const sampleTrack: TrackData = {
   prompt: "chords",
   musical_summary: "C major",
   notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 100 }],
+  bars: 4,
   muted: false,
   solo: false,
   volume: 0.75,
@@ -131,5 +132,47 @@ describe("LoopAudioEngine", () => {
     engine.dispose();
     expect(sf.dispose).toHaveBeenCalled();
     expect(mockContext.close).toHaveBeenCalled();
+  });
+
+  it("uses an 8-bar master cycle when any track is 8 bars even if state.bars is 4", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+    const track4: TrackData = {
+      ...sampleTrack,
+      id: "t4",
+      bars: 4,
+      notes: [{ midi: 48, pitch: "C3", start_beat: 0, duration_beats: 1, velocity: 90 }],
+    };
+    const track8: TrackData = {
+      ...sampleTrack,
+      id: "t8",
+      bars: 8,
+      notes: [{ midi: 67, pitch: "G4", start_beat: 16, duration_beats: 1, velocity: 90 }],
+    };
+
+    engine.updateState({
+      tracks: [track4, track8],
+      bpm: 120,
+      bars: 4,
+      metronomeEnabled: false,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    // At 120 BPM, 16 beats = 8 seconds. Move to beat 16.0 (anchorTime=10.03 -> 18.03s).
+    mockContext.currentTime = 18.03;
+    expect(engine.getCurrentBeat()).toBeCloseTo(16, 1);
+
+    vi.advanceTimersByTime(30);
+    const playedNotes = sf.start.mock.calls.map(
+      (call) => (call[0] as { note: number }).note,
+    );
+    expect(playedNotes).toContain(48); // 4-bar track looped at beat 16
+    expect(playedNotes).toContain(67); // 8-bar track played its bar-5 note
+
+    engine.dispose();
   });
 });

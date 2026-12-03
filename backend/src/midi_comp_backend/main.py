@@ -10,6 +10,7 @@ from typing import Annotated
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 
+from midi_comp_backend.arrangements import ArrangementLibrary
 from midi_comp_backend.catalog import (
     INSTRUMENTS,
     KEY_MODES,
@@ -38,9 +39,14 @@ from midi_comp_backend.schemas import (
     AppConfigResponse,
     ExportMidiRequest,
     ExportTrackMidiRequest,
+    ExtendTrackRequest,
     GenerateTrackRequest,
     GenreSummary,
     RefineTrackRequest,
+    RenameArrangementRequest,
+    SaveArrangementRequest,
+    SavedArrangement,
+    SavedArrangementSummary,
     SuggestChordsRequest,
     SuggestChordsResponse,
     TrackGenerationResponse,
@@ -71,6 +77,10 @@ def _combine_cost(jev_cost: float | None, llm_cost: float | None) -> float | Non
 
 def _get_reference_library() -> ReferenceLibrary:
     return ReferenceLibrary()
+
+
+def _get_arrangement_library() -> ArrangementLibrary:
+    return ArrangementLibrary()
 
 
 @app.get("/api/health")
@@ -161,6 +171,86 @@ def delete_reference(ref_id: str) -> dict[str, str]:
     if not deleted:
         raise HTTPException(status_code=404, detail="Uploaded reference not found.")
     return {"status": "deleted", "id": ref_id}
+
+
+@app.get("/api/arrangements", response_model=list[SavedArrangementSummary])
+def list_arrangements() -> list[SavedArrangementSummary]:
+    """Return summaries of all saved arrangements sorted newest-updated first."""
+    return _get_arrangement_library().list_arrangements()
+
+
+@app.get("/api/arrangements/{arrangement_id}", response_model=SavedArrangement)
+def get_arrangement(arrangement_id: str) -> SavedArrangement:
+    """Return one full saved arrangement by ID."""
+    try:
+        arrangement = _get_arrangement_library().get_arrangement(arrangement_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if arrangement is None:
+        raise HTTPException(status_code=404, detail="Saved arrangement not found.")
+    return arrangement
+
+
+@app.post("/api/arrangements", response_model=SavedArrangement)
+def create_arrangement(request: SaveArrangementRequest) -> SavedArrangement:
+    """Save a new named arrangement to the local library."""
+    try:
+        return _get_arrangement_library().create_arrangement(
+            name=request.name,
+            settings=request.settings,
+            tracks=request.tracks,
+            metronome_enabled=request.metronome_enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/arrangements/{arrangement_id}", response_model=SavedArrangement)
+def update_arrangement(arrangement_id: str, request: SaveArrangementRequest) -> SavedArrangement:
+    """Overwrite an existing saved arrangement in place."""
+    try:
+        updated = _get_arrangement_library().update_arrangement(
+            arrangement_id=arrangement_id,
+            name=request.name,
+            settings=request.settings,
+            tracks=request.tracks,
+            metronome_enabled=request.metronome_enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Saved arrangement not found.")
+    return updated
+
+
+@app.patch("/api/arrangements/{arrangement_id}", response_model=SavedArrangementSummary)
+def rename_arrangement(
+    arrangement_id: str,
+    request: RenameArrangementRequest,
+) -> SavedArrangementSummary:
+    """Rename an existing saved arrangement."""
+    try:
+        summary = _get_arrangement_library().rename_arrangement(
+            arrangement_id=arrangement_id,
+            name=request.name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Saved arrangement not found.")
+    return summary
+
+
+@app.delete("/api/arrangements/{arrangement_id}")
+def delete_arrangement(arrangement_id: str) -> dict[str, str]:
+    """Delete a saved arrangement by ID."""
+    try:
+        deleted = _get_arrangement_library().delete_arrangement(arrangement_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Saved arrangement not found.")
+    return {"status": "deleted", "id": arrangement_id}
 
 
 @app.post("/api/tracks/generate", response_model=TrackGenerationResponse)
@@ -266,7 +356,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             track=request.target_track,
             transform=jev_decision.transform,
             refinement_prompt=request.refinement_prompt,
-            loop_bars=request.settings.bars,
+            loop_bars=request.target_track.bars,
         )
         return TrackGenerationResponse(
             track=updated_track,
@@ -324,6 +414,46 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
         usage = llm_usage
 
     return TrackGenerationResponse(track=updated_track, usage=usage)
+
+
+@app.post("/api/tracks/extend", response_model=TrackGenerationResponse)
+async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
+    """Extend a 4-bar track to 8 bars via OpenRouter LLM, keeping bars 1-4 verbatim."""
+    if request.target_track.bars != 4:
+        raise HTTPException(status_code=400, detail="Track is already 8 bars.")
+    try:
+        get_instrument(request.target_track.instrument_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    genre_pack = (
+        GENRES_BY_ID.get(request.settings.genre) if request.settings.genre != "auto" else None
+    )
+    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
+        genre_id=request.settings.genre if request.settings.genre != "auto" else None,
+        reference_id=request.reference_id,
+        target_key_root=request.settings.key_root,
+    )
+
+    llm_client = OpenRouterClient()
+    try:
+        extended_track, usage = await llm_client.extend_track(
+            settings=request.settings,
+            target_track=request.target_track,
+            other_tracks=request.other_tracks,
+            model=request.model,
+            genre=genre_pack,
+            reference_name=ref_name,
+            reference_bars_json=ref_bars_json,
+        )
+    except MissingApiKeyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GenerationParseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OpenRouterRequestError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return TrackGenerationResponse(track=extended_track, usage=usage)
 
 
 @app.post("/api/export/midi")

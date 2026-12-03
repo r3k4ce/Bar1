@@ -9,6 +9,16 @@ export function barsToBeats(bars: LoopBars = DEFAULT_LOOP_BARS): number {
   return bars * BEATS_PER_BAR;
 }
 
+export function getMasterBars(
+  tracks: readonly TrackData[],
+  defaultBars: LoopBars = DEFAULT_LOOP_BARS,
+): LoopBars {
+  if (defaultBars === 8 || tracks.some((track) => track.bars === 8)) {
+    return 8;
+  }
+  return 4;
+}
+
 export interface ScheduledTrackNote {
   trackId: string;
   instrumentId: string;
@@ -81,16 +91,19 @@ export function collectEventsInWindow(
     if (!isTrackAudible(track, tracks) || track.volume <= 0) {
       continue;
     }
+    const trackBeats =
+      track.bars === 4 || track.bars === 8 ? barsToBeats(track.bars) : loopBeats;
+    const windowStartWrapped = wrapBeat(windowStartBeat, trackBeats);
     for (const note of track.notes) {
-      if (note.start_beat >= loopBeats) {
+      if (note.start_beat >= trackBeats) {
         continue;
       }
       const swungBeat = applySwingToBeat(note.start_beat, swing, swingGrid);
-      let delta = wrapBeat(swungBeat, loopBeats) - wrapBeat(windowStartBeat, loopBeats);
+      let delta = wrapBeat(swungBeat, trackBeats) - windowStartWrapped;
       if (delta < 0) {
-        delta += loopBeats;
+        delta += trackBeats;
       }
-      if (delta >= 0 && delta < span) {
+      while (delta < span) {
         events.push({
           trackId: track.id,
           instrumentId: track.instrument_id,
@@ -98,6 +111,7 @@ export function collectEventsInWindow(
           note,
           offsetBeats: delta,
         });
+        delta += trackBeats;
       }
     }
   }
