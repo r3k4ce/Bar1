@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  GenreOption,
   InstrumentCategory,
   InstrumentOption,
   ModelOption,
@@ -548,5 +549,105 @@ describe("ComposerDock", () => {
     const busyButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
     expect(busyButton).toBeDisabled();
     expect(busyButton.querySelector("svg")).toHaveClass("animate-spin");
+  });
+
+  it("add mode: groups uploaded and genre-labeled built-in references and maps legacy starter ids", () => {
+    const genres: GenreOption[] = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96],
+        recommended_modes: ["minor"],
+        default_swing: 0.35,
+        default_swing_grid: "16th",
+        default_humanize: 0.018,
+      },
+      {
+        id: "classic_trance",
+        label: "Classic Trance (Dutch)",
+        description: "Euphoric 138 BPM trance",
+        bpm_range: [134, 142],
+        recommended_modes: ["minor"],
+        default_swing: 0,
+        default_swing_grid: "16th",
+        default_humanize: 0.005,
+      },
+    ];
+    const groupedReferences: ReferenceClip[] = [
+      {
+        id: "builtin-classic-trance-arp",
+        name: "Starter: Classic Trance 16th Arp",
+        genre_id: "classic_trance",
+        key_root: "C",
+        note_count: 32,
+        source: "builtin",
+        role: "arp",
+        mode_family: "minor",
+      },
+      {
+        id: "builtin-lofi-chords",
+        name: "Starter: Neo-Soul Rhodes 9ths",
+        genre_id: "lofi_neosoul",
+        key_root: "C",
+        note_count: 14,
+        source: "builtin",
+        role: "chords",
+        mode_family: "minor",
+      },
+      {
+        id: "up-1",
+        name: "User Arp Sketch",
+        genre_id: "classic_trance",
+        key_root: "A",
+        note_count: 16,
+        source: "upload",
+        role: "arp",
+        mode_family: "minor",
+      },
+    ];
+
+    const { props, rerender } = renderDock({
+      references: groupedReferences,
+      genres,
+      selectedReferenceId: "builtin-classic-trance",
+    });
+
+    const select = screen.getByLabelText("Reference .mid") as HTMLSelectElement;
+    expect(screen.getByRole("option", { name: "Auto (genre + role match)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "None (prompt only)" })).toBeInTheDocument();
+    expect(select.value).toBe("builtin-classic-trance-arp");
+
+    const optgroups = Array.from(select.querySelectorAll("optgroup"));
+    expect(optgroups.map((group) => group.getAttribute("label"))).toEqual([
+      "Uploaded",
+      "Lo-Fi / Neo-Soul",
+      "Classic Trance (Dutch)",
+    ]);
+    expect(
+      Array.from(optgroups[0]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["User Arp Sketch"]);
+    expect(
+      Array.from(optgroups[1]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Neo-Soul Rhodes 9ths"]);
+    expect(
+      Array.from(optgroups[2]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Classic Trance 16th Arp"]);
+
+    // Falls back to genre_id when genres prop is omitted and omits Uploaded when none exist.
+    rerender(
+      <ComposerDock
+        {...props}
+        genres={undefined}
+        references={groupedReferences.filter((clip) => clip.source !== "upload")}
+        selectedReferenceId="auto"
+      />,
+    );
+
+    const fallbackGroups = Array.from(select.querySelectorAll("optgroup"));
+    expect(fallbackGroups.map((group) => group.getAttribute("label"))).toEqual([
+      "classic_trance",
+      "lofi_neosoul",
+    ]);
   });
 });

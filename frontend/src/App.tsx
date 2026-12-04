@@ -1037,6 +1037,7 @@ export default function App() {
         loopBars={store.settings.bars}
         instruments={config.instruments}
         references={config.references}
+        genres={config.genres}
         models={config.models}
         selectedModel={store.selectedModel}
         customModel={store.customModel}

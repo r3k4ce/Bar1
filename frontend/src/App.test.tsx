@@ -1822,4 +1822,54 @@ describe("App studio workflow", () => {
     expect(screen.getByLabelText("Bar 1")).not.toHaveClass("border-[var(--mc-orange)]");
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Dm9");
   });
+
+  it("passes config.genres to ComposerDock so built-in references render grouped by genre label", async () => {
+    vi.spyOn(client, "fetchConfig").mockResolvedValueOnce({
+      ...MOCK_CONFIG,
+      genres: [
+        ...MOCK_CONFIG.genres,
+        {
+          id: "classic_trance",
+          label: "Classic Trance (Dutch)",
+          description: "Euphoric 138 BPM trance",
+          bpm_range: [134, 142],
+          recommended_modes: ["minor"],
+          default_swing: 0,
+          default_swing_grid: "16th",
+          default_humanize: 0.005,
+        },
+      ],
+      references: [
+        {
+          id: "builtin-lofi-chords",
+          name: "Starter: Neo-Soul Rhodes 9ths",
+          genre_id: "lofi_neosoul",
+          key_root: "C",
+          note_count: 14,
+          source: "builtin",
+        },
+        {
+          id: "builtin-classic-trance-arp",
+          name: "Starter: Classic Trance 16th Arp",
+          genre_id: "classic_trance",
+          key_root: "C",
+          note_count: 32,
+          source: "builtin",
+        },
+      ],
+    });
+
+    render(<App />);
+    const select = (await screen.findByLabelText("Reference .mid")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('optgroup[label="Classic Trance (Dutch)"]')).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("option", { name: "Auto (genre + role match)" })).toBeInTheDocument();
+    const lofiGroup = select.querySelector('optgroup[label="Lo-Fi / Neo-Soul"]');
+    const tranceGroup = select.querySelector('optgroup[label="Classic Trance (Dutch)"]');
+    expect(lofiGroup).toBeInTheDocument();
+    expect(tranceGroup).toBeInTheDocument();
+    expect(tranceGroup?.querySelector('option[value="builtin-classic-trance-arp"]')).toBeInTheDocument();
+  });
 });

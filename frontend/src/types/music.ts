@@ -49,6 +49,8 @@ export interface ReferenceClip {
   key_root: string;
   note_count: number;
   source: string;
+  role?: string | null;
+  mode_family?: "minor" | "major" | null;
 }
 
 export interface NoteEvent {

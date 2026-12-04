@@ -1,6 +1,7 @@
 import { ChevronDown, Loader2, PlusCircle, RefreshCw, Sparkles, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
+  GenreOption,
   InstrumentCategory,
   InstrumentOption,
   LoopBars,
@@ -13,10 +14,74 @@ import type {
 
 export const CUSTOM_MODEL_OPTION = "__custom__";
 
+const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
+  "builtin-lofi": "builtin-lofi-chords",
+  "builtin-deep-house": "builtin-deep-house-chords",
+  "builtin-jazz": "builtin-jazz-chords",
+  "builtin-bossa": "builtin-bossa-chords",
+  "builtin-funk": "builtin-funk-bass",
+  "builtin-synthwave": "builtin-synthwave-bass",
+  "builtin-classic-trance": "builtin-classic-trance-arp",
+};
+
+function resolveDisplayReferenceId(
+  selectedReferenceId: string,
+  references: ReferenceClip[],
+): string {
+  if (references.some((clip) => clip.id === selectedReferenceId)) {
+    return selectedReferenceId;
+  }
+  const aliased = LEGACY_REFERENCE_ALIASES[selectedReferenceId];
+  if (aliased && references.some((clip) => clip.id === aliased)) {
+    return aliased;
+  }
+  return selectedReferenceId;
+}
+
+interface ReferenceGroup {
+  key: string;
+  label: string;
+  clips: ReferenceClip[];
+}
+
+function groupBuiltinReferences(
+  builtinRefs: ReferenceClip[],
+  genres: GenreOption[],
+): ReferenceGroup[] {
+  const clipsByGenre = new Map<string, ReferenceClip[]>();
+  for (const clip of builtinRefs) {
+    const key = clip.genre_id ?? "__other__";
+    const bucket = clipsByGenre.get(key);
+    if (bucket) {
+      bucket.push(clip);
+    } else {
+      clipsByGenre.set(key, [clip]);
+    }
+  }
+
+  const groups: ReferenceGroup[] = [];
+  for (const genre of genres) {
+    const clips = clipsByGenre.get(genre.id);
+    if (clips && clips.length > 0) {
+      groups.push({ key: genre.id, label: genre.label, clips });
+      clipsByGenre.delete(genre.id);
+    }
+  }
+  for (const [key, clips] of clipsByGenre) {
+    groups.push({
+      key,
+      label: key === "__other__" ? "Other" : key,
+      clips,
+    });
+  }
+  return groups;
+}
+
 export interface ComposerDockProps {
   loopBars: LoopBars;
   instruments: InstrumentOption[];
   references: ReferenceClip[];
+  genres?: GenreOption[];
   models: ModelOption[];
   selectedModel: string;
   customModel: string;
@@ -85,6 +150,7 @@ export function ComposerDock({
   loopBars,
   instruments,
   references,
+  genres = [],
   models,
   selectedModel,
   customModel,
@@ -170,6 +236,13 @@ export function ComposerDock({
     refineBars === 4
       ? 'Refine this part (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
       : 'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
+
+  const uploadedReferences = references.filter((clip) => clip.source === "upload");
+  const builtinReferenceGroups = groupBuiltinReferences(
+    references.filter((clip) => clip.source !== "upload"),
+    genres,
+  );
+  const displayReferenceId = resolveDisplayReferenceId(selectedReferenceId, references);
 
   const activeModelOption = models.find((model) => model.id === selectedModel);
   const selectedModelTitle =
@@ -420,17 +493,30 @@ export function ComposerDock({
               <span className="relative block">
                 <select
                   id="dock-reference"
-                  value={selectedReferenceId}
+                  value={displayReferenceId}
                   disabled={isGenerating}
                   onChange={(event) => onSelectReferenceId(event.target.value)}
                   className={SELECT_CLASS}
                 >
-                  <option value="auto">Auto (genre match)</option>
+                  <option value="auto">Auto (genre + role match)</option>
                   <option value="none">None (prompt only)</option>
-                  {references.map((clip) => (
-                    <option key={clip.id} value={clip.id}>
-                      {clip.name}
-                    </option>
+                  {uploadedReferences.length > 0 && (
+                    <optgroup label="Uploaded">
+                      {uploadedReferences.map((clip) => (
+                        <option key={clip.id} value={clip.id}>
+                          {clip.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {builtinReferenceGroups.map((group) => (
+                    <optgroup key={group.key} label={group.label}>
+                      {group.clips.map((clip) => (
+                        <option key={clip.id} value={clip.id}>
+                          {clip.name}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
                 <ChevronDown
