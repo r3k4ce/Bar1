@@ -48,7 +48,7 @@ def test_parse_midi_reference_bytes_and_errors() -> None:
 def test_reference_library_starters_upload_retrieve_and_delete(tmp_path) -> None:
     lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
     starters = lib.list_references()
-    assert len(starters) == 6
+    assert len(starters) == 7
 
     raw = _make_test_midi(key="D", notes=[(62, 0, 480), (66, 480, 480)])
     uploaded = lib.save_uploaded_reference(
@@ -73,3 +73,31 @@ def test_reference_library_starters_upload_retrieve_and_delete(tmp_path) -> None
 
     with pytest.raises(ValueError, match="extension"):
         lib.save_uploaded_reference("bad.txt", raw)
+
+
+def test_classic_trance_starter_reference_and_builtin_file(tmp_path) -> None:
+    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+    clips = lib.list_references()
+    trance_clip = next((c for c in clips if c.id == "builtin-classic-trance"), None)
+    assert trance_clip is not None
+    assert trance_clip.genre_id == "classic_trance"
+    assert trance_clip.source == "builtin"
+
+    name, bars_json = lib.retrieve_reference_context(
+        genre_id="classic_trance",
+        reference_id="auto",
+        target_key_root="D",
+    )
+    assert name == trance_clip.name
+    assert bars_json is not None
+    assert "D" in bars_json
+    assert lib.delete_uploaded_reference("builtin-classic-trance") is False
+
+    default_lib = ReferenceLibrary()
+    name_default, bars_default = default_lib.retrieve_reference_context(
+        genre_id="classic_trance",
+        reference_id="auto",
+        target_key_root="C",
+    )
+    assert name_default == trance_clip.name
+    assert bars_default is not None

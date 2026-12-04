@@ -31,7 +31,7 @@ def test_config_endpoint(monkeypatch) -> None:
         genre["id"] == "classic_trance" and genre["label"] == "Classic Trance (Dutch)"
         for genre in data["genres"]
     )
-    assert len(data["references"]) >= 6
+    assert len(data["references"]) >= 7
     assert data["api_key_configured"] is False
 
 
