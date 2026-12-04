@@ -79,7 +79,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
             ),
             "counter_melody": _recipe(
                 ("vibraphone", "string_ensemble_1", "acoustic_guitar_nylon"),
-                "C4-G5",
+                "C4-E5",
                 "Sparse call-and-response echoes answering melody rests in bars 2 and 4",
                 "Upper-register guide-tone sighs (7th-to-3rd) avoiding lead unison",
             ),
@@ -128,7 +128,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
         ),
         "role_recipes": {
             "chords": _recipe(
-                ("electric_piano_1", "drawbar_organ", "pad_2_warm"),
+                ("electric_piano_1", "drawbar_organ", "string_ensemble_1"),
                 "Eb4-D5",
                 "Syncopated off-beat 16th stabs (0.75, 1.5, 2.5, 3.25) around the 4x4 kick",
                 "Warm minor 7th, minor 9th, and sus4 club voicings sustaining across 2 bars",
@@ -306,7 +306,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 "Chord tones on beats 1 & 3 with scalar/chromatic leading tones on beat 4",
             ),
             "arp": _recipe(
-                ("vibraphone", "acoustic_grand_piano", "acoustic_guitar_nylon"),
+                ("vibraphone", "acoustic_grand_piano", "electric_piano_1"),
                 "C4-F5",
                 "Flowing swung 8th-note broken-chord lines with subtle off-beat accents",
                 "II-V-I chord-tone outlines (3rd-5th-7th-9th) tracing voice-led changes",
@@ -403,7 +403,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
             ),
             "counter_melody": _recipe(
                 ("brass_section", "electric_guitar_clean", "pizzicato_strings"),
-                "C4-G5",
+                "C4-E5",
                 "Short punctuating horn stabs or guitar licks answering at bar ends",
                 "Tight 2- to 3-note horn accents reinforcing the 9th and 13th",
             ),
@@ -470,7 +470,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 "Warm 3rd-7th-9th strings smoothly voice-led across ii-V-I turns",
             ),
             "bass": _recipe(
-                ("electric_bass_finger", "acoustic_guitar_nylon"),
+                ("electric_bass_finger", "synth_bass_1"),
                 "G1-G2",
                 "Alternating root (0.0, 1.5) and 5th (2.0, 3.5) with gentle anticipations",
                 "Warm acoustic/fingerstyle root-5th pedal foundation",
@@ -554,7 +554,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 "Hollow root-5th-b2-b3 Phrygian tension clusters",
             ),
             "bass": _recipe(
-                ("synth_bass_1", "electric_bass_finger"),
+                ("synth_bass_1",),
                 "C1-G2",
                 "Long sustained 808 sub hits on 0.0 and 2.75 with generous space",
                 "Deep sub root and b2 Phrygian drops locking to kick hits",
@@ -572,7 +572,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 "Dark Phrygian b2 -> 1 and b6 -> 5 weeping lines",
             ),
             "counter_melody": _recipe(
-                ("string_ensemble_1", "vibraphone", "pad_2_warm"),
+                ("string_ensemble_1", "vibraphone", "pizzicato_strings"),
                 "C4-G5",
                 "Sparse high bell/string echoes on beat 2.0 or 3.5 in alternate bars",
                 "Eerie sustained octave 5ths and Phrygian half-step sighs",
@@ -731,7 +731,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
             ),
             "counter_melody": _recipe(
                 ("brass_section", "electric_guitar_clean", "vibraphone"),
-                "C4-G5",
+                "C4-E5",
                 "Echoing dub horn swells and short replies in bar 2 and bar 4 spaces",
                 "Sparse 3rd/5th horn harmony phrases",
             ),
@@ -811,7 +811,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
             ),
             "counter_melody": _recipe(
                 ("brass_section", "vibraphone", "electric_guitar_clean"),
-                "C4-G5",
+                "C4-E5",
                 "Punchy Afrobeat horn riffs answering marimba/EP calls at bar endings",
                 "Harmonized pentatonic 3rds and 4ths stabs",
             ),
@@ -858,7 +858,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
         ),
         "role_recipes": {
             "chords": _recipe(
-                ("acoustic_grand_piano", "string_ensemble_1", "pad_2_warm"),
+                ("acoustic_grand_piano", "string_ensemble_1", "vibraphone"),
                 "C3-D5",
                 "Long 2- to 4-beat breathing chords with soft dynamics (50-78)",
                 "Open fifths, add9, sus2, and Lydian #11 voicings with slow changes",
@@ -954,7 +954,7 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 "Tight 1-octave Phrygian cells cycling root, octave, b2, 5th, b7",
             ),
             "arp": _recipe(
-                ("lead_2_sawtooth", "pizzicato_strings", "synth_bass_1"),
+                ("lead_2_sawtooth", "electric_piano_1", "marimba"),
                 "C4-C5",
                 "Relentless polymetric 16th-note 3-step or 4-step sequencer ostinato",
                 "Hypnotic modal Phrygian cells (root-b2-5th-b7) with accent spikes",

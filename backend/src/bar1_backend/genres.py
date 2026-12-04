@@ -921,7 +921,7 @@ _ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
     ),
     (
         "pad",
-        re.compile(r"\b(?:pads?|swells?|drones?|chord[- ]beds?)\b", re.IGNORECASE),
+        re.compile(r"\b(?:pads?|chord[- ]beds?)\b", re.IGNORECASE),
     ),
     (
         "bass",
@@ -929,6 +929,10 @@ _ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
             r"\b(?:sub[- ]?bass(?:es)?|bass(?:es|lines?)?|808s?|log[- ]?drums?)\b",
             re.IGNORECASE,
         ),
+    ),
+    (
+        "pad",
+        re.compile(r"\b(?:swells?|drones?)\b", re.IGNORECASE),
     ),
     (
         "counter_melody",

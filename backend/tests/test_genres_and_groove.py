@@ -33,7 +33,7 @@ from bar1_backend.groove import apply_groove, apply_swing_to_beat
 from bar1_backend.midi_compiler import compile_loop_midi
 from bar1_backend.prompts import build_generate_user_prompt
 from bar1_backend.schemas import LoopSettings, NoteEvent, ReferenceClipMeta, TrackData
-from bar1_backend.theory import pitch_to_midi
+from bar1_backend.theory import parse_octave_range, pitch_to_midi
 
 
 def test_all_13_genre_packs_and_transposition() -> None:
@@ -306,11 +306,23 @@ def test_all_13_genres_have_blueprints_recipes_and_5_few_shot_buckets() -> None:
             recipe = genre.role_recipes[role]
             assert isinstance(recipe, RoleRecipe)
             assert len(recipe.preferred_instruments) >= 1
+            assert recipe.register_hint.strip()
+            hint_min, hint_max = parse_octave_range(recipe.register_hint)
             for inst_id in recipe.preferred_instruments:
                 assert inst_id in INSTRUMENTS_BY_ID, (
                     f"{genre.id}.{role} references unknown instrument {inst_id!r}"
                 )
-            assert recipe.register_hint.strip()
+                inst_min, inst_max = parse_octave_range(INSTRUMENTS_BY_ID[inst_id].octave_range)
+                assert inst_min <= hint_min, (
+                    f"{genre.id}.{role} instrument {inst_id} range "
+                    f"{INSTRUMENTS_BY_ID[inst_id].octave_range} starts above "
+                    f"register_hint {recipe.register_hint}"
+                )
+                assert hint_max <= inst_max, (
+                    f"{genre.id}.{role} instrument {inst_id} range "
+                    f"{INSTRUMENTS_BY_ID[inst_id].octave_range} ends below "
+                    f"register_hint {recipe.register_hint}"
+                )
             assert recipe.rhythm_recipe.strip()
             assert recipe.voicing_or_contour.strip()
 
@@ -361,6 +373,11 @@ def test_resolve_musical_role_priority_keywords_and_instrument_fallback() -> Non
     assert resolve_musical_role(None, "Atmospheric string swell", None) == "pad"
     assert resolve_musical_role(None, "Pocket bassline locking to chord roots", None) == "bass"
     assert resolve_musical_role(None, "Deep 808 sub bass", None) == "bass"
+    assert (
+        resolve_musical_role(None, "Deep sub-bass drone", INSTRUMENTS_BY_ID["synth_bass_1"])
+        == "bass"
+    )
+    assert resolve_musical_role(None, "808 swell", None) == "bass"
     assert resolve_musical_role(None, "Playful counter-melody above the lead", None) == (
         "counter_melody"
     )
@@ -389,26 +406,26 @@ def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
         settings = LoopSettings(key_root="C", key_mode=key_mode, bars=4, genre=genre.id)
 
         for role in ("chords", "pad", "bass", "arp", "melody"):
-            inst_id = genre.role_recipes[role].preferred_instruments[0]
-            inst = INSTRUMENTS_BY_ID[inst_id]
-            track = _tile_two_bar_fixture(
-                genre.few_shot_c_bars[role],
-                instrument_id=inst_id,
-                name=f"{genre.id}-{role}",
-            )
-            for eval_role in (role, None):
-                report = critique_track(
-                    track,
-                    settings,
-                    inst,
-                    existing_tracks=[],
-                    genre=genre,
-                    role=eval_role,
+            for inst_id in genre.role_recipes[role].preferred_instruments:
+                inst = INSTRUMENTS_BY_ID[inst_id]
+                track = _tile_two_bar_fixture(
+                    genre.few_shot_c_bars[role],
+                    instrument_id=inst_id,
+                    name=f"{genre.id}-{role}",
                 )
-                assert report.hard_issues == [], (
-                    f"{genre.id}.{role} ({key_mode}, inst={inst_id}, eval_role={eval_role}) "
-                    f"had hard issues: {report.hard_issues}"
-                )
+                for eval_role in (role, None):
+                    report = critique_track(
+                        track,
+                        settings,
+                        inst,
+                        existing_tracks=[],
+                        genre=genre,
+                        role=eval_role,
+                    )
+                    assert report.hard_issues == [], (
+                        f"{genre.id}.{role} ({key_mode}, inst={inst_id}, eval_role={eval_role}) "
+                        f"had hard issues: {report.hard_issues}"
+                    )
             checked += 1
 
     assert checked == 65
