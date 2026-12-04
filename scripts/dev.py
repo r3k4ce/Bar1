@@ -3,7 +3,7 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Run and cleanly stop both BarOne dev servers (FastAPI backend + Vite frontend).
+"""Run and cleanly stop both Bar1 dev servers (FastAPI backend + Vite frontend).
 
 Usage:
     uv run scripts/dev.py          # Run both in foreground; press Ctrl+C to stop both
@@ -38,9 +38,9 @@ BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
 FRONTEND_URL = f"http://localhost:{FRONTEND_PORT}"
 
 _REPO_HASH = hashlib.sha256(str(ROOT).encode()).hexdigest()[:10]
-STATE_FILE = Path("/tmp") / f"barone-dev-{_REPO_HASH}.json"
-BACKEND_LOG = Path("/tmp") / f"barone-backend-{_REPO_HASH}.log"
-FRONTEND_LOG = Path("/tmp") / f"barone-frontend-{_REPO_HASH}.log"
+STATE_FILE = Path("/tmp") / f"bar1-dev-{_REPO_HASH}.json"
+BACKEND_LOG = Path("/tmp") / f"bar1-backend-{_REPO_HASH}.log"
+FRONTEND_LOG = Path("/tmp") / f"bar1-frontend-{_REPO_HASH}.log"
 
 
 def _require_bin(name: str) -> str:
@@ -64,7 +64,7 @@ def _server_commands() -> list[tuple[str, list[str], Path]]:
                 uv_bin,
                 "run",
                 "uvicorn",
-                "barone_backend.main:app",
+                "bar1_backend.main:app",
                 "--reload",
                 "--host",
                 "127.0.0.1",
@@ -190,7 +190,7 @@ def _run_foreground() -> int:
             thread.start()
             threads.append(thread)
 
-        print("BarOne dev servers running:", flush=True)
+        print("Bar1 dev servers running:", flush=True)
         print(f"  Frontend: {FRONTEND_URL}", flush=True)
         print(f"  Backend:  {BACKEND_URL}", flush=True)
         print("Press Ctrl+C to stop both servers.\n", flush=True)
@@ -227,7 +227,7 @@ def _start_background() -> int:
     existing = _load_state()
     running = {name: pid for name, pid in existing.items() if _pid_alive(pid)}
     if running:
-        print("BarOne servers already running:")
+        print("Bar1 servers already running:")
         for name, pid in running.items():
             print(f"  {name}: pid {pid}")
         print(f"  Frontend: {FRONTEND_URL}")
@@ -254,7 +254,7 @@ def _start_background() -> int:
         pids[name] = proc.pid
 
     STATE_FILE.write_text(json.dumps(pids, indent=2), encoding="utf-8")
-    print("BarOne dev servers started in background:")
+    print("Bar1 dev servers started in background:")
     print(f"  Frontend: {FRONTEND_URL}  (pid {pids['frontend']}, log {FRONTEND_LOG})")
     print(f"  Backend:  {BACKEND_URL}   (pid {pids['backend']}, log {BACKEND_LOG})")
     print("Run 'uv run scripts/dev.py stop' to close both servers.")
@@ -264,7 +264,7 @@ def _start_background() -> int:
 def _stop_background() -> int:
     state = _load_state()
     if not state:
-        print("No background BarOne servers are recorded as running.")
+        print("No background Bar1 servers are recorded as running.")
         return 0
 
     targets = list(reversed(list(state.items())))
@@ -288,7 +288,7 @@ def _stop_background() -> int:
 def _show_status() -> int:
     state = _load_state()
     if not state:
-        print("BarOne background servers: stopped.")
+        print("Bar1 background servers: stopped.")
         return 0
     any_alive = False
     for name, pid in state.items():
@@ -306,7 +306,7 @@ def _show_status() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Start and stop both BarOne dev servers (backend + frontend)."
+        description="Start and stop both Bar1 dev servers (backend + frontend)."
     )
     parser.add_argument(
         "action",

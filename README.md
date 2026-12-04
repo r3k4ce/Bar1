@@ -1,6 +1,6 @@
 <div align="center">
 
-# BAR<span style="color:#ff9e2c">ONE</span>
+# BAR<span style="color:#ff9e2c">1</span>
 
 **AI-assisted MIDI loop & arrangement studio for music producers and beat makers.**
 
@@ -20,23 +20,23 @@ Describe a vibe in plain English, lock in your key, scale, BPM, and chord progre
 
 <br />
 
-<img src="docs/assets/barone-demo.gif" alt="BarOne building a 4-bar 97 BPM E minor loop with spooky trap keys, an atmospheric pad, and a smooth bassline" width="100%" />
+<img src="docs/assets/bar1-demo.gif" alt="Bar1 building a 4-bar 97 BPM E minor loop with spooky trap keys, an atmospheric pad, and a smooth bassline" width="100%" />
 
 <p>
-  <strong>▶ <a href="docs/assets/barone-demo.mp4">Watch / download the demo with audio (MP4, 97 BPM · E Minor)</a></strong>
+  <strong>▶ <a href="docs/assets/bar1-demo.mp4">Watch / download the demo with audio (MP4, 97 BPM · E Minor)</a></strong>
   &nbsp;·&nbsp;
-  <a href="docs/assets/barone-studio.png">Full-resolution studio screenshot (PNG)</a>
+  <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a>
 </p>
 
-<sub>GitHub does not render inline <code>&lt;video&gt;</code> tags from repo files — open <a href="docs/assets/barone-demo.mp4"><code>docs/assets/barone-demo.mp4</code></a> to hear the WebAudio SoundFont playback of the 4-bar E minor loop above.</sub>
+<sub>GitHub does not render inline <code>&lt;video&gt;</code> tags from repo files — open <a href="docs/assets/bar1-demo.mp4"><code>docs/assets/bar1-demo.mp4</code></a> to hear the WebAudio SoundFont playback of the 4-bar E minor loop above.</sub>
 
 </div>
 
 ---
 
-## What BarOne Does
+## What Bar1 Does
 
-BarOne gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Composer Dock** in a single dark-studio workspace so you can sketch musical ideas fast without leaving the groove:
+Bar1 gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Composer Dock** in a single dark-studio workspace so you can sketch musical ideas fast without leaving the groove:
 
 - **Prompt-to-MIDI Layering & Refinement** — Generate individual instrument tracks (*"Spooky dark trap keys with eerie minor voicings"*, *"Smooth deep bassline"*) that lock to your active key, mode, chords, and existing tracks. Click any track to switch the dock into **Refine** mode and iterate on it conversationally.
 - **Dynamic Quick Ideas** — One-click prompt chips tailored to what is already in your rack, with a refresh button to brainstorm the next complementary layer.
@@ -50,7 +50,7 @@ BarOne gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Comp
 <details>
 <summary>Preview: completed 4-bar E minor studio view</summary>
 <br />
-<img src="docs/assets/barone-studio.png" alt="BarOne studio with 4-bar E minor chord chart and 3 MIDI tracks" width="100%" />
+<img src="docs/assets/bar1-studio.png" alt="Bar1 studio with 4-bar E minor chord chart and 3 MIDI tracks" width="100%" />
 </details>
 
 ---
@@ -120,7 +120,7 @@ uv run scripts/dev.py status   # Check running status & URLs
 uv run scripts/dev.py stop     # Stop both background servers
 
 # Run individually
-uv --directory backend run uvicorn barone_backend.main:app --reload
+uv --directory backend run uvicorn bar1_backend.main:app --reload
 npm --prefix frontend run dev
 
 # Verification & auto-formatting
@@ -148,10 +148,10 @@ uv run scripts/fix.py          # Auto-format/fix backend & frontend
 ## Project Structure
 
 ```text
-BarOne/
+Bar1/
 ├── backend/
 │   ├── pyproject.toml                  # Python dependencies, Ruff, Pyright, Pytest config
-│   └── src/barone_backend/
+│   └── src/bar1_backend/
 │       ├── main.py                     # FastAPI endpoints (/api/config, /api/tracks/*, /api/midi/*, /api/arrangements/*)
 │       ├── catalog.py                  # Curated GM instruments, model presets, key modes, quick ideas
 │       ├── genres.py                   # 12 genre packs, chord progression templates, few-shot anchors
