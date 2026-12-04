@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from pychord import Chord
 from pydantic import BaseModel
@@ -11,6 +12,7 @@ from bar1_backend.catalog import KeyMode, SwingGrid
 from bar1_backend.theory import root_semitone, transpose_pitch_name
 
 BarTuples = dict[str, list[list[str | float | int]]]
+ChromaticTolerance = Literal["strict", "moderate", "chromatic"]
 
 
 class GenrePack(BaseModel):
@@ -25,6 +27,9 @@ class GenrePack(BaseModel):
     default_swing_grid: SwingGrid
     default_humanize: float
     default_pocket_beats: float
+    chromatic_tolerance: ChromaticTolerance = "moderate"
+    bass_avoid_downbeat: bool = False
+    offbeat_chords_only: bool = False
     harmonic_rules: str
     rhythmic_rules: str
     chord_templates: tuple[tuple[str, ...], ...]
@@ -42,6 +47,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.018,
         default_pocket_beats=0.02,
+        chromatic_tolerance="chromatic",
         harmonic_rules=(
             "Favor lush m9, maj9, m11, and altered dominant turnaround chords (7#9/7b9) in bar 8. "
             "Use smooth voice-leading (keep common tones near C4-E5) instead of big leaps."
@@ -113,6 +119,8 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.008,
         default_pocket_beats=0.0,
+        chromatic_tolerance="moderate",
+        bass_avoid_downbeat=True,
         harmonic_rules=(
             "Stick tightly to minor 7th, minor 9th, and sus4 voicings in Dorian or Natural Minor. "
             "Avoid busy classical cadences; sustain harmonic tension across 2-bar blocks."
@@ -175,6 +183,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.004,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
         harmonic_rules=(
             "Use cinematic 80s progressions (i-VI-III-VII, i-iv-VI-V) with lush add9, sus2, and "
             "sus4 color tones. Keep voicings wide and open across octaves."
@@ -240,6 +249,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="8th",
         default_humanize=0.015,
         default_pocket_beats=0.0,
+        chromatic_tolerance="chromatic",
         harmonic_rules=(
             "Build ii-V-I and vi-ii-V-I turnarounds with 3rd-7th shell voicings plus 9ths/13ths. "
             "Use chromatic leading tones on beat 4 in walking basslines."
@@ -306,6 +316,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.01,
         default_pocket_beats=0.0,
+        chromatic_tolerance="moderate",
         harmonic_rules=(
             "Camp on dominant 9th, m9, or m11 grooves with chromatic half-step slide-ins. "
             "Use tight upper-register chord voicings (G3-G5) so the low end stays uncluttered."
@@ -375,6 +386,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.012,
         default_pocket_beats=0.0,
+        chromatic_tolerance="chromatic",
         harmonic_rules=(
             "Use lush maj7, m9, 6/9, and subtle chromatic descending ii-V substitutions. "
             "Avoid heavy triad banging; voice chords smoothly in the middle register."
@@ -443,6 +455,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.008,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
         harmonic_rules=(
             "Lean heavily on i -> bII (half-step Phrygian tension) and i -> VI -> V progressions. "
             "Keep chord textures dark, moody, and sparse without bright major extensions."
@@ -498,6 +511,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.008,
         default_pocket_beats=0.0,
+        chromatic_tolerance="moderate",
         harmonic_rules=(
             "Use soulful minor 7th/9th/11th organ and electric piano stabs with parallel chromatic "
             "planing across bars 4 and 8."
@@ -555,6 +569,8 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="8th",
         default_humanize=0.014,
         default_pocket_beats=0.015,
+        chromatic_tolerance="strict",
+        offbeat_chords_only=True,
         harmonic_rules=(
             "Simple 2- to 4-chord vamps (i-iv, i-VII, I-V-vi-IV) voiced tightly in middle triads "
             "or m7s without dense jazz clutter."
@@ -612,6 +628,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.012,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
         harmonic_rules=(
             "Warm hypnotic 2- or 4-chord loops using m7, m9, and major 6/9 voicings. "
             "Focus on interlocking melodic-percussive cells over complex chord changes."
@@ -668,6 +685,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.022,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
         harmonic_rules=(
             "Favor open fifths, add9, sus2, and Lydian #11 swells. Use slow 2-bar harmonic rhythm "
             "so timbres breathe and evolve."
@@ -705,6 +723,7 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.004,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
         harmonic_rules=(
             "Stay strictly modal (Phrygian b2 or minor root-octave-b7) within a tight 1-octave "
             "cell. Tension comes from rhythm and velocity accents, not lush chords."
@@ -760,6 +779,8 @@ GENRES: tuple[GenrePack, ...] = (
         default_swing_grid="16th",
         default_humanize=0.004,
         default_pocket_beats=0.0,
+        chromatic_tolerance="strict",
+        bass_avoid_downbeat=True,
         harmonic_rules=(
             "Favor emotional minor progressions (i-VI-III-VII, i-VI-VII-i, i-iv-VI-V) with "
             "sus2, sus4, and add9 lifts (Cm, Abadd9, Eb, Bb, Fm7, Gsus4). Sustain harmonic "

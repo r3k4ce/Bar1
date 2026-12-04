@@ -171,3 +171,33 @@ def test_format_chord_chart_mirrors_4_bar_chords_into_empty_bars_5_to_8() -> Non
     )
     assert "Bar 5: Cmaj7" in explicit_8
     assert "Bar 6: Fmaj7" in explicit_8
+
+
+def test_genre_packs_critic_metadata() -> None:
+    for genre in GENRES:
+        assert genre.chromatic_tolerance in {"strict", "moderate", "chromatic"}
+
+    assert {g.id for g in GENRES if g.chromatic_tolerance == "strict"} == {
+        "classic_trance",
+        "techno_acid",
+        "synthwave",
+        "reggae_dub",
+        "cinematic_ambient",
+        "afrobeat",
+        "trap_dark_rnb",
+    }
+    assert {g.id for g in GENRES if g.chromatic_tolerance == "moderate"} == {
+        "deep_house",
+        "uk_garage",
+        "funk",
+    }
+    assert {g.id for g in GENRES if g.chromatic_tolerance == "chromatic"} == {
+        "jazz_swing",
+        "lofi_neosoul",
+        "bossa_nova",
+    }
+    assert {g.id for g in GENRES if g.bass_avoid_downbeat} == {
+        "classic_trance",
+        "deep_house",
+    }
+    assert {g.id for g in GENRES if g.offbeat_chords_only} == {"reggae_dub"}
