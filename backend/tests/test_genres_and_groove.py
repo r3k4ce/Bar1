@@ -3,20 +3,37 @@ import io
 import mido
 import pytest
 
-from bar1_backend.catalog import GENRE_IDS, KEY_ROOTS
+from bar1_backend.catalog import (
+    GENRE_IDS,
+    INSTRUMENTS_BY_ID,
+    KEY_ROOTS,
+    MUSICAL_ROLES,
+    KeyMode,
+    infer_role_from_instrument,
+    mode_family_for_key_mode,
+)
+from bar1_backend.critic import (
+    critique_track,
+)
+from bar1_backend.critic import (
+    infer_role_from_instrument as critic_infer_role_from_instrument,
+)
 from bar1_backend.genres import (
     GENRES,
+    RoleRecipe,
     describe_chord_tones,
     format_chord_chart_for_prompt,
     format_few_shot_example,
     get_genre,
+    resolve_musical_role,
     suggest_chord_progression,
     transpose_bars_from_c,
 )
 from bar1_backend.groove import apply_groove, apply_swing_to_beat
 from bar1_backend.midi_compiler import compile_loop_midi
 from bar1_backend.prompts import build_generate_user_prompt
-from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
+from bar1_backend.schemas import LoopSettings, NoteEvent, ReferenceClipMeta, TrackData
+from bar1_backend.theory import pitch_to_midi
 
 
 def test_all_13_genre_packs_and_transposition() -> None:
@@ -201,3 +218,197 @@ def test_genre_packs_critic_metadata() -> None:
         "deep_house",
     }
     assert {g.id for g in GENRES if g.offbeat_chords_only} == {"reggae_dub"}
+
+
+def _tile_two_bar_fixture(
+    bars_dict: dict[str, list[list[str | float | int]]],
+    instrument_id: str,
+    name: str,
+) -> TrackData:
+    notes: list[NoteEvent] = []
+    for cycle in range(2):
+        bar_offset = cycle * 8.0
+        for bar_key, tuples in bars_dict.items():
+            bar_idx = int(bar_key) - 1
+            for raw_pitch, beat_in_bar, dur, vel in tuples:
+                pitch = str(raw_pitch)
+                notes.append(
+                    NoteEvent(
+                        midi=pitch_to_midi(pitch),
+                        pitch=pitch,
+                        start_beat=round(bar_offset + bar_idx * 4.0 + float(beat_in_bar), 4),
+                        duration_beats=float(dur),
+                        velocity=int(vel),
+                    )
+                )
+    notes.sort(key=lambda item: (item.start_beat, item.midi))
+    return TrackData(
+        id="fixture",
+        name=name,
+        instrument_id=instrument_id,
+        notes=notes,
+        bars=4,
+    )
+
+
+def test_mode_family_and_infer_role_from_instrument() -> None:
+    assert MUSICAL_ROLES == ("chords", "pad", "bass", "arp", "melody", "counter_melody")
+    for minor_mode in ("minor", "dorian", "phrygian", "harmonic_minor", "pentatonic_minor"):
+        assert mode_family_for_key_mode(minor_mode) == "minor"
+    for major_mode in ("major", "lydian", "mixolydian"):
+        assert mode_family_for_key_mode(major_mode) == "major"
+    with pytest.raises(ValueError, match="Unsupported key_mode"):
+        mode_family_for_key_mode("locrian")  # type: ignore[arg-type]
+
+    assert critic_infer_role_from_instrument is infer_role_from_instrument
+    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_bass_finger"]) == "bass"
+    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["synth_bass_1"]) == "bass"
+    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["pad_2_warm"]) == "pad"
+    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["lead_2_sawtooth"]) == "melody"
+    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_piano_1"]) is None
+
+
+def test_reference_clip_meta_role_and_mode_family_defaults() -> None:
+    legacy = ReferenceClipMeta(
+        id="upload-1",
+        name="Legacy",
+        genre_id="funk",
+        key_root="C",
+        note_count=12,
+        source="upload",
+    )
+    assert legacy.role is None
+    assert legacy.mode_family is None
+
+    tagged = ReferenceClipMeta(
+        id="builtin-classic-trance-arp",
+        name="Trance Arp",
+        genre_id="classic_trance",
+        key_root="C",
+        note_count=32,
+        source="builtin",
+        role="arp",
+        mode_family="minor",
+    )
+    assert tagged.role == "arp"
+    assert tagged.mode_family == "minor"
+
+
+def test_all_13_genres_have_blueprints_recipes_and_5_few_shot_buckets() -> None:
+    assert len(GENRES) == 13
+    expected_few_shot_keys = {"chords", "pad", "bass", "arp", "melody"}
+
+    for genre in GENRES:
+        assert genre.avoid_rules.strip(), f"{genre.id} missing avoid_rules"
+        assert set(genre.role_recipes.keys()) == set(MUSICAL_ROLES)
+
+        for role in MUSICAL_ROLES:
+            recipe = genre.role_recipes[role]
+            assert isinstance(recipe, RoleRecipe)
+            assert len(recipe.preferred_instruments) >= 1
+            for inst_id in recipe.preferred_instruments:
+                assert inst_id in INSTRUMENTS_BY_ID, (
+                    f"{genre.id}.{role} references unknown instrument {inst_id!r}"
+                )
+            assert recipe.register_hint.strip()
+            assert recipe.rhythm_recipe.strip()
+            assert recipe.voicing_or_contour.strip()
+
+        assert expected_few_shot_keys.issubset(genre.few_shot_c_bars.keys())
+        for bucket in expected_few_shot_keys:
+            bars = genre.few_shot_c_bars[bucket]
+            assert set(bars.keys()) == {"1", "2"}, f"{genre.id}.{bucket} must have bars 1 and 2"
+            for bar_notes in bars.values():
+                assert len(bar_notes) > 0
+                for pitch, beat, dur, vel in bar_notes:
+                    assert isinstance(pitch, str)
+                    assert 0.0 <= float(beat) < 4.0
+                    assert float(dur) > 0.0
+                    assert 1 <= int(vel) <= 127
+
+
+def test_format_few_shot_example_uses_dedicated_arp_and_pad_and_melody_fallback() -> None:
+    for pack in GENRES:
+        arp_json = format_few_shot_example(pack, "C", "arp")
+        pad_json = format_few_shot_example(pack, "C", "pad")
+        chords_json = format_few_shot_example(pack, "C", "chords")
+        melody_json = format_few_shot_example(pack, "C", "melody")
+        counter_json = format_few_shot_example(pack, "C", "counter_melody")
+
+        assert arp_json != chords_json, f"{pack.id}: arp should not collapse into chords"
+        assert arp_json != pad_json, f"{pack.id}: arp should differ from pad"
+        assert pad_json != chords_json, f"{pack.id}: pad should differ from chords"
+        assert counter_json == melody_json, f"{pack.id}: counter_melody should fall back to melody"
+
+
+def test_resolve_musical_role_priority_keywords_and_instrument_fallback() -> None:
+    bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
+    pad_inst = INSTRUMENTS_BY_ID["pad_2_warm"]
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    rhodes_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
+
+    # 1. Valid jev_role takes highest priority.
+    assert resolve_musical_role("arp", "Warm chords", bass_inst) == "arp"
+    assert resolve_musical_role("counter_melody", "Grooving bassline", None) == "counter_melody"
+
+    # Invalid/blank jev_role falls through to prompt keywords.
+    assert resolve_musical_role("not_a_role", "Rolling 16th bassline", None) == "bass"
+
+    # 2. Prompt keyword inference when jev_role is None.
+    assert resolve_musical_role(None, "Driving 16th arp sequence", rhodes_inst) == "arp"
+    assert resolve_musical_role(None, "Gentle bell arpeggio turnaround", None) == "arp"
+    assert resolve_musical_role(None, "Warm sustained synth pad chords", rhodes_inst) == "pad"
+    assert resolve_musical_role(None, "Atmospheric string swell", None) == "pad"
+    assert resolve_musical_role(None, "Pocket bassline locking to chord roots", None) == "bass"
+    assert resolve_musical_role(None, "Deep 808 sub bass", None) == "bass"
+    assert resolve_musical_role(None, "Playful counter-melody above the lead", None) == (
+        "counter_melody"
+    )
+    assert resolve_musical_role(None, "Subtle counter melody line", None) == "counter_melody"
+    assert resolve_musical_role(None, "Soaring anthem lead melody hook", None) == "melody"
+    assert resolve_musical_role(None, "Warm lush 9th chords", rhodes_inst) == "chords"
+    assert resolve_musical_role(None, "Tight syncopated organ stabs", rhodes_inst) == "chords"
+
+    # 3. Instrument fallback when prompt gives no role clue.
+    assert resolve_musical_role(None, "Warm nocturnal texture", pad_inst) == "pad"
+    assert resolve_musical_role(None, "Deep pocket", bass_inst) == "bass"
+    assert resolve_musical_role(None, "Nocturnal phrase", lead_inst) == "melody"
+    assert resolve_musical_role(None, "Gentle accompaniment", rhodes_inst) is None
+    assert resolve_musical_role(None, "Gentle accompaniment", None) is None
+    assert resolve_musical_role(None, "   ", pad_inst) == "pad"
+    assert resolve_musical_role(None, "", None) is None
+
+
+def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
+    mode_overrides: dict[str, KeyMode] = {"deep_house": "minor"}
+    checked = 0
+
+    for genre in GENRES:
+        key_mode = mode_overrides.get(genre.id, genre.recommended_modes[0])
+        assert key_mode in genre.recommended_modes
+        settings = LoopSettings(key_root="C", key_mode=key_mode, bars=4, genre=genre.id)
+
+        for role in ("chords", "pad", "bass", "arp", "melody"):
+            inst_id = genre.role_recipes[role].preferred_instruments[0]
+            inst = INSTRUMENTS_BY_ID[inst_id]
+            track = _tile_two_bar_fixture(
+                genre.few_shot_c_bars[role],
+                instrument_id=inst_id,
+                name=f"{genre.id}-{role}",
+            )
+            for eval_role in (role, None):
+                report = critique_track(
+                    track,
+                    settings,
+                    inst,
+                    existing_tracks=[],
+                    genre=genre,
+                    role=eval_role,
+                )
+                assert report.hard_issues == [], (
+                    f"{genre.id}.{role} ({key_mode}, inst={inst_id}, eval_role={eval_role}) "
+                    f"had hard issues: {report.hard_issues}"
+                )
+            checked += 1
+
+    assert checked == 65

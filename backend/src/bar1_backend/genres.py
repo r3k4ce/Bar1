@@ -3,16 +3,33 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Literal
 
 from pychord import Chord
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from bar1_backend.catalog import KeyMode, SwingGrid
+from bar1_backend.catalog import (
+    MUSICAL_ROLES,
+    InstrumentSpec,
+    KeyMode,
+    MusicalRole,
+    SwingGrid,
+    infer_role_from_instrument,
+)
+from bar1_backend.genre_blueprints import GENRE_BLUEPRINTS, BarTuples
 from bar1_backend.theory import root_semitone, transpose_pitch_name
 
-BarTuples = dict[str, list[list[str | float | int]]]
 ChromaticTolerance = Literal["strict", "moderate", "chromatic"]
+
+
+class RoleRecipe(BaseModel):
+    """Per-role orchestration, register, rhythm, and voicing blueprint."""
+
+    preferred_instruments: tuple[str, ...]
+    register_hint: str
+    rhythm_recipe: str
+    voicing_or_contour: str
 
 
 class GenrePack(BaseModel):
@@ -32,11 +49,13 @@ class GenrePack(BaseModel):
     offbeat_chords_only: bool = False
     harmonic_rules: str
     rhythmic_rules: str
+    avoid_rules: str = ""
+    role_recipes: dict[MusicalRole, RoleRecipe] = Field(default_factory=dict)
     chord_templates: tuple[tuple[str, ...], ...]
     few_shot_c_bars: dict[str, BarTuples]
 
 
-GENRES: tuple[GenrePack, ...] = (
+_BASE_GENRES: tuple[GenrePack, ...] = (
     GenrePack(
         id="lofi_neosoul",
         label="Lo-Fi / Neo-Soul",
@@ -869,7 +888,90 @@ GENRES: tuple[GenrePack, ...] = (
     ),
 )
 
+
+def _attach_blueprint(pack: GenrePack) -> GenrePack:
+    blueprint = GENRE_BLUEPRINTS[pack.id]
+    role_recipes: dict[MusicalRole, RoleRecipe] = {
+        role: RoleRecipe(**recipe_data) for role, recipe_data in blueprint["role_recipes"].items()
+    }
+    merged_few_shots: dict[str, BarTuples] = {
+        **pack.few_shot_c_bars,
+        **blueprint["extra_few_shots"],
+    }
+    return pack.model_copy(
+        update={
+            "avoid_rules": blueprint["avoid_rules"],
+            "role_recipes": role_recipes,
+            "few_shot_c_bars": merged_few_shots,
+        }
+    )
+
+
+GENRES: tuple[GenrePack, ...] = tuple(_attach_blueprint(pack) for pack in _BASE_GENRES)
 GENRES_BY_ID: dict[str, GenrePack] = {genre.id: genre for genre in GENRES}
+
+_MUSICAL_ROLES_MAP: dict[str, MusicalRole] = {role: role for role in MUSICAL_ROLES}
+_ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
+    (
+        "arp",
+        re.compile(
+            r"\b(?:arps?|arpeggios?|arpeggiat(?:e|ed|ing|ions?)|broken[- ]chords?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "pad",
+        re.compile(r"\b(?:pads?|swells?|drones?|chord[- ]beds?)\b", re.IGNORECASE),
+    ),
+    (
+        "bass",
+        re.compile(
+            r"\b(?:sub[- ]?bass(?:es)?|bass(?:es|lines?)?|808s?|log[- ]?drums?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "counter_melody",
+        re.compile(
+            r"\b(?:counter[-_ ]?melod(?:y|ies)|countermelod(?:y|ies)|"
+            r"counter[-_ ]?lines?|harmony[-_ ]?lines?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "melody",
+        re.compile(
+            r"\b(?:melod(?:y|ies|ic)|top[- ]?lines?|toplines?|lead[- ]?lines?|leads?|hooks?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "chords",
+        re.compile(r"\b(?:chords?|comping|voicings?|stabs?|skanks?|triads?)\b", re.IGNORECASE),
+    ),
+)
+
+
+def resolve_musical_role(
+    jev_role: str | None,
+    prompt: str,
+    instrument: InstrumentSpec | None,
+) -> MusicalRole | None:
+    """Resolve musical role via Jev classification, prompt keywords, then instrument fallback."""
+    if jev_role is not None:
+        normalized = jev_role.strip()
+        if normalized in _MUSICAL_ROLES_MAP:
+            return _MUSICAL_ROLES_MAP[normalized]
+
+    clean_prompt = prompt.strip()
+    if clean_prompt:
+        for role, pattern in _ROLE_PROMPT_PATTERNS:
+            if pattern.search(clean_prompt) is not None:
+                return role
+
+    if instrument is not None:
+        return infer_role_from_instrument(instrument)
+    return None
 
 
 def get_genre(genre_id: str) -> GenrePack:
@@ -900,6 +1002,10 @@ def format_few_shot_example(genre: GenrePack, target_key_root: str, role: str | 
     role_bucket = "chords"
     if role == "bass":
         role_bucket = "bass"
+    elif role == "arp":
+        role_bucket = "arp"
+    elif role == "pad":
+        role_bucket = "pad"
     elif role in {"melody", "counter_melody"}:
         role_bucket = "melody"
     bars = genre.few_shot_c_bars.get(role_bucket) or genre.few_shot_c_bars["chords"]

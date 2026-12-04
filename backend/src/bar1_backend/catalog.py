@@ -14,10 +14,24 @@ KeyMode = Literal[
     "harmonic_minor",
     "pentatonic_minor",
 ]
+MusicalRole = Literal["chords", "pad", "bass", "arp", "melody", "counter_melody"]
+MUSICAL_ROLES: tuple[MusicalRole, ...] = (
+    "chords",
+    "pad",
+    "bass",
+    "arp",
+    "melody",
+    "counter_melody",
+)
+ModeFamily = Literal["minor", "major"]
 SwingGrid = Literal["8th", "16th"]
 LoopBars = Literal[4, 8]
 DEFAULT_LOOP_BARS: LoopBars = 4
 MAX_LOOP_BARS = 8
+_MINOR_FAMILY_MODES: frozenset[KeyMode] = frozenset(
+    {"minor", "dorian", "phrygian", "harmonic_minor", "pentatonic_minor"}
+)
+_MAJOR_FAMILY_MODES: frozenset[KeyMode] = frozenset({"major", "lydian", "mixolydian"})
 
 
 class InstrumentSpec(BaseModel):
@@ -281,6 +295,26 @@ def get_instrument(instrument_id: str) -> InstrumentSpec:
     if instrument_id not in INSTRUMENTS_BY_ID:
         raise ValueError(f"Unknown instrument_id: {instrument_id!r}")
     return INSTRUMENTS_BY_ID[instrument_id]
+
+
+def mode_family_for_key_mode(key_mode: KeyMode) -> ModeFamily:
+    """Map a KeyMode to its broad minor or major family."""
+    if key_mode in _MINOR_FAMILY_MODES:
+        return "minor"
+    if key_mode in _MAJOR_FAMILY_MODES:
+        return "major"
+    raise ValueError(f"Unsupported key_mode: {key_mode!r}")
+
+
+def infer_role_from_instrument(instrument: InstrumentSpec) -> MusicalRole | None:
+    """Infer a lightweight musical role from InstrumentSpec when explicit role is absent."""
+    if instrument.category == "Bass":
+        return "bass"
+    if instrument.id == "pad_2_warm":
+        return "pad"
+    if instrument.id == "lead_2_sawtooth":
+        return "melody"
+    return None
 
 
 DEFAULT_QUICK_IDEAS: tuple[QuickIdea, ...] = (

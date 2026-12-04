@@ -6,7 +6,13 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
-from bar1_backend.catalog import INSTRUMENTS_BY_ID, InstrumentSpec
+from bar1_backend.catalog import (
+    INSTRUMENTS_BY_ID,
+    InstrumentSpec,
+)
+from bar1_backend.catalog import (
+    infer_role_from_instrument as infer_role_from_instrument,
+)
 from bar1_backend.genres import ChromaticTolerance, GenrePack, expand_chords_for_bars
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 from bar1_backend.theory import (
@@ -67,17 +73,6 @@ class _BarHarmony:
     slash_bass_pc: int | None
     chord_tones: frozenset[int]
     allowed_pcs: frozenset[int]
-
-
-def infer_role_from_instrument(instrument: InstrumentSpec) -> str | None:
-    """Infer a lightweight musical role from InstrumentSpec when Jev role is absent."""
-    if instrument.category == "Bass":
-        return "bass"
-    if instrument.id == "pad_2_warm":
-        return "pad"
-    if instrument.id == "lead_2_sawtooth":
-        return "melody"
-    return None
 
 
 def _resolve_bar_window(

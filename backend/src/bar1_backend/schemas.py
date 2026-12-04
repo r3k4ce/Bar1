@@ -11,7 +11,9 @@ from bar1_backend.catalog import (
     InstrumentSpec,
     KeyMode,
     LoopBars,
+    ModeFamily,
     ModelPreset,
+    MusicalRole,
     QuickIdea,
     SwingGrid,
 )
@@ -222,6 +224,8 @@ class ReferenceClipMeta(BaseModel):
     key_root: str = "C"
     note_count: int
     source: str
+    role: MusicalRole | None = None
+    mode_family: ModeFamily | None = None
 
 
 def _validate_clean_name(value: str) -> str:
