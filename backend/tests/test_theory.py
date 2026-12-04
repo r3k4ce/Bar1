@@ -3,16 +3,20 @@ import json
 import mido
 import pytest
 
-from bar1_backend.catalog import KEY_MODES, KEY_ROOTS
+from bar1_backend.catalog import INSTRUMENTS, KEY_MODES, KEY_ROOTS
 from bar1_backend.schemas import NoteEvent, TrackData
 from bar1_backend.theory import (
     apply_deterministic_transform,
+    chord_pitch_classes,
     format_mido_key_signature,
+    infer_chords_from_tracks,
     midi_to_pitch,
     normalize_extend_bars,
     normalize_llm_bars,
     notes_to_compact_bars,
+    parse_octave_range,
     pitch_to_midi,
+    scale_pitch_classes,
     splice_extended_notes,
     tile_notes_to_bars,
     tracks_to_compact_context,
@@ -235,3 +239,247 @@ def test_tile_notes_to_bars_and_compact_context_expansion() -> None:
     assert payload[0]["bars_length"] == 4
     assert payload[0]["bars"]["1"] == [["A2", 0.0, 1.0, 88]]
     assert payload[0]["bars"]["5"] == [["A2", 0.0, 1.0, 88]]
+
+
+def _note(
+    pitch: str, start_beat: float, duration_beats: float = 1.0, velocity: int = 84
+) -> NoteEvent:
+    return NoteEvent(
+        midi=pitch_to_midi(pitch),
+        pitch=pitch,
+        start_beat=start_beat,
+        duration_beats=duration_beats,
+        velocity=velocity,
+    )
+
+
+def test_scale_pitch_classes_all_modes_and_transposition() -> None:
+    expected_c = {
+        "major": {0, 2, 4, 5, 7, 9, 11},
+        "minor": {0, 2, 3, 5, 7, 8, 10},
+        "dorian": {0, 2, 3, 5, 7, 9, 10},
+        "phrygian": {0, 1, 3, 5, 7, 8, 10},
+        "lydian": {0, 2, 4, 6, 7, 9, 11},
+        "mixolydian": {0, 2, 4, 5, 7, 9, 10},
+        "harmonic_minor": {0, 2, 3, 5, 7, 8, 11},
+        "pentatonic_minor": {0, 3, 5, 7, 10},
+    }
+    assert set(expected_c.keys()) == set(KEY_MODES)
+    for mode in KEY_MODES:
+        assert scale_pitch_classes("C", mode) == expected_c[mode]
+
+    assert scale_pitch_classes("D", "dorian") == {2, 4, 5, 7, 9, 11, 0}
+    assert scale_pitch_classes("F#", "minor") == {6, 8, 9, 11, 1, 2, 4}
+    assert scale_pitch_classes("Eb", "major") == {3, 5, 7, 8, 10, 0, 2}
+    assert scale_pitch_classes("A", "pentatonic_minor") == {9, 0, 2, 4, 7}
+    assert scale_pitch_classes("Bb", "phrygian") == {10, 11, 1, 3, 5, 6, 8}
+
+    with pytest.raises(ValueError, match="Invalid pitch"):
+        scale_pitch_classes("H", "major")
+    with pytest.raises(ValueError, match="Unsupported key mode"):
+        scale_pitch_classes("C", "locrian")  # type: ignore[arg-type]
+
+
+def test_parse_octave_range_all_instruments_and_errors() -> None:
+    assert parse_octave_range("E1-G3") == (28, 55)
+    assert parse_octave_range("C-1-G9") == (0, 127)
+    for inst in INSTRUMENTS:
+        low, high = parse_octave_range(inst.octave_range)
+        assert 0 <= low <= high <= 127
+
+    for bad in ("invalid", "", "C4", "C4-E4-G4", "H1-C4"):
+        with pytest.raises(ValueError, match="Invalid octave range"):
+            parse_octave_range(bad)
+    with pytest.raises(ValueError, match="lower bound exceeds upper bound"):
+        parse_octave_range("C4-C3")
+    with pytest.raises(ValueError, match="out-of-range"):
+        parse_octave_range("C4-A9")
+
+
+def test_chord_pitch_classes_symbols_alterations_and_fallbacks() -> None:
+    assert chord_pitch_classes("Cm9") == (0, None, {0, 2, 3, 7, 10})
+    assert chord_pitch_classes("EbMaj7") == (3, None, {2, 3, 7, 10})
+    assert chord_pitch_classes("G7alt") == (7, None, {7, 11, 5, 8, 10, 3})
+    assert chord_pitch_classes("A7alt") == (9, None, {9, 1, 7, 10, 0, 5})
+    assert chord_pitch_classes("Bb/D") == (10, 2, {2, 5, 10})
+    assert chord_pitch_classes("D/C") == (2, 0, {0, 2, 6, 9})
+    assert chord_pitch_classes("Cxyz") == (0, None, {0})
+    assert chord_pitch_classes("Cxyz/E") == (0, 4, {0, 4})
+    assert chord_pitch_classes("") == (None, None, set())
+    assert chord_pitch_classes("   ") == (None, None, set())
+    assert chord_pitch_classes("N.C.") == (None, None, set())
+    assert chord_pitch_classes("C6/9") == (0, None, {0, 2, 4, 7, 9})
+    assert chord_pitch_classes("Cdim7") == (0, None, {0, 3, 6, 9})
+
+
+def test_infer_chords_from_tracks_4_bar_tiling_and_empty_bars() -> None:
+    assert infer_chords_from_tracks([], "C", "minor", loop_bars=4) == ["", "", "", ""]
+    assert infer_chords_from_tracks([], "C", "minor", loop_bars=8) == [""] * 8
+
+    track = TrackData(
+        id="keys",
+        name="Keys",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            # Bar 1: Cm
+            _note("C3", 0.0, 3.5),
+            _note("Eb4", 0.0, 3.5),
+            _note("G4", 0.0, 3.5),
+            # Bar 2: Ab
+            _note("Ab2", 4.0, 3.5),
+            _note("C4", 4.0, 3.5),
+            _note("Eb4", 4.0, 3.5),
+            # Bar 3: Eb
+            _note("Eb3", 8.0, 3.5),
+            _note("G4", 8.0, 3.5),
+            _note("Bb4", 8.0, 3.5),
+            # Bar 4: intentionally empty
+        ],
+    )
+    inferred_4 = infer_chords_from_tracks([track], "C", "minor", loop_bars=4)
+    assert inferred_4 == ["Cm", "Ab", "Eb", ""]
+
+    inferred_8 = infer_chords_from_tracks([track], "C", "minor", loop_bars=8)
+    assert inferred_8 == ["Cm", "Ab", "Eb", "", "Cm", "Ab", "Eb", ""]
+
+
+def test_infer_chords_from_tracks_pentatonic_minor_gating() -> None:
+    track = TrackData(
+        id="riff",
+        name="Synth",
+        instrument_id="lead_2_sawtooth",
+        bars=4,
+        notes=[
+            # Bar 1: strictly pentatonic C-Eb-G-Bb
+            _note("C3", 0.0, 1.5),
+            _note("Eb4", 1.0, 1.0),
+            _note("G4", 2.0, 1.0),
+            _note("Bb4", 3.0, 1.0),
+            # Bar 2: strictly pentatonic with heavy F & C (no Ab!)
+            _note("F3", 4.0, 2.0),
+            _note("C4", 6.0, 1.0),
+            _note("Eb4", 7.0, 1.0),
+            # Bar 3: Ab present -> Fm7
+            _note("F2", 8.0, 3.0),
+            _note("Ab3", 8.0, 3.0),
+            _note("C4", 8.0, 3.0),
+            _note("Eb4", 8.0, 3.0),
+            # Bar 4: Ab present without Eb -> Fm
+            _note("F2", 12.0, 3.0),
+            _note("Ab3", 12.0, 3.0),
+            _note("C4", 12.0, 3.0),
+        ],
+    )
+    inferred = infer_chords_from_tracks([track], "C", "pentatonic_minor", loop_bars=4)
+    assert inferred[0] in {"Cm", "Cm7"}
+    assert inferred[1] in {"Cm", "Cm7"}
+    assert inferred[2] in {"Fm", "Fm7"}
+    assert inferred[3] in {"Fm", "Fm7"}
+
+
+def test_infer_chords_from_tracks_sevenths_and_all_modes_parseable() -> None:
+    jazz_track = TrackData(
+        id="ep",
+        name="Rhodes",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            # Bar 1: Dm7
+            _note("D3", 0.0, 3.5),
+            _note("F4", 0.0, 3.5),
+            _note("A4", 0.0, 3.5),
+            _note("C5", 0.0, 3.5),
+            # Bar 2: G7
+            _note("G2", 4.0, 3.5),
+            _note("B3", 4.0, 3.5),
+            _note("D4", 4.0, 3.5),
+            _note("F4", 4.0, 3.5),
+            # Bar 3: Cmaj7
+            _note("C3", 8.0, 3.5),
+            _note("E4", 8.0, 3.5),
+            _note("G4", 8.0, 3.5),
+            _note("B4", 8.0, 3.5),
+            # Bar 4: Am7
+            _note("A2", 12.0, 3.5),
+            _note("C4", 12.0, 3.5),
+            _note("E4", 12.0, 3.5),
+            _note("G4", 12.0, 3.5),
+        ],
+    )
+    inferred = infer_chords_from_tracks([jazz_track], "C", "major", loop_bars=4)
+    assert inferred == ["Dm7", "G7", "Cmaj7", "Am7"]
+
+    for mode in KEY_MODES:
+        mode_track = TrackData(
+            id=f"m-{mode}",
+            name="Pad",
+            instrument_id="pad_2_warm",
+            bars=4,
+            notes=[_note("C3", 0.0, 3.5), _note("G3", 0.0, 3.5)],
+        )
+        chords = infer_chords_from_tracks([mode_track], "C", mode, loop_bars=4)
+        assert chords[0] != ""
+        root_pc, _, tones = chord_pitch_classes(chords[0])
+        assert root_pc is not None
+        assert len(tones) >= 3
+        assert chords[1:] == ["", "", ""]
+
+
+def test_infer_chords_from_tracks_spellings_bass_weight_and_truncation() -> None:
+    assert infer_chords_from_tracks([], "C", "minor", loop_bars=0) == []
+    with pytest.raises(ValueError, match="Unsupported key mode"):
+        infer_chords_from_tracks([], "C", "locrian")  # type: ignore[arg-type]
+
+    # Sharp key (F# minor) + off-beat chords + bass note < 52
+    sharp_bass = TrackData(
+        id="bass",
+        name="Bass",
+        instrument_id="electric_bass_finger",
+        bars=8,
+        notes=[
+            _note("F#2", 0.0, 1.5),
+            _note("D2", 4.0, 1.5),
+            _note("C#2", 16.0, 1.5),  # bar 5 ignored when loop_bars=4
+        ],
+    )
+    sharp_chords = TrackData(
+        id="keys",
+        name="Keys",
+        instrument_id="electric_piano_1",
+        bars=8,
+        notes=[
+            _note("A3", 0.5, 0.5),
+            _note("C#4", 0.5, 0.5),
+            _note("F#4", 0.5, 0.5),
+            _note("F#3", 4.5, 0.5),
+            _note("A3", 4.5, 0.5),
+            _note("D4", 4.5, 0.5),
+        ],
+    )
+    sharp_inferred = infer_chords_from_tracks(
+        [sharp_bass, sharp_chords], "F#", "minor", loop_bars=4
+    )
+    assert sharp_inferred == ["F#m", "D", "", ""]
+
+    # Flat key (Eb major)
+    flat_track = TrackData(
+        id="pad",
+        name="Pad",
+        instrument_id="pad_2_warm",
+        bars=4,
+        notes=[
+            _note("Bb2", 0.0, 3.0),
+            _note("D4", 0.0, 3.0),
+            _note("F4", 0.0, 3.0),
+            _note("Ab2", 4.0, 3.0),
+            _note("C4", 4.0, 3.0),
+            _note("Eb4", 4.0, 3.0),
+        ],
+    )
+    assert infer_chords_from_tracks([flat_track], "Eb", "major", loop_bars=4) == [
+        "Bb",
+        "Ab",
+        "",
+        "",
+    ]

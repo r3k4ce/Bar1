@@ -3,7 +3,10 @@
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
+
+from pychord import Chord
 
 from bar1_backend.catalog import DEFAULT_LOOP_BARS, KeyMode
 from bar1_backend.schemas import NoteEvent, TrackData
@@ -441,3 +444,307 @@ def apply_deterministic_transform(
             "musical_summary": updated_summary[:500],
         }
     )
+
+
+_SCALE_INTERVALS: dict[KeyMode, tuple[int, ...]] = {
+    "major": (0, 2, 4, 5, 7, 9, 11),
+    "minor": (0, 2, 3, 5, 7, 8, 10),
+    "dorian": (0, 2, 3, 5, 7, 9, 10),
+    "phrygian": (0, 1, 3, 5, 7, 8, 10),
+    "lydian": (0, 2, 4, 6, 7, 9, 11),
+    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
+    "pentatonic_minor": (0, 3, 5, 7, 10),
+}
+
+_OCTAVE_RANGE_RE = re.compile(r"^\s*([A-Ga-g][#b]?-?\d+)\s*-\s*([A-Ga-g][#b]?-?\d+)\s*$")
+_SLASH_BASS_RE = re.compile(r"^(.+?)/([A-Ga-g][#b]?)$")
+_CHORD_ROOT_RE = re.compile(r"^([A-Ga-g])([#b]?)(.*)$")
+_ALT_CHORD_RE = re.compile(r"^7?\(?alt\)?$", re.IGNORECASE)
+_MAJ_TOKEN_RE = re.compile(r"maj", re.IGNORECASE)
+_PAREN_ALTERATION_RE = re.compile(r"(?<=\w)\(([#b](?:5|9|11|13))\)")
+_ALT_DOMINANT_INTERVALS: tuple[int, ...] = (0, 4, 10, 13, 15, 20)
+
+_FLAT_NAMES: tuple[str, ...] = (
+    "C",
+    "Db",
+    "D",
+    "Eb",
+    "E",
+    "F",
+    "Gb",
+    "G",
+    "Ab",
+    "A",
+    "Bb",
+    "B",
+)
+_MODE_REL_MAJOR_OFFSET: dict[KeyMode, int] = {
+    "major": 0,
+    "minor": 9,
+    "dorian": 2,
+    "phrygian": 4,
+    "lydian": 5,
+    "mixolydian": 7,
+    "harmonic_minor": 9,
+    "pentatonic_minor": 9,
+}
+_SHARP_MAJOR_PCS: frozenset[int] = frozenset({0, 7, 2, 9, 4, 11, 6, 1})
+_TRIAD_QUALITIES: dict[tuple[int, int, int], str] = {
+    (0, 4, 7): "",
+    (0, 3, 7): "m",
+    (0, 3, 6): "dim",
+    (0, 4, 8): "aug",
+}
+_SEVENTH_QUALITIES: dict[tuple[int, int, int, int], str] = {
+    (0, 4, 7, 11): "maj7",
+    (0, 4, 7, 10): "7",
+    (0, 3, 7, 10): "m7",
+    (0, 3, 6, 10): "m7b5",
+    (0, 3, 7, 11): "mmaj7",
+    (0, 4, 8, 11): "maj7+5",
+    (0, 3, 6, 9): "dim7",
+}
+_PENTATONIC_MINOR_DEGREES: tuple[int, ...] = (0, 2, 3, 4, 6)
+_BASS_REGISTER_CUTOFF_MIDI = 52
+
+
+@dataclass(frozen=True)
+class _ChordCandidate:
+    symbol: str
+    root_pc: int
+    tones: frozenset[int]
+    degree_rank: int
+    is_seventh: bool
+
+
+def _scale_intervals(key_mode: KeyMode) -> tuple[int, ...]:
+    if key_mode not in _SCALE_INTERVALS:
+        raise ValueError(f"Unsupported key mode: {key_mode!r}")
+    return _SCALE_INTERVALS[key_mode]
+
+
+def scale_pitch_classes(key_root: str, key_mode: KeyMode) -> set[int]:
+    """Return pitch classes 0..11 belonging to `(key_root, key_mode)`."""
+    intervals = _scale_intervals(key_mode)
+    root_pc = root_semitone(key_root) % 12
+    return {(root_pc + interval) % 12 for interval in intervals}
+
+
+def parse_octave_range(octave_range: str) -> tuple[int, int]:
+    """Parse an instrument range like 'E1-G3' into inclusive `(low_midi, high_midi)`."""
+    match = _OCTAVE_RANGE_RE.match(octave_range)
+    if match is None:
+        raise ValueError(f"Invalid octave range: {octave_range!r}")
+    low_midi = pitch_to_midi(match.group(1))
+    high_midi = pitch_to_midi(match.group(2))
+    if low_midi > high_midi:
+        raise ValueError(f"Octave range lower bound exceeds upper bound: {octave_range!r}")
+    return low_midi, high_midi
+
+
+def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, set[int]]:
+    """Resolve a chord symbol to `(root_pc, slash_bass_pc, tone_pcs)` in pitch classes 0..11."""
+    raw = symbol.strip()
+    if not raw:
+        return None, None, set()
+
+    chord_part = raw
+    slash_bass_pc: int | None = None
+    slash_match = _SLASH_BASS_RE.match(raw)
+    if slash_match is not None:
+        chord_part = slash_match.group(1).strip()
+        bass_token = slash_match.group(2)
+        slash_bass_pc = root_semitone(bass_token[0].upper() + bass_token[1:]) % 12
+
+    root_match = _CHORD_ROOT_RE.match(chord_part)
+    if root_match is None:
+        return None, None, set()
+
+    canonical_root = root_match.group(1).upper() + root_match.group(2)
+    root_pc = root_semitone(canonical_root) % 12
+    suffix = root_match.group(3).strip()
+
+    if _ALT_CHORD_RE.match(suffix):
+        tone_pcs = {(root_pc + interval) % 12 for interval in _ALT_DOMINANT_INTERVALS}
+    else:
+        normalized_suffix = _MAJ_TOKEN_RE.sub("maj", suffix).replace("6/9", "69")
+        normalized_suffix = _PAREN_ALTERATION_RE.sub(r"\1", normalized_suffix)
+        try:
+            parsed = Chord(f"{canonical_root}{normalized_suffix}")
+            tone_pcs = {
+                value % 12 for value in parsed.components(visible=False) if isinstance(value, int)
+            }
+        except ValueError:
+            tone_pcs = {root_pc}
+
+    if slash_bass_pc is not None:
+        tone_pcs.add(slash_bass_pc)
+    return root_pc, slash_bass_pc, tone_pcs
+
+
+def _use_flat_spellings(key_root: str, key_mode: KeyMode) -> bool:
+    if "b" in key_root:
+        return True
+    if "#" in key_root:
+        return False
+    rel_major_pc = (root_semitone(key_root) - _MODE_REL_MAJOR_OFFSET[key_mode]) % 12
+    return rel_major_pc not in _SHARP_MAJOR_PCS
+
+
+def _diatonic_chord_candidates(key_root: str, key_mode: KeyMode) -> list[_ChordCandidate]:
+    base_scale = _scale_intervals("minor" if key_mode == "pentatonic_minor" else key_mode)
+    root_pc = root_semitone(key_root) % 12
+    degrees = (
+        _PENTATONIC_MINOR_DEGREES
+        if key_mode == "pentatonic_minor"
+        else tuple(range(len(base_scale)))
+    )
+    pc_names = _FLAT_NAMES if _use_flat_spellings(key_root, key_mode) else _SHARP_NAMES
+    scale_len = len(base_scale)
+
+    candidates: list[_ChordCandidate] = []
+    for rank, deg in enumerate(degrees):
+        deg_interval = base_scale[deg]
+        chord_root_pc = (root_pc + deg_interval) % 12
+        chord_root_name = pc_names[chord_root_pc]
+        third = (base_scale[(deg + 2) % scale_len] - deg_interval) % 12
+        fifth = (base_scale[(deg + 4) % scale_len] - deg_interval) % 12
+        seventh = (base_scale[(deg + 6) % scale_len] - deg_interval) % 12
+
+        triad_suffix = _TRIAD_QUALITIES[(0, third, fifth)]
+        triad_tones = frozenset(
+            {chord_root_pc, (chord_root_pc + third) % 12, (chord_root_pc + fifth) % 12}
+        )
+        candidates.append(
+            _ChordCandidate(
+                symbol=f"{chord_root_name}{triad_suffix}",
+                root_pc=chord_root_pc,
+                tones=triad_tones,
+                degree_rank=rank,
+                is_seventh=False,
+            )
+        )
+
+        seventh_suffix = _SEVENTH_QUALITIES[(0, third, fifth, seventh)]
+        seventh_tones = triad_tones | {(chord_root_pc + seventh) % 12}
+        candidates.append(
+            _ChordCandidate(
+                symbol=f"{chord_root_name}{seventh_suffix}",
+                root_pc=chord_root_pc,
+                tones=seventh_tones,
+                degree_rank=rank,
+                is_seventh=True,
+            )
+        )
+    return candidates
+
+
+def _strong_beat_weight(start_beat: float) -> float:
+    beat_in_bar = start_beat % BEATS_PER_BAR
+    if beat_in_bar < 0.08:
+        return 1.6
+    nearest = round(beat_in_bar)
+    if nearest in (1, 2, 3) and abs(beat_in_bar - nearest) < 0.08:
+        return 1.3
+    return 1.0
+
+
+def _score_bar_candidate(
+    cand: _ChordCandidate,
+    pc_weights: dict[int, float],
+    total_weight: float,
+    bass_weights: dict[int, float],
+    total_bass_weight: float,
+    present_pcs: set[int],
+    pentatonic_pcs: set[int] | None,
+) -> tuple[float, int, bool, int]:
+    in_ratio = sum(pc_weights.get(pc, 0.0) for pc in cand.tones) / total_weight
+    out_ratio = 1.0 - in_ratio
+    bass_bonus = 0.25 * (bass_weights.get(cand.root_pc, 0.0) / total_bass_weight)
+
+    missing = cand.tones - present_pcs
+    missing_penalty = 0.0
+    for tone in missing:
+        if pentatonic_pcs is not None and tone not in pentatonic_pcs:
+            missing_penalty += 3.0
+        else:
+            missing_penalty += 0.18
+    if cand.root_pc not in present_pcs:
+        missing_penalty += 0.10
+
+    score = in_ratio - out_ratio + bass_bonus - missing_penalty
+    return (round(score, 9), -len(missing), not cand.is_seventh, -cand.degree_rank)
+
+
+def _infer_bar_chord(
+    bar_notes: list[NoteEvent],
+    candidates: list[_ChordCandidate],
+    pentatonic_pcs: set[int] | None,
+) -> str:
+    if not bar_notes:
+        return ""
+
+    lowest_midi = min(note.midi for note in bar_notes)
+    pc_weights: dict[int, float] = {}
+    bass_weights: dict[int, float] = {}
+    present_pcs: set[int] = set()
+
+    for note in bar_notes:
+        pc = note.midi % 12
+        present_pcs.add(pc)
+        dur_weight = max(0.25, min(float(BEATS_PER_BAR), note.duration_beats))
+        beat_weight = _strong_beat_weight(note.start_beat)
+        is_bass = note.midi < _BASS_REGISTER_CUTOFF_MIDI or note.midi == lowest_midi
+        bass_mult = 1.6 if is_bass else 1.0
+        weight = dur_weight * beat_weight * bass_mult
+        pc_weights[pc] = pc_weights.get(pc, 0.0) + weight
+        if is_bass:
+            bass_weights[pc] = bass_weights.get(pc, 0.0) + weight
+
+    total_weight = sum(pc_weights.values())
+    total_bass_weight = sum(bass_weights.values())
+    best = max(
+        candidates,
+        key=lambda cand: _score_bar_candidate(
+            cand=cand,
+            pc_weights=pc_weights,
+            total_weight=total_weight,
+            bass_weights=bass_weights,
+            total_bass_weight=total_bass_weight,
+            present_pcs=present_pcs,
+            pentatonic_pcs=pentatonic_pcs,
+        ),
+    )
+    return best.symbol
+
+
+def infer_chords_from_tracks(
+    tracks: list[TrackData],
+    key_root: str,
+    key_mode: KeyMode,
+    loop_bars: int = 4,
+) -> list[str]:
+    """Infer one pychord-parseable chord symbol per bar from existing tracks, or '' if empty."""
+    if loop_bars <= 0:
+        return []
+    candidates = _diatonic_chord_candidates(key_root, key_mode)
+    if not tracks:
+        return [""] * loop_bars
+
+    bars_notes: list[list[NoteEvent]] = [[] for _ in range(loop_bars)]
+    for track in tracks:
+        notes = (
+            tile_notes_to_bars(track.notes, source_bars=track.bars, target_bars=loop_bars)
+            if track.bars < loop_bars
+            else track.notes
+        )
+        for note in notes:
+            bar_idx = int(note.start_beat // BEATS_PER_BAR)
+            if 0 <= bar_idx < loop_bars:
+                bars_notes[bar_idx].append(note)
+
+    pentatonic_pcs = (
+        scale_pitch_classes(key_root, key_mode) if key_mode == "pentatonic_minor" else None
+    )
+    return [_infer_bar_chord(bar_notes, candidates, pentatonic_pcs) for bar_notes in bars_notes]
