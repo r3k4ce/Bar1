@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 
 import httpx
@@ -1181,3 +1182,107 @@ async def test_critic_soft_only_skips_repair_and_hard_carries_soft_advisory() ->
     assert "Existing Pad" in repair_msg
     assert "Bar 4" in repair_msg
     assert hard_usage.critic_repaired is True
+
+
+@pytest.mark.anyio
+async def test_critic_repair_fails_open_on_request_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bass Original",
+                    "instrument_id": "electric_bass_finger",
+                    "musical_summary": "One range violation",
+                    "bars": {
+                        "1": [["A4", 0.0, 1.0, 86]],
+                        "2": [["E2", 0.0, 1.0, 84]],
+                    },
+                },
+                prompt_tokens=150,
+                completion_tokens=50,
+                cost=0.0001,
+            )
+        return httpx.Response(502, text="bad gateway")
+
+    caplog.set_level(logging.WARNING, logger="bar1_backend.openrouter")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+        )
+
+    assert len(calls) == 2
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 1
+    assert usage.prompt_tokens == 150
+    assert usage.completion_tokens == 50
+    assert usage.cost_usd == pytest.approx(0.0001)
+    assert [(n.pitch, n.start_beat) for n in track.notes] == [("A2", 0.0), ("E2", 4.0)]
+    assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+
+@pytest.mark.anyio
+async def test_implied_chord_inference_ignores_stale_bars_5_to_8_when_loop_bars_4() -> None:
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured_prompts.append(body["messages"][-1]["content"])
+        return _chat_completion_response(
+            {
+                "name": "Bass",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Clean Dm bass",
+                "bars": {
+                    "1": [["D2", 0.0, 1.0, 84]],
+                },
+            }
+        )
+
+    dm_track = TrackData(
+        id="t-dm",
+        name="Dm Comp",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            NoteEvent(midi=50, pitch="D3", start_beat=0.0, duration_beats=2.0, velocity=82),
+            NoteEvent(midi=53, pitch="F3", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=78),
+        ],
+    )
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=110,
+        bars=4,
+        chords=["", "", "", "", "Cm", "Ab", "Eb", "Bb"],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.generate_track(
+            settings=settings,
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[dm_track],
+        )
+
+    assert len(captured_prompts) == 1
+    assert "Inferred 4-bar Chord Chart" in captured_prompts[0]
+    assert "Bar 1: Dm" in captured_prompts[0]
+    assert "Cm" not in captured_prompts[0]

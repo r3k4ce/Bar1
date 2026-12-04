@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import uuid
@@ -49,6 +50,7 @@ from bar1_backend.theory import (
 )
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+logger = logging.getLogger(__name__)
 
 
 class MissingApiKeyError(RuntimeError):
@@ -172,11 +174,12 @@ def _resolve_effective_chords(
     source_tracks: list[TrackData],
     loop_bars: int,
 ) -> tuple[list[str], bool]:
-    """Return explicit settings chords, or infer chords from source_tracks when blank."""
-    if any(symbol.strip() for symbol in settings.chords):
-        return list(settings.chords), False
+    """Return explicit settings chords scoped to loop_bars, or infer from source_tracks."""
+    scoped = settings.chords[:loop_bars]
+    if any(symbol.strip() for symbol in scoped):
+        return list(scoped), False
     if not any(track.notes for track in source_tracks):
-        return list(settings.chords), False
+        return list(scoped), False
     inferred = infer_chords_from_tracks(
         source_tracks,
         key_root=settings.key_root,
@@ -462,11 +465,14 @@ class OpenRouterClient:
                 {"role": "assistant", "content": first_text},
                 {"role": "user", "content": critic_prompt},
             ]
-            critic_payload = await self._post_completion(model, critic_messages)
-            critic_text = _coerce_message_text(critic_payload)
-            total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
             try:
+                critic_payload = await self._post_completion(model, critic_messages)
+                critic_text = _coerce_message_text(critic_payload)
+                total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
                 repaired_track = parse_musical_repair(critic_text, track_instrument)
+            except OpenRouterRequestError as exc:
+                logger.warning("Musical critic repair request failed open: %s", exc)
+                repaired_track = None
             except GenerationParseError:
                 repaired_track = None
 
