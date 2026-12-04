@@ -3,14 +3,14 @@ import io
 import mido
 import pytest
 
-from barone_backend.catalog import LoopBars
-from barone_backend.midi_compiler import (
+from bar1_backend.catalog import LoopBars
+from bar1_backend.midi_compiler import (
     TICKS_PER_BEAT,
     allocate_channel,
     compile_loop_midi,
     compile_track_midi,
 )
-from barone_backend.schemas import LoopSettings, NoteEvent, TrackData
+from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
 def _sample_track(

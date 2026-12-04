@@ -1,2 +1,2 @@
 def project_name() -> str:
-    return "barone"
+    return "bar1"

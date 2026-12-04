@@ -5,8 +5,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from barone_backend.catalog import DEFAULT_LOOP_BARS, KeyMode
-from barone_backend.schemas import NoteEvent, TrackData
+from bar1_backend.catalog import DEFAULT_LOOP_BARS, KeyMode
+from bar1_backend.schemas import NoteEvent, TrackData
 
 LOOP_BARS = 8
 BEATS_PER_BAR = 4

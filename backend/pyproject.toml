@@ -1,5 +1,5 @@
 [project]
-name = "barone-backend"
+name = "bar1-backend"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-barone-backend = "barone_backend:main"
+bar1-backend = "bar1_backend:main"
 
 [build-system]
 requires = ["uv_build>=0.13.3,<0.14.0"]

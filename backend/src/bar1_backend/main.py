@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for BarOne backend."""
+"""FastAPI entrypoint for Bar1 backend."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import Annotated
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 
-from barone_backend.arrangements import ArrangementLibrary
-from barone_backend.catalog import (
+from bar1_backend.arrangements import ArrangementLibrary
+from bar1_backend.catalog import (
     DEFAULT_QUICK_IDEAS,
     INSTRUMENTS,
     KEY_MODES,
@@ -21,23 +21,23 @@ from barone_backend.catalog import (
     MODEL_PRESETS,
     get_instrument,
 )
-from barone_backend.genres import (
+from bar1_backend.genres import (
     GENRES,
     GENRES_BY_ID,
     describe_chord_tones,
     suggest_chord_progression,
 )
-from barone_backend.jev import JevClient, JevConfig
-from barone_backend.midi_compiler import compile_loop_midi, compile_track_midi
-from barone_backend.openrouter import (
+from bar1_backend.jev import JevClient, JevConfig
+from bar1_backend.midi_compiler import compile_loop_midi, compile_track_midi
+from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
     OpenRouterClient,
     OpenRouterConfig,
     OpenRouterRequestError,
 )
-from barone_backend.references import ReferenceClipMeta, ReferenceLibrary
-from barone_backend.schemas import (
+from bar1_backend.references import ReferenceClipMeta, ReferenceLibrary
+from bar1_backend.schemas import (
     AppConfigResponse,
     ExportMidiRequest,
     ExportTrackMidiRequest,
@@ -57,7 +57,7 @@ from barone_backend.schemas import (
     TrackGenerationResponse,
     UsageStats,
 )
-from barone_backend.theory import apply_deterministic_transform
+from bar1_backend.theory import apply_deterministic_transform
 
 # Load repo-root .env when uvicorn starts from backend/ or project root.
 _REPO_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -66,7 +66,7 @@ if _REPO_ROOT_ENV.exists():
 else:
     load_dotenv()
 
-app = FastAPI(title="BarOne")
+app = FastAPI(title="Bar1")
 logger = logging.getLogger(__name__)
 
 
@@ -107,7 +107,7 @@ def _get_arrangement_library() -> ArrangementLibrary:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     """Return service health metadata."""
-    return {"status": "ok", "project": "barone"}
+    return {"status": "ok", "project": "bar1"}
 
 
 @app.get("/api/config", response_model=AppConfigResponse)
@@ -519,7 +519,7 @@ def export_loop_midi(request: ExportMidiRequest) -> Response:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     key_slug = _slugify_filename(f"{request.settings.key_root}-{request.settings.key_mode}")
-    filename = f"barone-{key_slug}-{request.settings.bpm}bpm.mid"
+    filename = f"bar1-{key_slug}-{request.settings.bpm}bpm.mid"
     return Response(
         content=midi_bytes,
         media_type="audio/midi",

@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from barone_backend.arrangements import ArrangementLibrary
-from barone_backend.schemas import (
+from bar1_backend.arrangements import ArrangementLibrary
+from bar1_backend.schemas import (
     LoopSettings,
     NoteEvent,
     RenameArrangementRequest,

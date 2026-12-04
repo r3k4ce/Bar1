@@ -9,14 +9,14 @@ from typing import Any
 
 import httpx
 
-from barone_backend.catalog import (
+from bar1_backend.catalog import (
     DEFAULT_JEV_MODEL,
     DEFAULT_OPENROUTER_DECISIONS_URL,
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
 )
-from barone_backend.genres import GENRES, GENRES_BY_ID
-from barone_backend.schemas import LoopSettings, TrackData
+from bar1_backend.genres import GENRES, GENRES_BY_ID
+from bar1_backend.schemas import LoopSettings, TrackData
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +160,7 @@ class JevClient:
             "Authorization": f"Bearer {self._config.api_key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "BarOne",
+            "X-Title": "Bar1",
         }
         body = {
             "model": self._config.model,

@@ -7,11 +7,11 @@ from dataclasses import dataclass
 
 import mido
 
-from barone_backend.catalog import get_instrument
-from barone_backend.genres import GENRES_BY_ID
-from barone_backend.groove import apply_groove
-from barone_backend.schemas import LoopSettings, TrackData
-from barone_backend.theory import (
+from bar1_backend.catalog import get_instrument
+from bar1_backend.genres import GENRES_BY_ID
+from bar1_backend.groove import apply_groove
+from bar1_backend.schemas import LoopSettings, TrackData
+from bar1_backend.theory import (
     format_mido_key_signature,
     loop_beats_for_bars,
     tile_notes_to_bars,

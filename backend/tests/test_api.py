@@ -3,18 +3,18 @@ import io
 import mido
 from fastapi.testclient import TestClient
 
-from barone_backend.arrangements import ArrangementLibrary
-from barone_backend.catalog import INSTRUMENTS_BY_ID
-from barone_backend.jev import JevClient, JevPlanResult, JevRefineDecision
-from barone_backend.main import app
-from barone_backend.openrouter import (
+from bar1_backend.arrangements import ArrangementLibrary
+from bar1_backend.catalog import INSTRUMENTS_BY_ID
+from bar1_backend.jev import JevClient, JevPlanResult, JevRefineDecision
+from bar1_backend.main import app
+from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
     OpenRouterClient,
     OpenRouterRequestError,
 )
-from barone_backend.references import ReferenceLibrary
-from barone_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
+from bar1_backend.references import ReferenceLibrary
+from bar1_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def _sample_track() -> TrackData:
@@ -160,7 +160,7 @@ def test_export_midi_endpoints() -> None:
     )
     assert res_full.status_code == 200
     assert res_full.headers["content-type"] == "audio/midi"
-    assert "barone-a-minor-118bpm.mid" in res_full.headers["content-disposition"]
+    assert "bar1-a-minor-118bpm.mid" in res_full.headers["content-disposition"]
     parsed = mido.MidiFile(file=io.BytesIO(res_full.content))
     assert len(parsed.tracks) == 2
 
@@ -177,7 +177,7 @@ def test_export_midi_endpoints() -> None:
 
 def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
     lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
-    monkeypatch.setattr("barone_backend.main._get_reference_library", lambda: lib)
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
     client = TestClient(app)
 
     chords_4_res = client.post(
@@ -347,7 +347,7 @@ def test_refine_track_deterministic_uses_target_track_bars(monkeypatch) -> None:
 
 def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
     lib = ArrangementLibrary(storage_dir=tmp_path)
-    monkeypatch.setattr("barone_backend.main._get_arrangement_library", lambda: lib)
+    monkeypatch.setattr("bar1_backend.main._get_arrangement_library", lambda: lib)
     client = TestClient(app)
 
     assert client.get("/api/arrangements").json() == []

@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from barone_backend.jev import JevClient, JevConfig
-from barone_backend.schemas import LoopSettings, NoteEvent, TrackData
+from bar1_backend.jev import JevClient, JevConfig
+from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
 def _track() -> TrackData:

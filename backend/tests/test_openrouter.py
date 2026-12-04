@@ -4,8 +4,8 @@ from typing import Any
 import httpx
 import pytest
 
-from barone_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
-from barone_backend.openrouter import (
+from bar1_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
+from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
     OpenRouterClient,
@@ -13,7 +13,7 @@ from barone_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
-from barone_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
+from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:

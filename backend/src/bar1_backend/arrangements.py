@@ -12,8 +12,8 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from barone_backend.catalog import LoopBars
-from barone_backend.schemas import (
+from bar1_backend.catalog import LoopBars
+from bar1_backend.schemas import (
     LoopSettings,
     SavedArrangement,
     SavedArrangementSummary,

@@ -1,14 +1,14 @@
 from fastapi.testclient import TestClient
 
-from barone_backend import project_name
-from barone_backend.catalog import DEFAULT_JEV_MODEL, DEFAULT_MODEL
-from barone_backend.main import app, health
+from bar1_backend import project_name
+from bar1_backend.catalog import DEFAULT_JEV_MODEL, DEFAULT_MODEL
+from bar1_backend.main import app, health
 
 
 def test_health() -> None:
-    assert project_name() == "barone"
-    assert app.title == "BarOne"
-    assert health() == {"status": "ok", "project": "barone"}
+    assert project_name() == "bar1"
+    assert app.title == "Bar1"
+    assert health() == {"status": "ok", "project": "bar1"}
 
 
 def test_config_endpoint(monkeypatch) -> None:

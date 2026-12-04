@@ -11,9 +11,9 @@ from typing import Any
 
 import mido
 
-from barone_backend.genres import GENRES_BY_ID
-from barone_backend.schemas import ReferenceClipMeta
-from barone_backend.theory import (
+from bar1_backend.genres import GENRES_BY_ID
+from bar1_backend.schemas import ReferenceClipMeta
+from bar1_backend.theory import (
     BEATS_PER_BAR,
     LOOP_BARS,
     midi_to_pitch,

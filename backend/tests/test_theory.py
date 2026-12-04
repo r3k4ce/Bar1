@@ -3,9 +3,9 @@ import json
 import mido
 import pytest
 
-from barone_backend.catalog import KEY_MODES, KEY_ROOTS
-from barone_backend.schemas import NoteEvent, TrackData
-from barone_backend.theory import (
+from bar1_backend.catalog import KEY_MODES, KEY_ROOTS
+from bar1_backend.schemas import NoteEvent, TrackData
+from bar1_backend.theory import (
     apply_deterministic_transform,
     format_mido_key_signature,
     midi_to_pitch,
