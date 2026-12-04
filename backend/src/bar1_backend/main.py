@@ -372,6 +372,8 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
             cost_usd=_combine_cost(jev_plan.cost_usd, llm_usage.cost_usd),
             routed_via="jev_assisted_llm",
             jev_action=", ".join(action_parts) if action_parts else "planned",
+            critic_repaired=llm_usage.critic_repaired,
+            critic_clamped=llm_usage.critic_clamped,
         )
     else:
         usage = llm_usage
@@ -459,6 +461,8 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             cost_usd=_combine_cost(jev_decision.cost_usd, llm_usage.cost_usd),
             routed_via="jev_assisted_llm",
             jev_action=jev_decision.transform,
+            critic_repaired=llm_usage.critic_repaired,
+            critic_clamped=llm_usage.critic_clamped,
         )
     else:
         usage = llm_usage

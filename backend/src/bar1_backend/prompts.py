@@ -109,6 +109,17 @@ def _reference_block(reference_name: str | None, reference_bars_json: str | None
     )
 
 
+def _chord_section(
+    settings: LoopSettings,
+    bars: int,
+    effective_chords: list[str] | None = None,
+    chords_inferred: bool = False,
+) -> str:
+    chords = settings.chords if effective_chords is None else effective_chords
+    chord_block = format_chord_chart_for_prompt(chords, bars=bars, inferred=chords_inferred)
+    return f"\n{chord_block}\n" if chord_block else ""
+
+
 def build_generate_user_prompt(
     settings: LoopSettings,
     prompt: str,
@@ -119,6 +130,8 @@ def build_generate_user_prompt(
     genre: GenrePack | None = None,
     reference_name: str | None = None,
     reference_bars_json: str | None = None,
+    effective_chords: list[str] | None = None,
+    chords_inferred: bool = False,
 ) -> str:
     """Build the user message for generating a brand-new track layer."""
     instrument_directive = (
@@ -135,8 +148,12 @@ def build_generate_user_prompt(
     hint_block = ("\nArrangement guidance: " + " ".join(jev_hints)) if jev_hints else ""
 
     mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_block = format_chord_chart_for_prompt(settings.chords, bars=settings.bars)
-    chord_section = f"\n{chord_block}\n" if chord_block else ""
+    chord_section = _chord_section(
+        settings,
+        bars=settings.bars,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+    )
     genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=jev_role)
     ref_section = _reference_block(reference_name, reference_bars_json)
     existing_json = tracks_to_compact_context(existing_tracks, loop_bars=settings.bars)
@@ -161,6 +178,8 @@ def build_refine_user_prompt(
     genre: GenrePack | None = None,
     reference_name: str | None = None,
     reference_bars_json: str | None = None,
+    effective_chords: list[str] | None = None,
+    chords_inferred: bool = False,
 ) -> str:
     """Build the user message for refining an existing track while preserving loop lock."""
     target_bars_count = target_track.bars
@@ -169,8 +188,12 @@ def build_refine_user_prompt(
         separators=(",", ":"),
     )
     mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_block = format_chord_chart_for_prompt(settings.chords, bars=target_bars_count)
-    chord_section = f"\n{chord_block}\n" if chord_block else ""
+    chord_section = _chord_section(
+        settings,
+        bars=target_bars_count,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+    )
     genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
     ref_section = _reference_block(reference_name, reference_bars_json)
     others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
@@ -198,6 +221,8 @@ def build_extend_user_prompt(
     genre: GenrePack | None = None,
     reference_name: str | None = None,
     reference_bars_json: str | None = None,
+    effective_chords: list[str] | None = None,
+    chords_inferred: bool = False,
 ) -> str:
     """Build the user message for extending a 4-bar track into bars 5-8 with A' variation."""
     original_bars = json.dumps(
@@ -205,8 +230,12 @@ def build_extend_user_prompt(
         separators=(",", ":"),
     )
     mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_block = format_chord_chart_for_prompt(settings.chords, bars=8)
-    chord_section = f"\n{chord_block}\n" if chord_block else ""
+    chord_section = _chord_section(
+        settings,
+        bars=8,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+    )
     genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
     ref_section = _reference_block(reference_name, reference_bars_json)
     others_json = tracks_to_compact_context(other_tracks, loop_bars=8)

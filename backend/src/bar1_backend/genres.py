@@ -969,14 +969,21 @@ def expand_chords_for_bars(chords: list[str], bars: int = 4) -> list[str]:
     return padded
 
 
-def format_chord_chart_for_prompt(chords: list[str], bars: int = 4) -> str:
+def format_chord_chart_for_prompt(
+    chords: list[str],
+    bars: int = 4,
+    inferred: bool = False,
+) -> str:
     """Format a 4-bar or 8-bar chord chart with pychord tones for prompt conditioning."""
     if not any(symbol.strip() for symbol in chords[:bars]):
         return ""
     sliced = chords[:4] if bars == 4 else expand_chords_for_bars(chords, bars=bars)
     described = describe_chord_tones(sliced, bars=bars)
     lines = [f"Bar {idx}: {text or '(free)'}" for idx, text in enumerate(described, start=1)]
-    return (
-        f"Shared {bars}-bar Chord Chart (stay locked to these chords and guide tones):\n"
-        + "\n".join(lines)
+    header = (
+        f"Inferred {bars}-bar Chord Chart from existing tracks "
+        "(stay locked to these implied chords and guide tones):"
+        if inferred
+        else f"Shared {bars}-bar Chord Chart (stay locked to these chords and guide tones):"
     )
+    return f"{header}\n" + "\n".join(lines)

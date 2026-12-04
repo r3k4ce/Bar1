@@ -6,6 +6,7 @@ import json
 import os
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,6 +23,13 @@ from bar1_backend.catalog import (
     QuickIdea,
     get_instrument,
 )
+from bar1_backend.critic import (
+    CLAMPABLE_CATEGORIES,
+    CriticReport,
+    clamp_track_violations,
+    critique_track,
+    infer_role_from_instrument,
+)
 from bar1_backend.genres import GenrePack
 from bar1_backend.prompts import (
     EXTEND_SYSTEM_PROMPT,
@@ -34,6 +42,7 @@ from bar1_backend.prompts import (
 )
 from bar1_backend.schemas import LoopSettings, TrackData, UsageStats
 from bar1_backend.theory import (
+    infer_chords_from_tracks,
     normalize_extend_bars,
     normalize_llm_bars,
     splice_extended_notes,
@@ -153,6 +162,56 @@ def _merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
         cost_usd=total_cost,
         routed_via=extra.routed_via,
         jev_action=extra.jev_action,
+        critic_repaired=base.critic_repaired or extra.critic_repaired,
+        critic_clamped=base.critic_clamped + extra.critic_clamped,
+    )
+
+
+def _resolve_effective_chords(
+    settings: LoopSettings,
+    source_tracks: list[TrackData],
+    loop_bars: int,
+) -> tuple[list[str], bool]:
+    """Return explicit settings chords, or infer chords from source_tracks when blank."""
+    if any(symbol.strip() for symbol in settings.chords):
+        return list(settings.chords), False
+    if not any(track.notes for track in source_tracks):
+        return list(settings.chords), False
+    inferred = infer_chords_from_tracks(
+        source_tracks,
+        key_root=settings.key_root,
+        key_mode=settings.key_mode,
+        loop_bars=loop_bars,
+    )
+    return inferred, any(symbol.strip() for symbol in inferred)
+
+
+def _build_critic_repair_prompt(
+    report: CriticReport,
+    instrument: InstrumentSpec,
+    bars_spec: str,
+) -> str:
+    """Format concise bar-by-bar hard issues and soft advisories for 1-shot musical repair."""
+    lines = [
+        "Your previous take had music-theory or stylistic violations that must be fixed:",
+        *[f"- [HARD] {issue.message}" for issue in report.hard_issues],
+    ]
+    if report.soft_issues:
+        lines.append("Soft advisories to improve while fixing the hard issues:")
+        lines.extend(f"- [SOFT] {issue.message}" for issue in report.soft_issues)
+    lines.append(
+        f"Return ONLY the corrected valid JSON matching the exact schema with {bars_spec}, "
+        f"staying inside {instrument.label} range {instrument.octave_range} and resolving "
+        "every [HARD] issue above while preserving musical groove."
+    )
+    return "\n".join(lines)
+
+
+def _is_better_report(candidate: CriticReport, incumbent: CriticReport) -> bool:
+    """Prefer higher critic score, breaking ties by fewer hard issues."""
+    return (candidate.score, -len(candidate.hard_issues)) > (
+        incumbent.score,
+        -len(incumbent.hard_issues),
     )
 
 
@@ -335,65 +394,163 @@ class OpenRouterClient:
             }
         )
 
+    async def _run_completion_with_critic(
+        self,
+        *,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        parse_initial: Callable[[str], TrackData],
+        parse_musical_repair: Callable[[str, InstrumentSpec], TrackData],
+        json_repair_prompt: Callable[[GenerationParseError], str],
+        bars_spec: str,
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        genre: GenrePack | None,
+        role: str | None,
+        effective_chords: list[str] | None,
+        check_bar_range: tuple[int, int],
+    ) -> tuple[TrackData, UsageStats]:
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        first_payload = await self._post_completion(model, messages)
+        first_text = _coerce_message_text(first_payload)
+        total_usage = _parse_usage(model, first_payload)
+        json_repair_used = False
+
+        try:
+            original_track = parse_initial(first_text)
+        except GenerationParseError as first_err:
+            json_repair_used = True
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": first_text},
+                {"role": "user", "content": json_repair_prompt(first_err)},
+            ]
+            repair_payload = await self._post_completion(model, repair_messages)
+            repair_text = _coerce_message_text(repair_payload)
+            total_usage = _merge_usage(total_usage, _parse_usage(model, repair_payload))
+            original_track = parse_initial(repair_text)
+
+        track_instrument = get_instrument(original_track.instrument_id)
+        resolved_role = role or infer_role_from_instrument(track_instrument)
+        original_report = critique_track(
+            track=original_track,
+            settings=settings,
+            instrument=track_instrument,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=resolved_role,
+            effective_chords=effective_chords,
+            check_bar_range=check_bar_range,
+        )
+
+        selected_track = original_track
+        active_report = original_report
+        critic_repaired = False
+
+        if original_report.hard_issues and not json_repair_used:
+            critic_prompt = _build_critic_repair_prompt(
+                original_report,
+                instrument=track_instrument,
+                bars_spec=bars_spec,
+            )
+            critic_messages = [
+                *messages,
+                {"role": "assistant", "content": first_text},
+                {"role": "user", "content": critic_prompt},
+            ]
+            critic_payload = await self._post_completion(model, critic_messages)
+            critic_text = _coerce_message_text(critic_payload)
+            total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
+            try:
+                repaired_track = parse_musical_repair(critic_text, track_instrument)
+            except GenerationParseError:
+                repaired_track = None
+
+            if repaired_track is not None:
+                repaired_report = critique_track(
+                    track=repaired_track,
+                    settings=settings,
+                    instrument=track_instrument,
+                    existing_tracks=existing_tracks,
+                    genre=genre,
+                    role=resolved_role,
+                    effective_chords=effective_chords,
+                    check_bar_range=check_bar_range,
+                )
+                if _is_better_report(repaired_report, original_report):
+                    selected_track = repaired_track
+                    active_report = repaired_report
+                    critic_repaired = True
+
+        clamped_count = 0
+        if any(issue.category in CLAMPABLE_CATEGORIES for issue in active_report.hard_issues):
+            selected_track, clamped_count = clamp_track_violations(
+                track=selected_track,
+                settings=settings,
+                instrument=track_instrument,
+                genre=genre,
+                role=resolved_role,
+                effective_chords=effective_chords,
+                check_bar_range=check_bar_range,
+            )
+
+        final_usage = total_usage.model_copy(
+            update={"critic_repaired": critic_repaired, "critic_clamped": clamped_count}
+        )
+        return selected_track, final_usage
+
     async def _complete_with_repair(
         self,
         model: str,
         user_prompt: str,
         requested_instrument: InstrumentSpec | None,
         prompt_text: str,
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        genre: GenrePack | None = None,
+        role: str | None = None,
+        effective_chords: list[str] | None = None,
         track_id: str | None = None,
         volume: float = 0.8,
         muted: bool = False,
         solo: bool = False,
         loop_bars: LoopBars = 8,
     ) -> tuple[TrackData, UsageStats]:
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ]
-        first_payload = await self._post_completion(model, messages)
-        first_text = _coerce_message_text(first_payload)
-        total_usage = _parse_usage(model, first_payload)
+        def parse_take(raw_text: str, resolved_inst: InstrumentSpec | None = None) -> TrackData:
+            return self._parse_track_response(
+                raw_text,
+                requested_instrument=requested_instrument or resolved_inst,
+                prompt=prompt_text,
+                track_id=track_id,
+                volume=volume,
+                muted=muted,
+                solo=solo,
+                loop_bars=loop_bars,
+            )
 
-        try:
-            track = self._parse_track_response(
-                first_text,
-                requested_instrument=requested_instrument,
-                prompt=prompt_text,
-                track_id=track_id,
-                volume=volume,
-                muted=muted,
-                solo=solo,
-                loop_bars=loop_bars,
-            )
-            return track, total_usage
-        except GenerationParseError as first_err:
-            repair_messages = [
-                *messages,
-                {"role": "assistant", "content": first_text},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Your previous JSON failed validation ({first_err}). "
-                        f"Return ONLY valid JSON matching the schema with bars '1'..'{loop_bars}' "
-                        "and non-empty [pitch, beat_in_bar, duration_beats, velocity] tuples."
-                    ),
-                },
-            ]
-            repair_payload = await self._post_completion(model, repair_messages)
-            repair_text = _coerce_message_text(repair_payload)
-            total_usage = _merge_usage(total_usage, _parse_usage(model, repair_payload))
-            track = self._parse_track_response(
-                repair_text,
-                requested_instrument=requested_instrument,
-                prompt=prompt_text,
-                track_id=track_id,
-                volume=volume,
-                muted=muted,
-                solo=solo,
-                loop_bars=loop_bars,
-            )
-            return track, total_usage
+        return await self._run_completion_with_critic(
+            model=model,
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            parse_initial=lambda raw: parse_take(raw),
+            parse_musical_repair=parse_take,
+            json_repair_prompt=lambda err: (
+                f"Your previous JSON failed validation ({err}). "
+                f"Return ONLY valid JSON matching the schema with bars '1'..'{loop_bars}' "
+                "and non-empty [pitch, beat_in_bar, duration_beats, velocity] tuples."
+            ),
+            bars_spec=f"bars '1'..'{loop_bars}'",
+            settings=settings,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=role,
+            effective_chords=effective_chords,
+            check_bar_range=(1, loop_bars),
+        )
 
     async def generate_track(
         self,
@@ -411,6 +568,11 @@ class OpenRouterClient:
         """Generate a new 4-bar or 8-bar track using the configured OpenRouter LLM."""
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(instrument_id) if instrument_id else None
+        effective_chords, chords_inferred = _resolve_effective_chords(
+            settings=settings,
+            source_tracks=existing_tracks,
+            loop_bars=settings.bars,
+        )
         user_prompt = build_generate_user_prompt(
             settings=settings,
             prompt=prompt,
@@ -421,12 +583,22 @@ class OpenRouterClient:
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
+        )
+        role = jev_role or (
+            infer_role_from_instrument(instrument) if instrument is not None else None
         )
         return await self._complete_with_repair(
             model=chosen_model,
             user_prompt=user_prompt,
             requested_instrument=instrument,
             prompt_text=prompt,
+            settings=settings,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=role,
+            effective_chords=effective_chords,
             loop_bars=settings.bars,
         )
 
@@ -446,6 +618,11 @@ class OpenRouterClient:
         chosen_model = (model or "").strip() or self._config.default_model
         resolved_inst_id = instrument_id or target_track.instrument_id
         instrument = get_instrument(resolved_inst_id)
+        effective_chords, chords_inferred = _resolve_effective_chords(
+            settings=settings,
+            source_tracks=other_tracks,
+            loop_bars=target_track.bars,
+        )
         user_prompt = build_refine_user_prompt(
             settings=settings,
             target_track=target_track,
@@ -455,12 +632,19 @@ class OpenRouterClient:
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
         )
         return await self._complete_with_repair(
             model=chosen_model,
             user_prompt=user_prompt,
             requested_instrument=instrument,
             prompt_text=target_track.prompt.strip() or refinement_prompt,
+            settings=settings,
+            existing_tracks=other_tracks,
+            genre=genre,
+            role=infer_role_from_instrument(instrument),
+            effective_chords=effective_chords,
             track_id=target_track.id,
             volume=target_track.volume,
             muted=target_track.muted,
@@ -481,6 +665,14 @@ class OpenRouterClient:
         """Extend a 4-bar track to 8 bars by composing bars 5-8 and splicing onto bars 1-4."""
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(target_track.instrument_id)
+        source_tracks = (
+            other_tracks if any(track.notes for track in other_tracks) else [target_track]
+        )
+        effective_chords, chords_inferred = _resolve_effective_chords(
+            settings=settings,
+            source_tracks=source_tracks,
+            loop_bars=8,
+        )
         user_prompt = build_extend_user_prompt(
             settings=settings,
             target_track=target_track,
@@ -489,36 +681,30 @@ class OpenRouterClient:
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
         )
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": EXTEND_SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ]
-        first_payload = await self._post_completion(chosen_model, messages)
-        first_text = _coerce_message_text(first_payload)
-        total_usage = _parse_usage(chosen_model, first_payload)
-
-        try:
-            extended = self._parse_extend_response(first_text, target_track=target_track)
-            return extended, total_usage
-        except GenerationParseError as first_err:
-            repair_messages = [
-                *messages,
-                {"role": "assistant", "content": first_text},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Your previous JSON failed validation ({first_err}). "
-                        "Return ONLY valid JSON matching the schema with bars '5'..'8' "
-                        "and non-empty [pitch, beat_in_bar, duration_beats, velocity] tuples."
-                    ),
-                },
-            ]
-            repair_payload = await self._post_completion(chosen_model, repair_messages)
-            repair_text = _coerce_message_text(repair_payload)
-            total_usage = _merge_usage(total_usage, _parse_usage(chosen_model, repair_payload))
-            extended = self._parse_extend_response(repair_text, target_track=target_track)
-            return extended, total_usage
+        return await self._run_completion_with_critic(
+            model=chosen_model,
+            system_prompt=EXTEND_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            parse_initial=lambda raw: self._parse_extend_response(raw, target_track=target_track),
+            parse_musical_repair=lambda raw, _inst: self._parse_extend_response(
+                raw, target_track=target_track
+            ),
+            json_repair_prompt=lambda err: (
+                f"Your previous JSON failed validation ({err}). "
+                "Return ONLY valid JSON matching the schema with bars '5'..'8' "
+                "and non-empty [pitch, beat_in_bar, duration_beats, velocity] tuples."
+            ),
+            bars_spec="bars '5'..'8'",
+            settings=settings,
+            existing_tracks=other_tracks,
+            genre=genre,
+            role=infer_role_from_instrument(instrument),
+            effective_chords=effective_chords,
+            check_bar_range=(5, 8),
+        )
 
     def _parse_suggestions_response(
         self,

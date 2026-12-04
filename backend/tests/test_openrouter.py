@@ -605,3 +605,579 @@ async def test_suggest_next_ideas_errors_on_missing_key_or_zero_valid_ideas() ->
         )
         with pytest.raises(GenerationParseError):
             await client.suggest_next_ideas(LoopSettings(), [], [])
+
+
+def _chat_completion_response(
+    content: str | dict[str, Any],
+    *,
+    prompt_tokens: int = 100,
+    completion_tokens: int = 40,
+    cost: float | None = None,
+) -> httpx.Response:
+    usage: dict[str, Any] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+    if cost is not None:
+        usage["cost"] = cost
+    text = content if isinstance(content, str) else json.dumps(content)
+    return httpx.Response(
+        200,
+        json={
+            "model": "deepseek/deepseek-v4.1-flash",
+            "choices": [{"message": {"content": text}}],
+            "usage": usage,
+        },
+    )
+
+
+@pytest.mark.anyio
+async def test_critic_clean_take_uses_zero_repairs() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "Warm Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Clean A minor 4-bar chord bed",
+                "bars": {
+                    "1": [["A3", 0.0, 2.0, 82]],
+                    "2": [["F3", 0.0, 2.0, 80]],
+                    "3": [["D4", 0.0, 2.0, 82]],
+                    "4": [["E4", 0.0, 2.0, 84]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="warm chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+        )
+
+    assert len(calls) == 1
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 0
+    assert [n.pitch for n in track.notes] == ["A3", "F3", "D4", "E4"]
+
+
+@pytest.mark.anyio
+async def test_critic_repairs_hard_violation_and_picks_higher_score() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bad Rhodes",
+                    "instrument_id": "electric_piano_1",
+                    "musical_summary": "Has out-of-range and wrong-key notes",
+                    "bars": {
+                        "1": [["C7", 0.0, 2.0, 82]],
+                        "2": [["F#4", 0.0, 2.0, 80]],
+                        "3": [["D4", 0.0, 2.0, 82]],
+                        "4": [["E4", 0.0, 2.0, 84]],
+                    },
+                },
+                prompt_tokens=150,
+                completion_tokens=50,
+            )
+        return _chat_completion_response(
+            {
+                "name": "Clean Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Repaired A minor chord bed",
+                "bars": {
+                    "1": [["A3", 0.0, 2.0, 82]],
+                    "2": [["F3", 0.0, 2.0, 80]],
+                    "3": [["D4", 0.0, 2.0, 82]],
+                    "4": [["E4", 0.0, 2.0, 84]],
+                },
+            },
+            prompt_tokens=200,
+            completion_tokens=60,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=120, bars=4),
+            prompt="warm chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+        )
+
+    assert len(calls) == 2
+    repair_prompt = calls[1]["messages"][-1]["content"]
+    assert "Bar 1" in repair_prompt
+    assert "Bar 2" in repair_prompt
+    assert "C7" in repair_prompt
+    assert "F#4" in repair_prompt
+    assert [n.pitch for n in track.notes] == ["A3", "F3", "D4", "E4"]
+    assert usage.critic_repaired is True
+    assert usage.critic_clamped == 0
+    assert usage.prompt_tokens == 350
+    assert usage.completion_tokens == 110
+
+
+@pytest.mark.anyio
+async def test_critic_clamps_remaining_violations_after_repair() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bass Take 1",
+                    "instrument_id": "electric_bass_finger",
+                    "musical_summary": "Two hard issues",
+                    "bars": {
+                        "1": [["A4", 0.0, 1.0, 86]],
+                        "2": [["F#2", 0.0, 1.0, 84]],
+                        "3": [["D2", 0.0, 1.0, 82]],
+                        "4": [["E2", 0.0, 1.0, 85]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Bass Take 2",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Fixed bar 2, bar 1 still high",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 88]],
+                    "2": [["F2", 0.0, 1.0, 84]],
+                    "3": [["D2", 0.0, 1.0, 82]],
+                    "4": [["E2", 0.0, 1.0, 85]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=120, bars=4),
+            prompt="pocket bass",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+        )
+
+    assert len(calls) == 2
+    assert usage.critic_repaired is True
+    assert usage.critic_clamped == 1
+    assert all(28 <= n.midi <= 55 for n in track.notes)
+    assert [n.pitch for n in track.notes] == ["A2", "F2", "D2", "E2"]
+
+
+@pytest.mark.anyio
+async def test_shared_single_repair_budget_skips_second_llm_call_after_json_repair() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return _chat_completion_response('{"name": "Broken", "bars": {}}')
+        return _chat_completion_response(
+            {
+                "name": "Recovered Bass",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Valid JSON with range and key errors",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 86]],
+                    "2": [["F#2", 0.0, 1.0, 84]],
+                    "3": [["D2", 0.0, 1.0, 82]],
+                    "4": [["E2", 0.0, 1.0, 85]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+        )
+
+    assert len(calls) == 2
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 2
+    assert all(28 <= n.midi <= 55 for n in track.notes)
+    a_minor_pcs = {0, 2, 4, 5, 7, 9, 11}
+    assert all((n.midi % 12) in a_minor_pcs for n in track.notes)
+    assert track.notes[0].pitch == "A2"
+
+
+@pytest.mark.anyio
+async def test_critic_repair_fails_open_when_worse_or_unparseable() -> None:
+    unparseable_calls: list[dict[str, Any]] = []
+
+    def unparseable_handler(request: httpx.Request) -> httpx.Response:
+        unparseable_calls.append(json.loads(request.content))
+        if len(unparseable_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bass Original",
+                    "instrument_id": "electric_bass_finger",
+                    "musical_summary": "One range violation",
+                    "bars": {
+                        "1": [["A4", 0.0, 1.0, 86]],
+                        "2": [["E2", 0.0, 1.0, 84]],
+                    },
+                }
+            )
+        return _chat_completion_response("not valid json {{{")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unparseable_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+        )
+
+    assert len(unparseable_calls) == 2
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 1
+    assert [(n.pitch, n.start_beat) for n in track.notes] == [("A2", 0.0), ("E2", 4.0)]
+
+    worse_calls: list[dict[str, Any]] = []
+
+    def worse_handler(request: httpx.Request) -> httpx.Response:
+        worse_calls.append(json.loads(request.content))
+        if len(worse_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bass Original",
+                    "instrument_id": "electric_bass_finger",
+                    "musical_summary": "One range violation",
+                    "bars": {
+                        "1": [["A4", 0.0, 1.0, 86]],
+                        "2": [["E2", 0.0, 1.0, 84]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Bass Worse",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Multiple extra violations",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 86], ["C5", 0.0, 1.0, 80]],
+                    "2": [["F#2", 0.0, 1.0, 82]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(worse_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track_worse, usage_worse = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+        )
+
+    assert len(worse_calls) == 2
+    assert usage_worse.critic_repaired is False
+    assert usage_worse.critic_clamped == 1
+    assert [(n.pitch, n.start_beat) for n in track_worse.notes] == [("A2", 0.0), ("E2", 4.0)]
+
+
+@pytest.mark.anyio
+async def test_extend_track_clamps_only_bars_5_to_8_preserving_bars_1_to_4() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return _chat_completion_response(
+                {
+                    "musical_summary": "Extension take 1",
+                    "bars": {
+                        "5": [["C6", 0.0, 1.0, 88]],
+                        "6": [["F#2", 0.0, 1.0, 84]],
+                        "7": [["D2", 0.0, 1.0, 82]],
+                        "8": [["E2", 0.0, 1.0, 85]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "musical_summary": "Extension take 2",
+                "bars": {
+                    "5": [["C6", 0.0, 1.0, 88]],
+                    "6": [["F2", 0.0, 1.0, 84]],
+                    "7": [["D2", 0.0, 1.0, 82]],
+                    "8": [["E2", 0.0, 1.0, 85]],
+                },
+            }
+        )
+
+    target = TrackData(
+        id="bass-4",
+        name="Bass",
+        instrument_id="electric_bass_finger",
+        bars=4,
+        notes=[
+            NoteEvent(midi=66, pitch="F#4", start_beat=0.0, duration_beats=1.0, velocity=86),
+            NoteEvent(midi=45, pitch="A2", start_beat=4.0, duration_beats=1.0, velocity=84),
+        ],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        extended, usage = await client.extend_track(
+            settings=LoopSettings(
+                key_root="A",
+                key_mode="minor",
+                bpm=110,
+                bars=4,
+                chords=["Am", "F", "Dm", "E"],
+            ),
+            target_track=target,
+            other_tracks=[],
+        )
+
+    assert len(calls) == 2
+    assert usage.critic_repaired is True
+    assert usage.critic_clamped == 1
+    bars_1_to_4 = [(n.pitch, n.start_beat, n.midi) for n in extended.notes if n.start_beat < 16.0]
+    bars_5_to_8 = [(n.pitch, n.start_beat, n.midi) for n in extended.notes if n.start_beat >= 16.0]
+    assert bars_1_to_4 == [("F#4", 0.0, 66), ("A2", 4.0, 45)]
+    assert bars_5_to_8 == [
+        ("C3", 16.0, 48),
+        ("F2", 20.0, 41),
+        ("D2", 24.0, 38),
+        ("E2", 28.0, 40),
+    ]
+
+
+@pytest.mark.anyio
+async def test_implied_chord_inference_conditions_prompts_when_chords_blank() -> None:
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured_prompts.append(body["messages"][-1]["content"])
+        return _chat_completion_response(
+            {
+                "name": "Bass",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Clean bass",
+                "bars": {
+                    "1": [["D2", 0.0, 1.0, 84]],
+                    "5": [["A2", 0.0, 1.0, 84]],
+                },
+            }
+        )
+
+    dm_track = TrackData(
+        id="t-dm",
+        name="Dm Comp",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            NoteEvent(midi=50, pitch="D3", start_beat=0.0, duration_beats=2.0, velocity=82),
+            NoteEvent(midi=53, pitch="F3", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=78),
+        ],
+    )
+    am_target = TrackData(
+        id="t-am",
+        name="Am Target",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=82),
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=64, pitch="E4", start_beat=0.0, duration_beats=2.0, velocity=78),
+        ],
+    )
+    settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.generate_track(
+            settings=settings,
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[dm_track],
+        )
+        await client.refine_track(
+            settings=settings,
+            target_track=am_target,
+            refinement_prompt="add movement",
+            other_tracks=[dm_track],
+        )
+        await client.refine_track(
+            settings=settings,
+            target_track=am_target,
+            refinement_prompt="add movement",
+            other_tracks=[],
+        )
+        await client.extend_track(
+            settings=settings,
+            target_track=am_target,
+            other_tracks=[],
+        )
+
+    assert len(captured_prompts) == 4
+    gen_prompt, refine_with_other, refine_no_other, extend_prompt = captured_prompts
+    assert "Inferred 4-bar Chord Chart" in gen_prompt
+    assert "Bar 1: Dm" in gen_prompt
+    assert "Inferred 4-bar Chord Chart" in refine_with_other
+    assert "Bar 1: Dm" in refine_with_other
+    assert "Bar 1: Am" not in refine_with_other
+    assert "Inferred " not in refine_no_other
+    assert "Inferred 8-bar Chord Chart" in extend_prompt
+    assert "Bar 1: Am" in extend_prompt
+    assert "Bar 5: Am" in extend_prompt
+
+
+@pytest.mark.anyio
+async def test_critic_soft_only_skips_repair_and_hard_carries_soft_advisory() -> None:
+    from bar1_backend.openrouter import _merge_usage
+    from bar1_backend.schemas import UsageStats
+
+    merged = _merge_usage(
+        UsageStats(model="m1", prompt_tokens=10, critic_repaired=True, critic_clamped=1),
+        UsageStats(model="m2", prompt_tokens=20, critic_repaired=False, critic_clamped=2),
+    )
+    assert merged.critic_repaired is True
+    assert merged.critic_clamped == 3
+
+    existing_rhodes = TrackData(
+        id="t-existing",
+        name="Existing Pad",
+        instrument_id="pad_2_warm",
+        bars=4,
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=60, pitch="C4", start_beat=4.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=62, pitch="D4", start_beat=8.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=64, pitch="E4", start_beat=12.0, duration_beats=2.0, velocity=80),
+        ],
+    )
+
+    soft_only_calls: list[dict[str, Any]] = []
+
+    def soft_only_handler(request: httpx.Request) -> httpx.Response:
+        soft_only_calls.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "Masked Clean",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Overlaps existing pad register but in key and range",
+                "bars": {
+                    "1": [["A3", 0.0, 2.0, 82]],
+                    "2": [["C4", 0.0, 2.0, 80]],
+                    "3": [["D4", 0.0, 2.0, 82]],
+                    "4": [["E4", 0.0, 2.0, 84]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(soft_only_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        _track, soft_usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[existing_rhodes],
+        )
+
+    assert len(soft_only_calls) == 1
+    assert soft_usage.critic_repaired is False
+    assert soft_usage.critic_clamped == 0
+
+    hard_plus_soft_calls: list[dict[str, Any]] = []
+
+    def hard_plus_soft_handler(request: httpx.Request) -> httpx.Response:
+        hard_plus_soft_calls.append(json.loads(request.content))
+        if len(hard_plus_soft_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Masked Plus Out Of Range",
+                    "instrument_id": "electric_piano_1",
+                    "musical_summary": "Masks existing pad and hits C7",
+                    "bars": {
+                        "1": [["A3", 0.0, 2.0, 82]],
+                        "2": [["C4", 0.0, 2.0, 80]],
+                        "3": [["D4", 0.0, 2.0, 82]],
+                        "4": [["C7", 0.0, 2.0, 84]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Unmasked Clean",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Higher register clean chords",
+                "bars": {
+                    "1": [["A4", 0.0, 2.0, 82]],
+                    "2": [["C5", 0.0, 2.0, 80]],
+                    "3": [["D5", 0.0, 2.0, 82]],
+                    "4": [["E5", 0.0, 2.0, 84]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(hard_plus_soft_handler)
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        _track2, hard_usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[existing_rhodes],
+        )
+
+    assert len(hard_plus_soft_calls) == 2
+    repair_msg = hard_plus_soft_calls[1]["messages"][-1]["content"]
+    assert "Existing Pad" in repair_msg
+    assert "Bar 4" in repair_msg
+    assert hard_usage.critic_repaired is True

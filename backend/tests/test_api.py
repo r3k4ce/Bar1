@@ -523,3 +523,84 @@ def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch
     assert body_bad["fallback_used"] is True
     assert body_bad["model_used"] is None
     assert len(body_bad["ideas"]) == 4
+
+
+def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
+    async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
+        return JevPlanResult(
+            instrument_id="electric_piano_1",
+            musical_role="chords",
+            density_label="Balanced",
+            prompt_tokens=120,
+            cost_usd=0.000005,
+            genre_id="lofi_neosoul",
+        )
+
+    async def fake_gen(self, **_kwargs):
+        return _sample_track(), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=500,
+            completion_tokens=150,
+            total_tokens=650,
+            cost_usd=0.0002,
+            critic_repaired=True,
+            critic_clamped=2,
+        )
+
+    async def fake_classify(self, target_track, refinement_prompt):
+        return JevRefineDecision(
+            is_deterministic=False,
+            transform="llm_rewrite",
+            noul_probability=0.2,
+            transform_confidence=0.9,
+            prompt_tokens=90,
+            cost_usd=0.000003,
+        )
+
+    async def fake_refine(self, **_kwargs):
+        return _sample_track(), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=400,
+            completion_tokens=110,
+            total_tokens=510,
+            cost_usd=0.00015,
+            critic_repaired=True,
+            critic_clamped=3,
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
+    monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
+    monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
+
+    client = TestClient(app)
+
+    gen_res = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
+            "prompt": "neo-soul chords",
+            "instrument_id": "electric_piano_1",
+            "existing_tracks": [],
+        },
+    )
+    assert gen_res.status_code == 200
+    gen_usage = gen_res.json()["usage"]
+    assert gen_usage["routed_via"] == "jev_assisted_llm"
+    assert gen_usage["critic_repaired"] is True
+    assert gen_usage["critic_clamped"] == 2
+
+    refine_res = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
+            "target_track": _sample_track().model_dump(),
+            "refinement_prompt": "syncopate bar 4",
+            "other_tracks": [],
+        },
+    )
+    assert refine_res.status_code == 200
+    refine_usage = refine_res.json()["usage"]
+    assert refine_usage["routed_via"] == "jev_assisted_llm"
+    assert refine_usage["critic_repaired"] is True
+    assert refine_usage["critic_clamped"] == 3

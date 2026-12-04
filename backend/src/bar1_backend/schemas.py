@@ -133,6 +133,8 @@ class UsageStats(BaseModel):
     cost_usd: float | None = None
     routed_via: Literal["llm", "jev_assisted_llm", "jev_deterministic"] = "llm"
     jev_action: str | None = None
+    critic_repaired: bool = False
+    critic_clamped: int = 0
 
 
 class TrackGenerationResponse(BaseModel):
