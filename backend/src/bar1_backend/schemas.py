@@ -16,6 +16,7 @@ from bar1_backend.catalog import (
     MusicalRole,
     QuickIdea,
     SwingGrid,
+    SymbolicRole,
 )
 
 
@@ -133,8 +134,9 @@ class UsageStats(BaseModel):
     completion_tokens: int = 0
     total_tokens: int = 0
     cost_usd: float | None = None
-    routed_via: Literal["llm", "jev_assisted_llm", "jev_deterministic"] = "llm"
+    routed_via: Literal["llm", "jev_assisted_llm", "jev_deterministic", "symbolic_engine"] = "llm"
     jev_action: str | None = None
+    symbolic_engine: SymbolicRole | None = None
     critic_repaired: bool = False
     critic_clamped: int = 0
 
@@ -144,6 +146,23 @@ class TrackGenerationResponse(BaseModel):
 
     track: TrackData
     usage: UsageStats
+
+
+class ComposeTrackRequest(BaseModel):
+    """Request to deterministically compose a symbolic track without calling an LLM."""
+
+    settings: LoopSettings
+    role: SymbolicRole
+    instrument_id: str | None = None
+    existing_tracks: list[TrackData] = Field(default_factory=list)
+    variation: int = Field(default=0, ge=0)
+
+
+class ComposeTrackResponse(TrackGenerationResponse):
+    """Instant-composed track paired with usage telemetry and resolved chord chart."""
+
+    chords_used: list[str]
+    chords_auto_generated: bool = False
 
 
 class ExportMidiRequest(BaseModel):

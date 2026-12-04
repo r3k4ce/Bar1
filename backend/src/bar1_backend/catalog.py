@@ -23,6 +23,8 @@ MUSICAL_ROLES: tuple[MusicalRole, ...] = (
     "melody",
     "counter_melody",
 )
+SymbolicRole = Literal["chords", "pad", "bass", "arp"]
+SYMBOLIC_ROLES: tuple[SymbolicRole, ...] = ("chords", "pad", "bass", "arp")
 ModeFamily = Literal["minor", "major"]
 SwingGrid = Literal["8th", "16th"]
 LoopBars = Literal[4, 8]
