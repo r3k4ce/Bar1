@@ -1,11 +1,13 @@
 """Prompt templates for OpenRouter loop generation and track refinement."""
 
 import json
+from typing import Literal
 
 from bar1_backend.catalog import (
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
     MODE_LABELS,
+    SYMBOLIC_ROLES,
     InstrumentSpec,
     MusicalRole,
     infer_role_from_instrument,
@@ -18,6 +20,13 @@ from bar1_backend.genres import (
     resolve_musical_role,
 )
 from bar1_backend.schemas import LoopSettings, TrackData
+from bar1_backend.symbolic import (
+    VALID_ARP_PATTERNS,
+    VALID_ARP_RATES,
+    VALID_BASS_PATTERNS,
+    VALID_CHORD_RHYTHMS,
+    VALID_VOICINGS,
+)
 from bar1_backend.theory import notes_to_compact_bars, tracks_to_compact_context
 
 _INSTRUMENT_TABLE = "\n".join(
@@ -179,6 +188,44 @@ def _chord_section(
     return f"\n{chord_block}\n" if chord_block else ""
 
 
+def build_symbolic_plan_hint(
+    role: MusicalRole | None,
+    mode: Literal["generate", "refine"],
+) -> str:
+    """Return a concise symbolic-directive hint for supported roles, else empty string."""
+    if role not in SYMBOLIC_ROLES:
+        return ""
+
+    if role in ("chords", "pad"):
+        role_fields = (
+            f"voicing ({'|'.join(sorted(VALID_VOICINGS))}), "
+            f"rhythm ({'|'.join(sorted(VALID_CHORD_RHYTHMS))})"
+        )
+    elif role == "bass":
+        role_fields = f"rhythm ({'|'.join(sorted(VALID_BASS_PATTERNS))})"
+    else:
+        role_fields = (
+            f"arp_pattern ({'|'.join(sorted(VALID_ARP_PATTERNS))}), "
+            f"arp_rate ({'|'.join(sorted(VALID_ARP_RATES))}), "
+            "octaves (1|2), gate (0.20..0.95)"
+        )
+
+    refine_rule = (
+        ' Use "bars" for targeted bar/note edits; use "symbolic" only when '
+        "re-voicing or changing whole-loop rhythm/pattern."
+        if mode == "refine"
+        else ""
+    )
+    return (
+        f'\nSymbolic composition option ({role}): instead of "bars", you may return '
+        f'"symbolic": {{"engine": "{role}", ...}} alongside "name", "instrument_id", '
+        f'and "musical_summary" so Python compiles voice-led MIDI locally.\n'
+        f"- Options for {role}: {role_fields}; optional octave_shift (-1|0|1), "
+        "velocity (45..115), turnaround (true|false), and chords (bar symbol list if no "
+        f"chart is locked).{refine_rule}\n"
+    )
+
+
 def build_generate_user_prompt(
     settings: LoopSettings,
     prompt: str,
@@ -225,6 +272,7 @@ def build_generate_user_prompt(
         resolved_role=active_role,
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
+    symbolic_section = build_symbolic_plan_hint(active_role, mode="generate")
     existing_json = tracks_to_compact_context(existing_tracks, loop_bars=settings.bars)
 
     return (
@@ -233,7 +281,8 @@ def build_generate_user_prompt(
         f"(return bars '1'..'{settings.bars}').\n"
         f"Instrument directive: {instrument_directive}{hint_block}"
         f"{genre_section}{chord_section}{ref_section}"
-        f"\nExisting tracks (compact JSON):\n{existing_json}\n\n"
+        f"\nExisting tracks (compact JSON):\n{existing_json}\n"
+        f"{symbolic_section}\n"
         f"New part prompt: {prompt.strip()}"
     )
 
@@ -280,6 +329,7 @@ def build_refine_user_prompt(
         resolved_role=active_role,
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
+    symbolic_section = build_symbolic_plan_hint(active_role, mode="refine")
     others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
 
     return (
@@ -290,7 +340,8 @@ def build_refine_user_prompt(
         f"{genre_section}{chord_section}{ref_section}"
         f"\nOther tracks to stay locked with:\n{others_json}\n\n"
         f"Current target track '{target_track.name}' "
-        f"(summary: {target_track.musical_summary}):\n{target_bars}\n\n"
+        f"(summary: {target_track.musical_summary}):\n{target_bars}\n"
+        f"{symbolic_section}\n"
         f"Refinement instruction: {refinement_prompt.strip()}\n"
         f"Return the complete updated {target_bars_count}-bar JSON "
         f"(bars '1'..'{target_bars_count}') for this target track."

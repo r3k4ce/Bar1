@@ -15,8 +15,15 @@ from bar1_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
-from bar1_backend.prompts import build_refine_user_prompt
-from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
+from bar1_backend.prompts import (
+    EXTEND_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    build_extend_user_prompt,
+    build_generate_user_prompt,
+    build_refine_user_prompt,
+    build_symbolic_plan_hint,
+)
+from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def test_extract_json_object_handles_fences_and_prose() -> None:
@@ -1657,3 +1664,478 @@ async def test_refine_track_companion_bass_clause_on_rhodes_does_not_clamp_chord
     assert usage.critic_repaired is False
     assert usage.critic_clamped == 0
     assert len(refined.notes) == 12
+
+
+def test_build_generate_and_refine_prompts_include_symbolic_hint_only_for_symbolic_roles() -> None:
+    assert '"symbolic"' not in SYSTEM_PROMPT
+    assert '"symbolic"' not in EXTEND_SYSTEM_PROMPT
+
+    settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance")
+    genre = get_genre("classic_trance")
+    inst_by_role = {
+        "chords": INSTRUMENTS_BY_ID["electric_piano_1"],
+        "pad": INSTRUMENTS_BY_ID["pad_2_warm"],
+        "bass": INSTRUMENTS_BY_ID["synth_bass_1"],
+        "arp": INSTRUMENTS_BY_ID["lead_2_sawtooth"],
+        "melody": INSTRUMENTS_BY_ID["lead_2_sawtooth"],
+        "counter_melody": INSTRUMENTS_BY_ID["string_ensemble_1"],
+        None: INSTRUMENTS_BY_ID["acoustic_grand_piano"],
+    }
+    target_track = TrackData(
+        id="t-ref",
+        name="Layer",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=2.0, velocity=80)],
+    )
+
+    for role in ("chords", "pad", "bass", "arp"):
+        gen_hint = build_symbolic_plan_hint(role, "generate")
+        refine_hint = build_symbolic_plan_hint(role, "refine")
+        assert '"symbolic"' in gen_hint
+        assert f'"engine": "{role}"' in gen_hint
+        assert '"bars"' in refine_hint
+        assert "targeted" in refine_hint.lower()
+
+        gen_prompt = build_generate_user_prompt(
+            settings=settings,
+            prompt=f"Write a {role} part",
+            instrument=inst_by_role[role],
+            existing_tracks=[],
+            genre=genre,
+            resolved_role=role,
+        )
+        refine_prompt = build_refine_user_prompt(
+            settings=settings,
+            target_track=target_track,
+            refinement_prompt=f"Update {role}",
+            other_tracks=[],
+            instrument=inst_by_role[role],
+            genre=genre,
+            resolved_role=role,
+        )
+        assert '"symbolic"' in gen_prompt
+        assert '"symbolic"' in refine_prompt
+        assert '"bars"' in refine_prompt
+
+    assert "voicing" in build_symbolic_plan_hint("chords", "generate")
+    assert "rhythm" in build_symbolic_plan_hint("bass", "generate")
+    assert "arp_pattern" in build_symbolic_plan_hint("arp", "generate")
+    assert "arp_rate" in build_symbolic_plan_hint("arp", "generate")
+    assert "octaves" in build_symbolic_plan_hint("arp", "generate")
+    assert "gate" in build_symbolic_plan_hint("arp", "generate")
+
+    for non_symbolic in ("melody", "counter_melody", None):
+        assert build_symbolic_plan_hint(non_symbolic, "generate") == ""
+        assert build_symbolic_plan_hint(non_symbolic, "refine") == ""
+        gen_prompt = build_generate_user_prompt(
+            settings=settings,
+            prompt="Expressive lead line",
+            instrument=inst_by_role[non_symbolic],
+            existing_tracks=[],
+            genre=genre,
+            resolved_role=non_symbolic,
+        )
+        refine_prompt = build_refine_user_prompt(
+            settings=settings,
+            target_track=target_track,
+            refinement_prompt="Smooth out bar 4",
+            other_tracks=[],
+            instrument=inst_by_role[non_symbolic],
+            genre=genre,
+            resolved_role=non_symbolic,
+        )
+        assert '"symbolic"' not in gen_prompt
+        assert '"symbolic"' not in refine_prompt
+
+    extend_prompt = build_extend_user_prompt(
+        settings=settings,
+        target_track=target_track,
+        other_tracks=[],
+        instrument=INSTRUMENTS_BY_ID["electric_piano_1"],
+        genre=genre,
+        resolved_role="chords",
+    )
+    assert '"symbolic"' not in extend_prompt
+
+
+@pytest.mark.anyio
+async def test_generate_track_compiles_valid_symbolic_directive_and_sets_usage() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "Trance Roll",
+                "instrument_id": "synth_bass_1",
+                "musical_summary": "Rolling 16th bass",
+                "symbolic": {
+                    "engine": "bass",
+                    "rhythm": "rolling_16th",
+                    "velocity": 92,
+                },
+            },
+            prompt_tokens=140,
+            completion_tokens=32,
+        )
+
+    genre = get_genre("classic_trance")
+    settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=settings,
+            prompt="Rolling 16th trance bassline",
+            instrument_id="synth_bass_1",
+            existing_tracks=[],
+            genre=genre,
+        )
+
+    assert len(calls) == 1
+    assert track.name == "Trance Roll"
+    assert track.instrument_id == "synth_bass_1"
+    assert track.notes
+    assert all(abs((n.start_beat % 4.0) - 0.0) > 1e-6 for n in track.notes)
+    assert all(24 <= n.midi <= 55 for n in track.notes)  # synth_bass_1 C1-G3
+    assert usage.symbolic_engine == "bass"
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 0
+
+
+@pytest.mark.anyio
+async def test_symbolic_chord_precedence_prefers_explicit_then_inferred_then_directive() -> None:
+    def make_handler(payload: dict[str, Any]) -> Any:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return _chat_completion_response(payload)
+
+        return handler
+
+    # 1. Explicit settings.chords overrides symbolic.chords
+    explicit_payload = {
+        "name": "Explicit Chords",
+        "instrument_id": "electric_piano_1",
+        "musical_summary": "Chords",
+        "symbolic": {
+            "engine": "chords",
+            "voicing": "close",
+            "rhythm": "sustained",
+            "chords": ["Am", "F", "C", "G"],
+        },
+    }
+    explicit_settings = LoopSettings(
+        key_root="F",
+        key_mode="major",
+        bpm=110,
+        bars=4,
+        chords=["Dm7", "Gm7", "C7", "Fmaj7"],
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(make_handler(explicit_payload))
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        explicit_track, explicit_usage = await client.generate_track(
+            settings=explicit_settings,
+            prompt="warm Rhodes chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+        )
+
+    assert explicit_usage.symbolic_engine == "chords"
+    bar1_pcs = {n.midi % 12 for n in explicit_track.notes if 0.0 <= n.start_beat < 4.0}
+    bar2_pcs = {n.midi % 12 for n in explicit_track.notes if 4.0 <= n.start_beat < 8.0}
+    bar4_downbeat_pcs = {n.midi % 12 for n in explicit_track.notes if n.start_beat == 12.0}
+    assert bar1_pcs <= {2, 5, 9, 0}  # Dm7
+    assert bar2_pcs <= {7, 10, 2, 5}  # Gm7 (contains Bb=10, not Fmaj)
+    assert 10 in bar2_pcs
+    assert bar4_downbeat_pcs <= {5, 9, 0, 4}  # Fmaj7 (not G major)
+    assert 5 in bar4_downbeat_pcs
+
+    # 2. Inferred chords from existing_tracks override symbolic.chords when settings.chords blank
+    dm_existing = TrackData(
+        id="t-dm",
+        name="Dm Keys",
+        instrument_id="electric_piano_1",
+        bars=4,
+        notes=[
+            NoteEvent(midi=50, pitch="D3", start_beat=bar * 4.0, duration_beats=2.0, velocity=82)
+            for bar in range(4)
+        ]
+        + [
+            NoteEvent(midi=53, pitch="F3", start_beat=bar * 4.0, duration_beats=2.0, velocity=80)
+            for bar in range(4)
+        ]
+        + [
+            NoteEvent(midi=57, pitch="A3", start_beat=bar * 4.0, duration_beats=2.0, velocity=78)
+            for bar in range(4)
+        ],
+    )
+    inferred_payload = {
+        "name": "Inferred Lock Bass",
+        "instrument_id": "electric_bass_finger",
+        "musical_summary": "Walking bass",
+        "symbolic": {
+            "engine": "bass",
+            "rhythm": "walking_quarter",
+            "chords": ["E", "B", "F#", "C#"],
+        },
+    }
+    inferred_settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(make_handler(inferred_payload))
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        inferred_track, inferred_usage = await client.generate_track(
+            settings=inferred_settings,
+            prompt="walking bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[dm_existing],
+        )
+
+    assert inferred_usage.symbolic_engine == "bass"
+    bar1_bass = [n for n in inferred_track.notes if 0.0 <= n.start_beat < 4.0]
+    assert bar1_bass[0].midi % 12 == 2  # D root from inferred Dm, NOT E (4) from symbolic.chords
+
+    # 3. Empty settings.chords and existing_tracks uses valid symbolic.chords
+    directive_payload = {
+        "name": "Directive Chords",
+        "instrument_id": "electric_piano_1",
+        "musical_summary": "Em7-Am7-D7-Gmaj7",
+        "symbolic": {
+            "engine": "chords",
+            "voicing": "close",
+            "rhythm": "sustained",
+            "chords": ["Em7", "Am7", "D7", "Gmaj7"],
+        },
+    }
+    open_settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(make_handler(directive_payload))
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        directive_track, directive_usage = await client.generate_track(
+            settings=open_settings,
+            prompt="jazz chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+        )
+
+    assert directive_usage.symbolic_engine == "chords"
+    assert directive_usage.critic_repaired is False
+    assert directive_usage.critic_clamped == 0
+    d_bar1 = {n.midi % 12 for n in directive_track.notes if 0.0 <= n.start_beat < 4.0}
+    d_bar2 = {n.midi % 12 for n in directive_track.notes if 4.0 <= n.start_beat < 8.0}
+    d_bar3 = {n.midi % 12 for n in directive_track.notes if 8.0 <= n.start_beat < 12.0}
+    d_bar4 = {n.midi % 12 for n in directive_track.notes if n.start_beat == 12.0}
+    assert d_bar1 <= {4, 7, 11, 2}  # Em7
+    assert d_bar2 <= {9, 0, 4, 7}  # Am7
+    assert d_bar3 <= {2, 6, 9, 0}  # D7 (preserves F#=6)
+    assert 6 in d_bar3
+    assert d_bar4 <= {7, 11, 2, 6}  # Gmaj7
+    assert 7 in d_bar4
+
+
+@pytest.mark.anyio
+async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symbolic_engine() -> (
+    None
+):
+    from bar1_backend.openrouter import _merge_usage
+
+    merged_with_engine = _merge_usage(
+        UsageStats(model="m1", prompt_tokens=10, symbolic_engine="chords"),
+        UsageStats(model="m2", prompt_tokens=20, symbolic_engine="bass"),
+    )
+    assert merged_with_engine.symbolic_engine == "bass"
+
+    merged_cleared = _merge_usage(
+        UsageStats(model="m1", prompt_tokens=10, symbolic_engine="chords"),
+        UsageStats(model="m2", prompt_tokens=20, symbolic_engine=None),
+    )
+    assert merged_cleared.symbolic_engine is None
+
+    # 1. Invalid symbolic.engine with valid bars falls back to bars and clears symbolic_engine
+    fallback_calls: list[dict[str, Any]] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        fallback_calls.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "X",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Fallback bars",
+                "symbolic": {"engine": "invalid_engine"},
+                "bars": {
+                    "1": [["A3", 0.0, 2.0, 82]],
+                    "2": [["F3", 0.0, 2.0, 80]],
+                    "3": [["D4", 0.0, 2.0, 82]],
+                    "4": [["E4", 0.0, 2.0, 84]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        fallback_track, fallback_usage = await client.generate_track(
+            settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+            prompt="warm chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+        )
+
+    assert len(fallback_calls) == 1
+    assert fallback_usage.symbolic_engine is None
+    assert [n.pitch for n in fallback_track.notes] == ["A3", "F3", "D4", "E4"]
+
+    # 2. Invalid symbolic + missing bars raises GenerationParseError -> triggers 1-shot JSON repair
+    json_repair_calls: list[dict[str, Any]] = []
+
+    def json_repair_handler(request: httpx.Request) -> httpx.Response:
+        json_repair_calls.append(json.loads(request.content))
+        if len(json_repair_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Broken",
+                    "instrument_id": "electric_piano_1",
+                    "symbolic": {"engine": "invalid_engine"},
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Still Broken",
+                "instrument_id": "electric_piano_1",
+                "symbolic": {"engine": "invalid_engine"},
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(json_repair_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        with pytest.raises(GenerationParseError):
+            await client.generate_track(
+                settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+                prompt="warm chords",
+                instrument_id="electric_piano_1",
+                existing_tracks=[],
+            )
+    assert len(json_repair_calls) == 2
+
+    # 3. Initial symbolic with hard violation (polyphonic chords on bass) -> repaired to bars
+    sym_to_bars_calls: list[dict[str, Any]] = []
+
+    def sym_to_bars_handler(request: httpx.Request) -> httpx.Response:
+        sym_to_bars_calls.append(json.loads(request.content))
+        if len(sym_to_bars_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Polyphonic Bass Symbolic",
+                    "instrument_id": "electric_bass_finger",
+                    "musical_summary": "Chordal output on bass instrument",
+                    "symbolic": {
+                        "engine": "chords",
+                        "voicing": "close",
+                        "rhythm": "sustained",
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Clean Bass Bars",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Monophonic D minor bass bars",
+                "bars": {
+                    "1": [["D2", 0.5, 1.0, 88]],
+                    "2": [["Bb1", 0.5, 1.0, 86]],
+                    "3": [["F2", 0.5, 1.0, 88]],
+                    "4": [["C2", 0.5, 1.0, 88]],
+                },
+            }
+        )
+
+    trance_genre = get_genre("classic_trance")
+    locked_d_minor = LoopSettings(
+        key_root="D",
+        key_mode="minor",
+        bpm=138,
+        bars=4,
+        genre="classic_trance",
+        chords=["Dm", "Bb", "F", "C"],
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(sym_to_bars_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        repaired_to_bars, usage_to_bars = await client.generate_track(
+            settings=locked_d_minor,
+            prompt="bassline",
+            instrument_id="electric_bass_finger",
+            existing_tracks=[],
+            genre=trance_genre,
+        )
+
+    assert len(sym_to_bars_calls) == 2
+    assert usage_to_bars.critic_repaired is True
+    assert usage_to_bars.symbolic_engine is None
+    assert [n.pitch for n in repaired_to_bars.notes] == ["D2", "Bb1", "F2", "C2"]
+
+    # 4. Initial bars with hard violation repaired to symbolic -> symbolic_engine set to "chords"
+    bars_to_sym_calls: list[dict[str, Any]] = []
+
+    def bars_to_sym_handler(request: httpx.Request) -> httpx.Response:
+        bars_to_sym_calls.append(json.loads(request.content))
+        if len(bars_to_sym_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Bad Bars",
+                    "instrument_id": "electric_piano_1",
+                    "musical_summary": "Out of range",
+                    "bars": {
+                        "1": [["C7", 0.0, 2.0, 82]],
+                        "2": [["Bb3", 0.0, 2.0, 80]],
+                        "3": [["F4", 0.0, 2.0, 82]],
+                        "4": [["C4", 0.0, 2.0, 84]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Clean Symbolic",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Symbolic repair",
+                "symbolic": {"engine": "chords", "voicing": "close", "rhythm": "sustained"},
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(bars_to_sym_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        _repaired_to_sym, usage_to_sym = await client.generate_track(
+            settings=locked_d_minor,
+            prompt="trance chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+            genre=trance_genre,
+        )
+
+    assert len(bars_to_sym_calls) == 2
+    assert usage_to_sym.critic_repaired is True
+    assert usage_to_sym.symbolic_engine == "chords"
