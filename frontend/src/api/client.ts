@@ -133,7 +133,7 @@ export async function downloadLoopMidi(
   const blob = await response.blob();
   const filename = extractFilename(
     response.headers.get("Content-Disposition"),
-    `barone-${settings.bpm}bpm.mid`,
+    `bar1-${settings.bpm}bpm.mid`,
   );
   triggerBlobDownload(blob, filename);
 }

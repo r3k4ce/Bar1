@@ -8,8 +8,8 @@ import type {
   UsageStats,
 } from "../types/music";
 
-export const STORAGE_KEY = "barone:loop:v1";
-export const LEGACY_STORAGE_KEY = "midi-comp:loop:v1";
+export const STORAGE_KEY = "bar1:loop:v1";
+export const LEGACY_STORAGE_KEYS = ["barone:loop:v1", "midi-comp:loop:v1"] as const;
 
 export const DEFAULT_SETTINGS: LoopSettings = {
   key_root: "A",
@@ -69,9 +69,16 @@ function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData
 
 function loadInitialState(): PersistedLoopState {
   try {
-    const raw =
-      window.localStorage.getItem(STORAGE_KEY) ??
-      window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    let raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === null) {
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const candidate = window.localStorage.getItem(legacyKey);
+        if (candidate !== null) {
+          raw = candidate;
+          break;
+        }
+      }
+    }
     if (!raw) {
       return DEFAULT_PERSISTED_STATE;
     }

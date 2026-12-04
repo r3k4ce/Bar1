@@ -351,8 +351,8 @@ describe("useLoopStore", () => {
     expect(result.current.isDirty).toBe(true);
   });
 
-  it("uses barone:loop:v1 and migrates legacy midi-comp:loop:v1 state when primary key is missing", () => {
-    expect(STORAGE_KEY).toBe("barone:loop:v1");
+  it("uses bar1:loop:v1 and migrates barone:loop:v1 or legacy midi-comp:loop:v1 state when primary key is missing", () => {
+    expect(STORAGE_KEY).toBe("bar1:loop:v1");
 
     window.localStorage.setItem(
       "midi-comp:loop:v1",
@@ -362,15 +362,35 @@ describe("useLoopStore", () => {
       }),
     );
 
-    const { result } = renderHook(() => useLoopStore());
+    const { result, unmount } = renderHook(() => useLoopStore());
     expect(result.current.settings.key_root).toBe("F");
     expect(result.current.settings.bpm).toBe(98);
     expect(result.current.tracks[0]?.name).toBe("Legacy Keys");
-    expect(window.localStorage.getItem("barone:loop:v1")).not.toBeNull();
+    expect(window.localStorage.getItem("bar1:loop:v1")).not.toBeNull();
+    unmount();
+
+    window.localStorage.clear();
+    window.localStorage.setItem(
+      "midi-comp:loop:v1",
+      JSON.stringify({ settings: { key_root: "C", bpm: 90 }, tracks: [] }),
+    );
+    window.localStorage.setItem(
+      "barone:loop:v1",
+      JSON.stringify({
+        settings: { key_root: "D", key_mode: "minor", bpm: 124, bars: 4, chords: ["Dm7"] },
+        tracks: [makeTrack("barone-1", "BarOne Keys")],
+      }),
+    );
+
+    const { result: baroneResult } = renderHook(() => useLoopStore());
+    expect(baroneResult.current.settings.key_root).toBe("D");
+    expect(baroneResult.current.settings.bpm).toBe(124);
+    expect(baroneResult.current.tracks[0]?.name).toBe("BarOne Keys");
+    expect(window.localStorage.getItem("bar1:loop:v1")).not.toBeNull();
   });
 
-  it("prefers barone:loop:v1 over legacy storage and handles corrupt legacy JSON safely", () => {
-    window.localStorage.setItem("midi-comp:loop:v1", "{corrupt-legacy-json");
+  it("prefers bar1:loop:v1 over legacy storage and handles corrupt legacy JSON safely", () => {
+    window.localStorage.setItem("barone:loop:v1", "{corrupt-legacy-json");
     const { result: fallbackResult, unmount } = renderHook(() => useLoopStore());
     expect(fallbackResult.current.settings.key_root).toBe("A");
     expect(fallbackResult.current.tracks).toEqual([]);
@@ -383,12 +403,16 @@ describe("useLoopStore", () => {
     );
     window.localStorage.setItem(
       "barone:loop:v1",
-      JSON.stringify({ settings: { key_root: "G", bpm: 132 }, tracks: [makeTrack("b1", "BarOne Lead")] }),
+      JSON.stringify({ settings: { key_root: "E", bpm: 112 }, tracks: [] }),
+    );
+    window.localStorage.setItem(
+      "bar1:loop:v1",
+      JSON.stringify({ settings: { key_root: "G", bpm: 132 }, tracks: [makeTrack("b1", "Bar1 Lead")] }),
     );
 
     const { result: primaryResult } = renderHook(() => useLoopStore());
     expect(primaryResult.current.settings.key_root).toBe("G");
     expect(primaryResult.current.settings.bpm).toBe(132);
-    expect(primaryResult.current.tracks[0]?.name).toBe("BarOne Lead");
+    expect(primaryResult.current.tracks[0]?.name).toBe("Bar1 Lead");
   });
 });

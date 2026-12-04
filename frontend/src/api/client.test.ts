@@ -147,7 +147,7 @@ describe("api client", () => {
     expect(revokeObjectUrl).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to barone-<bpm>bpm.mid when Content-Disposition header is missing", async () => {
+  it("falls back to bar1-<bpm>bpm.mid when Content-Disposition header is missing", async () => {
     const createObjectUrl = vi.fn(() => "blob:mock-url");
     const revokeObjectUrl = vi.fn();
     vi.stubGlobal("URL", {
@@ -182,7 +182,7 @@ describe("api client", () => {
     };
     await downloadLoopMidi(settings, []);
 
-    expect(downloads).toEqual(["barone-120bpm.mid"]);
+    expect(downloads).toEqual(["bar1-120bpm.mid"]);
   });
 
   it("throws descriptive errors on failed requests and supports chords and references", async () => {

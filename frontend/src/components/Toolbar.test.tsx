@@ -247,8 +247,8 @@ describe("Toolbar", () => {
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
 
-  it("renders the BarOne studio wordmark", () => {
+  it("renders the Bar1 studio wordmark", () => {
     renderToolbar();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("BARONE");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("BAR1");
   });
 });
