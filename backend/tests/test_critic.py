@@ -427,6 +427,36 @@ def test_bass_polyphony_triggers_hard_and_clamps_to_root_or_lowest_valid() -> No
     assert critique_track(clamped, settings, bass_inst, [], role="bass").hard_issues == []
 
 
+def test_bass_polyphony_rolled_cluster_prevents_residual_collision() -> None:
+    bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm", "Cm", "Cm", "Cm"])
+    rolled = _track(
+        [
+            # Rolled spread 0.00..0.06 where 0.04 is chord root C2 and 0.06 is Bb2.
+            _note("G2", 0.00, 1.0),
+            _note("Eb2", 0.02, 1.0),
+            _note("C2", 0.04, 1.0),
+            _note("Bb2", 0.06, 1.0),
+            _note("C2", 4.0, 1.0),
+            _note("G2", 8.0, 1.0),
+            _note("C2", 12.0, 1.0),
+        ],
+        instrument_id="electric_bass_finger",
+    )
+
+    clamped, count = clamp_track_violations(rolled, settings, bass_inst, role="bass")
+    assert count == 3
+    assert [(n.pitch, round(n.start_beat, 2)) for n in clamped.notes] == [
+        ("C2", 0.04),
+        ("C2", 4.0),
+        ("G2", 8.0),
+        ("C2", 12.0),
+    ]
+    recheck = critique_track(clamped, settings, bass_inst, [], role="bass")
+    assert [i for i in recheck.hard_issues if i.category == "bass_polyphony"] == []
+    assert recheck.hard_issues == []
+
+
 def test_genre_rhythm_rules_and_sparse_fixture_exemption() -> None:
     bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
     keys_inst = INSTRUMENTS_BY_ID["electric_piano_1"]

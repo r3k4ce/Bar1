@@ -634,22 +634,18 @@ def _clamp_bass_clusters(
 ) -> list[tuple[int, NoteEvent]]:
     working.sort(key=lambda item: (item[1].start_beat, item[1].midi))
     kept: list[tuple[int, NoteEvent]] = []
-    clusters: list[list[tuple[int, NoteEvent]]] = []
     for item in working:
-        if clusters and item[1].start_beat - clusters[-1][0][1].start_beat <= 0.05 + 1e-9:
-            clusters[-1].append(item)
+        if (
+            kept
+            and _note_bar(kept[-1][1]) == _note_bar(item[1])
+            and item[1].start_beat - kept[-1][1].start_beat <= 0.05 + 1e-9
+        ):
+            winner = _pick_bass_cluster_winner([kept[-1], item], harmonies)
+            loser_idx = item[0] if winner[0] == kept[-1][0] else kept[-1][0]
+            touched_orig_indices.add(loser_idx)
+            kept[-1] = winner
         else:
-            clusters.append([item])
-
-    for cluster in clusters:
-        if len(cluster) == 1:
-            kept.append(cluster[0])
-            continue
-        winner = _pick_bass_cluster_winner(cluster, harmonies)
-        kept.append(winner)
-        for orig_idx, _ in cluster:
-            if orig_idx != winner[0]:
-                touched_orig_indices.add(orig_idx)
+            kept.append(item)
     return kept
 
 
