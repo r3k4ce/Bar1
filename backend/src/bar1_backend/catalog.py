@@ -272,6 +272,7 @@ GENRE_IDS: tuple[str, ...] = (
     "afrobeat",
     "cinematic_ambient",
     "techno_acid",
+    "classic_trance",
 )
 
 

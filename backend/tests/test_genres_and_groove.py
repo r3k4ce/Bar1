@@ -3,6 +3,7 @@ import io
 import mido
 import pytest
 
+from bar1_backend.catalog import GENRE_IDS, KEY_ROOTS
 from bar1_backend.genres import (
     GENRES,
     describe_chord_tones,
@@ -14,11 +15,13 @@ from bar1_backend.genres import (
 )
 from bar1_backend.groove import apply_groove, apply_swing_to_beat
 from bar1_backend.midi_compiler import compile_loop_midi
+from bar1_backend.prompts import build_generate_user_prompt
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 
 
-def test_all_12_genre_packs_and_transposition() -> None:
-    assert len(GENRES) == 12
+def test_all_13_genre_packs_and_transposition() -> None:
+    assert len(GENRES) == 13
+    assert tuple(genre.id for genre in GENRES) == GENRE_IDS
     for genre in GENRES:
         pack = get_genre(genre.id)
         assert len(pack.chord_templates) >= 2
@@ -43,6 +46,53 @@ def test_all_12_genre_packs_and_transposition() -> None:
 
     with pytest.raises(ValueError, match="Unknown genre"):
         get_genre("polka_wave")
+
+
+def test_classic_trance_genre_pack_and_prompt() -> None:
+    pack = get_genre("classic_trance")
+    assert pack.label == "Classic Trance (Dutch)"
+    assert pack.bpm_range == (134, 140)
+    assert pack.recommended_modes == ("minor", "dorian", "phrygian", "harmonic_minor")
+    assert pack.default_swing == 0.0
+    assert pack.default_swing_grid == "16th"
+    assert pack.default_humanize == 0.004
+    assert pack.default_pocket_beats == 0.0
+
+    for root in KEY_ROOTS:
+        for variation in range(4):
+            chords_4, _ = suggest_chord_progression(
+                "classic_trance", root, "minor", variation=variation, bars=4
+            )
+            assert len(chords_4) == 4
+            assert all("(" in desc for desc in describe_chord_tones(chords_4, bars=4))
+        for variation in range(2):
+            chords_8, _ = suggest_chord_progression(
+                "classic_trance", root, "minor", variation=variation, bars=8
+            )
+            assert len(chords_8) == 8
+            assert all("(" in desc for desc in describe_chord_tones(chords_8, bars=8))
+
+    for role in ("chords", "bass", "melody"):
+        bars = pack.few_shot_c_bars[role]
+        assert set(bars.keys()) == {"1", "2"}
+        for items in bars.values():
+            assert len(items) > 0
+            for pitch, beat, dur, vel in items:
+                assert isinstance(pitch, str)
+                assert 0.0 <= float(beat) < 4.0
+                assert float(dur) > 0.0
+                assert 1 <= int(vel) <= 127
+
+    settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, genre="classic_trance")
+    prompt = build_generate_user_prompt(
+        settings=settings,
+        prompt="Rolling 16th bassline",
+        instrument=None,
+        existing_tracks=[],
+        jev_role="bass",
+        genre=pack,
+    )
+    assert "Genre Style Pack (Classic Trance (Dutch))" in prompt
 
 
 def test_swing_and_deterministic_groove() -> None:

@@ -26,7 +26,11 @@ def test_config_endpoint(monkeypatch) -> None:
     assert len(data["key_roots"]) == 12
     assert len(data["key_modes"]) == 8
     assert "dorian" in data["key_modes"]
-    assert len(data["genres"]) == 12
+    assert len(data["genres"]) == 13
+    assert any(
+        genre["id"] == "classic_trance" and genre["label"] == "Classic Trance (Dutch)"
+        for genre in data["genres"]
+    )
     assert len(data["references"]) >= 6
     assert data["api_key_configured"] is False
 

@@ -748,6 +748,104 @@ GENRES: tuple[GenrePack, ...] = (
             },
         },
     ),
+    GenrePack(
+        id="classic_trance",
+        label="Classic Trance (Dutch)",
+        description=(
+            "Magik/Tranceport-era 136-140 BPM minor/sus4 swells, rolling 16th bass, soaring arps."
+        ),
+        bpm_range=(134, 140),
+        recommended_modes=("minor", "dorian", "phrygian", "harmonic_minor"),
+        default_swing=0.0,
+        default_swing_grid="16th",
+        default_humanize=0.004,
+        default_pocket_beats=0.0,
+        harmonic_rules=(
+            "Favor emotional minor progressions (i-VI-III-VII, i-VI-VII-i, i-iv-VI-V) with "
+            "sus2, sus4, and add9 lifts (Cm, Abadd9, Eb, Bb, Fm7, Gsus4). Sustain harmonic "
+            "tension across 1-2 bar blocks without dense jazz 9th/13th clutter."
+        ),
+        rhythmic_rules=(
+            "Grid-locked straight 16ths with zero swing. Bass drives with off-beat 8ths "
+            "(0.5, 1.5, 2.5, 3.5) or rolling 16th-note gallops and octave pops dodging beat 1.0; "
+            "pads hold 1-2 bar swells while leads weave 16th arps and soaring anthem hooks."
+        ),
+        chord_templates=(
+            ("Cm", "Ab", "Eb", "Bb", "Cm", "Abadd9", "Fm7", "Gsus4"),
+            ("Cm9", "Abmaj7", "Bb6", "Cm", "Fm7", "Abadd9", "Ebsus2", "Gsus4"),
+        ),
+        few_shot_c_bars={
+            "chords": {
+                "1": [
+                    ["C4", 0.0, 3.9, 78],
+                    ["G4", 0.0, 3.9, 76],
+                    ["D5", 0.0, 3.9, 72],
+                    ["Eb5", 0.0, 3.9, 74],
+                ],
+                "2": [
+                    ["Ab3", 0.0, 3.9, 78],
+                    ["Eb4", 0.0, 3.9, 76],
+                    ["Bb4", 0.0, 3.9, 74],
+                    ["C5", 0.0, 3.9, 76],
+                ],
+            },
+            "bass": {
+                "1": [
+                    ["C2", 0.25, 0.2, 84],
+                    ["C2", 0.5, 0.22, 108],
+                    ["C3", 0.75, 0.2, 96],
+                    ["C2", 1.25, 0.2, 84],
+                    ["C2", 1.5, 0.22, 108],
+                    ["C3", 1.75, 0.2, 96],
+                    ["C2", 2.25, 0.2, 86],
+                    ["C2", 2.5, 0.22, 110],
+                    ["C3", 2.75, 0.2, 96],
+                    ["C2", 3.25, 0.2, 86],
+                    ["C2", 3.5, 0.22, 108],
+                    ["G2", 3.75, 0.2, 94],
+                ],
+                "2": [
+                    ["Ab1", 0.25, 0.2, 84],
+                    ["Ab1", 0.5, 0.22, 108],
+                    ["Ab2", 0.75, 0.2, 96],
+                    ["Ab1", 1.25, 0.2, 84],
+                    ["Ab1", 1.5, 0.22, 108],
+                    ["Ab2", 1.75, 0.2, 96],
+                    ["Bb1", 2.25, 0.2, 86],
+                    ["Bb1", 2.5, 0.22, 110],
+                    ["Bb2", 2.75, 0.2, 98],
+                    ["Bb1", 3.25, 0.2, 86],
+                    ["Bb1", 3.5, 0.22, 108],
+                    ["G2", 3.75, 0.2, 94],
+                ],
+            },
+            "melody": {
+                "1": [
+                    ["C5", 0.0, 0.2, 88],
+                    ["G4", 0.25, 0.2, 78],
+                    ["Eb5", 0.5, 0.2, 94],
+                    ["G4", 0.75, 0.2, 78],
+                    ["D5", 1.0, 0.2, 90],
+                    ["G4", 1.25, 0.2, 78],
+                    ["Eb5", 1.5, 0.2, 96],
+                    ["G4", 1.75, 0.2, 80],
+                    ["C5", 2.0, 0.2, 88],
+                    ["G4", 2.25, 0.2, 78],
+                    ["Eb5", 2.5, 0.2, 94],
+                    ["G4", 2.75, 0.2, 80],
+                    ["F5", 3.0, 0.2, 96],
+                    ["Eb5", 3.25, 0.2, 90],
+                    ["D5", 3.5, 0.4, 92],
+                ],
+                "2": [
+                    ["C5", 0.0, 1.25, 98],
+                    ["Bb4", 1.5, 0.5, 88],
+                    ["G4", 2.0, 1.25, 94],
+                    ["Eb5", 3.5, 0.45, 96],
+                ],
+            },
+        },
+    ),
 )
 
 GENRES_BY_ID: dict[str, GenrePack] = {genre.id: genre for genre in GENRES}
