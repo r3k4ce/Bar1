@@ -460,6 +460,96 @@ def test_directive_compilation_and_edge_cases() -> None:
         resolve_effective_bars_chords(["Cm"], "C", "locrian", 4)  # type: ignore[arg-type]
 
 
+def test_reggae_dub_arp_cycles_full_pattern_without_skipping_entries() -> None:
+    reggae = get_genre("reggae_dub")
+    guitar = get_instrument("electric_guitar_clean")
+    triad_chords = ["Dm", "G", "E", "Am"]
+    settings_triad = LoopSettings(
+        key_root="A", key_mode="minor", bars=4, genre="reggae_dub", chords=triad_chords
+    )
+
+    var0_track = compose_symbolic_track(
+        settings_triad, "arp", guitar, reggae, triad_chords, variation=0
+    )
+    bar1_var0 = [n for n in var0_track.notes if 0.0 <= n.start_beat < 4.0]
+    assert [round(n.start_beat, 4) for n in bar1_var0] == [0.5, 1.5, 2.5, 3.5]
+    assert {n.midi % 12 for n in bar1_var0} == {2, 5, 9}  # D, F, A — not collapsed to single pitch
+
+    pulse_chords = ["Am", "Dm", "G", "C"]
+    settings_pulse = LoopSettings(
+        key_root="A", key_mode="minor", bars=4, genre="reggae_dub", chords=pulse_chords
+    )
+    var2_track = compose_symbolic_track(
+        settings_pulse, "arp", guitar, reggae, pulse_chords, variation=2
+    )
+    bar1_var2 = [n for n in var2_track.notes if 0.0 <= n.start_beat < 4.0]
+    assert [round(n.start_beat, 4) for n in bar1_var2] == [0.5, 1.5, 2.5, 3.5]
+    # chord_pulse alternates [root, p1, root, p2, ...], so emitted steps 0 and 2 hit the pool root.
+    assert bar1_var2[0].midi == bar1_var2[2].midi
+    assert bar1_var2[0].midi < bar1_var2[1].midi
+    assert bar1_var2[1].midi != bar1_var2[3].midi
+
+
+def test_narrow_and_high_register_slash_chords_preserve_chord_pitch_classes() -> None:
+    narrow_c4_c5 = InstrumentSpec(
+        id="narrow_c4_c5",
+        label="Narrow C4-C5",
+        category="Synth",
+        gm_program=80,
+        soundfont_name="lead_1_square",
+        octave_range="C4-C5",
+        role_hint="Narrow 1-octave test range",
+    )
+    gb_chords = ["C", "G/B", "Am", "F"]
+    gb_notes = compose_chords(
+        chords=gb_chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=narrow_c4_c5,
+        voicing="close",
+        rhythm="sustained",
+    )
+    bar2_gb = [n for n in gb_notes if 4.0 <= n.start_beat < 8.0]
+    assert bar2_gb
+    assert {n.midi % 12 for n in bar2_gb} <= {2, 7, 11}
+    assert all(60 <= n.midi <= 72 for n in gb_notes)
+    gb_report = critique_track(
+        TrackData(id="gb", name="G/B", instrument_id=narrow_c4_c5.id, notes=gb_notes, bars=4),
+        LoopSettings(key_root="C", key_mode="major", bars=4, chords=gb_chords),
+        narrow_c4_c5,
+        [],
+        role="chords",
+        effective_chords=gb_chords,
+    )
+    assert gb_report.hard_issues == []
+
+    pad_inst = get_instrument("pad_2_warm")  # C3-C5 -> 48..72
+    fsharp_chords = ["A", "F#m7/E", "D", "E"]
+    stab_notes = compose_chords(
+        chords=fsharp_chords,
+        key_root="A",
+        key_mode="major",
+        loop_bars=4,
+        instrument=pad_inst,
+        voicing="stab",
+        rhythm="sustained",
+    )
+    bar2_fsharp = [n for n in stab_notes if 4.0 <= n.start_beat < 8.0]
+    assert bar2_fsharp
+    assert {n.midi % 12 for n in bar2_fsharp} <= {1, 4, 6, 9}
+    assert 1 in {n.midi % 12 for n in bar2_fsharp}  # C# preserved, no synthesized G# (8)
+    fsharp_report = critique_track(
+        TrackData(id="fs", name="F#m7/E", instrument_id=pad_inst.id, notes=stab_notes, bars=4),
+        LoopSettings(key_root="A", key_mode="major", bars=4, chords=fsharp_chords),
+        pad_inst,
+        [],
+        role="chords",
+        effective_chords=fsharp_chords,
+    )
+    assert fsharp_report.hard_issues == []
+
+
 def test_shared_schemas_and_auto_genre_fallback() -> None:
     assert SYMBOLIC_ROLES == ("chords", "pad", "bass", "arp")
     role: SymbolicRole = "arp"

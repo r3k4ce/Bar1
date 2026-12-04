@@ -844,16 +844,28 @@ def _generate_voicing_candidates(
         center = (reg_low + reg_high) // 2
         fallback: list[int] = []
         if required_bass_pc is not None:
-            bass_note = _fit_pc_in_range(required_bass_pc, reg_low + 4, reg_low, reg_high)
-            fallback.append(bass_note)
+            bass_candidates = [
+                m for m in range(reg_low, reg_high + 1) if m % 12 == required_bass_pc
+            ]
+            if bass_candidates:
+                bass_note = min(bass_candidates, key=lambda m: (abs(m - (reg_low + 4)), m))
+                fallback.append(bass_note)
+                for pc in unique_pcs:
+                    if pc == required_bass_pc:
+                        continue
+                    above = [m for m in range(bass_note + 1, reg_high + 1) if m % 12 == pc]
+                    if above:
+                        target = max(bass_note + 4, center)
+                        fallback.append(min(above, key=lambda m: (abs(m - target), m)))
+                    else:
+                        in_reg = [m for m in range(reg_low, reg_high + 1) if m % 12 == pc]
+                        if in_reg:
+                            fallback.append(min(in_reg, key=lambda m: (abs(m - center), m)))
+        if not fallback:
             for pc in unique_pcs:
-                if pc != required_bass_pc:
-                    fallback.append(
-                        _fit_pc_in_range(pc, max(bass_note + 4, center), bass_note + 1, reg_high)
-                    )
-        else:
-            for pc in unique_pcs:
-                fallback.append(_fit_pc_in_range(pc, center, reg_low, reg_high))
+                in_reg = [m for m in range(reg_low, reg_high + 1) if m % 12 == pc]
+                if in_reg:
+                    fallback.append(min(in_reg, key=lambda m: (abs(m - center), m)))
         deduped = sorted(set(fallback))
         if deduped:
             candidates.append(deduped)
@@ -1553,13 +1565,15 @@ def compose_arp(
         seq = _arp_sequence_for_pool(pool, resolved_pattern, bar_idx, variation)
         is_turn_bar = turnaround and bar_idx in (3, loop_bars - 1)
 
+        emit_idx = 0
         for step_idx in range(steps_per_bar):
             beat_in_bar = round(step_idx * step, 4)
             if genre is not None and genre.offbeat_chords_only:
                 mod_beat = beat_in_bar % 1.0
                 if abs(mod_beat) < 1e-6:
                     continue
-            midi = seq[step_idx % len(seq)]
+            midi = seq[emit_idx % len(seq)]
+            emit_idx += 1
             if is_turn_bar and beat_in_bar >= 2.0 and midi + 12 <= max_midi:
                 midi += 12
             vel = _arp_metric_velocity(velocity, beat_in_bar, bar_idx)
