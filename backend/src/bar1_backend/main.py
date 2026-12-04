@@ -15,16 +15,21 @@ from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import (
     DEFAULT_QUICK_IDEAS,
     INSTRUMENTS,
+    INSTRUMENTS_BY_ID,
     KEY_MODES,
     KEY_ROOTS,
     MODE_LABELS,
     MODEL_PRESETS,
+    MUSICAL_ROLES,
+    MusicalRole,
     get_instrument,
 )
 from bar1_backend.genres import (
     GENRES,
     GENRES_BY_ID,
+    GenrePack,
     describe_chord_tones,
+    resolve_musical_role,
     suggest_chord_progression,
 )
 from bar1_backend.jev import JevClient, JevConfig
@@ -36,6 +41,7 @@ from bar1_backend.openrouter import (
     OpenRouterConfig,
     OpenRouterRequestError,
 )
+from bar1_backend.prompts import resolve_refine_musical_role
 from bar1_backend.references import ReferenceClipMeta, ReferenceLibrary
 from bar1_backend.schemas import (
     AppConfigResponse,
@@ -44,6 +50,7 @@ from bar1_backend.schemas import (
     ExtendTrackRequest,
     GenerateTrackRequest,
     GenreSummary,
+    LoopSettings,
     QuickIdea,
     RefineTrackRequest,
     RenameArrangementRequest,
@@ -102,6 +109,38 @@ def _get_reference_library() -> ReferenceLibrary:
 
 def _get_arrangement_library() -> ArrangementLibrary:
     return ArrangementLibrary()
+
+
+_MUSICAL_ROLES_BY_NAME: dict[str, MusicalRole] = {role: role for role in MUSICAL_ROLES}
+
+
+def _parse_optional_role(raw_role: str | None) -> MusicalRole | None:
+    if raw_role is None or not raw_role.strip():
+        return None
+    normalized = raw_role.strip()
+    parsed = _MUSICAL_ROLES_BY_NAME.get(normalized)
+    if parsed is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported musical role: {raw_role!r}")
+    return parsed
+
+
+def _resolve_genre_and_reference(
+    settings: LoopSettings,
+    reference_id: str | None,
+    *,
+    role: MusicalRole | None,
+    genre_id_override: str | None = None,
+) -> tuple[GenrePack | None, str | None, str | None]:
+    effective_genre_id = settings.genre if settings.genre != "auto" else genre_id_override
+    genre_pack = GENRES_BY_ID.get(effective_genre_id) if effective_genre_id else None
+    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
+        genre_id=effective_genre_id,
+        reference_id=reference_id,
+        target_key_root=settings.key_root,
+        role=role,
+        key_mode=settings.key_mode,
+    )
+    return genre_pack, ref_name, ref_bars_json
 
 
 @app.get("/api/health")
@@ -200,8 +239,10 @@ async def upload_reference(
     file: Annotated[UploadFile, File(...)],
     genre_id: Annotated[str | None, Form()] = None,
     name: Annotated[str | None, Form()] = None,
+    role: Annotated[str | None, Form()] = None,
 ) -> ReferenceClipMeta:
     """Upload a reference .mid file for genre-anchored RAG prompting."""
+    parsed_role = _parse_optional_role(role)
     raw_bytes = await file.read()
     try:
         return _get_reference_library().save_uploaded_reference(
@@ -209,6 +250,7 @@ async def upload_reference(
             raw_bytes=raw_bytes,
             genre_id=genre_id,
             custom_name=name,
+            role=parsed_role,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -314,7 +356,6 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
 
     jev_client = JevClient()
     llm_client = OpenRouterClient()
-    ref_lib = _get_reference_library()
 
     jev_plan = await jev_client.plan_track_intent(
         settings=request.settings,
@@ -326,16 +367,14 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
     resolved_instrument_id = request.instrument_id or (
         jev_plan.instrument_id if jev_plan is not None else None
     )
-    effective_genre_id = (
-        request.settings.genre
-        if request.settings.genre != "auto"
-        else (jev_plan.genre_id if jev_plan is not None else None)
-    )
-    genre_pack = GENRES_BY_ID.get(effective_genre_id) if effective_genre_id else None
-    ref_name, ref_bars_json = ref_lib.retrieve_reference_context(
-        genre_id=effective_genre_id,
-        reference_id=request.reference_id,
-        target_key_root=request.settings.key_root,
+    instrument = INSTRUMENTS_BY_ID.get(resolved_instrument_id) if resolved_instrument_id else None
+    jev_role = jev_plan.musical_role if jev_plan is not None else None
+    resolved_role = resolve_musical_role(jev_role, request.prompt, instrument)
+    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+        request.settings,
+        request.reference_id,
+        role=resolved_role,
+        genre_id_override=jev_plan.genre_id if jev_plan is not None else None,
     )
 
     try:
@@ -423,13 +462,18 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             ),
         )
 
-    genre_pack = (
-        GENRES_BY_ID.get(request.settings.genre) if request.settings.genre != "auto" else None
+    resolved_inst_id = request.instrument_id or request.target_track.instrument_id
+    instrument = INSTRUMENTS_BY_ID.get(resolved_inst_id)
+    resolved_role = resolve_refine_musical_role(
+        request.refinement_prompt,
+        request.target_track,
+        instrument,
+        requested_instrument_id=request.instrument_id,
     )
-    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
-        genre_id=request.settings.genre if request.settings.genre != "auto" else None,
-        reference_id=request.reference_id,
-        target_key_root=request.settings.key_root,
+    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+        request.settings,
+        request.reference_id,
+        role=resolved_role,
     )
 
     llm_client = OpenRouterClient()
@@ -476,17 +520,15 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
     if request.target_track.bars != 4:
         raise HTTPException(status_code=400, detail="Track is already 8 bars.")
     try:
-        get_instrument(request.target_track.instrument_id)
+        instrument = get_instrument(request.target_track.instrument_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    genre_pack = (
-        GENRES_BY_ID.get(request.settings.genre) if request.settings.genre != "auto" else None
-    )
-    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
-        genre_id=request.settings.genre if request.settings.genre != "auto" else None,
-        reference_id=request.reference_id,
-        target_key_root=request.settings.key_root,
+    resolved_role = resolve_musical_role(None, request.target_track.prompt, instrument)
+    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+        request.settings,
+        request.reference_id,
+        role=resolved_role,
     )
 
     llm_client = OpenRouterClient()

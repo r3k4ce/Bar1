@@ -21,6 +21,7 @@ from bar1_backend.catalog import (
     INSTRUMENTS_BY_ID,
     InstrumentSpec,
     LoopBars,
+    MusicalRole,
     QuickIdea,
     get_instrument,
 )
@@ -31,7 +32,7 @@ from bar1_backend.critic import (
     critique_track,
     infer_role_from_instrument,
 )
-from bar1_backend.genres import GenrePack
+from bar1_backend.genres import GenrePack, resolve_musical_role
 from bar1_backend.prompts import (
     EXTEND_SYSTEM_PROMPT,
     SUGGESTIONS_SYSTEM_PROMPT,
@@ -40,6 +41,7 @@ from bar1_backend.prompts import (
     build_generate_user_prompt,
     build_refine_user_prompt,
     build_suggestions_user_prompt,
+    resolve_refine_musical_role,
 )
 from bar1_backend.schemas import LoopSettings, TrackData, UsageStats
 from bar1_backend.theory import (
@@ -410,7 +412,7 @@ class OpenRouterClient:
         settings: LoopSettings,
         existing_tracks: list[TrackData],
         genre: GenrePack | None,
-        role: str | None,
+        role: MusicalRole | None,
         effective_chords: list[str] | None,
         check_bar_range: tuple[int, int],
     ) -> tuple[TrackData, UsageStats]:
@@ -518,7 +520,7 @@ class OpenRouterClient:
         settings: LoopSettings,
         existing_tracks: list[TrackData],
         genre: GenrePack | None = None,
-        role: str | None = None,
+        role: MusicalRole | None = None,
         effective_chords: list[str] | None = None,
         track_id: str | None = None,
         volume: float = 0.8,
@@ -574,6 +576,7 @@ class OpenRouterClient:
         """Generate a new 4-bar or 8-bar track using the configured OpenRouter LLM."""
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(instrument_id) if instrument_id else None
+        resolved_role = resolve_musical_role(jev_role, prompt, instrument)
         effective_chords, chords_inferred = _resolve_effective_chords(
             settings=settings,
             source_tracks=existing_tracks,
@@ -591,9 +594,7 @@ class OpenRouterClient:
             reference_bars_json=reference_bars_json,
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
-        )
-        role = jev_role or (
-            infer_role_from_instrument(instrument) if instrument is not None else None
+            resolved_role=resolved_role,
         )
         return await self._complete_with_repair(
             model=chosen_model,
@@ -603,7 +604,7 @@ class OpenRouterClient:
             settings=settings,
             existing_tracks=existing_tracks,
             genre=genre,
-            role=role,
+            role=resolved_role,
             effective_chords=effective_chords,
             loop_bars=settings.bars,
         )
@@ -624,6 +625,12 @@ class OpenRouterClient:
         chosen_model = (model or "").strip() or self._config.default_model
         resolved_inst_id = instrument_id or target_track.instrument_id
         instrument = get_instrument(resolved_inst_id)
+        resolved_role = resolve_refine_musical_role(
+            refinement_prompt,
+            target_track,
+            instrument,
+            requested_instrument_id=instrument_id,
+        )
         effective_chords, chords_inferred = _resolve_effective_chords(
             settings=settings,
             source_tracks=other_tracks,
@@ -640,6 +647,7 @@ class OpenRouterClient:
             reference_bars_json=reference_bars_json,
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
+            resolved_role=resolved_role,
         )
         return await self._complete_with_repair(
             model=chosen_model,
@@ -649,7 +657,7 @@ class OpenRouterClient:
             settings=settings,
             existing_tracks=other_tracks,
             genre=genre,
-            role=infer_role_from_instrument(instrument),
+            role=resolved_role,
             effective_chords=effective_chords,
             track_id=target_track.id,
             volume=target_track.volume,
@@ -671,6 +679,7 @@ class OpenRouterClient:
         """Extend a 4-bar track to 8 bars by composing bars 5-8 and splicing onto bars 1-4."""
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(target_track.instrument_id)
+        resolved_role = resolve_musical_role(None, target_track.prompt, instrument)
         source_tracks = (
             other_tracks if any(track.notes for track in other_tracks) else [target_track]
         )
@@ -689,6 +698,7 @@ class OpenRouterClient:
             reference_bars_json=reference_bars_json,
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
+            resolved_role=resolved_role,
         )
         return await self._run_completion_with_critic(
             model=chosen_model,
@@ -707,7 +717,7 @@ class OpenRouterClient:
             settings=settings,
             existing_tracks=other_tracks,
             genre=genre,
-            role=infer_role_from_instrument(instrument),
+            role=resolved_role,
             effective_chords=effective_chords,
             check_bar_range=(5, 8),
         )

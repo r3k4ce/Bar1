@@ -2,12 +2,20 @@
 
 import json
 
-from bar1_backend.catalog import INSTRUMENTS, INSTRUMENTS_BY_ID, MODE_LABELS, InstrumentSpec
+from bar1_backend.catalog import (
+    INSTRUMENTS,
+    INSTRUMENTS_BY_ID,
+    MODE_LABELS,
+    InstrumentSpec,
+    MusicalRole,
+    infer_role_from_instrument,
+)
 from bar1_backend.genres import (
     GENRES_BY_ID,
     GenrePack,
     format_chord_chart_for_prompt,
     format_few_shot_example,
+    resolve_musical_role,
 )
 from bar1_backend.schemas import LoopSettings, TrackData
 from bar1_backend.theory import notes_to_compact_bars, tracks_to_compact_context
@@ -83,20 +91,64 @@ Rules:
      verbatim across bars 5-8)."""
 
 
+_SUGGESTION_CORE_ROLES: tuple[MusicalRole, ...] = ("chords", "bass", "melody", "arp", "pad")
+
+
+def resolve_refine_musical_role(
+    refinement_prompt: str,
+    target_track: TrackData,
+    instrument: InstrumentSpec | None,
+    requested_instrument_id: str | None = None,
+) -> MusicalRole | None:
+    """Resolve musical role for refinement, keeping original track role unless overridden."""
+    explicit = resolve_musical_role(None, refinement_prompt, None)
+    if explicit is not None:
+        return explicit
+    if (
+        requested_instrument_id is not None
+        and requested_instrument_id != target_track.instrument_id
+    ):
+        return infer_role_from_instrument(instrument) if instrument is not None else None
+    return resolve_musical_role(None, target_track.prompt, instrument)
+
+
+def _infer_track_role(track: TrackData) -> MusicalRole | None:
+    instrument = INSTRUMENTS_BY_ID.get(track.instrument_id)
+    return (
+        resolve_musical_role(None, track.prompt, None)
+        or resolve_musical_role(None, track.musical_summary, None)
+        or resolve_musical_role(None, track.name, instrument)
+    )
+
+
 def _genre_guidance_block(
     genre: GenrePack | None,
     key_root: str,
-    jev_role: str | None,
+    resolved_role: MusicalRole | None,
 ) -> str:
     if genre is None:
         return ""
-    few_shot = format_few_shot_example(genre, target_key_root=key_root, role=jev_role)
-    return (
-        f"\nGenre Style Pack ({genre.label}):\n"
-        f"- Harmony: {genre.harmonic_rules}\n"
-        f"- Rhythm: {genre.rhythmic_rules}\n"
+    lines = [
+        f"\nGenre Style Pack ({genre.label}):",
+        f"- Harmony: {genre.harmonic_rules}",
+        f"- Rhythm: {genre.rhythmic_rules}",
+    ]
+    if genre.avoid_rules.strip():
+        lines.append(f"- Avoid: {genre.avoid_rules}")
+    if resolved_role is not None:
+        recipe = genre.role_recipes.get(resolved_role)
+        if recipe is not None:
+            preferred = ", ".join(recipe.preferred_instruments)
+            lines.append(
+                f"- Role focus ({resolved_role}): preferred instruments [{preferred}]; "
+                f"register {recipe.register_hint}; rhythm {recipe.rhythm_recipe}; "
+                f"contour/voicing {recipe.voicing_or_contour}"
+            )
+    few_shot = format_few_shot_example(genre, target_key_root=key_root, role=resolved_role)
+    lines.append(
         f"- 2-bar idiom anchor in {key_root} (match feel, do not copy verbatim): {few_shot}\n"
     )
+    return "\n".join(lines)
 
 
 def _reference_block(reference_name: str | None, reference_bars_json: str | None) -> str:
@@ -132,6 +184,7 @@ def build_generate_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
+    resolved_role: MusicalRole | None = None,
 ) -> str:
     """Build the user message for generating a brand-new track layer."""
     instrument_directive = (
@@ -154,7 +207,16 @@ def build_generate_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=jev_role)
+    active_role = (
+        resolved_role
+        if resolved_role is not None
+        else resolve_musical_role(jev_role, prompt, instrument)
+    )
+    genre_section = _genre_guidance_block(
+        genre,
+        key_root=settings.key_root,
+        resolved_role=active_role,
+    )
     ref_section = _reference_block(reference_name, reference_bars_json)
     existing_json = tracks_to_compact_context(existing_tracks, loop_bars=settings.bars)
 
@@ -180,6 +242,7 @@ def build_refine_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
+    resolved_role: MusicalRole | None = None,
 ) -> str:
     """Build the user message for refining an existing track while preserving loop lock."""
     target_bars_count = target_track.bars
@@ -194,7 +257,16 @@ def build_refine_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
+    active_role = (
+        resolved_role
+        if resolved_role is not None
+        else resolve_refine_musical_role(refinement_prompt, target_track, instrument)
+    )
+    genre_section = _genre_guidance_block(
+        genre,
+        key_root=settings.key_root,
+        resolved_role=active_role,
+    )
     ref_section = _reference_block(reference_name, reference_bars_json)
     others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
 
@@ -223,6 +295,7 @@ def build_extend_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
+    resolved_role: MusicalRole | None = None,
 ) -> str:
     """Build the user message for extending a 4-bar track into bars 5-8 with A' variation."""
     original_bars = json.dumps(
@@ -236,7 +309,16 @@ def build_extend_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    genre_section = _genre_guidance_block(genre, key_root=settings.key_root, jev_role=None)
+    active_role = (
+        resolved_role
+        if resolved_role is not None
+        else resolve_musical_role(None, target_track.prompt, instrument)
+    )
+    genre_section = _genre_guidance_block(
+        genre,
+        key_root=settings.key_root,
+        resolved_role=active_role,
+    )
     ref_section = _reference_block(reference_name, reference_bars_json)
     others_json = tracks_to_compact_context(other_tracks, loop_bars=8)
     original_prompt_line = (
@@ -294,6 +376,28 @@ def build_suggestions_user_prompt(
     mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
     genre_pack = GENRES_BY_ID.get(settings.genre) if settings.genre != "auto" else None
     genre_text = genre_pack.label if genre_pack is not None else "Auto / Open"
+    genre_guidance = ""
+    if genre_pack is not None:
+        present_roles = {
+            role
+            for role in (_infer_track_role(track) for track in existing_tracks)
+            if role is not None
+        }
+        missing_roles = [role for role in _SUGGESTION_CORE_ROLES if role not in present_roles]
+        if not missing_roles and "counter_melody" not in present_roles:
+            missing_roles = ["counter_melody"]
+        role_hints = [
+            f"{role} ({', '.join(genre_pack.role_recipes[role].preferred_instruments)})"
+            for role in missing_roles
+            if role in genre_pack.role_recipes
+        ]
+        missing_line = (
+            f"\nMissing roles & preferred instruments: {'; '.join(role_hints)}."
+            if role_hints
+            else ""
+        )
+        genre_guidance = f"\nGenre feel: {genre_pack.description}{missing_line}"
+
     chord_block = format_chord_chart_for_prompt(settings.chords, bars=settings.bars)
     chord_section = f"\n{chord_block}\n" if chord_block else ""
 
@@ -324,7 +428,7 @@ def build_suggestions_user_prompt(
     return (
         f"Loop settings: Key = {settings.key_root} {mode_label}, "
         f"Tempo = {settings.bpm} BPM, {settings.bars} bars of 4/4, Genre = {genre_text}."
-        f"{chord_section}\n"
+        f"{genre_guidance}{chord_section}\n"
         f"Existing layers:\n{layers_block}"
         f"{exclude_section}\n"
         "Suggest 4 complementary next-layer ideas as JSON."

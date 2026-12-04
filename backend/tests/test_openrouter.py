@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from bar1_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
+from bar1_backend.genres import format_few_shot_example, get_genre
 from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
@@ -1286,3 +1287,245 @@ async def test_implied_chord_inference_ignores_stale_bars_5_to_8_when_loop_bars_
     assert "Inferred 4-bar Chord Chart" in captured_prompts[0]
     assert "Bar 1: Dm" in captured_prompts[0]
     assert "Cm" not in captured_prompts[0]
+
+
+@pytest.mark.anyio
+async def test_generate_track_injects_avoid_rules_role_focus_and_arp_few_shot() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "Euphoric Arp",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Driving 16th D minor trance arp",
+                "bars": {
+                    "1": [["D4", 0.0, 0.25, 86], ["A4", 0.5, 0.25, 82], ["F5", 1.0, 0.25, 90]],
+                    "2": [["D4", 0.0, 0.25, 86], ["A4", 0.5, 0.25, 82], ["F5", 1.0, 0.25, 90]],
+                    "3": [["Bb4", 0.0, 0.25, 88], ["F5", 0.5, 0.25, 84], ["D5", 1.0, 0.25, 90]],
+                    "4": [["C5", 0.0, 0.25, 86], ["G5", 0.5, 0.25, 84], ["E5", 1.0, 0.25, 88]],
+                },
+            }
+        )
+
+    genre = get_genre("classic_trance")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.generate_track(
+            settings=LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4),
+            prompt="Driving 16th arp",
+            instrument_id=None,
+            existing_tracks=[],
+            jev_role=None,
+            genre=genre,
+        )
+
+    assert len(captured_bodies) == 1
+    user_msg = captured_bodies[0]["messages"][-1]["content"]
+    assert "Avoid:" in user_msg
+    assert genre.avoid_rules in user_msg
+    assert "Role focus (arp):" in user_msg
+    assert "lead_2_sawtooth" in user_msg
+    assert format_few_shot_example(genre, target_key_root="D", role="arp") in user_msg
+    assert format_few_shot_example(genre, target_key_root="D", role="chords") not in user_msg
+
+
+@pytest.mark.anyio
+async def test_refine_and_extend_resolve_role_and_inject_avoid_rules_and_role_focus() -> None:
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured_prompts.append(body["messages"][-1]["content"])
+        if len(captured_prompts) in (1, 3):
+            return _chat_completion_response(
+                {
+                    "name": "Trance Bass",
+                    "instrument_id": "synth_bass_1",
+                    "musical_summary": "Rolling D minor off-beat octave bass",
+                    "bars": {
+                        "1": [["D2", 0.5, 0.25, 102], ["D3", 1.5, 0.25, 96]],
+                        "2": [["Bb1", 0.5, 0.25, 102], ["Bb2", 1.5, 0.25, 96]],
+                        "3": [["F2", 0.5, 0.25, 100], ["F3", 1.5, 0.25, 94]],
+                        "4": [["C2", 0.5, 0.25, 100], ["A2", 1.5, 0.25, 94]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "musical_summary": "8-bar euphoric arp extension",
+                "bars": {
+                    "5": [["D4", 0.0, 0.25, 88], ["A4", 0.5, 0.25, 84]],
+                    "6": [["Bb4", 0.0, 0.25, 88], ["F5", 0.5, 0.25, 86]],
+                    "7": [["F4", 0.0, 0.25, 86], ["C5", 0.5, 0.25, 84]],
+                    "8": [["C5", 0.0, 0.25, 90], ["A4", 3.0, 0.25, 86]],
+                },
+            }
+        )
+
+    genre = get_genre("classic_trance")
+    settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance")
+    bass_track = TrackData(
+        id="t-bass",
+        name="Trance Bass",
+        instrument_id="synth_bass_1",
+        prompt="Rolling bass",
+        bars=4,
+        notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=98)],
+    )
+    arp_track = TrackData(
+        id="t-arp",
+        name="Trance Arp",
+        instrument_id="pizzicato_strings",
+        prompt="Euphoric 16th arp sequence",
+        bars=4,
+        notes=[NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=0.25, velocity=86)],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.refine_track(
+            settings=settings,
+            target_track=bass_track,
+            refinement_prompt="make the octave gallop punchier",
+            other_tracks=[],
+            genre=genre,
+        )
+        await client.extend_track(
+            settings=settings,
+            target_track=arp_track,
+            other_tracks=[],
+            genre=genre,
+        )
+        chords_track = TrackData(
+            id="t-chords",
+            name="Warm Keys",
+            instrument_id="electric_piano_1",
+            prompt="Euphoric minor chords",
+            bars=4,
+            notes=[NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=2.0, velocity=80)],
+        )
+        await client.refine_track(
+            settings=settings,
+            target_track=chords_track,
+            refinement_prompt="make it tighter",
+            other_tracks=[],
+            instrument_id="synth_bass_1",
+            genre=genre,
+        )
+
+    assert len(captured_prompts) == 3
+    refine_prompt, extend_prompt, switched_inst_prompt = captured_prompts
+    assert "Avoid:" in refine_prompt
+    assert genre.avoid_rules in refine_prompt
+    assert "Role focus (bass):" in refine_prompt
+    assert format_few_shot_example(genre, target_key_root="D", role="bass") in refine_prompt
+
+    assert "Avoid:" in extend_prompt
+    assert genre.avoid_rules in extend_prompt
+    assert "Role focus (arp):" in extend_prompt
+    assert format_few_shot_example(genre, target_key_root="D", role="arp") in extend_prompt
+
+    assert "Role focus (bass):" in switched_inst_prompt
+
+
+@pytest.mark.anyio
+async def test_suggest_next_ideas_injects_genre_description_missing_roles_and_instruments() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "ideas": [
+                    {
+                        "label": "Supersaw chords",
+                        "instrument_id": "string_ensemble_1",
+                        "prompt": "Sustained minor add9 swells across bars 1-4.",
+                    },
+                    {
+                        "label": "16th gated arp",
+                        "instrument_id": "lead_2_sawtooth",
+                        "prompt": "Driving 16th-note trance arpeggio.",
+                    },
+                ]
+            }
+        )
+
+    genre = get_genre("classic_trance")
+    existing_bass = TrackData(
+        id="t-bass",
+        name="Trance Bass",
+        instrument_id="synth_bass_1",
+        prompt="Rolling 16th bass",
+        musical_summary="Off-beat octave sub bass",
+        notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=98)],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.suggest_next_ideas(
+            settings=LoopSettings(
+                key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance"
+            ),
+            existing_tracks=[existing_bass],
+        )
+
+    assert len(captured_bodies) == 1
+    user_msg = captured_bodies[0]["messages"][-1]["content"]
+    assert genre.description in user_msg
+    missing_lines = [line for line in user_msg.splitlines() if "Missing roles" in line]
+    assert len(missing_lines) == 1
+    missing_line = missing_lines[0]
+    assert "bass (" not in missing_line
+    for missing_role in ("chords", "melody", "arp", "pad"):
+        assert missing_role in missing_line
+        for inst_id in genre.role_recipes[missing_role].preferred_instruments:
+            assert inst_id in missing_line
+
+    # When all 5 core roles exist, suggest counter_melody
+    full_core = [
+        existing_bass,
+        TrackData(
+            id="t-chords",
+            name="Chords",
+            instrument_id="string_ensemble_1",
+            prompt="Chords",
+            notes=[],
+        ),
+        TrackData(
+            id="t-melody",
+            name="Lead",
+            instrument_id="lead_2_sawtooth",
+            prompt="Lead melody",
+            notes=[],
+        ),
+        TrackData(
+            id="t-arp", name="Arp", instrument_id="pizzicato_strings", prompt="16th arp", notes=[]
+        ),
+        TrackData(id="t-pad", name="Pad", instrument_id="pad_2_warm", prompt="Warm pad", notes=[]),
+    ]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.suggest_next_ideas(
+            settings=LoopSettings(
+                key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance"
+            ),
+            existing_tracks=full_core,
+        )
+
+    full_user_msg = captured_bodies[1]["messages"][-1]["content"]
+    assert "counter_melody" in full_user_msg

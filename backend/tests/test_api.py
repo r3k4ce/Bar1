@@ -604,3 +604,280 @@ def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
     assert refine_usage["routed_via"] == "jev_assisted_llm"
     assert refine_usage["critic_repaired"] is True
     assert refine_usage["critic_clamped"] == 3
+
+
+def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
+    monkeypatch, tmp_path
+) -> None:
+    lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
+    rag_calls: list[dict[str, object]] = []
+    orig_retrieve = lib.retrieve_reference_context
+
+    def spy_retrieve(
+        genre_id,
+        reference_id,
+        target_key_root,
+        role=None,
+        key_mode=None,
+    ):
+        rag_calls.append(
+            {
+                "genre_id": genre_id,
+                "reference_id": reference_id,
+                "target_key_root": target_key_root,
+                "role": role,
+                "key_mode": key_mode,
+            }
+        )
+        return orig_retrieve(
+            genre_id=genre_id,
+            reference_id=reference_id,
+            target_key_root=target_key_root,
+            role=role,
+            key_mode=key_mode,
+        )
+
+    monkeypatch.setattr(lib, "retrieve_reference_context", spy_retrieve)
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
+
+    async def no_jev_plan(*_args, **_kwargs):
+        return None
+
+    async def no_jev_refine(*_args, **_kwargs):
+        return None
+
+    captured_refs: list[tuple[str | None, str | None]] = []
+
+    async def fake_gen(
+        self,
+        settings,
+        prompt,
+        instrument_id,
+        existing_tracks,
+        model=None,
+        jev_role=None,
+        jev_density_label=None,
+        genre=None,
+        reference_name=None,
+        reference_bars_json=None,
+    ):
+        captured_refs.append((reference_name, reference_bars_json))
+        return _sample_track(), UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_refine(
+        self,
+        settings,
+        target_track,
+        refinement_prompt,
+        other_tracks,
+        instrument_id=None,
+        model=None,
+        genre=None,
+        reference_name=None,
+        reference_bars_json=None,
+    ):
+        captured_refs.append((reference_name, reference_bars_json))
+        return target_track, UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_extend(
+        self,
+        settings,
+        target_track,
+        other_tracks,
+        model=None,
+        genre=None,
+        reference_name=None,
+        reference_bars_json=None,
+    ):
+        captured_refs.append((reference_name, reference_bars_json))
+        return target_track.model_copy(update={"bars": 8}), UsageStats(
+            model="deepseek/deepseek-v4.1-flash"
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", no_jev_plan)
+    monkeypatch.setattr(JevClient, "classify_refinement", no_jev_refine)
+    monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
+
+    client = TestClient(app)
+
+    # 1. Generate bass in classic_trance must retrieve classic_trance bass starter, not arp
+    res_gen_bass = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "prompt": "Rolling 16th bassline",
+            "instrument_id": "synth_bass_1",
+            "existing_tracks": [],
+            "reference_id": "auto",
+        },
+    )
+    assert res_gen_bass.status_code == 200
+
+    # 2. Generate arp in classic_trance (instrument auto) resolves "arp" from prompt
+    res_gen_arp = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "dorian",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "prompt": "Driving 16th arp",
+            "instrument_id": None,
+            "existing_tracks": [],
+            "reference_id": "auto",
+        },
+    )
+    assert res_gen_arp.status_code == 200
+
+    # 3. Refine chords track in classic_trance passes role="chords" and key_mode
+    chords_track = _sample_track().model_copy(update={"prompt": "Euphoric trance chords"})
+    res_refine = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "target_track": chords_track.model_dump(),
+            "refinement_prompt": "open up voicings in bar 4",
+            "other_tracks": [],
+            "reference_id": "auto",
+        },
+    )
+    assert res_refine.status_code == 200
+
+    # 4. Extend bass track in classic_trance passes role="bass" and key_mode
+    bass_track = TrackData(
+        id="t-bass",
+        name="Trance Bass",
+        instrument_id="synth_bass_1",
+        prompt="Rolling 16th bass",
+        bars=4,
+        notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=96)],
+    )
+    res_extend = client.post(
+        "/api/tracks/extend",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "target_track": bass_track.model_dump(),
+            "other_tracks": [],
+            "reference_id": "auto",
+        },
+    )
+    assert res_extend.status_code == 200
+
+    assert rag_calls == [
+        {
+            "genre_id": "classic_trance",
+            "reference_id": "auto",
+            "target_key_root": "D",
+            "role": "bass",
+            "key_mode": "minor",
+        },
+        {
+            "genre_id": "classic_trance",
+            "reference_id": "auto",
+            "target_key_root": "D",
+            "role": "arp",
+            "key_mode": "dorian",
+        },
+        {
+            "genre_id": "classic_trance",
+            "reference_id": "auto",
+            "target_key_root": "D",
+            "role": "chords",
+            "key_mode": "minor",
+        },
+        {
+            "genre_id": "classic_trance",
+            "reference_id": "auto",
+            "target_key_root": "D",
+            "role": "bass",
+            "key_mode": "minor",
+        },
+    ]
+    assert [name for name, _bars in captured_refs] == [
+        "Starter: Classic Trance Rolling Bass",
+        "Starter: Classic Trance 16th Arp",
+        "Starter: Classic Trance Supersaw Chords",
+        "Starter: Classic Trance Rolling Bass",
+    ]
+
+
+def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
+    monkeypatch, tmp_path
+) -> None:
+    lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
+    client = TestClient(app)
+
+    mid = mido.MidiFile(type=1, ticks_per_beat=480)
+    meta = mido.MidiTrack(
+        [
+            mido.MetaMessage("key_signature", key="Cm", time=0),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    tr = mido.MidiTrack(
+        [
+            mido.Message("note_on", note=36, velocity=95, channel=0, time=0),
+            mido.Message("note_off", note=36, velocity=0, channel=0, time=240),
+            mido.Message("note_on", note=39, velocity=90, channel=0, time=120),
+            mido.Message("note_off", note=39, velocity=0, channel=0, time=240),
+            mido.Message("note_on", note=43, velocity=92, channel=0, time=120),
+            mido.Message("note_off", note=43, velocity=0, channel=0, time=240),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    mid.tracks.extend([meta, tr])
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    raw_mid = buf.getvalue()
+
+    auto_res = client.post(
+        "/api/references/upload",
+        files={"file": ("sub.mid", raw_mid, "audio/midi")},
+        data={"genre_id": "classic_trance", "name": "Auto Bass"},
+    )
+    assert auto_res.status_code == 200
+    auto_body = auto_res.json()
+    assert auto_body["role"] == "bass"
+    assert auto_body["mode_family"] == "minor"
+
+    override_res = client.post(
+        "/api/references/upload",
+        files={"file": ("sub.mid", raw_mid, "audio/midi")},
+        data={"genre_id": "classic_trance", "name": "Forced Arp", "role": "arp"},
+    )
+    assert override_res.status_code == 200
+    override_body = override_res.json()
+    assert override_body["role"] == "arp"
+    assert override_body["mode_family"] == "minor"
+
+    bad_res = client.post(
+        "/api/references/upload",
+        files={"file": ("sub.mid", raw_mid, "audio/midi")},
+        data={"genre_id": "classic_trance", "role": "laser_kazoo"},
+    )
+    assert bad_res.status_code == 400
+    assert "role" in bad_res.json()["detail"].lower()
