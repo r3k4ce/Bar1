@@ -94,6 +94,13 @@ Rules:
 _SUGGESTION_CORE_ROLES: tuple[MusicalRole, ...] = ("chords", "bass", "melody", "arp", "pad")
 
 
+class _UnsetType:
+    """Sentinel distinguishing omitted optional role arguments from explicit None."""
+
+
+_UNSET = _UnsetType()
+
+
 def resolve_refine_musical_role(
     refinement_prompt: str,
     target_track: TrackData,
@@ -184,7 +191,7 @@ def build_generate_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
-    resolved_role: MusicalRole | None = None,
+    resolved_role: MusicalRole | _UnsetType | None = _UNSET,
 ) -> str:
     """Build the user message for generating a brand-new track layer."""
     instrument_directive = (
@@ -207,10 +214,10 @@ def build_generate_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    active_role = (
-        resolved_role
-        if resolved_role is not None
-        else resolve_musical_role(jev_role, prompt, instrument)
+    active_role: MusicalRole | None = (
+        resolve_musical_role(jev_role, prompt, instrument)
+        if isinstance(resolved_role, _UnsetType)
+        else resolved_role
     )
     genre_section = _genre_guidance_block(
         genre,
@@ -242,7 +249,7 @@ def build_refine_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
-    resolved_role: MusicalRole | None = None,
+    resolved_role: MusicalRole | _UnsetType | None = _UNSET,
 ) -> str:
     """Build the user message for refining an existing track while preserving loop lock."""
     target_bars_count = target_track.bars
@@ -257,10 +264,15 @@ def build_refine_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    active_role = (
-        resolved_role
-        if resolved_role is not None
-        else resolve_refine_musical_role(refinement_prompt, target_track, instrument)
+    active_role: MusicalRole | None = (
+        resolve_refine_musical_role(
+            refinement_prompt,
+            target_track,
+            instrument,
+            requested_instrument_id=instrument.id,
+        )
+        if isinstance(resolved_role, _UnsetType)
+        else resolved_role
     )
     genre_section = _genre_guidance_block(
         genre,
@@ -295,7 +307,7 @@ def build_extend_user_prompt(
     reference_bars_json: str | None = None,
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
-    resolved_role: MusicalRole | None = None,
+    resolved_role: MusicalRole | _UnsetType | None = _UNSET,
 ) -> str:
     """Build the user message for extending a 4-bar track into bars 5-8 with A' variation."""
     original_bars = json.dumps(
@@ -309,10 +321,10 @@ def build_extend_user_prompt(
         effective_chords=effective_chords,
         chords_inferred=chords_inferred,
     )
-    active_role = (
-        resolved_role
-        if resolved_role is not None
-        else resolve_musical_role(None, target_track.prompt, instrument)
+    active_role: MusicalRole | None = (
+        resolve_musical_role(None, target_track.prompt, instrument)
+        if isinstance(resolved_role, _UnsetType)
+        else resolved_role
     )
     genre_section = _genre_guidance_block(
         genre,

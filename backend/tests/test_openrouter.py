@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
-from bar1_backend.catalog import DEFAULT_SUGGESTIONS_MODEL
+from bar1_backend.catalog import DEFAULT_SUGGESTIONS_MODEL, INSTRUMENTS_BY_ID
 from bar1_backend.genres import format_few_shot_example, get_genre
 from bar1_backend.openrouter import (
     GenerationParseError,
@@ -15,6 +15,7 @@ from bar1_backend.openrouter import (
     OpenRouterRequestError,
     extract_json_object,
 )
+from bar1_backend.prompts import build_refine_user_prompt
 from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData
 
 
@@ -1529,3 +1530,66 @@ async def test_suggest_next_ideas_injects_genre_description_missing_roles_and_in
 
     full_user_msg = captured_bodies[1]["messages"][-1]["content"]
     assert "counter_melody" in full_user_msg
+
+
+@pytest.mark.anyio
+async def test_refine_track_switching_to_unspecialized_instrument_clears_prior_role_focus() -> None:
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured_prompts.append(body["messages"][-1]["content"])
+        return _chat_completion_response(
+            {
+                "name": "Warm Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Soft D minor Rhodes figure",
+                "bars": {
+                    "1": [["D4", 0.0, 2.0, 74]],
+                    "2": [["F4", 0.0, 2.0, 72]],
+                    "3": [["G4", 0.0, 2.0, 74]],
+                    "4": [["A4", 0.0, 2.0, 76]],
+                },
+            }
+        )
+
+    genre = get_genre("classic_trance")
+    settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance")
+    bass_track = TrackData(
+        id="t-bass",
+        name="Trance Bass",
+        instrument_id="synth_bass_1",
+        prompt="Rolling bass",
+        bars=4,
+        notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=98)],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        await client.refine_track(
+            settings=settings,
+            target_track=bass_track,
+            refinement_prompt="softer Rhodes tone",
+            other_tracks=[],
+            instrument_id="electric_piano_1",
+            genre=genre,
+        )
+
+    assert len(captured_prompts) == 1
+    captured_prompt = captured_prompts[0]
+    assert "Avoid:" in captured_prompt
+    assert "Role focus (bass)" not in captured_prompt
+    assert format_few_shot_example(genre, target_key_root="D", role="bass") not in captured_prompt
+
+    direct_prompt = build_refine_user_prompt(
+        settings=settings,
+        target_track=bass_track,
+        refinement_prompt="softer Rhodes tone",
+        other_tracks=[],
+        instrument=INSTRUMENTS_BY_ID["electric_piano_1"],
+        genre=genre,
+    )
+    assert "Role focus (bass)" not in direct_prompt
