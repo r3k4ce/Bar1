@@ -11,7 +11,15 @@ from typing import Any
 
 import mido
 
+from bar1_backend.catalog import (
+    MUSICAL_ROLES,
+    KeyMode,
+    ModeFamily,
+    MusicalRole,
+    mode_family_for_key_mode,
+)
 from bar1_backend.genres import GENRES_BY_ID
+from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS
 from bar1_backend.schemas import ReferenceClipMeta
 from bar1_backend.theory import (
     BEATS_PER_BAR,
@@ -30,17 +38,33 @@ _DEFAULT_BUILTIN_DIR = _PACKAGE_DIR / "reference_midis"
 _DEFAULT_UPLOADS_DIR = _PACKAGE_DIR.parents[2] / "reference_midis" / "uploads"
 
 _KEY_ROOT_PREFIX_RE = re.compile(r"^([A-G][#b]?)")
+_COMPATIBLE_ROLES: dict[MusicalRole, frozenset[MusicalRole]] = {
+    "bass": frozenset({"bass"}),
+    "chords": frozenset({"chords"}),
+    "pad": frozenset({"pad", "chords"}),
+    "arp": frozenset({"arp"}),
+    "melody": frozenset({"melody"}),
+    "counter_melody": frozenset({"counter_melody", "melody"}),
+}
 
 
 def _quantize_quarter(value: float, step: float = 0.25) -> float:
     return round(round(value / step) * step, 4)
 
 
-def parse_midi_reference_bytes(
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _extract_midi_notes(
     raw_bytes: bytes,
     max_bars: int = MAX_REFERENCE_BARS,
-) -> tuple[dict[str, list[list[Any]]], str, int]:
-    """Parse raw .mid bytes into compact bar tuples (up to max_bars), root key, and count."""
+) -> tuple[list[tuple[float, int, float, int]], str, bool, bool]:
+    """Parse raw .mid bytes into unquantized `(start_beat, midi, dur_beats, vel)` events."""
     try:
         midi_file = mido.MidiFile(file=io.BytesIO(raw_bytes))
     except Exception as exc:
@@ -48,6 +72,8 @@ def parse_midi_reference_bytes(
 
     tpb = max(1, midi_file.ticks_per_beat)
     detected_root = "C"
+    has_key_sig = False
+    key_sig_is_minor = False
     max_beats = float(max_bars * BEATS_PER_BAR)
 
     extracted: list[tuple[float, int, float, int]] = []
@@ -61,6 +87,8 @@ def parse_midi_reference_bytes(
                 match = _KEY_ROOT_PREFIX_RE.match(raw_key)
                 if match:
                     detected_root = match.group(1)
+                    has_key_sig = True
+                    key_sig_is_minor = raw_key.endswith("m")
             elif msg.type == "note_on" and msg.velocity > 0:
                 channel = getattr(msg, "channel", 0)
                 if channel == 9:
@@ -72,17 +100,38 @@ def parse_midi_reference_bytes(
                 if started is None:
                     continue
                 start_tick, velocity = started
-                start_beat = _quantize_quarter(start_tick / tpb)
-                if start_beat >= max_beats:
+                start_beat = start_tick / tpb
+                if _quantize_quarter(start_beat) >= max_beats:
                     continue
-                dur_beats = max(0.25, _quantize_quarter((abs_ticks - start_tick) / tpb))
+                dur_beats = max(0.0625, (abs_ticks - start_tick) / tpb)
                 extracted.append((start_beat, msg.note, dur_beats, velocity))
 
     if not extracted:
         raise ValueError("MIDI file contained no pitched notes within the first bars.")
 
     extracted.sort(key=lambda item: (item[0], item[1]))
-    trimmed = extracted[:MAX_REFERENCE_NOTES]
+    return extracted, detected_root, has_key_sig, key_sig_is_minor
+
+
+def parse_midi_reference_bytes(
+    raw_bytes: bytes,
+    max_bars: int = MAX_REFERENCE_BARS,
+) -> tuple[dict[str, list[list[Any]]], str, int]:
+    """Parse raw .mid bytes into compact bar tuples (up to max_bars), root key, and count."""
+    extracted, detected_root, _has_key_sig, _is_minor = _extract_midi_notes(
+        raw_bytes, max_bars=max_bars
+    )
+    quantized = [
+        (
+            _quantize_quarter(start_beat),
+            midi_note,
+            max(0.25, _quantize_quarter(dur_beats)),
+            velocity,
+        )
+        for start_beat, midi_note, dur_beats, velocity in extracted
+    ]
+    quantized.sort(key=lambda item: (item[0], item[1]))
+    trimmed = quantized[:MAX_REFERENCE_NOTES]
 
     bars: dict[str, list[list[Any]]] = {}
     for start_beat, midi_note, dur_beats, velocity in trimmed:
@@ -92,6 +141,71 @@ def parse_midi_reference_bytes(
             [midi_to_pitch(midi_note), beat_in_bar, dur_beats, velocity]
         )
     return bars, detected_root, len(trimmed)
+
+
+def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily]:
+    """Heuristically classify a MIDI clip's musical role and minor/major mode family."""
+    events, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(raw_bytes)
+
+    root_pc = (root_semitone(detected_root) % 12) if has_key_sig else (events[0][1] % 12)
+    minor_score = 0
+    major_score = 0
+    for _start, midi_note, _dur, _vel in events:
+        interval = (midi_note - root_pc) % 12
+        if interval == 3:
+            minor_score += 2
+        elif interval in {8, 10}:
+            minor_score += 1
+        elif interval == 4:
+            major_score += 2
+        elif interval in {9, 11}:
+            major_score += 1
+
+    if minor_score > major_score:
+        mode_family: ModeFamily = "minor"
+    elif major_score > minor_score:
+        mode_family = "major"
+    else:
+        mode_family = "minor" if key_sig_is_minor else "major"
+
+    clusters: list[list[tuple[float, int, float, int]]] = []
+    for event in events:
+        if clusters and event[0] - clusters[-1][0][0] <= 0.08 + 1e-9:
+            clusters[-1].append(event)
+        else:
+            clusters.append([event])
+
+    poly_notes = sum(len(cluster) for cluster in clusters if len(cluster) >= 2)
+    poly_note_ratio = poly_notes / len(events)
+    poly_cluster_ratio = sum(1 for cluster in clusters if len(cluster) >= 2) / len(clusters)
+
+    durations = [dur for _start, _midi, dur, _vel in events]
+    median_dur = _median(durations)
+    mean_dur = sum(durations) / len(durations)
+
+    if poly_note_ratio >= 0.40 or poly_cluster_ratio >= 0.35:
+        role: MusicalRole = "pad" if median_dur >= 2.0 else "chords"
+        return role, mode_family
+
+    pitches = [float(midi) for _start, midi, _dur, _vel in events]
+    median_midi = _median(pitches)
+    max_midi = max(pitches)
+    if median_midi <= 53.0 and max_midi <= 58.0:
+        return "bass", mode_family
+
+    span_bars = max(1, int(max(start for start, _midi, _dur, _vel in events) // BEATS_PER_BAR) + 1)
+    notes_per_bar = len(events) / span_bars
+    cluster_starts = [cluster[0][0] for cluster in clusters]
+    iois = [cluster_starts[idx + 1] - cluster_starts[idx] for idx in range(len(cluster_starts) - 1)]
+    short_dur_ratio = sum(1 for dur in durations if dur <= 0.5 + 1e-9) / len(durations)
+    short_ioi_ratio = (sum(1 for gap in iois if gap <= 0.55 + 1e-9) / len(iois)) if iois else 0.0
+
+    if (notes_per_bar >= 5.0 and short_dur_ratio >= 0.75 and mean_dur <= 0.58) or (
+        notes_per_bar >= 6.0 and short_ioi_ratio >= 0.70 and mean_dur <= 1.05
+    ):
+        return "arp", mode_family
+
+    return "melody", mode_family
 
 
 def _transpose_reference_bars(
@@ -123,7 +237,7 @@ def _transpose_reference_bars(
 
 
 def _compile_starter_midi(
-    notes: list[tuple[int, float, float, int]],
+    notes: tuple[tuple[int, float, float, int], ...] | list[tuple[int, float, float, int]],
     program: int,
     key_sig: str = "Cm",
 ) -> bytes:
@@ -163,166 +277,6 @@ def _compile_starter_midi(
     return buf.getvalue()
 
 
-_STARTER_SPECS: tuple[tuple[str, str, str, int, str, list[tuple[int, float, float, int]]], ...] = (
-    (
-        "builtin-lofi",
-        "Starter: Neo-Soul Rhodes 9ths",
-        "lofi_neosoul",
-        4,
-        "Cm",
-        [
-            (60, 0.0, 2.5, 74),
-            (63, 0.0, 2.5, 78),
-            (67, 0.0, 2.5, 76),
-            (70, 0.0, 2.5, 72),
-            (74, 0.0, 2.5, 70),
-            (56, 3.5, 1.5, 78),
-            (60, 3.5, 1.5, 74),
-            (63, 3.5, 1.5, 76),
-            (67, 3.5, 1.5, 72),
-            (53, 5.5, 2.0, 76),
-            (56, 5.5, 2.0, 74),
-            (60, 5.5, 2.0, 78),
-            (63, 5.5, 2.0, 72),
-        ],
-    ),
-    (
-        "builtin-deep-house",
-        "Starter: Deep House Dorian Stabs",
-        "deep_house",
-        4,
-        "Cm",
-        [
-            (63, 0.75, 0.5, 90),
-            (67, 0.75, 0.5, 86),
-            (70, 0.75, 0.5, 84),
-            (74, 0.75, 0.5, 82),
-            (63, 2.5, 0.75, 92),
-            (67, 2.5, 0.75, 88),
-            (70, 2.5, 0.75, 86),
-            (65, 4.0, 0.5, 84),
-            (68, 4.0, 0.5, 82),
-            (72, 4.0, 0.5, 86),
-            (63, 7.25, 0.5, 78),
-            (67, 7.25, 0.5, 76),
-        ],
-    ),
-    (
-        "builtin-jazz",
-        "Starter: Jazz ii-V-I Comping",
-        "jazz_swing",
-        0,
-        "C",
-        [
-            (53, 0.0, 0.75, 76),
-            (60, 0.0, 0.75, 74),
-            (64, 0.0, 0.75, 78),
-            (53, 1.5, 1.25, 84),
-            (60, 1.5, 1.25, 80),
-            (64, 1.5, 1.25, 82),
-            (53, 4.5, 0.5, 74),
-            (59, 4.5, 0.5, 78),
-            (64, 4.5, 0.5, 76),
-            (53, 6.5, 1.0, 82),
-            (59, 6.5, 1.0, 80),
-            (64, 6.5, 1.0, 84),
-        ],
-    ),
-    (
-        "builtin-bossa",
-        "Starter: Bossa Clave Nylon",
-        "bossa_nova",
-        24,
-        "C",
-        [
-            (64, 0.0, 0.75, 76),
-            (67, 0.0, 0.75, 74),
-            (71, 0.0, 0.75, 72),
-            (64, 1.5, 1.0, 82),
-            (67, 1.5, 1.0, 78),
-            (71, 1.5, 1.0, 76),
-            (64, 3.0, 0.75, 78),
-            (67, 3.0, 0.75, 74),
-            (64, 4.5, 0.75, 74),
-            (67, 4.5, 0.75, 72),
-            (64, 6.0, 1.0, 80),
-            (67, 6.0, 1.0, 76),
-            (64, 7.5, 0.5, 72),
-            (67, 7.5, 0.5, 70),
-        ],
-    ),
-    (
-        "builtin-funk",
-        "Starter: Funk 16th Pocket Bass",
-        "funk",
-        33,
-        "Cm",
-        [
-            (36, 0.0, 0.5, 108),
-            (36, 0.75, 0.25, 82),
-            (39, 1.5, 0.25, 88),
-            (43, 2.25, 0.25, 84),
-            (46, 2.75, 0.25, 92),
-            (48, 3.25, 0.35, 96),
-            (36, 4.0, 0.35, 104),
-            (41, 5.0, 0.5, 94),
-            (43, 6.5, 0.25, 86),
-            (46, 7.0, 0.25, 90),
-            (48, 7.5, 0.25, 94),
-        ],
-    ),
-    (
-        "builtin-synthwave",
-        "Starter: Synthwave Octave Pulse",
-        "synthwave",
-        38,
-        "Cm",
-        [
-            (36, 0.0, 0.35, 96),
-            (36, 0.5, 0.35, 88),
-            (48, 1.0, 0.35, 92),
-            (36, 1.5, 0.35, 88),
-            (36, 2.0, 0.35, 94),
-            (36, 2.5, 0.35, 86),
-            (48, 3.0, 0.35, 92),
-            (36, 3.5, 0.35, 88),
-            (32, 4.0, 0.35, 96),
-            (32, 4.5, 0.35, 88),
-            (44, 5.0, 0.35, 92),
-            (34, 7.5, 0.35, 88),
-        ],
-    ),
-    (
-        "builtin-classic-trance",
-        "Starter: Classic Trance 16th Arp",
-        "classic_trance",
-        81,
-        "Cm",
-        [
-            (72, 0.0, 0.25, 88),
-            (67, 0.25, 0.25, 78),
-            (75, 0.5, 0.25, 94),
-            (67, 0.75, 0.25, 78),
-            (74, 1.0, 0.25, 90),
-            (67, 1.25, 0.25, 78),
-            (75, 1.5, 0.25, 96),
-            (67, 1.75, 0.25, 80),
-            (72, 2.0, 0.25, 88),
-            (67, 2.25, 0.25, 78),
-            (75, 2.5, 0.25, 94),
-            (67, 2.75, 0.25, 80),
-            (77, 3.0, 0.25, 96),
-            (75, 3.25, 0.25, 90),
-            (74, 3.5, 0.5, 92),
-            (72, 4.0, 1.25, 98),
-            (70, 5.5, 0.5, 88),
-            (67, 6.0, 1.25, 94),
-            (75, 7.5, 0.5, 96),
-        ],
-    ),
-)
-
-
 class ReferenceLibrary:
     """Manages bundled starter and user-uploaded reference MIDI files."""
 
@@ -337,10 +291,12 @@ class ReferenceLibrary:
 
     def _ensure_starters(self) -> None:
         self._builtin_dir.mkdir(parents=True, exist_ok=True)
-        for ref_id, _name, _genre, program, key_sig, notes in _STARTER_SPECS:
-            target = self._builtin_dir / f"{ref_id}.mid"
+        for spec in STARTER_SPECS:
+            target = self._builtin_dir / f"{spec.id}.mid"
             if not target.exists():
-                target.write_bytes(_compile_starter_midi(notes, program=program, key_sig=key_sig))
+                target.write_bytes(
+                    _compile_starter_midi(spec.notes, program=spec.program, key_sig=spec.key_sig)
+                )
 
     def _index_path(self) -> Path:
         return self._uploads_dir / "index.json"
@@ -361,18 +317,19 @@ class ReferenceLibrary:
 
     def list_references(self) -> list[ReferenceClipMeta]:
         """List all bundled starter and user-uploaded reference MIDI clips."""
-        clips: list[ReferenceClipMeta] = []
-        for ref_id, name, genre_id, _prog, key_sig, notes in _STARTER_SPECS:
-            clips.append(
-                ReferenceClipMeta(
-                    id=ref_id,
-                    name=name,
-                    genre_id=genre_id,
-                    key_root=key_sig.rstrip("m"),
-                    note_count=len(notes),
-                    source="builtin",
-                )
+        clips: list[ReferenceClipMeta] = [
+            ReferenceClipMeta(
+                id=spec.id,
+                name=spec.name,
+                genre_id=spec.genre_id,
+                key_root=spec.key_sig.rstrip("m"),
+                note_count=len(spec.notes),
+                source="builtin",
+                role=spec.role,
+                mode_family=spec.mode_family,
             )
+            for spec in STARTER_SPECS
+        ]
         for entry in self._read_upload_index():
             try:
                 clips.append(ReferenceClipMeta.model_validate(entry))
@@ -386,8 +343,9 @@ class ReferenceLibrary:
         raw_bytes: bytes,
         genre_id: str | None = None,
         custom_name: str | None = None,
+        role: MusicalRole | None = None,
     ) -> ReferenceClipMeta:
-        """Validate, parse, and store a user-uploaded .mid reference file."""
+        """Validate, parse, auto-tag role/mode, and store a user-uploaded .mid reference file."""
         clean_name = Path(filename).name
         if not clean_name.lower().endswith((".mid", ".midi")):
             raise ValueError("Reference file must have a .mid or .midi extension.")
@@ -395,8 +353,13 @@ class ReferenceLibrary:
             raise ValueError("Reference MIDI file must be between 1 byte and 256 KB.")
         if genre_id and genre_id not in GENRES_BY_ID:
             genre_id = None
+        if role is not None and role not in MUSICAL_ROLES:
+            raise ValueError(f"Unsupported musical role: {role!r}")
 
         _bars, key_root, note_count = parse_midi_reference_bytes(raw_bytes)
+        detected_role, mode_family = detect_midi_role_and_mode(raw_bytes)
+        resolved_role: MusicalRole = role if role is not None else detected_role
+
         ref_id = f"up-{uuid.uuid4().hex[:10]}"
         self._uploads_dir.mkdir(parents=True, exist_ok=True)
         (self._uploads_dir / f"{ref_id}.mid").write_bytes(raw_bytes)
@@ -408,6 +371,8 @@ class ReferenceLibrary:
             key_root=key_root,
             note_count=note_count,
             source="upload",
+            role=resolved_role,
+            mode_family=mode_family,
         )
         entries = self._read_upload_index()
         entries.append(meta.model_dump())
@@ -440,20 +405,41 @@ class ReferenceLibrary:
         genre_id: str | None,
         reference_id: str | None,
         target_key_root: str,
+        role: MusicalRole | None = None,
+        key_mode: KeyMode | None = None,
     ) -> tuple[str | None, str | None]:
-        """Select the best matching reference MIDI clip and format transposed compact bars."""
+        """Select the best role-safe reference MIDI clip and format transposed compact bars."""
         if reference_id == "none":
             return None, None
 
         clips = self.list_references()
         selected: ReferenceClipMeta | None = None
         if reference_id and reference_id != "auto":
-            selected = next((clip for clip in clips if clip.id == reference_id), None)
-        elif genre_id:
-            # Prefer user uploads tagged with this genre over bundled starters.
-            uploads = [c for c in clips if c.source == "upload" and c.genre_id == genre_id]
-            builtins = [c for c in clips if c.source == "builtin" and c.genre_id == genre_id]
-            selected = uploads[0] if uploads else (builtins[0] if builtins else None)
+            resolved_id = LEGACY_STARTER_ALIASES.get(reference_id, reference_id)
+            selected = next((clip for clip in clips if clip.id == resolved_id), None)
+        elif genre_id and genre_id in GENRES_BY_ID:
+            if role is None:
+                candidates = [c for c in clips if c.genre_id == genre_id]
+            else:
+                allowed_roles = _COMPATIBLE_ROLES.get(role)
+                if allowed_roles is None:
+                    return None, None
+                candidates = [
+                    c for c in clips if c.genre_id == genre_id and c.role in allowed_roles
+                ]
+
+            if candidates:
+                target_mode_family: ModeFamily | None = (
+                    mode_family_for_key_mode(key_mode) if key_mode is not None else None
+                )
+                selected = max(
+                    candidates,
+                    key=lambda clip: (
+                        clip.source == "upload",
+                        (clip.role == "chords") if role is None else (clip.role == role),
+                        target_mode_family is not None and clip.mode_family == target_mode_family,
+                    ),
+                )
 
         if selected is None:
             return None, None
