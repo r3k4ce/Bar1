@@ -359,8 +359,10 @@ def test_resolve_musical_role_priority_keywords_and_instrument_fallback() -> Non
     lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
     rhodes_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
 
-    # 1. Valid jev_role takes highest priority.
+    # 1. Valid jev_role takes highest priority (including case/whitespace normalization).
     assert resolve_musical_role("arp", "Warm chords", bass_inst) == "arp"
+    assert resolve_musical_role(" ARP ", "Warm chords", bass_inst) == "arp"
+    assert resolve_musical_role(" Chords ", "Rolling bassline", None) == "chords"
     assert resolve_musical_role("counter_melody", "Grooving bassline", None) == "counter_melody"
 
     # Invalid/blank jev_role falls through to prompt keywords.
@@ -394,6 +396,44 @@ def test_resolve_musical_role_priority_keywords_and_instrument_fallback() -> Non
     assert resolve_musical_role(None, "Gentle accompaniment", None) is None
     assert resolve_musical_role(None, "   ", pad_inst) == "pad"
     assert resolve_musical_role(None, "", None) is None
+
+
+def test_resolve_musical_role_subject_position_and_companion_clauses() -> None:
+    rhodes_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
+
+    # Trailing companion/spacing clauses must not hijack the subject role.
+    assert (
+        resolve_musical_role(None, "Warm Rhodes chords leaving room for the bass", rhodes_inst)
+        == "chords"
+    )
+    assert resolve_musical_role(None, "Lead melody over 808 bass", None) == "melody"
+    assert resolve_musical_role(None, "Chords to sit above the bassline", rhodes_inst) == "chords"
+    assert (
+        resolve_musical_role(None, "Over the 808 bass, warm Rhodes chords", rhodes_inst) == "chords"
+    )
+    assert (
+        resolve_musical_role(
+            None,
+            "Over the 808 bass, warm Rhodes chords leaving room for the lead",
+            rhodes_inst,
+        )
+        == "chords"
+    )
+    assert resolve_musical_role(None, "Over the 808 bass", rhodes_inst) is None
+    assert resolve_musical_role(None, "Warm Rhodes leaving room for the bass", rhodes_inst) is None
+    assert resolve_musical_role(None, "make it sparser leaving room for the bass", None) is None
+
+    # Earliest position and tie-breaking within the subject clause.
+    assert resolve_musical_role(None, "Classic trance arpeggiator", None) == "arp"
+    assert resolve_musical_role(None, "synth pad chords", rhodes_inst) == "pad"
+    assert resolve_musical_role(None, "warm chord pad", rhodes_inst) == "pad"
+    assert resolve_musical_role(None, "arpeggiated chords", None) == "arp"
+    assert resolve_musical_role(None, "chord arpeggio", None) == "arp"
+    assert resolve_musical_role(None, "Supporting synth pad", None) == "pad"
+    assert resolve_musical_role(None, "Melodic bassline", None) == "bass"
+    assert resolve_musical_role(None, "Warm melodic Rhodes phrase", None) == "melody"
+    assert resolve_musical_role(None, "Deep sub-bass drone", None) == "bass"
+    assert resolve_musical_role(None, "808 swell", None) == "bass"
 
 
 def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:

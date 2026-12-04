@@ -1593,3 +1593,67 @@ async def test_refine_track_switching_to_unspecialized_instrument_clears_prior_r
         genre=genre,
     )
     assert "Role focus (bass)" not in direct_prompt
+
+
+@pytest.mark.anyio
+async def test_refine_track_companion_bass_clause_on_rhodes_does_not_clamp_chords() -> None:
+    captured_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_bodies.append(json.loads(request.content))
+        return _chat_completion_response(
+            {
+                "name": "Warm Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Open D minor Rhodes chord voicings",
+                "bars": {
+                    "1": [["D4", 0.0, 2.0, 82], ["F4", 0.0, 2.0, 80], ["A4", 0.0, 2.0, 78]],
+                    "2": [["Bb3", 0.0, 2.0, 82], ["D4", 0.0, 2.0, 80], ["F4", 0.0, 2.0, 78]],
+                    "3": [["F4", 0.0, 2.0, 82], ["A4", 0.0, 2.0, 80], ["C5", 0.0, 2.0, 78]],
+                    "4": [["C4", 0.0, 2.0, 82], ["E4", 0.0, 2.0, 80], ["G4", 0.0, 2.0, 78]],
+                },
+            }
+        )
+
+    genre = get_genre("classic_trance")
+    settings = LoopSettings(
+        key_root="D",
+        key_mode="minor",
+        bpm=138,
+        bars=4,
+        genre="classic_trance",
+        chords=["Dm", "Bb", "F", "C"],
+    )
+    rhodes_track = TrackData(
+        id="t-rhodes",
+        name="Warm Rhodes",
+        instrument_id="electric_piano_1",
+        prompt="Warm Rhodes chords leaving room for the bass",
+        bars=4,
+        notes=[
+            NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=2.0, velocity=82),
+            NoteEvent(midi=65, pitch="F4", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=69, pitch="A4", start_beat=0.0, duration_beats=2.0, velocity=78),
+        ],
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        refined, usage = await client.refine_track(
+            settings=settings,
+            target_track=rhodes_track,
+            refinement_prompt="lift the top notes in bar 4",
+            other_tracks=[],
+            genre=genre,
+        )
+
+    assert len(captured_bodies) == 1
+    user_msg = captured_bodies[0]["messages"][-1]["content"]
+    assert "Role focus (chords):" in user_msg
+    assert "Role focus (bass):" not in user_msg
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 0
+    assert len(refined.notes) == 12

@@ -911,28 +911,50 @@ GENRES: tuple[GenrePack, ...] = tuple(_attach_blueprint(pack) for pack in _BASE_
 GENRES_BY_ID: dict[str, GenrePack] = {genre.id: genre for genre in GENRES}
 
 _MUSICAL_ROLES_MAP: dict[str, MusicalRole] = {role: role for role in MUSICAL_ROLES}
+
+# Companion/spacing clauses describe *other* arrangement layers rather than the
+# target track's own role (e.g. "Warm Rhodes chords leaving room for the bass").
+_COMPANION_CLAUSE_RE = re.compile(
+    r"(?<!-)\b(?:"
+    r"over(?!-|\s+the\s+top\b|\s+(?:the\s+loop\b|bars?\b|(?:\d+|two|four|eight)[- ]bars?\b))"
+    r"|under(?!-)"
+    r"|above(?!-|\s+[A-G][#b]?[0-9]\b)"
+    r"|below(?!-|\s+[A-G][#b]?[0-9]\b)"
+    r"|behind(?!-)"
+    r"|around(?!-|\s+(?:with\b|\d+\s*bpm\b|bar\s+\d))"
+    r"|against(?!-)"
+    r"|beneath(?!-)"
+    r"|underneath(?!-)"
+    r"|alongside(?!-)"
+    r"|supporting(?!-)"
+    r"|complementing(?!-)"
+    r"|(?:inter)?lock(?:ing|ed)?(?:\s+\w+)?\s+(?:with|to)\b"
+    r"|(?:(?:leaving|making|giving)\s+)?(?:space|room)\s+(?:for|to)\b"
+    r")",
+    re.IGNORECASE,
+)
+_LEADING_ADJECTIVE_COMPANION_RE = re.compile(
+    r"^(?:supporting|complementing)\b(?!\s+(?:the|a|an|this|that|my|our|their|existing|other)\b)",
+    re.IGNORECASE,
+)
+_CLAUSE_SEPARATOR_RE = re.compile(r"[,:;]")
+
+# Order breaks exact same-start-position ties only (e.g. "chord bed" -> pad vs chords).
 _ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
     (
         "arp",
         re.compile(
-            r"\b(?:arps?|arpeggios?|arpeggiat(?:e|ed|ing|ions?)|broken[- ]chords?)\b",
+            r"\b(?:arps?|arpeggios?|arpeggiat(?:e|ed|ing|ions?|ors?)|"
+            r"broken[- ]chords?|chord[- ]arps?|chord[- ]arpeggios?)\b",
             re.IGNORECASE,
         ),
     ),
     (
         "pad",
-        re.compile(r"\b(?:pads?|chord[- ]beds?)\b", re.IGNORECASE),
-    ),
-    (
-        "bass",
         re.compile(
-            r"\b(?:sub[- ]?bass(?:es)?|bass(?:es|lines?)?|808s?|log[- ]?drums?)\b",
+            r"\b(?:pads?|chord[- ]beds?|chord[- ]pads?|swells?|drones?)\b",
             re.IGNORECASE,
         ),
-    ),
-    (
-        "pad",
-        re.compile(r"\b(?:swells?|drones?)\b", re.IGNORECASE),
     ),
     (
         "counter_melody",
@@ -943,9 +965,16 @@ _ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "bass",
+        re.compile(
+            r"\b(?:sub[- ]?bass(?:es)?|bass(?:es|lines?)?|808s?|log[- ]?drums?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "melody",
         re.compile(
-            r"\b(?:melod(?:y|ies|ic)|top[- ]?lines?|toplines?|lead[- ]?lines?|leads?|hooks?)\b",
+            r"\b(?:melod(?:y|ies)|top[- ]?lines?|toplines?|lead[- ]?lines?|leads?|hooks?)\b",
             re.IGNORECASE,
         ),
     ),
@@ -954,6 +983,45 @@ _ROLE_PROMPT_PATTERNS: tuple[tuple[MusicalRole, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:chords?|comping|voicings?|stabs?|skanks?|triads?)\b", re.IGNORECASE),
     ),
 )
+_MELODIC_ADJECTIVE_RE = re.compile(r"\bmelodic\b", re.IGNORECASE)
+
+
+def _extract_subject_clause(clean_prompt: str) -> str:
+    """Strip leading or trailing companion/spacing clauses to isolate the subject phrase."""
+    search_start = 0
+    if _LEADING_ADJECTIVE_COMPANION_RE.match(clean_prompt) is not None:
+        search_start = len(clean_prompt.split(maxsplit=1)[0])
+
+    match = _COMPANION_CLAUSE_RE.search(clean_prompt, pos=search_start)
+    if match is None:
+        return clean_prompt
+
+    if match.start() == 0:
+        separator = _CLAUSE_SEPARATOR_RE.search(clean_prompt, pos=match.end())
+        if separator is None:
+            return ""
+        remainder = clean_prompt[separator.end() :].lstrip()
+        trailing = _COMPANION_CLAUSE_RE.search(remainder)
+        return remainder[: trailing.start()] if trailing is not None else remainder
+
+    return clean_prompt[: match.start()]
+
+
+def _match_role_in_clause(clause: str) -> MusicalRole | None:
+    """Return the earliest-matching role keyword in a clause, breaking ties by specificity."""
+    best_match: tuple[int, int, MusicalRole] | None = None
+    for priority, (role, pattern) in enumerate(_ROLE_PROMPT_PATTERNS):
+        match = pattern.search(clause)
+        if match is None:
+            continue
+        candidate = (match.start(), priority, role)
+        if best_match is None or candidate < best_match:
+            best_match = candidate
+    if best_match is not None:
+        return best_match[2]
+    if _MELODIC_ADJECTIVE_RE.search(clause) is not None:
+        return "melody"
+    return None
 
 
 def resolve_musical_role(
@@ -963,15 +1031,17 @@ def resolve_musical_role(
 ) -> MusicalRole | None:
     """Resolve musical role via Jev classification, prompt keywords, then instrument fallback."""
     if jev_role is not None:
-        normalized = jev_role.strip()
+        normalized = jev_role.strip().lower()
         if normalized in _MUSICAL_ROLES_MAP:
             return _MUSICAL_ROLES_MAP[normalized]
 
     clean_prompt = prompt.strip()
     if clean_prompt:
-        for role, pattern in _ROLE_PROMPT_PATTERNS:
-            if pattern.search(clean_prompt) is not None:
-                return role
+        subject = _extract_subject_clause(clean_prompt)
+        if subject.strip():
+            matched_role = _match_role_in_clause(subject)
+            if matched_role is not None:
+                return matched_role
 
     if instrument is not None:
         return infer_role_from_instrument(instrument)
