@@ -1,13 +1,16 @@
 import { Soundfont } from "smplr";
 import { buildChordPreviewNotes } from "../music/chords";
-import type { LoopBars, SwingGrid, TrackData } from "../types/music";
+import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/music";
+import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
+import { DRUM_KITS } from "./drums/kits";
+import { getGenreDrumPreset } from "./drums/patterns";
 import {
   BEATS_PER_BAR,
   DEFAULT_LOOP_BARS,
   barsToBeats,
   beatsToSeconds,
+  collectDrumHitsInWindow,
   collectEventsInWindow,
-  collectMetronomeBeatsInWindow,
   getMasterBars,
   secondsToBeats,
   wrapBeat,
@@ -17,7 +20,10 @@ export interface EngineState {
   tracks: TrackData[];
   bpm: number;
   bars: LoopBars;
-  metronomeEnabled: boolean;
+  genre: string;
+  drumsEnabled: boolean;
+  drumVariation: DrumVariation;
+  drumVolume: number;
   swing: number;
   swingGrid: SwingGrid;
 }
@@ -25,6 +31,10 @@ export interface EngineState {
 export interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
   createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
+  createDrumEngine?: (
+    context: AudioContext,
+    onLoadingDelta: (delta: number) => void,
+  ) => DrumEngineInterface;
 }
 
 export interface ChordPreviewOptions {
@@ -55,13 +65,21 @@ export class LoopAudioEngine {
   private readonly readyPromises = new Map<string, Promise<void>>();
   private readonly readyFlags = new Set<string>();
   private readonly createSoundfont: (context: AudioContext, instrumentName: string) => Soundfont;
+  private readonly createDrumEngine: (
+    context: AudioContext,
+    onLoadingDelta: (delta: number) => void,
+  ) => DrumEngineInterface;
   private readonly onLoadingChange?: (loadingCount: number) => void;
+  private drumEngine: DrumEngineInterface | null = null;
 
   private state: EngineState = {
     tracks: [],
     bpm: 110,
     bars: DEFAULT_LOOP_BARS,
-    metronomeEnabled: false,
+    genre: "auto",
+    drumsEnabled: false,
+    drumVariation: "A",
+    drumVolume: 0.75,
     swing: 0,
     swingGrid: "16th",
   };
@@ -76,7 +94,18 @@ export class LoopAudioEngine {
 
   constructor(options: EngineOptions = {}) {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
+    this.createDrumEngine =
+      options.createDrumEngine ??
+      ((context, onLoadingDelta) => new DrumEngine(context, { onLoadingDelta }));
     this.onLoadingChange = options.onLoadingChange;
+  }
+
+  private getOrCreateDrumEngine(): DrumEngineInterface {
+    const context = this.ensureContext();
+    if (!this.drumEngine) {
+      this.drumEngine = this.createDrumEngine(context, (delta) => this.setLoadingDelta(delta));
+    }
+    return this.drumEngine;
   }
 
   private ensureContext(): AudioContext {
@@ -137,10 +166,23 @@ export class LoopAudioEngine {
       this.anchorBeat = this.anchorBeat + elapsedBeats;
       this.anchorTime = now;
     }
+    const wasDrumsEnabled = this.state.drumsEnabled;
     this.state = next;
+    if (this.drumEngine) {
+      this.drumEngine.setVolume(next.drumVolume);
+      if (wasDrumsEnabled && !next.drumsEnabled) {
+        this.drumEngine.stopAll();
+      }
+    }
     if (this.context) {
       for (const track of next.tracks) {
         this.getOrLoadInstrument(track.instrument_id);
+      }
+      if (next.drumsEnabled) {
+        const preset = getGenreDrumPreset(next.genre);
+        const drums = this.getOrCreateDrumEngine();
+        drums.setVolume(next.drumVolume);
+        void drums.preloadKit(preset.kitId);
       }
     }
   }
@@ -151,7 +193,16 @@ export class LoopAudioEngine {
     if (context.state === "suspended") {
       await context.resume();
     }
-    await this.preloadInstruments(this.state.tracks.map((track) => track.instrument_id));
+    const preloadTasks: Array<Promise<void>> = [
+      this.preloadInstruments(this.state.tracks.map((track) => track.instrument_id)),
+    ];
+    if (this.state.drumsEnabled) {
+      const preset = getGenreDrumPreset(this.state.genre);
+      const drums = this.getOrCreateDrumEngine();
+      drums.setVolume(this.state.drumVolume);
+      preloadTasks.push(drums.preloadKit(preset.kitId));
+    }
+    await Promise.all(preloadTasks);
     if (this.isPlaying) {
       return;
     }
@@ -174,6 +225,7 @@ export class LoopAudioEngine {
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
+    this.drumEngine?.stopAll();
   }
 
   stopPreview(): void {
@@ -275,22 +327,6 @@ export class LoopAudioEngine {
     return wrapBeat(this.anchorBeat + secondsToBeats(elapsedSeconds, this.state.bpm), loopBeats);
   }
 
-  private scheduleMetronomeClick(audioTime: number, isDownbeat: boolean): void {
-    if (!this.context) {
-      return;
-    }
-    const osc = this.context.createOscillator();
-    const gain = this.context.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(isDownbeat ? 1200 : 840, audioTime);
-    gain.gain.setValueAtTime(isDownbeat ? 0.16 : 0.09, audioTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, audioTime + 0.045);
-    osc.connect(gain);
-    gain.connect(this.context.destination);
-    osc.start(audioTime);
-    osc.stop(audioTime + 0.05);
-  }
-
   private tick(): void {
     if (!this.isPlaying || !this.context) {
       return;
@@ -333,11 +369,24 @@ export class LoopAudioEngine {
       });
     }
 
-    if (this.state.metronomeEnabled) {
-      const clicks = collectMetronomeBeatsInWindow(windowStart, windowEnd, loopBeats);
-      for (const click of clicks) {
-        const clickTime = windowStartTime + beatsToSeconds(click.offsetBeats, this.state.bpm);
-        this.scheduleMetronomeClick(clickTime, click.isDownbeat);
+    if (this.state.drumsEnabled && this.drumEngine) {
+      const preset = getGenreDrumPreset(this.state.genre);
+      const pattern = preset.patterns[this.state.drumVariation];
+      const defaultPan = DRUM_KITS[preset.kitId].defaultPan;
+      const hits = collectDrumHitsInWindow(
+        pattern,
+        windowStart,
+        windowEnd,
+        this.state.swing,
+        this.state.swingGrid,
+        defaultPan,
+      );
+      for (const hit of hits) {
+        const hitTime = Math.max(
+          now,
+          windowStartTime + beatsToSeconds(hit.offsetBeats, this.state.bpm) + hit.offsetMs / 1000,
+        );
+        this.drumEngine.triggerHit(preset.kitId, preset.fxPreset, hit, hitTime, this.state.bpm);
       }
     }
 
@@ -356,6 +405,8 @@ export class LoopAudioEngine {
     for (const sf of this.instruments.values()) {
       sf.dispose();
     }
+    this.drumEngine?.dispose();
+    this.drumEngine = null;
     this.instruments.clear();
     this.readyPromises.clear();
     this.readyFlags.clear();

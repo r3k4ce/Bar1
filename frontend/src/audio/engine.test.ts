@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Soundfont } from "smplr";
 import type { TrackData } from "../types/music";
+import type { DrumEngineInterface } from "./drums/drumEngine";
 import { LoopAudioEngine } from "./engine";
 
 function createMockAudioContext() {
@@ -48,6 +49,24 @@ function createMockSoundfont(): Soundfont & {
   };
 }
 
+function createMockDrumEngine(): DrumEngineInterface & {
+  preloadKit: ReturnType<typeof vi.fn>;
+  isKitReady: ReturnType<typeof vi.fn>;
+  triggerHit: ReturnType<typeof vi.fn>;
+  setVolume: ReturnType<typeof vi.fn>;
+  stopAll: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+} {
+  return {
+    preloadKit: vi.fn().mockResolvedValue(undefined),
+    isKitReady: vi.fn().mockReturnValue(true),
+    triggerHit: vi.fn(),
+    setVolume: vi.fn(),
+    stopAll: vi.fn(),
+    dispose: vi.fn(),
+  };
+}
+
 const sampleTrack: TrackData = {
   id: "t1",
   name: "Piano",
@@ -80,19 +99,24 @@ describe("LoopAudioEngine", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads soundfonts, schedules notes and metronome, and cleans up on stop/dispose", async () => {
+  it("loads soundfonts and drum kit, schedules notes and drum hits, and cleans up on stop/dispose", async () => {
     const sf = createMockSoundfont();
+    const drumEngine = createMockDrumEngine();
     const loadingStates: number[] = [];
     const engine = new LoopAudioEngine({
       onLoadingChange: (count) => loadingStates.push(count),
       createSoundfont: () => sf,
+      createDrumEngine: () => drumEngine,
     });
 
     engine.updateState({
       tracks: [sampleTrack],
       bpm: 120,
       bars: 4,
-      metronomeEnabled: true,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
       swing: 0,
       swingGrid: "16th",
     });
@@ -102,42 +126,104 @@ describe("LoopAudioEngine", () => {
     await engine.start(); // second start while playing is a no-op
 
     expect(mockContext.resume).toHaveBeenCalled();
+    expect(drumEngine.preloadKit).toHaveBeenCalledWith("tr909");
+    expect(drumEngine.setVolume).toHaveBeenCalledWith(0.75);
     expect(sf.start).toHaveBeenCalledWith(
       expect.objectContaining({
         note: 60,
         velocity: 75,
       }),
     );
-    expect(mockContext.createOscillator).toHaveBeenCalled();
+    expect(drumEngine.triggerHit).toHaveBeenCalled();
+    expect(mockContext.createOscillator).not.toHaveBeenCalled();
     expect(loadingStates).toContain(1);
     expect(loadingStates.at(-1)).toBe(0);
 
     mockContext.currentTime = 11.03;
     expect(engine.getCurrentBeat()).toBeGreaterThan(0);
 
+    // Turning drumsEnabled off while playing immediately stops active drum voices and preloads new kits on genre switch
     engine.updateState({
       tracks: [sampleTrack],
       bpm: 130,
       bars: 8,
-      metronomeEnabled: false,
+      genre: "lofi_neosoul",
+      drumsEnabled: false,
+      drumVariation: "B",
+      drumVolume: 0.5,
       swing: 0.5,
       swingGrid: "16th",
     });
+    expect(drumEngine.stopAll).toHaveBeenCalled();
+    expect(drumEngine.setVolume).toHaveBeenCalledWith(0.5);
+
+    engine.updateState({
+      tracks: [sampleTrack],
+      bpm: 90,
+      bars: 4,
+      genre: "jazz_swing",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.65,
+      swing: 0.85,
+      swingGrid: "8th",
+    });
+    expect(drumEngine.preloadKit).toHaveBeenCalledWith("jazz_brush");
+
     vi.advanceTimersByTime(30);
 
     engine.stop();
     expect(sf.stop).toHaveBeenCalled();
+    expect(drumEngine.stopAll).toHaveBeenCalled();
     expect(engine.getCurrentBeat()).toBe(0);
 
     engine.dispose();
     expect(sf.dispose).toHaveBeenCalled();
+    expect(drumEngine.dispose).toHaveBeenCalled();
     expect(mockContext.close).toHaveBeenCalled();
+  });
+
+  it("supports solo drum auditioning when tracks array is empty and applies negative offsetMs clamping", async () => {
+    const sf = createMockSoundfont();
+    const drumEngine = createMockDrumEngine();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => drumEngine,
+    });
+
+    engine.updateState({
+      tracks: [],
+      bpm: 88,
+      bars: 4,
+      genre: "lofi_neosoul",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.8,
+      swing: 0.35,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    expect(drumEngine.preloadKit).toHaveBeenCalledWith("acoustic_studio");
+    expect(drumEngine.triggerHit).toHaveBeenCalledWith(
+      "acoustic_studio",
+      "lofi_warm",
+      expect.objectContaining({ voice: "kick" }),
+      expect.any(Number),
+      88,
+    );
+    for (const call of drumEngine.triggerHit.mock.calls) {
+      expect(call[3]).toBeGreaterThanOrEqual(mockContext.currentTime);
+    }
+
+    engine.dispose();
   });
 
   it("uses an 8-bar master cycle when any track is 8 bars even if state.bars is 4", async () => {
     const sf = createMockSoundfont();
     const engine = new LoopAudioEngine({
       createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
     });
     const track4: TrackData = {
       ...sampleTrack,
@@ -156,7 +242,10 @@ describe("LoopAudioEngine", () => {
       tracks: [track4, track8],
       bpm: 120,
       bars: 4,
-      metronomeEnabled: false,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
       swing: 0,
       swingGrid: "16th",
     });
