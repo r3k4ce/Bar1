@@ -420,6 +420,8 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
             symbolic_engine=llm_usage.symbolic_engine,
             critic_repaired=llm_usage.critic_repaired,
             critic_clamped=llm_usage.critic_clamped,
+            best_of_n=llm_usage.best_of_n,
+            reasoning_effort=llm_usage.reasoning_effort,
         )
     else:
         usage = llm_usage
@@ -515,6 +517,8 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             symbolic_engine=llm_usage.symbolic_engine,
             critic_repaired=llm_usage.critic_repaired,
             critic_clamped=llm_usage.critic_clamped,
+            best_of_n=llm_usage.best_of_n,
+            reasoning_effort=llm_usage.reasoning_effort,
         )
     else:
         usage = llm_usage

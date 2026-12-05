@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -9,7 +10,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -32,6 +33,7 @@ from bar1_backend.critic import (
     clamp_track_violations,
     critique_track,
     infer_role_from_instrument,
+    score_melodic_craft,
 )
 from bar1_backend.genres import GenrePack, resolve_musical_role, suggest_chord_progression
 from bar1_backend.prompts import (
@@ -88,6 +90,11 @@ class _RawExtendedTrack(BaseModel):
     bars: dict[str, Any]
 
 
+_VALID_REASONING_EFFORTS: frozenset[str] = frozenset({"none", "minimal", "low", "medium", "high"})
+_MELODY_ROLES: frozenset[str] = frozenset({"melody", "counter_melody"})
+_PAIRED_TEMPERATURES: tuple[float, ...] = (0.65, 0.85, 0.75)
+
+
 @dataclass(frozen=True)
 class OpenRouterConfig:
     """Runtime OpenRouter settings resolved from environment variables."""
@@ -97,6 +104,8 @@ class OpenRouterConfig:
     suggestions_model: str = DEFAULT_SUGGESTIONS_MODEL
     base_url: str = DEFAULT_OPENROUTER_BASE_URL
     timeout_seconds: float = 45.0
+    melody_best_of_n: int = 2
+    melody_reasoning_effort: str = "low"
 
     @classmethod
     def from_env(cls) -> OpenRouterConfig:
@@ -106,6 +115,13 @@ class OpenRouterConfig:
             timeout = max(5.0, float(timeout_raw))
         except ValueError:
             timeout = 45.0
+        best_of_n_raw = os.getenv("OPENROUTER_MELODY_BEST_OF_N", "2").strip()
+        try:
+            melody_best_of_n = max(1, min(3, int(best_of_n_raw)))
+        except ValueError:
+            melody_best_of_n = 2
+        effort_raw = os.getenv("OPENROUTER_MELODY_REASONING_EFFORT", "low").strip().lower()
+        melody_reasoning_effort = effort_raw if effort_raw in _VALID_REASONING_EFFORTS else "low"
         return cls(
             api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
             default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "").strip() or DEFAULT_MODEL,
@@ -114,6 +130,8 @@ class OpenRouterConfig:
             ),
             base_url=os.getenv("OPENROUTER_BASE_URL", "").strip() or DEFAULT_OPENROUTER_BASE_URL,
             timeout_seconds=timeout,
+            melody_best_of_n=melody_best_of_n,
+            melody_reasoning_effort=melody_reasoning_effort,
         )
 
 
@@ -178,7 +196,50 @@ def _merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
         symbolic_engine=extra.symbolic_engine,
         critic_repaired=base.critic_repaired or extra.critic_repaired,
         critic_clamped=base.critic_clamped + extra.critic_clamped,
+        best_of_n=max(base.best_of_n, extra.best_of_n),
+        reasoning_effort=extra.reasoning_effort or base.reasoning_effort,
     )
+
+
+def _select_sampling_policy(
+    role: MusicalRole | None,
+    mode: Literal["generate", "refine", "extend"],
+    config: OpenRouterConfig,
+) -> tuple[int, str, tuple[float, ...]]:
+    """Return `(best_of_n, reasoning_effort, temperatures)` for role and generation mode."""
+    effort = (
+        config.melody_reasoning_effort
+        if config.melody_reasoning_effort in _VALID_REASONING_EFFORTS
+        else "low"
+    )
+    if role in _MELODY_ROLES:
+        if mode in {"generate", "extend"}:
+            n = max(1, min(3, config.melody_best_of_n))
+            temps = (0.7,) if n == 1 else _PAIRED_TEMPERATURES[:n]
+            return n, effort, temps
+        return 1, effort, (0.7,)
+    return 1, "minimal", (0.7,)
+
+
+@dataclass(frozen=True)
+class _ParsedCandidate:
+    index: int
+    raw_text: str
+    track: TrackData
+    instrument: InstrumentSpec
+    resolved_role: MusicalRole | None
+    symbolic_engine: SymbolicRole | None
+    effective_chords: list[str] | None
+    report: CriticReport
+    melodic_craft: float
+
+    @property
+    def selection_key(self) -> tuple[float, int, float, int]:
+        return (self.report.score, -len(self.report.hard_issues), self.melodic_craft, -self.index)
+
+    @property
+    def quality_key(self) -> tuple[float, int, float]:
+        return (self.report.score, -len(self.report.hard_issues), self.melodic_craft)
 
 
 def _resolve_directive_chords(
@@ -275,14 +336,6 @@ def _build_critic_repair_prompt(
     return "\n".join(lines)
 
 
-def _is_better_report(candidate: CriticReport, incumbent: CriticReport) -> bool:
-    """Prefer higher critic score, breaking ties by fewer hard issues."""
-    return (candidate.score, -len(candidate.hard_issues)) > (
-        incumbent.score,
-        -len(incumbent.hard_issues),
-    )
-
-
 def _coerce_message_text(payload: dict[str, Any]) -> str:
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
@@ -320,6 +373,8 @@ class OpenRouterClient:
         messages: list[dict[str, str]],
         include_reasoning: bool = True,
         include_response_format: bool = True,
+        temperature: float = 0.7,
+        reasoning_effort: str = "minimal",
     ) -> dict[str, Any]:
         if not self._config.api_key:
             raise MissingApiKeyError(
@@ -336,12 +391,12 @@ class OpenRouterClient:
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": 0.7,
+            "temperature": temperature,
         }
         if include_response_format:
             body["response_format"] = {"type": "json_object"}
-        if include_reasoning:
-            body["reasoning"] = {"effort": "minimal", "exclude": True}
+        if include_reasoning and reasoning_effort != "none":
+            body["reasoning"] = {"effort": reasoning_effort, "exclude": True}
 
         try:
             if self._http_client is not None:
@@ -370,13 +425,17 @@ class OpenRouterClient:
                     messages,
                     include_reasoning=include_reasoning,
                     include_response_format=False,
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
                 )
-            if include_reasoning:
+            if include_reasoning and reasoning_effort != "none":
                 return await self._post_completion(
                     model,
                     messages,
                     include_reasoning=False,
                     include_response_format=include_response_format,
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
                 )
             if include_response_format:
                 return await self._post_completion(
@@ -384,6 +443,8 @@ class OpenRouterClient:
                     messages,
                     include_reasoning=False,
                     include_response_format=False,
+                    temperature=temperature,
+                    reasoning_effort=reasoning_effort,
                 )
 
         if response.status_code >= 400:
@@ -514,6 +575,104 @@ class OpenRouterClient:
             }
         )
 
+    async def _sample_candidates(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        temperatures: tuple[float, ...],
+        reasoning_effort: str,
+    ) -> tuple[list[tuple[int, str]], UsageStats]:
+        if len(temperatures) == 1:
+            payload = await self._post_completion(
+                model,
+                messages,
+                temperature=temperatures[0],
+                reasoning_effort=reasoning_effort,
+            )
+            return [(0, _coerce_message_text(payload))], _parse_usage(model, payload)
+
+        results = await asyncio.gather(
+            *(
+                self._post_completion(
+                    model,
+                    messages,
+                    temperature=temp,
+                    reasoning_effort=reasoning_effort,
+                )
+                for temp in temperatures
+            ),
+            return_exceptions=True,
+        )
+        raw_texts: list[tuple[int, str]] = []
+        total_usage: UsageStats | None = None
+        first_error: Exception | None = None
+
+        for idx, res in enumerate(results):
+            if isinstance(res, BaseException):
+                if not isinstance(res, Exception):
+                    raise res
+                if first_error is None:
+                    first_error = res
+                continue
+            usage = _parse_usage(model, res)
+            total_usage = usage if total_usage is None else _merge_usage(total_usage, usage)
+            try:
+                raw_texts.append((idx, _coerce_message_text(res)))
+            except OpenRouterRequestError as exc:
+                if first_error is None:
+                    first_error = exc
+
+        if not raw_texts or total_usage is None:
+            raise first_error or OpenRouterRequestError("OpenRouter returned no valid candidates.")
+        return raw_texts, total_usage
+
+    def _build_parsed_candidate(
+        self,
+        *,
+        index: int,
+        raw_text: str,
+        track: TrackData,
+        symbolic_engine: SymbolicRole | None,
+        candidate_chords: list[str] | None,
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        genre: GenrePack | None,
+        role: MusicalRole | None,
+        effective_chords: list[str] | None,
+        check_bar_range: tuple[int, int],
+    ) -> _ParsedCandidate:
+        track_instrument = get_instrument(track.instrument_id)
+        resolved_role = role or infer_role_from_instrument(track_instrument)
+        cand_chords = candidate_chords if candidate_chords is not None else effective_chords
+        report = critique_track(
+            track=track,
+            settings=settings,
+            instrument=track_instrument,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=resolved_role,
+            effective_chords=cand_chords,
+            check_bar_range=check_bar_range,
+        )
+        craft = score_melodic_craft(
+            track=track,
+            settings=settings,
+            instrument=track_instrument,
+            effective_chords=cand_chords,
+            check_bar_range=check_bar_range,
+        )
+        return _ParsedCandidate(
+            index=index,
+            raw_text=raw_text,
+            track=track,
+            instrument=track_instrument,
+            resolved_role=resolved_role,
+            symbolic_engine=symbolic_engine,
+            effective_chords=cand_chords,
+            report=report,
+            melodic_craft=craft,
+        )
+
     async def _run_completion_with_critic(
         self,
         *,
@@ -532,114 +691,145 @@ class OpenRouterClient:
         role: MusicalRole | None,
         effective_chords: list[str] | None,
         check_bar_range: tuple[int, int],
+        mode: Literal["generate", "refine", "extend"] = "generate",
     ) -> tuple[TrackData, UsageStats]:
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        first_payload = await self._post_completion(model, messages)
-        first_text = _coerce_message_text(first_payload)
-        total_usage = _parse_usage(model, first_payload)
-        json_repair_used = False
+        best_of_n, effort, temps = _select_sampling_policy(role, mode, self._config)
+        raw_texts, total_usage = await self._sample_candidates(model, messages, temps, effort)
 
-        try:
-            original_track, original_engine, original_chords = parse_initial(first_text)
-        except GenerationParseError as first_err:
+        candidates: list[_ParsedCandidate] = []
+        first_parse_err: GenerationParseError | None = None
+        for idx, raw_text in raw_texts:
+            try:
+                parsed_track, parsed_engine, parsed_chords = parse_initial(raw_text)
+            except GenerationParseError as exc:
+                if first_parse_err is None:
+                    first_parse_err = exc
+                continue
+            candidates.append(
+                self._build_parsed_candidate(
+                    index=idx,
+                    raw_text=raw_text,
+                    track=parsed_track,
+                    symbolic_engine=parsed_engine,
+                    candidate_chords=parsed_chords,
+                    settings=settings,
+                    existing_tracks=existing_tracks,
+                    genre=genre,
+                    role=role,
+                    effective_chords=effective_chords,
+                    check_bar_range=check_bar_range,
+                )
+            )
+
+        json_repair_used = False
+        if candidates:
+            winner = max(candidates, key=lambda item: item.selection_key)
+        else:
+            assert first_parse_err is not None
             json_repair_used = True
+            fallback_idx, fallback_raw = raw_texts[0]
             repair_messages = [
                 *messages,
-                {"role": "assistant", "content": first_text},
-                {"role": "user", "content": json_repair_prompt(first_err)},
+                {"role": "assistant", "content": fallback_raw},
+                {"role": "user", "content": json_repair_prompt(first_parse_err)},
             ]
-            repair_payload = await self._post_completion(model, repair_messages)
+            repair_payload = await self._post_completion(
+                model,
+                repair_messages,
+                temperature=0.7,
+                reasoning_effort=effort,
+            )
             repair_text = _coerce_message_text(repair_payload)
             total_usage = _merge_usage(total_usage, _parse_usage(model, repair_payload))
-            original_track, original_engine, original_chords = parse_initial(repair_text)
+            rep_track, rep_engine, rep_chords = parse_initial(repair_text)
+            winner = self._build_parsed_candidate(
+                index=fallback_idx,
+                raw_text=repair_text,
+                track=rep_track,
+                symbolic_engine=rep_engine,
+                candidate_chords=rep_chords,
+                settings=settings,
+                existing_tracks=existing_tracks,
+                genre=genre,
+                role=role,
+                effective_chords=effective_chords,
+                check_bar_range=check_bar_range,
+            )
 
-        track_instrument = get_instrument(original_track.instrument_id)
-        resolved_role = role or infer_role_from_instrument(track_instrument)
-        orig_effective_chords = original_chords if original_chords is not None else effective_chords
-        original_report = critique_track(
-            track=original_track,
-            settings=settings,
-            instrument=track_instrument,
-            existing_tracks=existing_tracks,
-            genre=genre,
-            role=resolved_role,
-            effective_chords=orig_effective_chords,
-            check_bar_range=check_bar_range,
-        )
-
-        selected_track = original_track
-        selected_engine = original_engine
-        selected_chords = orig_effective_chords
-        active_report = original_report
         critic_repaired = False
-
-        if original_report.hard_issues and not json_repair_used:
+        if winner.report.hard_issues and not json_repair_used:
             critic_prompt = _build_critic_repair_prompt(
-                original_report,
-                instrument=track_instrument,
+                winner.report,
+                instrument=winner.instrument,
                 bars_spec=bars_spec,
             )
             critic_messages = [
                 *messages,
-                {"role": "assistant", "content": first_text},
+                {"role": "assistant", "content": winner.raw_text},
                 {"role": "user", "content": critic_prompt},
             ]
-            repaired_track: TrackData | None = None
-            repaired_engine: SymbolicRole | None = None
-            repaired_chords: list[str] | None = None
+            repaired_candidate: _ParsedCandidate | None = None
             try:
-                critic_payload = await self._post_completion(model, critic_messages)
+                critic_payload = await self._post_completion(
+                    model,
+                    critic_messages,
+                    temperature=0.7,
+                    reasoning_effort=effort,
+                )
                 critic_text = _coerce_message_text(critic_payload)
                 total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
-                repaired_track, repaired_engine, repaired_chords = parse_musical_repair(
-                    critic_text, track_instrument
+                rep_track, rep_engine, rep_chords = parse_musical_repair(
+                    critic_text, winner.instrument
+                )
+                repaired_candidate = self._build_parsed_candidate(
+                    index=winner.index,
+                    raw_text=critic_text,
+                    track=rep_track,
+                    symbolic_engine=rep_engine,
+                    candidate_chords=rep_chords,
+                    settings=settings,
+                    existing_tracks=existing_tracks,
+                    genre=genre,
+                    role=role,
+                    effective_chords=effective_chords,
+                    check_bar_range=check_bar_range,
                 )
             except OpenRouterRequestError as exc:
                 logger.warning("Musical critic repair request failed open: %s", exc)
             except GenerationParseError:
                 pass
 
-            if repaired_track is not None:
-                rep_effective_chords = (
-                    repaired_chords if repaired_chords is not None else effective_chords
-                )
-                repaired_report = critique_track(
-                    track=repaired_track,
-                    settings=settings,
-                    instrument=track_instrument,
-                    existing_tracks=existing_tracks,
-                    genre=genre,
-                    role=resolved_role,
-                    effective_chords=rep_effective_chords,
-                    check_bar_range=check_bar_range,
-                )
-                if _is_better_report(repaired_report, original_report):
-                    selected_track = repaired_track
-                    selected_engine = repaired_engine
-                    selected_chords = rep_effective_chords
-                    active_report = repaired_report
-                    critic_repaired = True
+            if (
+                repaired_candidate is not None
+                and repaired_candidate.quality_key > winner.quality_key
+            ):
+                winner = repaired_candidate
+                critic_repaired = True
 
+        selected_track = winner.track
         clamped_count = 0
-        if any(issue.category in CLAMPABLE_CATEGORIES for issue in active_report.hard_issues):
+        if any(issue.category in CLAMPABLE_CATEGORIES for issue in winner.report.hard_issues):
             selected_track, clamped_count = clamp_track_violations(
                 track=selected_track,
                 settings=settings,
-                instrument=track_instrument,
+                instrument=winner.instrument,
                 genre=genre,
-                role=resolved_role,
-                effective_chords=selected_chords,
+                role=winner.resolved_role,
+                effective_chords=winner.effective_chords,
                 check_bar_range=check_bar_range,
             )
 
         final_usage = total_usage.model_copy(
             update={
-                "symbolic_engine": selected_engine,
+                "symbolic_engine": winner.symbolic_engine,
                 "critic_repaired": critic_repaired,
                 "critic_clamped": clamped_count,
+                "best_of_n": best_of_n,
+                "reasoning_effort": None if effort == "none" else effort,
             }
         )
         return selected_track, final_usage
@@ -660,6 +850,7 @@ class OpenRouterClient:
         muted: bool = False,
         solo: bool = False,
         loop_bars: LoopBars = 8,
+        mode: Literal["generate", "refine", "extend"] = "generate",
     ) -> tuple[TrackData, UsageStats]:
         chords_locked = bool(
             effective_chords and any(symbol.strip() for symbol in effective_chords)
@@ -701,6 +892,7 @@ class OpenRouterClient:
             role=role,
             effective_chords=effective_chords,
             check_bar_range=(1, loop_bars),
+            mode=mode,
         )
 
     async def generate_track(
@@ -750,6 +942,7 @@ class OpenRouterClient:
             role=resolved_role,
             effective_chords=effective_chords,
             loop_bars=settings.bars,
+            mode="generate",
         )
 
     async def refine_track(
@@ -807,6 +1000,7 @@ class OpenRouterClient:
             muted=target_track.muted,
             solo=target_track.solo,
             loop_bars=target_track.bars,
+            mode="refine",
         )
 
     async def extend_track(
@@ -869,6 +1063,7 @@ class OpenRouterClient:
             role=resolved_role,
             effective_chords=effective_chords,
             check_bar_range=(5, 8),
+            mode="extend",
         )
 
     def _parse_suggestions_response(

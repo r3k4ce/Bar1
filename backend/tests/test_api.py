@@ -1216,3 +1216,100 @@ def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> 
     assert refine_body["usage"]["routed_via"] == "jev_assisted_llm"
     assert refine_body["usage"]["symbolic_engine"] == "bass"
     assert len(refine_body["track"]["notes"]) > 0
+
+
+def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monkeypatch) -> None:
+    async def fake_plan(self, **_kwargs):
+        return JevPlanResult(
+            instrument_id="lead_2_sawtooth",
+            musical_role="melody",
+            density_label="Balanced groove",
+            prompt_tokens=30,
+            cost_usd=0.00001,
+            genre_id="lofi_neosoul",
+        )
+
+    take_payloads = iter(
+        [
+            {
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Jev Melody A",
+                                    "instrument_id": "lead_2_sawtooth",
+                                    "musical_summary": "Steady line",
+                                    "bars": {
+                                        "1": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "2": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "3": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "4": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                    },
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40, "cost": 0.00005},
+            },
+            {
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Jev Melody B",
+                                    "instrument_id": "lead_2_sawtooth",
+                                    "musical_summary": "Singing hook",
+                                    "bars": {
+                                        "1": [
+                                            ["C5", 0.0, 0.75, 92],
+                                            ["D5", 0.75, 0.5, 84],
+                                            ["E5", 1.5, 1.0, 98],
+                                        ],
+                                        "2": [["A4", 0.0, 0.75, 88], ["C5", 1.0, 1.0, 94]],
+                                        "3": [["F5", 0.0, 0.5, 96], ["D5", 0.5, 1.0, 84]],
+                                        "4": [["B4", 0.0, 1.0, 92], ["E4", 1.5, 1.5, 78]],
+                                    },
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 110, "completion_tokens": 45, "cost": 0.00006},
+            },
+        ]
+    )
+
+    async def fake_post_completion(self, model, messages, **_kwargs):
+        return next(take_payloads)
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
+    monkeypatch.setattr(OpenRouterClient, "_post_completion", fake_post_completion)
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 90,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+            },
+            "prompt": "soulful top-line melody",
+            "instrument_id": None,
+            "existing_tracks": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["track"]["name"] == "Jev Melody B"
+    assert body["usage"]["routed_via"] == "jev_assisted_llm"
+    assert body["usage"]["best_of_n"] == 2
+    assert body["usage"]["reasoning_effort"] == "low"
+    assert body["usage"]["total_tokens"] == 325

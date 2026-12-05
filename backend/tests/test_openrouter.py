@@ -2139,3 +2139,486 @@ async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symb
     assert len(bars_to_sym_calls) == 2
     assert usage_to_sym.critic_repaired is True
     assert usage_to_sym.symbolic_engine == "chords"
+
+
+def test_openrouter_config_parses_melody_best_of_n_and_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.delenv("OPENROUTER_MELODY_BEST_OF_N", raising=False)
+    monkeypatch.delenv("OPENROUTER_MELODY_REASONING_EFFORT", raising=False)
+    cfg = OpenRouterConfig.from_env()
+    assert cfg.melody_best_of_n == 2
+    assert cfg.melody_reasoning_effort == "low"
+
+    monkeypatch.setenv("OPENROUTER_MELODY_BEST_OF_N", "0")
+    monkeypatch.setenv("OPENROUTER_MELODY_REASONING_EFFORT", "extreme")
+    clamped_low = OpenRouterConfig.from_env()
+    assert clamped_low.melody_best_of_n == 1
+    assert clamped_low.melody_reasoning_effort == "low"
+
+    monkeypatch.setenv("OPENROUTER_MELODY_BEST_OF_N", "99")
+    monkeypatch.setenv("OPENROUTER_MELODY_REASONING_EFFORT", "none")
+    clamped_high = OpenRouterConfig.from_env()
+    assert clamped_high.melody_best_of_n == 3
+    assert clamped_high.melody_reasoning_effort == "none"
+
+
+@pytest.mark.anyio
+async def test_generate_melody_runs_concurrent_best_of_2_picks_higher_craft_and_sums_cost() -> None:
+    melody_calls: list[dict[str, Any]] = []
+    monotone_bars = {
+        "1": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80], ["A4", 1.0, 0.5, 80]],
+        "2": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80], ["A4", 1.0, 0.5, 80]],
+        "3": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80], ["A4", 1.0, 0.5, 80]],
+        "4": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80], ["A4", 1.0, 0.5, 80]],
+    }
+    singable_bars = {
+        "1": [["C5", 0.0, 0.75, 92], ["D5", 0.75, 0.5, 84], ["E5", 1.5, 1.0, 98]],
+        "2": [["A4", 0.0, 0.75, 90], ["C5", 1.0, 0.5, 86], ["E5", 2.0, 1.25, 100]],
+        "3": [["F5", 0.0, 0.5, 96], ["D5", 0.5, 0.5, 84], ["A4", 1.5, 1.0, 88]],
+        "4": [["B4", 0.0, 1.0, 94], ["G4", 1.0, 0.5, 80], ["E4", 2.0, 1.5, 76]],
+    }
+
+    def melody_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        melody_calls.append(body)
+        if len(melody_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "name": "Flat Melody",
+                    "instrument_id": "lead_2_sawtooth",
+                    "musical_summary": "Monotone line",
+                    "bars": monotone_bars,
+                },
+                prompt_tokens=200,
+                completion_tokens=60,
+                cost=0.00010,
+            )
+        return _chat_completion_response(
+            {
+                "name": "Singable Lead",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Lyrical contour",
+                "bars": singable_bars,
+            },
+            prompt_tokens=220,
+            completion_tokens=70,
+            cost=0.00015,
+        )
+
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=118,
+        bars=4,
+        chords=["Am7", "Fmaj7", "Dm7", "Em7"],
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(melody_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=settings,
+            prompt="Expressive lead melody hook",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert len(melody_calls) == 2
+    assert {body["temperature"] for body in melody_calls} == {0.65, 0.85}
+    assert all(body["reasoning"] == {"effort": "low", "exclude": True} for body in melody_calls)
+    assert track.name == "Singable Lead"
+    assert usage.best_of_n == 2
+    assert usage.reasoning_effort == "low"
+    assert usage.critic_repaired is False
+    assert usage.prompt_tokens == 420
+    assert usage.completion_tokens == 130
+    assert usage.total_tokens == 550
+    assert usage.cost_usd == pytest.approx(0.00025)
+
+    # Non-melody roles remain single-take with minimal reasoning and temperature 0.7.
+    chord_calls: list[dict[str, Any]] = []
+
+    def chord_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        chord_calls.append(body)
+        return _chat_completion_response(
+            {
+                "name": "Rhodes Chords",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Warm chords",
+                "bars": {
+                    "1": [["A3", 0.0, 2.0, 82], ["C4", 0.0, 2.0, 80]],
+                    "2": [["F3", 0.0, 2.0, 82], ["A3", 0.0, 2.0, 80]],
+                    "3": [["D4", 0.0, 2.0, 82], ["F4", 0.0, 2.0, 80]],
+                    "4": [["E4", 0.0, 2.0, 82], ["G4", 0.0, 2.0, 80]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(chord_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        _, chord_usage = await client.generate_track(
+            settings=settings,
+            prompt="Warm neo-soul chords",
+            instrument_id="electric_piano_1",
+            existing_tracks=[],
+            jev_role="chords",
+        )
+
+    assert len(chord_calls) == 1
+    assert chord_calls[0]["temperature"] == 0.7
+    assert chord_calls[0]["reasoning"] == {"effort": "minimal", "exclude": True}
+    assert chord_usage.best_of_n == 1
+    assert chord_usage.reasoning_effort == "minimal"
+
+
+@pytest.mark.anyio
+async def test_refine_melody_elevates_reasoning_with_single_take_and_extend_uses_best_of_2() -> (
+    None
+):
+    refine_calls: list[dict[str, Any]] = []
+
+    def refine_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        refine_calls.append(body)
+        return _chat_completion_response(
+            {
+                "name": "Refined Lead",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Lifted lead phrase",
+                "bars": {
+                    "1": [["C5", 0.0, 1.0, 90]],
+                    "2": [["A4", 0.0, 1.0, 86]],
+                    "3": [["D5", 0.0, 1.0, 92]],
+                    "4": [["E5", 0.0, 1.0, 88]],
+                },
+            }
+        )
+
+    target_4 = TrackData(
+        id="t-lead",
+        name="Lead Line",
+        instrument_id="lead_2_sawtooth",
+        prompt="Expressive lead melody hook",
+        musical_summary="4-bar motif",
+        bars=4,
+        notes=[NoteEvent(midi=72, pitch="C5", start_beat=0.0, duration_beats=1.0, velocity=86)],
+    )
+    settings = LoopSettings(key_root="A", key_mode="minor", bars=4)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refine_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        _, refine_usage = await client.refine_track(
+            settings=settings,
+            target_track=target_4,
+            refinement_prompt="Add a call-and-response ending in bar 4",
+            other_tracks=[],
+        )
+
+    assert len(refine_calls) == 1
+    assert refine_calls[0]["reasoning"] == {"effort": "low", "exclude": True}
+    assert refine_usage.best_of_n == 1
+    assert refine_usage.reasoning_effort == "low"
+
+    extend_calls: list[dict[str, Any]] = []
+
+    def extend_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        extend_calls.append(body)
+        if len(extend_calls) == 1:
+            return _chat_completion_response(
+                {
+                    "musical_summary": "Flat extension",
+                    "bars": {
+                        "5": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                        "6": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                        "7": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                        "8": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "musical_summary": "Expressive B phrase",
+                "bars": {
+                    "5": [["C5", 0.0, 0.75, 92], ["D5", 0.75, 0.5, 84], ["E5", 1.5, 1.0, 98]],
+                    "6": [["A4", 0.0, 0.75, 90], ["C5", 1.0, 0.5, 86], ["E5", 2.0, 1.25, 100]],
+                    "7": [["F5", 0.0, 0.5, 96], ["D5", 0.5, 0.5, 84], ["C5", 1.5, 1.0, 88]],
+                    "8": [["B4", 0.0, 1.0, 94], ["G4", 1.0, 0.5, 80], ["E4", 2.0, 1.5, 76]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(extend_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        extended, extend_usage = await client.extend_track(
+            settings=settings,
+            target_track=target_4,
+            other_tracks=[],
+        )
+
+    assert len(extend_calls) == 2
+    assert extend_usage.best_of_n == 2
+    assert extend_usage.reasoning_effort == "low"
+    assert extended.musical_summary == "Expressive B phrase"
+
+
+@pytest.mark.anyio
+async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_fallback() -> None:
+    settings = LoopSettings(key_root="A", key_mode="minor", bars=4)
+
+    # Subcase A: candidate 0 fails HTTP 500, candidate 1 succeeds -> return candidate 1, no repair
+    partial_calls: list[dict[str, Any]] = []
+
+    def partial_handler(request: httpx.Request) -> httpx.Response:
+        partial_calls.append(json.loads(request.content))
+        if len(partial_calls) == 1:
+            return httpx.Response(500, text="upstream error")
+        return _chat_completion_response(
+            {
+                "name": "Surviving Melody",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Clean melody",
+                "bars": {
+                    "1": [["C5", 0.0, 1.0, 90]],
+                    "2": [["D5", 0.0, 1.0, 86]],
+                    "3": [["E5", 0.0, 1.0, 94]],
+                    "4": [["A4", 0.0, 1.0, 84]],
+                },
+            },
+            prompt_tokens=150,
+            completion_tokens=45,
+            cost=0.00009,
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(partial_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        surviving, partial_usage = await client.generate_track(
+            settings=settings,
+            prompt="Catchy lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert len(partial_calls) == 2
+    assert surviving.name == "Surviving Melody"
+    assert partial_usage.best_of_n == 2
+    assert partial_usage.prompt_tokens == 150
+
+    # Subcase B: both candidates return broken JSON -> 1-shot JSON repair recovers cleanly
+    all_bad_json_calls: list[dict[str, Any]] = []
+
+    def all_bad_json_handler(request: httpx.Request) -> httpx.Response:
+        all_bad_json_calls.append(json.loads(request.content))
+        if len(all_bad_json_calls) <= 2:
+            return _chat_completion_response(
+                '{"name": "Broken", "bars": {}}',
+                prompt_tokens=100,
+                completion_tokens=20,
+                cost=0.00005,
+            )
+        return _chat_completion_response(
+            {
+                "name": "JSON Repaired Melody",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Recovered",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 86]],
+                    "2": [["C5", 0.0, 1.0, 88]],
+                    "3": [["D5", 0.0, 1.0, 90]],
+                    "4": [["E5", 0.0, 1.0, 84]],
+                },
+            },
+            prompt_tokens=160,
+            completion_tokens=40,
+            cost=0.00008,
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(all_bad_json_handler)
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        recovered, json_usage = await client.generate_track(
+            settings=settings,
+            prompt="Catchy lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert len(all_bad_json_calls) == 3
+    assert recovered.name == "JSON Repaired Melody"
+    assert json_usage.total_tokens == (120 * 2 + 200)
+    assert json_usage.cost_usd == pytest.approx(0.00018)
+
+    # Subcase C: both candidates have hard violations -> single musical repair on winner only
+    both_hard_calls: list[dict[str, Any]] = []
+
+    def both_hard_handler(request: httpx.Request) -> httpx.Response:
+        both_hard_calls.append(json.loads(request.content))
+        if len(both_hard_calls) <= 2:
+            return _chat_completion_response(
+                {
+                    "name": "Low Range Lead",
+                    "instrument_id": "lead_2_sawtooth",
+                    "musical_summary": "Too low",
+                    "bars": {
+                        "1": [["A2", 0.0, 1.0, 84]],
+                        "2": [["C3", 0.0, 1.0, 86]],
+                        "3": [["D3", 0.0, 1.0, 88]],
+                        "4": [["E3", 0.0, 1.0, 82]],
+                    },
+                }
+            )
+        return _chat_completion_response(
+            {
+                "name": "Fixed Lead",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "In-range lead",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 84]],
+                    "2": [["C5", 0.0, 1.0, 86]],
+                    "3": [["D5", 0.0, 1.0, 88]],
+                    "4": [["E5", 0.0, 1.0, 82]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(both_hard_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        repaired_track, repair_usage = await client.generate_track(
+            settings=settings,
+            prompt="Catchy lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert len(both_hard_calls) == 3
+    assert repaired_track.name == "Fixed Lead"
+    assert repair_usage.critic_repaired is True
+    assert repair_usage.best_of_n == 2
+
+    # Subcase D: HTTP 400 rejecting reasoning under effort="low" strips reasoning cleanly
+    no_reasoning_calls: list[dict[str, Any]] = []
+
+    def no_reasoning_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        no_reasoning_calls.append(body)
+        if "reasoning" in body:
+            return httpx.Response(400, text="unsupported parameter: reasoning")
+        return _chat_completion_response(
+            {
+                "name": "Compatible Lead",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Fallback ok",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 84]],
+                    "2": [["C5", 0.0, 1.0, 86]],
+                    "3": [["D5", 0.0, 1.0, 88]],
+                    "4": [["E5", 0.0, 1.0, 82]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(no_reasoning_handler)
+    ) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        compat, compat_usage = await client.generate_track(
+            settings=settings,
+            prompt="Catchy lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert compat.name == "Compatible Lead"
+    assert compat_usage.best_of_n == 2
+    assert len(no_reasoning_calls) == 4
+    assert any("reasoning" not in body for body in no_reasoning_calls)
+
+    # Subcase E: effort="none" omits "reasoning" key completely and sets usage.reasoning_effort=None
+    effort_none_calls: list[dict[str, Any]] = []
+
+    def effort_none_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        effort_none_calls.append(body)
+        return _chat_completion_response(
+            {
+                "name": "No Reasoning Lead",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Direct",
+                "bars": {
+                    "1": [["A4", 0.0, 1.0, 84]],
+                    "2": [["C5", 0.0, 1.0, 86]],
+                    "3": [["D5", 0.0, 1.0, 88]],
+                    "4": [["E5", 0.0, 1.0, 82]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(effort_none_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(
+                api_key="sk-test",
+                melody_best_of_n=2,
+                melody_reasoning_effort="none",
+            ),
+            http_client=http_client,
+        )
+        _, none_usage = await client.generate_track(
+            settings=settings,
+            prompt="Catchy lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+        )
+
+    assert len(effort_none_calls) == 2
+    assert all("reasoning" not in body for body in effort_none_calls)
+    assert none_usage.reasoning_effort is None
+
+    # Subcase F: all concurrent takes failing HTTP re-raises OpenRouterRequestError
+    def all_fail_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="downstream unavailable")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(all_fail_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=http_client,
+        )
+        with pytest.raises(OpenRouterRequestError, match="HTTP 500"):
+            await client.generate_track(
+                settings=settings,
+                prompt="Catchy lead melody",
+                instrument_id="lead_2_sawtooth",
+                existing_tracks=[],
+                jev_role="melody",
+            )
