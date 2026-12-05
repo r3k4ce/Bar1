@@ -790,3 +790,104 @@ def clamp_track_violations(
         preserved_notes + deduped_target, key=lambda item: (item.start_beat, item.midi)
     )
     return track.model_copy(update={"notes": combined}), len(touched_orig_indices)
+
+
+def _score_melody_contour(ordered: list[NoteEvent]) -> float:
+    if len(ordered) < 2:
+        return 0.5
+    scores: list[float] = []
+    zero_count = 0
+    for idx in range(1, len(ordered)):
+        delta = abs(ordered[idx].midi - ordered[idx - 1].midi)
+        if delta == 0:
+            zero_count += 1
+            scores.append(0.2)
+        elif delta <= 5:
+            scores.append(1.0)
+        elif delta <= 9:
+            scores.append(0.65)
+        elif delta <= 12:
+            scores.append(0.35)
+        else:
+            scores.append(0.0)
+    avg = sum(scores) / len(scores)
+    if zero_count / len(scores) > 0.5:
+        avg = max(0.0, avg - 0.25)
+    return avg
+
+
+def _score_harmonic_phrasing(ordered: list[NoteEvent], harmonies: dict[int, _BarHarmony]) -> float:
+    strong_hits = 0
+    strong_total = 0
+    for note in ordered:
+        bar_num = _note_bar(note)
+        beat = _beat_in_bar(note, bar_num)
+        if beat % 2.0 < 0.08 or (2.0 - (beat % 2.0)) < 0.08:
+            strong_total += 1
+            harmony = harmonies[bar_num]
+            targets = harmony.chord_tones or harmony.allowed_pcs
+            if (note.midi % 12) in targets:
+                strong_hits += 1
+
+    strong_rate = (strong_hits / strong_total) if strong_total > 0 else 0.5
+    last_note = ordered[-1]
+    last_harmony = harmonies[_note_bar(last_note)]
+    last_targets = last_harmony.chord_tones or last_harmony.allowed_pcs
+    end_score = 1.0 if (last_note.midi % 12) in last_targets else 0.25
+    return 0.7 * strong_rate + 0.3 * end_score
+
+
+def score_melodic_craft(
+    track: TrackData,
+    settings: LoopSettings,
+    instrument: InstrumentSpec,
+    effective_chords: list[str] | None = None,
+    check_bar_range: tuple[int, int] | None = None,
+) -> float:
+    """Return normalized [0.0, 1.0] melodic craft score for Best-of-N tie-breaking."""
+    start_bar, end_bar, total_bars = _resolve_bar_window(track, check_bar_range)
+    ordered = sorted(
+        (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
+        key=lambda item: (item.start_beat, item.midi),
+    )
+    if not ordered:
+        return 0.0
+
+    min_midi, max_midi = parse_octave_range(instrument.octave_range)
+    harmonies = _build_bar_harmonies(settings, total_bars, effective_chords)
+    window_bars = max(1, end_bar - start_bar + 1)
+
+    contour = _score_melody_contour(ordered)
+    phrasing = _score_harmonic_phrasing(ordered, harmonies)
+
+    distinct_pcs = len({note.midi % 12 for note in ordered})
+    pitch_variety = min(1.0, distinct_pcs / 4.0)
+    distinct_durs = len({round(note.duration_beats, 2) for note in ordered})
+    has_rest_gap = any(
+        ordered[idx].start_beat - (ordered[idx - 1].start_beat + ordered[idx - 1].duration_beats)
+        > 0.1
+        for idx in range(1, len(ordered))
+    )
+    rhythm_variety = min(1.0, (distinct_durs / 3.0) * 0.7 + (0.3 if has_rest_gap else 0.0))
+    variety = 0.55 * pitch_variety + 0.45 * rhythm_variety
+
+    velocities = [note.velocity for note in ordered]
+    vel_spread = max(velocities) - min(velocities)
+    velocity_expr = min(1.0, vel_spread / 16.0)
+
+    active_bars = {_note_bar(note) for note in ordered}
+    bar_coverage = len(active_bars) / window_bars
+    avg_density = len(ordered) / max(1, len(active_bars))
+    if avg_density < 2.0:
+        density_score = avg_density / 2.0
+    elif avg_density <= 10.0:
+        density_score = 1.0
+    else:
+        density_score = max(0.0, 1.0 - (avg_density - 10.0) / 10.0)
+    in_range_ratio = sum(1 for note in ordered if min_midi <= note.midi <= max_midi) / len(ordered)
+    coverage = (0.5 * bar_coverage + 0.5 * density_score) * in_range_ratio
+
+    total = (
+        0.28 * contour + 0.24 * phrasing + 0.20 * variety + 0.14 * velocity_expr + 0.14 * coverage
+    )
+    return round(max(0.0, min(1.0, total)), 4)

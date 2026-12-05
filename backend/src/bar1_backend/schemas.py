@@ -139,6 +139,8 @@ class UsageStats(BaseModel):
     symbolic_engine: SymbolicRole | None = None
     critic_repaired: bool = False
     critic_clamped: int = 0
+    best_of_n: int = Field(default=1, ge=1)
+    reasoning_effort: str | None = None
 
 
 class TrackGenerationResponse(BaseModel):

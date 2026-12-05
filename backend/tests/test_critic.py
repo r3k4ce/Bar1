@@ -8,6 +8,7 @@ from bar1_backend.critic import (
     clamp_track_violations,
     critique_track,
     infer_role_from_instrument,
+    score_melodic_craft,
 )
 from bar1_backend.genres import GENRES, get_genre
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
@@ -803,3 +804,107 @@ def test_edge_cases_empty_tracks_slash_chords_polyphony_tiers_and_extreme_score(
     )
     assert len(rep_extreme.hard_issues) >= 8
     assert 0.0 <= rep_extreme.score <= 1.0
+
+
+def test_score_melodic_craft_prefers_singable_phrasing_over_monotone_and_giant_leaps() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bars=4,
+        chords=["Am7", "Fmaj7", "Dm7", "Em7"],
+    )
+
+    singable = _track(
+        [
+            # Bar 1 (Am7): stepwise/3rd lyric phrase with dynamic contour & rest
+            _note("C5", 0.0, 0.75, 92),
+            _note("D5", 0.75, 0.5, 84),
+            _note("E5", 1.5, 1.0, 98),
+            _note("C5", 3.0, 0.75, 80),
+            # Bar 2 (Fmaj7)
+            _note("A4", 4.0, 0.75, 90),
+            _note("C5", 5.0, 0.5, 86),
+            _note("E5", 6.0, 1.25, 100),
+            # Bar 3 (Dm7)
+            _note("F5", 8.0, 0.5, 96),
+            _note("D5", 8.5, 0.5, 84),
+            _note("A4", 9.5, 1.0, 88),
+            _note("C5", 11.0, 0.75, 82),
+            # Bar 4 (Em7): turnaround resolving cleanly
+            _note("B4", 12.0, 1.0, 94),
+            _note("G4", 13.0, 0.5, 80),
+            _note("E4", 14.0, 1.5, 76),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    monotone = _track(
+        [
+            _note("A4", bar_idx * 4.0 + beat, 0.5, 80)
+            for bar_idx in range(4)
+            for beat in (0.0, 0.5, 1.0, 1.5)
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    leapy = _track(
+        [
+            _note("A4" if step % 2 == 0 else "C6", bar_idx * 4.0 + step * 1.0, 0.5, 80)
+            for bar_idx in range(4)
+            for step in range(4)
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    assert critique_track(singable, settings, lead_inst, []).hard_issues == []
+    assert critique_track(monotone, settings, lead_inst, []).hard_issues == []
+    assert critique_track(leapy, settings, lead_inst, []).hard_issues == []
+
+    singable_score = score_melodic_craft(singable, settings, lead_inst)
+    monotone_score = score_melodic_craft(monotone, settings, lead_inst)
+    leapy_score = score_melodic_craft(leapy, settings, lead_inst)
+
+    assert 0.0 <= singable_score <= 1.0
+    assert 0.0 <= monotone_score <= 1.0
+    assert 0.0 <= leapy_score <= 1.0
+    assert singable_score > monotone_score + 0.15
+    assert singable_score > leapy_score + 0.15
+
+
+def test_score_melodic_craft_handles_edge_inputs_without_errors() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    no_chord_settings = LoopSettings(key_root="C", key_mode="major", bars=4, chords=[])
+
+    empty_track = _track([], instrument_id="lead_2_sawtooth")
+    assert score_melodic_craft(empty_track, no_chord_settings, lead_inst) == 0.0
+
+    single_note = _track([_note("C5", 0.0, 1.0, 84)], instrument_id="lead_2_sawtooth")
+    single_score = score_melodic_craft(single_note, no_chord_settings, lead_inst)
+    assert 0.0 <= single_score <= 1.0
+
+    ext_settings = LoopSettings(key_root="C", key_mode="major", bars=8, chords=[])
+    eight_bar_track = _track(
+        [
+            _note("C5", 0.0, 1.0, 80),
+            _note("E5", 16.0, 0.5, 88),
+            _note("G5", 17.0, 1.0, 96),
+            _note("E5", 20.0, 1.5, 84),
+        ],
+        instrument_id="lead_2_sawtooth",
+        bars=8,
+    )
+    window_score = score_melodic_craft(
+        eight_bar_track,
+        ext_settings,
+        lead_inst,
+        check_bar_range=(5, 8),
+    )
+    assert 0.0 <= window_score <= 1.0
+
+    # Existing critique_track().score stays untouched at 1.0 for clean tracks regardless of craft.
+    clean_monotone = _track(
+        [_note("C5", bar_idx * 4.0, 1.0, 80) for bar_idx in range(4)],
+        instrument_id="lead_2_sawtooth",
+    )
+    assert critique_track(clean_monotone, no_chord_settings, lead_inst, []).score == 1.0
