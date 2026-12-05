@@ -1,4 +1,5 @@
 import type { LoopBars, NoteEvent, SwingGrid, TrackData } from "../types/music";
+import type { DrumPattern, ScheduledDrumHit } from "./drums/types";
 
 export const DEFAULT_LOOP_BARS: LoopBars = 4;
 export const LOOP_BARS = 8;
@@ -25,12 +26,6 @@ export interface ScheduledTrackNote {
   volume: number;
   note: NoteEvent;
   /** Beat offset relative to windowStart (0.0 .. windowDurationBeats). */
-  offsetBeats: number;
-}
-
-export interface ScheduledMetronomeBeat {
-  beatIndex: number;
-  isDownbeat: boolean;
   offsetBeats: number;
 }
 
@@ -118,32 +113,46 @@ export function collectEventsInWindow(
   return events;
 }
 
-export function collectMetronomeBeatsInWindow(
+export function collectDrumHitsInWindow(
+  pattern: DrumPattern,
   windowStartBeat: number,
   windowEndBeat: number,
-  loopBeats = LOOP_BEATS,
-): ScheduledMetronomeBeat[] {
+  swing = 0,
+  swingGrid: SwingGrid = "16th",
+  defaultPan: Record<string, number> = {},
+): ScheduledDrumHit[] {
   const span = windowEndBeat - windowStartBeat;
   if (span <= 0) {
     return [];
   }
 
-  const beats: ScheduledMetronomeBeat[] = [];
-  const startWrapped = wrapBeat(windowStartBeat, loopBeats);
-  for (let beatIndex = 0; beatIndex < loopBeats; beatIndex += 1) {
-    let delta = beatIndex - startWrapped;
-    if (delta < 0) {
-      delta += loopBeats;
+  const patternBeats = pattern.bars * BEATS_PER_BAR;
+  const startWrapped = wrapBeat(windowStartBeat, patternBeats);
+  const scheduled: ScheduledDrumHit[] = [];
+
+  for (const hit of pattern.hits) {
+    if (hit.beat < 0 || hit.beat >= patternBeats) {
+      continue;
     }
-    if (delta >= 0 && delta < span) {
-      beats.push({
-        beatIndex,
-        isDownbeat: beatIndex % BEATS_PER_BAR === 0,
+    const swungBeat = applySwingToBeat(hit.beat, swing, swingGrid);
+    let delta = wrapBeat(swungBeat, patternBeats) - startWrapped;
+    if (delta < 0) {
+      delta += patternBeats;
+    }
+    while (delta < span) {
+      scheduled.push({
+        voice: hit.voice,
+        velocity: hit.velocity,
         offsetBeats: delta,
+        offsetMs: hit.offsetMs ?? 0,
+        pan: hit.pan ?? defaultPan[hit.voice] ?? 0,
+        rate: hit.rate ?? 1,
       });
+      delta += patternBeats;
     }
   }
-  return beats;
+
+  return scheduled;
 }
 
 export function formatBarBeat(beat: number, loopBeats = LOOP_BEATS): string {

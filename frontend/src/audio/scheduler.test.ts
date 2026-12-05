@@ -5,8 +5,8 @@ import {
   applySwingToBeat,
   barsToBeats,
   beatsToSeconds,
+  collectDrumHitsInWindow,
   collectEventsInWindow,
-  collectMetronomeBeatsInWindow,
   formatBarBeat,
   getMasterBars,
   isTrackAudible,
@@ -115,13 +115,39 @@ describe("scheduler", () => {
     expect(collectEventsInWindow([makeTrack({ volume: 0 })], 0, 4)).toEqual([]);
   });
 
-  it("collects metronome downbeats and quarter beats", () => {
-    const clicks = collectMetronomeBeatsInWindow(31.5, 33.5);
-    expect(clicks).toEqual([
-      { beatIndex: 0, isDownbeat: true, offsetBeats: 0.5 },
-      { beatIndex: 1, isDownbeat: false, offsetBeats: 1.5 },
+  it("collects drum hits with wrap-around, swing, triplet preservation, and defaults", () => {
+    const pattern = {
+      bars: 4 as const,
+      hits: [
+        { voice: "kick", beat: 0, velocity: 0.9 },
+        { voice: "closed_hat", beat: 0.25, velocity: 0.65, offsetMs: -3 },
+        { voice: "closed_hat", beat: 2 + 1 / 6, velocity: 0.7 },
+        { voice: "snare", beat: 15.5, velocity: 0.85, pan: -0.1, offsetMs: 12, rate: 0.98 },
+      ],
+    };
+
+    const wrapHits = collectDrumHitsInWindow(pattern, 15.25, 16.25, 0, "16th", {
+      closed_hat: 0.2,
+      snare: 0,
+    });
+    expect(wrapHits).toEqual([
+      { voice: "kick", velocity: 0.9, offsetBeats: 0.75, offsetMs: 0, pan: 0, rate: 1 },
+      { voice: "snare", velocity: 0.85, offsetBeats: 0.25, offsetMs: 12, pan: -0.1, rate: 0.98 },
     ]);
-    expect(collectMetronomeBeatsInWindow(4, 4)).toEqual([]);
+
+    // Swings straight 16th offbeat (0.25 -> 0.25 + 1/12) across an 8-bar master cycle,
+    // while keeping triplet roll beat (2 + 1/6) untouched by 16th or 8th swing.
+    const swung = collectDrumHitsInWindow(pattern, 16.0, 18.5, 1.0, "16th", {
+      closed_hat: 0.2,
+    });
+    const swungHat = swung.find((h) => h.voice === "closed_hat" && h.offsetBeats < 1);
+    const tripletHat = swung.find((h) => h.voice === "closed_hat" && h.offsetBeats > 2);
+    expect(swungHat?.offsetBeats).toBeCloseTo(0.25 + 1 / 12);
+    expect(swungHat?.pan).toBe(0.2);
+    expect(swungHat?.offsetMs).toBe(-3);
+    expect(tripletHat?.offsetBeats).toBeCloseTo(2 + 1 / 6);
+
+    expect(collectDrumHitsInWindow(pattern, 4, 4)).toEqual([]);
   });
 
   it("applies 16th and 8th swing accurately", () => {
