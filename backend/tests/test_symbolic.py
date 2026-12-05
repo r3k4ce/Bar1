@@ -20,6 +20,7 @@ from bar1_backend.symbolic import (
     GENRE_SYMBOLIC_PRESETS,
     GenreSymbolicPreset,
     SymbolicDirective,
+    _turnaround_top_shift,
     compile_symbolic_directive,
     compose_arp,
     compose_bass,
@@ -340,10 +341,17 @@ def test_symbolic_directive_coerces_unknown_subfields_and_rejects_bad_engine() -
     assert directive.arp_pattern is None
     assert directive.arp_rate is None
     assert directive.octaves is None
-    assert directive.octave_shift == 0
+    assert directive.octave_shift is None
     assert directive.gate is None
-    assert directive.velocity == 84
+    assert directive.velocity is None
+    assert directive.turnaround is None
     assert directive.variation == 0
+
+    assert parse_symbolic_directive({"engine": "pad", "turnaround": "yes"}).turnaround is None
+    blank_chords = parse_symbolic_directive({"engine": "chords", "chords": ["", "  "]})
+    assert blank_chords.chords is None
+    mixed_chords = parse_symbolic_directive({"engine": "chords", "chords": ["Am", "", "C", "G"]})
+    assert mixed_chords.chords == ["Am", "", "C", "G"]
 
     with pytest.raises(ValueError, match="Unsupported symbolic engine"):
         parse_symbolic_directive({"engine": "drums"})
@@ -636,3 +644,52 @@ def test_all_13_genres_x_4_roles_x_bars_and_variations_pass_critic_with_zero_har
                         f"{genre.id}/{role} bars={bars} var={variation} failed critic: "
                         f"{report.hard_issues}"
                     )
+
+
+def test_minimal_parsed_directive_inherits_genre_preset_defaults() -> None:
+    cases: list[tuple[str, dict[str, object]]] = [
+        ("cinematic_ambient", {"engine": "pad"}),
+        ("trap_dark_rnb", {"engine": "bass"}),
+        ("reggae_dub", {"engine": "chords", "variation": 1}),
+        ("reggae_dub", {"engine": "chords", "variation": 2}),
+        ("deep_house", {"engine": "chords", "variation": 2}),
+        ("deep_house", {"engine": "bass", "variation": 2}),
+    ]
+    for genre_id, raw_directive in cases:
+        genre = get_genre(genre_id)
+        key_mode = genre.recommended_modes[0]
+        chords, _ = suggest_chord_progression(genre_id, "A", key_mode, bars=4)
+        settings = LoopSettings(
+            key_root="A",
+            key_mode=key_mode,
+            bars=4,
+            genre=genre_id,
+            chords=chords,
+        )
+        directive = parse_symbolic_directive(raw_directive)
+        assert directive.octave_shift is None
+        assert directive.velocity is None
+        assert directive.turnaround is None
+
+        inst = get_instrument(genre.role_recipes[directive.engine].preferred_instruments[0])
+        compiled_notes = compile_symbolic_directive(
+            directive=directive,
+            settings=settings,
+            instrument=inst,
+            genre=genre,
+            effective_chords=chords,
+            loop_bars=4,
+        )
+        expected_track = compose_symbolic_track(
+            settings=settings,
+            role=directive.engine,
+            instrument=inst,
+            genre=genre,
+            effective_chords=chords,
+            variation=directive.variation,
+        )
+        assert compiled_notes == expected_track.notes
+
+
+def test_turnaround_top_shift_preserves_single_note_voicing() -> None:
+    assert _turnaround_top_shift([60], {0, 2, 4, 5, 7, 9, 11}, 48, 72) == [60]

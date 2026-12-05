@@ -492,37 +492,6 @@ class OpenRouterClient:
         )
         return track, symbolic_engine, resolved_chords
 
-    def _parse_track_response(
-        self,
-        raw_text: str,
-        requested_instrument: InstrumentSpec | None,
-        prompt: str,
-        settings: LoopSettings,
-        genre: GenrePack | None = None,
-        effective_chords: list[str] | None = None,
-        chords_locked: bool = False,
-        track_id: str | None = None,
-        volume: float = 0.8,
-        muted: bool = False,
-        solo: bool = False,
-        loop_bars: LoopBars = 8,
-    ) -> tuple[TrackData, SymbolicRole | None]:
-        track, symbolic_engine, _ = self._parse_track_response_with_chords(
-            raw_text=raw_text,
-            requested_instrument=requested_instrument,
-            prompt=prompt,
-            settings=settings,
-            genre=genre,
-            effective_chords=effective_chords,
-            chords_locked=chords_locked,
-            track_id=track_id,
-            volume=volume,
-            muted=muted,
-            solo=solo,
-            loop_bars=loop_bars,
-        )
-        return track, symbolic_engine
-
     def _parse_extend_response(
         self,
         raw_text: str,

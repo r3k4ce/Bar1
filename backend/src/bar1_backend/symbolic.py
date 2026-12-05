@@ -88,9 +88,9 @@ class SymbolicDirective(BaseModel):
     arp_rate: Literal["8th", "16th"] | None = None
     octaves: Literal[1, 2] | None = None
     gate: float | None = None
-    octave_shift: int = Field(default=0, ge=-1, le=1)
-    velocity: int = Field(default=84, ge=45, le=115)
-    turnaround: bool = True
+    octave_shift: int | None = Field(default=None, ge=-1, le=1)
+    velocity: int | None = Field(default=None, ge=45, le=115)
+    turnaround: bool | None = None
     variation: int = Field(default=0, ge=0)
     chords: list[str] | None = None
 
@@ -507,11 +507,11 @@ def _coerce_choice(raw_val: Any, valid: frozenset[str]) -> str | None:
     return cleaned if cleaned in valid else None
 
 
-def _coerce_int_in_range(raw_val: Any, low: int, high: int, default: int) -> int:
+def _coerce_optional_int_in_range(raw_val: Any, low: int, high: int) -> int | None:
     if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
-        return default
+        return None
     val = round(raw_val)
-    return val if low <= val <= high else default
+    return val if low <= val <= high else None
 
 
 def _coerce_optional_octaves(raw_val: Any) -> Literal[1, 2] | None:
@@ -555,11 +555,11 @@ def parse_symbolic_directive(raw: dict[str, Any]) -> SymbolicDirective:
     chords: list[str] | None = None
     if isinstance(raw_chords, list):
         cleaned_chords = [item.strip() for item in raw_chords if isinstance(item, str)]
-        if cleaned_chords:
+        if any(cleaned_chords):
             chords = cleaned_chords
 
     raw_turnaround = raw.get("turnaround")
-    turnaround = raw_turnaround if isinstance(raw_turnaround, bool) else True
+    turnaround = raw_turnaround if isinstance(raw_turnaround, bool) else None
 
     raw_variation = raw.get("variation")
     variation = (
@@ -578,8 +578,8 @@ def parse_symbolic_directive(raw: dict[str, Any]) -> SymbolicDirective:
         arp_rate=arp_rate,
         octaves=_coerce_optional_octaves(raw.get("octaves")),
         gate=_coerce_optional_gate(raw.get("gate")),
-        octave_shift=_coerce_int_in_range(raw.get("octave_shift"), -1, 1, 0),
-        velocity=_coerce_int_in_range(raw.get("velocity"), 45, 115, 84),
+        octave_shift=_coerce_optional_int_in_range(raw.get("octave_shift"), -1, 1),
+        velocity=_coerce_optional_int_in_range(raw.get("velocity"), 45, 115),
         turnaround=turnaround,
         variation=variation,
         chords=chords,
@@ -1017,8 +1017,8 @@ def _turnaround_top_shift(
     reg_low: int,
     reg_high: int,
 ) -> list[int]:
-    if not voicing_notes:
-        return []
+    if len(voicing_notes) < 2:
+        return list(voicing_notes)
     top = voicing_notes[-1]
     for delta in (2, 1, -1, -2, 3, -3):
         cand = top + delta
@@ -1606,6 +1606,9 @@ def compile_symbolic_directive(
     resolved_genre = genre if genre is not None else GENRES_BY_ID.get(genre_id)
     presets = GENRE_SYMBOLIC_PRESETS[genre_id][directive.engine]
     preset = presets[directive.variation % len(presets)]
+    octave_shift = preset.octave_shift if directive.octave_shift is None else directive.octave_shift
+    velocity = preset.velocity if directive.velocity is None else directive.velocity
+    turnaround = preset.turnaround if directive.turnaround is None else directive.turnaround
 
     if directive.engine in ("chords", "pad"):
         return compose_chords(
@@ -1617,9 +1620,9 @@ def compile_symbolic_directive(
             role=directive.engine,
             voicing=directive.voicing or preset.voicing,
             rhythm=directive.rhythm or preset.rhythm,
-            octave_shift=directive.octave_shift,
-            velocity=directive.velocity,
-            turnaround=directive.turnaround,
+            octave_shift=octave_shift,
+            velocity=velocity,
+            turnaround=turnaround,
             variation=directive.variation,
             genre=resolved_genre,
         )
@@ -1632,9 +1635,9 @@ def compile_symbolic_directive(
             loop_bars=loop_bars,
             instrument=instrument,
             pattern=directive.rhythm or preset.rhythm,
-            octave_shift=directive.octave_shift,
-            velocity=directive.velocity,
-            turnaround=directive.turnaround,
+            octave_shift=octave_shift,
+            velocity=velocity,
+            turnaround=turnaround,
             variation=directive.variation,
             genre=resolved_genre,
         )
@@ -1649,9 +1652,9 @@ def compile_symbolic_directive(
         rate=directive.arp_rate or preset.arp_rate,
         octaves=directive.octaves or preset.octaves,
         gate=directive.gate if directive.gate is not None else preset.gate,
-        octave_shift=directive.octave_shift,
-        velocity=directive.velocity,
-        turnaround=directive.turnaround,
+        octave_shift=octave_shift,
+        velocity=velocity,
+        turnaround=turnaround,
         variation=directive.variation,
         genre=resolved_genre,
     )
