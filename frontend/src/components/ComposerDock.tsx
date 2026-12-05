@@ -382,6 +382,11 @@ export function ComposerDock({
               {" · "}
               {lastUsage.total_tokens} tok
               {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
+              {lastUsage.routed_via !== "jev_deterministic" &&
+                lastUsage.routed_via !== "symbolic_engine" &&
+                lastUsage.best_of_n !== undefined &&
+                lastUsage.best_of_n > 1 &&
+                ` · best of ${lastUsage.best_of_n}`}
             </div>
           )}
         </div>

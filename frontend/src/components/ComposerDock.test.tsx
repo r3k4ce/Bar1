@@ -767,5 +767,52 @@ describe("ComposerDock", () => {
       "Jev + deepseek/deepseek-v4.1-flash (electric_piano_1, chords) [symbolic: chords]",
     );
     expect(assistedWithSymbolic).toHaveTextContent("500 tok");
+    expect(assistedWithSymbolic).not.toHaveTextContent("best of");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        lastUsage={{
+          model: "deepseek/deepseek-v4.1-flash",
+          prompt_tokens: 420,
+          completion_tokens: 130,
+          total_tokens: 550,
+          cost_usd: 0.00025,
+          routed_via: "jev_assisted_llm",
+          jev_action: "lead_2_sawtooth, melody",
+          best_of_n: 2,
+          reasoning_effort: "low",
+        }}
+      />,
+    );
+
+    const bestOfReadout = screen
+      .getByText(/best of 2/)
+      .closest("[aria-live='polite']");
+    expect(bestOfReadout).toHaveTextContent("Jev + deepseek/deepseek-v4.1-flash");
+    expect(bestOfReadout).toHaveTextContent("550 tok");
+    expect(bestOfReadout).toHaveTextContent("best of 2");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        lastUsage={{
+          model: "bar1-symbolic",
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          cost_usd: 0,
+          routed_via: "symbolic_engine",
+          jev_action: "chords",
+          symbolic_engine: "chords",
+          best_of_n: 2,
+        }}
+      />,
+    );
+
+    const instantReadout = screen
+      .getByText(/Symbolic Instant \(chords\)/)
+      .closest("[aria-live='polite']");
+    expect(instantReadout).not.toHaveTextContent("best of");
   });
 });

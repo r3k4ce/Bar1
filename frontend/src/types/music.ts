@@ -117,6 +117,8 @@ export interface UsageStats {
   symbolic_engine?: SymbolicRole | null;
   critic_repaired?: boolean;
   critic_clamped?: number;
+  best_of_n?: number;
+  reasoning_effort?: string | null;
 }
 
 export interface TrackGenerationResponse {
