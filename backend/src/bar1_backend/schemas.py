@@ -283,6 +283,9 @@ class SavedArrangement(BaseModel):
     settings: LoopSettings
     tracks: list[TrackData]
     metronome_enabled: bool = False
+    drums_enabled: bool = False
+    drum_variation: Literal["A", "B"] = "A"
+    drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
 class SaveArrangementRequest(BaseModel):
@@ -292,6 +295,9 @@ class SaveArrangementRequest(BaseModel):
     settings: LoopSettings
     tracks: list[TrackData]
     metronome_enabled: bool = False
+    drums_enabled: bool = False
+    drum_variation: Literal["A", "B"] = "A"
+    drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
 
     @field_validator("name")
     @classmethod

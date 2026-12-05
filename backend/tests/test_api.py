@@ -359,14 +359,43 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
             "name": "Late Night Rhodes",
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 108, "bars": 4},
             "tracks": [_sample_track().model_dump()],
-            "metronome_enabled": True,
+            "drums_enabled": True,
+            "drum_variation": "B",
+            "drum_volume": 0.65,
         },
     )
     assert create_res.status_code == 200
     created = create_res.json()
     arr_id = created["id"]
     assert created["name"] == "Late Night Rhodes"
-    assert created["metronome_enabled"] is True
+    assert created["drums_enabled"] is True
+    assert created["drum_variation"] == "B"
+    assert created["drum_volume"] == 0.65
+
+    assert (
+        client.post(
+            "/api/arrangements",
+            json={
+                "name": "Invalid Drum Payload",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 108, "bars": 4},
+                "tracks": [],
+                "drum_variation": "C",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/arrangements",
+            json={
+                "name": "Invalid Drum Volume",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 108, "bars": 4},
+                "tracks": [],
+                "drum_volume": 1.2,
+            },
+        ).status_code
+        == 422
+    )
 
     list_res = client.get("/api/arrangements")
     assert list_res.status_code == 200
@@ -388,11 +417,16 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
             "name": "Late Night Rhodes",
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 114, "bars": 4},
             "tracks": [_sample_track().model_copy(update={"bars": 8}).model_dump()],
-            "metronome_enabled": False,
+            "drums_enabled": False,
+            "drum_variation": "A",
+            "drum_volume": 0.9,
         },
     )
     assert put_res.status_code == 200
     assert put_res.json()["settings"]["bpm"] == 114
+    assert put_res.json()["drums_enabled"] is False
+    assert put_res.json()["drum_variation"] == "A"
+    assert put_res.json()["drum_volume"] == 0.9
     assert (
         client.put(
             "/api/arrangements/arr-missing",

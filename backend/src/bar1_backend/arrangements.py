@@ -10,6 +10,8 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import ValidationError
 
 from bar1_backend.catalog import LoopBars
@@ -121,6 +123,9 @@ class ArrangementLibrary:
         settings: LoopSettings,
         tracks: list[TrackData],
         metronome_enabled: bool = False,
+        drums_enabled: bool = False,
+        drum_variation: Literal["A", "B"] = "A",
+        drum_volume: float = 0.75,
     ) -> SavedArrangement:
         """Persist a brand-new saved arrangement and return it."""
         clean_name = name.strip()
@@ -135,6 +140,9 @@ class ArrangementLibrary:
             settings=settings,
             tracks=tracks,
             metronome_enabled=metronome_enabled,
+            drums_enabled=drums_enabled,
+            drum_variation=drum_variation,
+            drum_volume=drum_volume,
         )
         self._write_atomic(arrangement)
         return arrangement
@@ -146,6 +154,9 @@ class ArrangementLibrary:
         settings: LoopSettings,
         tracks: list[TrackData],
         metronome_enabled: bool = False,
+        drums_enabled: bool = False,
+        drum_variation: Literal["A", "B"] = "A",
+        drum_volume: float = 0.75,
     ) -> SavedArrangement | None:
         """Overwrite an existing arrangement while preserving its created_at timestamp."""
         existing = self.get_arrangement(arrangement_id)
@@ -161,6 +172,9 @@ class ArrangementLibrary:
                 "settings": settings,
                 "tracks": tracks,
                 "metronome_enabled": metronome_enabled,
+                "drums_enabled": drums_enabled,
+                "drum_variation": drum_variation,
+                "drum_volume": drum_volume,
             }
         )
         self._write_atomic(updated)

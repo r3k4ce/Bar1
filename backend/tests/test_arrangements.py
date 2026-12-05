@@ -40,10 +40,16 @@ def test_arrangement_library_crud_and_sorting(tmp_path: Path) -> None:
         settings=LoopSettings(key_root="A", key_mode="minor", bpm=96, bars=4),
         tracks=[_sample_track("t1", bars=4)],
         metronome_enabled=True,
+        drums_enabled=True,
+        drum_variation="B",
+        drum_volume=0.6,
     )
     assert first.name == "Late Night Rhodes"
     assert first.id.startswith("arr-")
     assert first.metronome_enabled is True
+    assert first.drums_enabled is True
+    assert first.drum_variation == "B"
+    assert first.drum_volume == 0.6
     assert (tmp_path / f"{first.id}.json").exists()
 
     time.sleep(0.01)
@@ -72,11 +78,17 @@ def test_arrangement_library_crud_and_sorting(tmp_path: Path) -> None:
         settings=LoopSettings(key_root="A", key_mode="minor", bpm=102, bars=4),
         tracks=[_sample_track("t1", bars=4), _sample_track("t2", bars=8)],
         metronome_enabled=False,
+        drums_enabled=False,
+        drum_variation="A",
+        drum_volume=0.85,
     )
     assert updated is not None
     assert updated.created_at == first.created_at
     assert updated.updated_at > first.updated_at
     assert updated.settings.bpm == 102
+    assert updated.drums_enabled is False
+    assert updated.drum_variation == "A"
+    assert updated.drum_volume == 0.85
     assert len(updated.tracks) == 2
 
     # Updated arrangement now sorts first.
@@ -123,3 +135,41 @@ def test_arrangement_library_skips_corrupt_json_files(tmp_path: Path) -> None:
 
     summaries = lib.list_arrangements()
     assert [s.id for s in summaries] == [valid.id]
+
+
+def test_arrangement_library_reads_legacy_metronome_json_cleanly(tmp_path: Path) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+    legacy_path = tmp_path / "arr-legacy123.json"
+    legacy_path.write_text(
+        """{
+  "id": "arr-legacy123",
+  "name": "Legacy Click Song",
+  "created_at": "2026-12-01T00:00:00+00:00",
+  "updated_at": "2026-12-01T00:00:00+00:00",
+  "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+  "tracks": [],
+  "metronome_enabled": true
+}""",
+        encoding="utf-8",
+    )
+    loaded = lib.get_arrangement("arr-legacy123")
+    assert loaded is not None
+    assert loaded.metronome_enabled is True
+    assert loaded.drums_enabled is False
+    assert loaded.drum_variation == "A"
+    assert loaded.drum_volume == 0.75
+
+    with pytest.raises(ValidationError):
+        SaveArrangementRequest(
+            name="Bad Var",
+            settings=LoopSettings(),
+            tracks=[],
+            drum_variation="C",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValidationError):
+        SaveArrangementRequest(
+            name="Bad Vol",
+            settings=LoopSettings(),
+            tracks=[],
+            drum_volume=1.5,
+        )
