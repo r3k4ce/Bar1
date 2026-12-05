@@ -1,4 +1,5 @@
 import io
+import json
 
 import mido
 from fastapi.testclient import TestClient
@@ -881,3 +882,337 @@ def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
     )
     assert bad_res.status_code == 400
     assert "role" in bad_res.json()["detail"].lower()
+
+
+def test_compose_endpoint_succeeds_for_all_roles_without_api_key(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    client = TestClient(app)
+
+    for role in ("chords", "pad", "bass", "arp"):
+        res = client.post(
+            "/api/tracks/compose",
+            json={
+                "settings": {
+                    "key_root": "D",
+                    "key_mode": "minor",
+                    "bpm": 138,
+                    "bars": 4,
+                    "genre": "classic_trance",
+                },
+                "role": role,
+                "existing_tracks": [],
+                "variation": 0,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        usage = body["usage"]
+        assert usage["routed_via"] == "symbolic_engine"
+        assert usage["model"] == "bar1-symbolic"
+        assert usage["prompt_tokens"] == 0
+        assert usage["completion_tokens"] == 0
+        assert usage["total_tokens"] == 0
+        assert usage["cost_usd"] == 0.0
+        assert usage["symbolic_engine"] == role
+        assert usage["critic_repaired"] is False
+        assert usage["critic_clamped"] == 0
+        assert body["track"]["bars"] == 4
+        assert len(body["track"]["notes"]) > 0
+
+    auto_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 90,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "role": "chords",
+            "existing_tracks": [],
+            "variation": 0,
+        },
+    )
+    assert auto_res.status_code == 200
+    auto_body = auto_res.json()
+    assert auto_body["usage"]["routed_via"] == "symbolic_engine"
+    assert auto_body["usage"]["symbolic_engine"] == "chords"
+    assert len(auto_body["track"]["notes"]) > 0
+
+
+def test_compose_endpoint_chord_resolution_and_mirroring(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    client = TestClient(app)
+
+    # 1. Blank chart + empty existing_tracks -> auto-generated chords
+    blank_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 110,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+                "chords": [],
+            },
+            "role": "chords",
+            "existing_tracks": [],
+        },
+    )
+    assert blank_res.status_code == 200
+    blank_body = blank_res.json()
+    assert blank_body["chords_auto_generated"] is True
+    assert len(blank_body["chords_used"]) == 4
+    assert all(symbol.strip() for symbol in blank_body["chords_used"])
+
+    # 2. Explicit 4-bar chords on 8-bar loop -> mirrored into 8 chords_used, not auto-generated
+    mirror_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 120,
+                "bars": 8,
+                "genre": "deep_house",
+                "chords": ["Am", "F", "C", "G"],
+            },
+            "role": "chords",
+            "existing_tracks": [],
+        },
+    )
+    assert mirror_res.status_code == 200
+    mirror_body = mirror_res.json()
+    assert mirror_body["chords_auto_generated"] is False
+    assert mirror_body["chords_used"] == ["Am", "F", "C", "G", "Am", "F", "C", "G"]
+    assert mirror_body["track"]["bars"] == 8
+
+    # 3. Blank chart + non-empty existing_tracks -> inferred from tracks, not auto-generated
+    inferred_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 110,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+                "chords": [],
+            },
+            "role": "bass",
+            "existing_tracks": [_sample_track().model_dump()],
+        },
+    )
+    assert inferred_res.status_code == 200
+    inferred_body = inferred_res.json()
+    assert inferred_body["chords_auto_generated"] is False
+    assert len(inferred_body["chords_used"]) == 4
+    assert all(symbol.strip() for symbol in inferred_body["chords_used"])
+
+
+def test_compose_endpoint_instrument_override_validation_and_variations(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    client = TestClient(app)
+
+    override_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 110,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+            },
+            "role": "arp",
+            "instrument_id": "vibraphone",
+            "variation": 0,
+        },
+    )
+    assert override_res.status_code == 200
+    assert override_res.json()["track"]["instrument_id"] == "vibraphone"
+
+    bad_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 110,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+            },
+            "role": "chords",
+            "instrument_id": "Kazoo",
+        },
+    )
+    assert bad_res.status_code == 400
+
+    var0_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "role": "arp",
+            "variation": 0,
+        },
+    )
+    var1_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "role": "arp",
+            "variation": 1,
+        },
+    )
+    assert var0_res.status_code == 200
+    assert var1_res.status_code == 200
+    notes0 = [
+        (n["midi"], n["start_beat"], n["duration_beats"]) for n in var0_res.json()["track"]["notes"]
+    ]
+    notes1 = [
+        (n["midi"], n["start_beat"], n["duration_beats"]) for n in var1_res.json()["track"]["notes"]
+    ]
+    assert notes0 != notes1
+
+
+def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> None:
+    async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
+        return JevPlanResult(
+            instrument_id="pad_2_warm",
+            musical_role="chords",
+            density_label="Balanced",
+            prompt_tokens=110,
+            cost_usd=0.000004,
+            genre_id="classic_trance",
+        )
+
+    async def fake_classify(self, target_track, refinement_prompt):
+        return JevRefineDecision(
+            is_deterministic=False,
+            transform="llm_rewrite",
+            noul_probability=0.25,
+            transform_confidence=0.88,
+            prompt_tokens=85,
+            cost_usd=0.000003,
+        )
+
+    responses = iter(
+        [
+            {
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Trance Chords",
+                                    "instrument_id": "pad_2_warm",
+                                    "musical_summary": "Sustained trance chords",
+                                    "symbolic": {
+                                        "engine": "chords",
+                                        "voicing": "power_triad",
+                                        "rhythm": "sustained",
+                                    },
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 300, "completion_tokens": 45, "cost": 0.0001},
+            },
+            {
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Rolling Bass",
+                                    "instrument_id": "synth_bass_1",
+                                    "musical_summary": "Rolling 16th bass",
+                                    "symbolic": {
+                                        "engine": "bass",
+                                        "rhythm": "rolling_16th",
+                                    },
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 280, "completion_tokens": 40, "cost": 0.00009},
+            },
+        ]
+    )
+
+    async def fake_post_completion(self, model, messages, **_kwargs):
+        return next(responses)
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
+    monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
+    monkeypatch.setattr(OpenRouterClient, "_post_completion", fake_post_completion)
+
+    client = TestClient(app)
+
+    gen_res = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "prompt": "soaring trance chords",
+            "instrument_id": None,
+            "existing_tracks": [],
+        },
+    )
+    assert gen_res.status_code == 200
+    gen_body = gen_res.json()
+    assert gen_body["usage"]["routed_via"] == "jev_assisted_llm"
+    assert gen_body["usage"]["symbolic_engine"] == "chords"
+    assert len(gen_body["track"]["notes"]) > 0
+
+    bass_track = TrackData(
+        id="t-bass",
+        name="Trance Bass",
+        instrument_id="synth_bass_1",
+        prompt="Rolling bass",
+        bars=4,
+        notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=96)],
+    )
+    refine_res = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {
+                "key_root": "D",
+                "key_mode": "minor",
+                "bpm": 138,
+                "bars": 4,
+                "genre": "classic_trance",
+            },
+            "target_track": bass_track.model_dump(),
+            "refinement_prompt": "make it a rolling 16th gallop",
+            "other_tracks": [],
+        },
+    )
+    assert refine_res.status_code == 200
+    refine_body = refine_res.json()
+    assert refine_body["usage"]["routed_via"] == "jev_assisted_llm"
+    assert refine_body["usage"]["symbolic_engine"] == "bass"
+    assert len(refine_body["track"]["notes"]) > 0

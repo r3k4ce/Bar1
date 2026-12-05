@@ -24,11 +24,13 @@ from bar1_backend.catalog import (
     MusicalRole,
     get_instrument,
 )
+from bar1_backend.critic import CLAMPABLE_CATEGORIES, clamp_track_violations, critique_track
 from bar1_backend.genres import (
     GENRES,
     GENRES_BY_ID,
     GenrePack,
     describe_chord_tones,
+    get_genre,
     resolve_musical_role,
     suggest_chord_progression,
 )
@@ -45,6 +47,8 @@ from bar1_backend.prompts import resolve_refine_musical_role
 from bar1_backend.references import ReferenceClipMeta, ReferenceLibrary
 from bar1_backend.schemas import (
     AppConfigResponse,
+    ComposeTrackRequest,
+    ComposeTrackResponse,
     ExportMidiRequest,
     ExportTrackMidiRequest,
     ExtendTrackRequest,
@@ -61,10 +65,12 @@ from bar1_backend.schemas import (
     SuggestChordsResponse,
     SuggestIdeasRequest,
     SuggestIdeasResponse,
+    TrackData,
     TrackGenerationResponse,
     UsageStats,
 )
-from bar1_backend.theory import apply_deterministic_transform
+from bar1_backend.symbolic import compose_symbolic_track, resolve_effective_bars_chords
+from bar1_backend.theory import apply_deterministic_transform, infer_chords_from_tracks
 
 # Load repo-root .env when uvicorn starts from backend/ or project root.
 _REPO_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -411,6 +417,7 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
             cost_usd=_combine_cost(jev_plan.cost_usd, llm_usage.cost_usd),
             routed_via="jev_assisted_llm",
             jev_action=", ".join(action_parts) if action_parts else "planned",
+            symbolic_engine=llm_usage.symbolic_engine,
             critic_repaired=llm_usage.critic_repaired,
             critic_clamped=llm_usage.critic_clamped,
         )
@@ -505,6 +512,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             cost_usd=_combine_cost(jev_decision.cost_usd, llm_usage.cost_usd),
             routed_via="jev_assisted_llm",
             jev_action=jev_decision.transform,
+            symbolic_engine=llm_usage.symbolic_engine,
             critic_repaired=llm_usage.critic_repaired,
             critic_clamped=llm_usage.critic_clamped,
         )
@@ -550,6 +558,129 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return TrackGenerationResponse(track=extended_track, usage=usage)
+
+
+def _resolve_compose_chords(
+    settings: LoopSettings,
+    genre_pack: GenrePack,
+    existing_tracks: list[TrackData],
+) -> tuple[list[str], bool]:
+    """Resolve effective loop chords from explicit chart, existing tracks, or genre template."""
+    scoped_chords = settings.chords[: settings.bars]
+    if any(symbol.strip() for symbol in scoped_chords):
+        return (
+            resolve_effective_bars_chords(
+                list(scoped_chords),
+                settings.key_root,
+                settings.key_mode,
+                settings.bars,
+            ),
+            False,
+        )
+
+    if any(track.notes for track in existing_tracks):
+        inferred = infer_chords_from_tracks(
+            existing_tracks,
+            key_root=settings.key_root,
+            key_mode=settings.key_mode,
+            loop_bars=settings.bars,
+        )
+        if any(symbol.strip() for symbol in inferred):
+            return (
+                resolve_effective_bars_chords(
+                    inferred,
+                    settings.key_root,
+                    settings.key_mode,
+                    settings.bars,
+                ),
+                False,
+            )
+
+    suggested, _ = suggest_chord_progression(
+        genre_pack.id,
+        settings.key_root,
+        settings.key_mode,
+        variation=0,
+        bars=settings.bars,
+    )
+    return (
+        resolve_effective_bars_chords(
+            suggested,
+            settings.key_root,
+            settings.key_mode,
+            settings.bars,
+        ),
+        True,
+    )
+
+
+@app.post("/api/tracks/compose", response_model=ComposeTrackResponse)
+def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
+    """Deterministically compose a zero-cost straight-grid symbolic track without an LLM."""
+    genre_pack = (
+        get_genre(request.settings.genre)
+        if request.settings.genre in GENRES_BY_ID
+        else get_genre("lofi_neosoul")
+    )
+    if request.instrument_id is not None:
+        try:
+            instrument = get_instrument(request.instrument_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    else:
+        instrument = get_instrument(genre_pack.role_recipes[request.role].preferred_instruments[0])
+
+    effective_chords, chords_auto_generated = _resolve_compose_chords(
+        request.settings,
+        genre_pack,
+        request.existing_tracks,
+    )
+    track = compose_symbolic_track(
+        settings=request.settings,
+        role=request.role,
+        instrument=instrument,
+        genre=genre_pack,
+        effective_chords=effective_chords,
+        variation=request.variation,
+    )
+
+    report = critique_track(
+        track=track,
+        settings=request.settings,
+        instrument=instrument,
+        existing_tracks=request.existing_tracks,
+        genre=genre_pack,
+        role=request.role,
+        effective_chords=effective_chords,
+    )
+    clamped_count = 0
+    if any(issue.category in CLAMPABLE_CATEGORIES for issue in report.hard_issues):
+        track, clamped_count = clamp_track_violations(
+            track=track,
+            settings=request.settings,
+            instrument=instrument,
+            genre=genre_pack,
+            role=request.role,
+            effective_chords=effective_chords,
+        )
+
+    return ComposeTrackResponse(
+        track=track,
+        usage=UsageStats(
+            model="bar1-symbolic",
+            prompt_tokens=0,
+            completion_tokens=0,
+            total_tokens=0,
+            cost_usd=0.0,
+            routed_via="symbolic_engine",
+            jev_action=request.role,
+            symbolic_engine=request.role,
+            critic_repaired=False,
+            critic_clamped=clamped_count,
+        ),
+        chords_used=effective_chords,
+        chords_auto_generated=chords_auto_generated,
+    )
 
 
 @app.post("/api/export/midi")
