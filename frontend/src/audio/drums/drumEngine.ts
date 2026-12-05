@@ -25,6 +25,8 @@ interface ActiveVoice {
   voice: string;
   source: AudioBufferSourceNode;
   gainNode: GainNode;
+  baseGain: number;
+  choked: boolean;
   disconnectChain: () => void;
 }
 
@@ -32,13 +34,17 @@ interface FxBus {
   input: AudioNode;
   dubSend?: AudioNode;
   dubDelay?: DelayNode;
+  lastDubDelayTime?: number;
   cleanup: () => void;
 }
 
 const CHOKE_FADE_SECONDS = 0.015;
 const VOICE_GAIN_HEADROOM = 0.85;
 
-function clamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max: number, fallback = min): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
   return Math.min(max, Math.max(min, value));
 }
 
@@ -271,14 +277,15 @@ export class DrumEngine implements DrumEngineInterface {
     if (targets.length === 0) {
       return;
     }
-    const stopTime = Math.max(this.context.currentTime, atTime) + CHOKE_FADE_SECONDS;
+    const fadeStart = Math.max(this.context.currentTime, atTime);
+    const stopTime = fadeStart + CHOKE_FADE_SECONDS;
     for (const active of [...this.activeVoices]) {
-      if (!targets.includes(active.voice)) {
+      if (active.choked || !targets.includes(active.voice)) {
         continue;
       }
-      const fadeStart = Math.max(this.context.currentTime, atTime);
+      active.choked = true;
       active.gainNode.gain.cancelScheduledValues?.(fadeStart);
-      active.gainNode.gain.setValueAtTime?.(active.gainNode.gain.value, fadeStart);
+      active.gainNode.gain.setValueAtTime?.(active.baseGain, fadeStart);
       active.gainNode.gain.linearRampToValueAtTime?.(0.0001, stopTime);
       try {
         active.source.stop(stopTime);
@@ -314,27 +321,32 @@ export class DrumEngine implements DrumEngineInterface {
     const bus = this.getOrCreateFxBus(fxPreset);
     if (bus.dubDelay && bpm > 0) {
       const dottedEighth = clamp((0.75 * 60) / bpm, 0.05, 1.8);
-      if (typeof bus.dubDelay.delayTime.setTargetAtTime === "function") {
-        bus.dubDelay.delayTime.setTargetAtTime(dottedEighth, this.context.currentTime, 0.03);
-      } else {
-        bus.dubDelay.delayTime.value = dottedEighth;
+      if (bus.lastDubDelayTime !== dottedEighth) {
+        bus.lastDubDelayTime = dottedEighth;
+        if (typeof bus.dubDelay.delayTime.setTargetAtTime === "function") {
+          bus.dubDelay.delayTime.setTargetAtTime(dottedEighth, this.context.currentTime, 0.03);
+        } else {
+          bus.dubDelay.delayTime.value = dottedEighth;
+        }
       }
     }
 
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.playbackRate.value = hit.rate;
+    source.playbackRate.value = clamp(hit.rate, 0.25, 4, 1);
 
     const voiceGain = this.context.createGain();
-    const scaledGain = clamp(hit.velocity, 0.01, 1) * VOICE_GAIN_HEADROOM;
+    const scaledGain = clamp(hit.velocity, 0.01, 1, 0.75) * VOICE_GAIN_HEADROOM;
+    voiceGain.gain.value = scaledGain;
     voiceGain.gain.setValueAtTime(scaledGain, startTime);
 
     const nodesToDisconnect: AudioNode[] = [source, voiceGain];
     source.connect(voiceGain);
 
-    if (typeof this.context.createStereoPanner === "function" && hit.pan !== 0) {
+    const panValue = clamp(hit.pan, -1, 1, 0);
+    if (typeof this.context.createStereoPanner === "function" && panValue !== 0) {
       const panner = this.context.createStereoPanner();
-      panner.pan.setValueAtTime(clamp(hit.pan, -1, 1), startTime);
+      panner.pan.setValueAtTime(panValue, startTime);
       voiceGain.connect(panner);
       panner.connect(bus.input);
       nodesToDisconnect.push(panner);
@@ -350,6 +362,8 @@ export class DrumEngine implements DrumEngineInterface {
       voice: hit.voice,
       source,
       gainNode: voiceGain,
+      baseGain: scaledGain,
+      choked: false,
       disconnectChain: () => {
         for (const node of nodesToDisconnect) {
           try {

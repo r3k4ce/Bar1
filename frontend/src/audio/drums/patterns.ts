@@ -539,7 +539,7 @@ const lofiA = replaceBar4(
 );
 
 const lofiB = buildPattern([
-  ...lofiA.hits.filter((h) => h.beat < 12),
+  ...lofiA.hits.filter((h) => h.beat < 12 && !(h.beat === 7.5 && h.voice === "pedal_hat")),
   { voice: "rim", beat: 2.75, velocity: 0.45, offsetMs: 10 },
   { voice: "open_hat", beat: 7.5, velocity: 0.52 },
   // Bar 4 neo-soul tom turnaround
@@ -599,26 +599,29 @@ const funkA = replaceBar4(
 );
 
 const funkB = replaceBar4(
-  repeatBar([
-    { voice: "kick", beat: 0, velocity: 0.98 },
-    { voice: "kick", beat: 0.75, velocity: 0.76 },
-    { voice: "kick", beat: 1.5, velocity: 0.88 },
-    { voice: "kick", beat: 2.25, velocity: 0.72 },
-    { voice: "kick", beat: 2.75, velocity: 0.84 },
-    { voice: "snare", beat: 1, velocity: 0.94 },
-    { voice: "snare", beat: 1.75, velocity: 0.4 },
-    { voice: "snare", beat: 2.5, velocity: 0.48 },
-    { voice: "snare", beat: 3, velocity: 0.95 },
-    { voice: "snare", beat: 3.75, velocity: 0.44 },
-    { voice: "ride", beat: 0, velocity: 0.64 },
-    { voice: "ride", beat: 0.5, velocity: 0.52 },
-    { voice: "ride", beat: 1, velocity: 0.64 },
-    { voice: "ride", beat: 1.5, velocity: 0.52 },
-    { voice: "ride", beat: 2, velocity: 0.64 },
-    { voice: "ride", beat: 2.5, velocity: 0.52 },
-    { voice: "ride", beat: 3, velocity: 0.64 },
-    { voice: "open_hat", beat: 3.5, velocity: 0.68 },
-  ]),
+  [
+    { voice: "crash", beat: 0, velocity: 0.74 },
+    ...repeatBar([
+      { voice: "kick", beat: 0, velocity: 0.98 },
+      { voice: "kick", beat: 0.75, velocity: 0.76 },
+      { voice: "kick", beat: 1.5, velocity: 0.88 },
+      { voice: "kick", beat: 2.25, velocity: 0.72 },
+      { voice: "kick", beat: 2.75, velocity: 0.84 },
+      { voice: "snare", beat: 1, velocity: 0.94 },
+      { voice: "snare", beat: 1.75, velocity: 0.4 },
+      { voice: "snare", beat: 2.5, velocity: 0.48 },
+      { voice: "snare", beat: 3, velocity: 0.95 },
+      { voice: "snare", beat: 3.75, velocity: 0.44 },
+      { voice: "ride", beat: 0, velocity: 0.64 },
+      { voice: "ride", beat: 0.5, velocity: 0.52 },
+      { voice: "ride", beat: 1, velocity: 0.64 },
+      { voice: "ride", beat: 1.5, velocity: 0.52 },
+      { voice: "ride", beat: 2, velocity: 0.64 },
+      { voice: "ride", beat: 2.5, velocity: 0.52 },
+      { voice: "ride", beat: 3, velocity: 0.64 },
+      { voice: "open_hat", beat: 3.5, velocity: 0.68 },
+    ]),
+  ],
   [
     { voice: "kick", beat: 0, velocity: 0.98 },
     { voice: "snare", beat: 1, velocity: 0.94 },
@@ -627,7 +630,6 @@ const funkB = replaceBar4(
     { voice: "snare", beat: 3, velocity: 0.94 },
     { voice: "tom_hi", beat: 3.25, velocity: 0.76 },
     { voice: "tom_lo", beat: 3.5, velocity: 0.84 },
-    { voice: "crash", beat: 0, velocity: 0.74 },
   ],
 );
 

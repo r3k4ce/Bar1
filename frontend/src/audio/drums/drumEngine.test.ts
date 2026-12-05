@@ -243,10 +243,13 @@ describe("DrumEngine", () => {
     );
     expect(webAudio.sourceNodes).toHaveLength(1);
     const openHatSrc = webAudio.sourceNodes[0]!;
+    // Find the per-voice GainNode created right before triggering open_hat (masterGain + fx bus input + voiceGain)
+    const openHatGain = webAudio.gainNodes[3]!;
+    expect(openHatGain.gain.value).toBeCloseTo(0.7 * 0.85, 5);
     expect(openHatSrc.start).toHaveBeenCalledWith(5.1);
     expect(webAudio.pannerNodes[0]?.pan.setValueAtTime).toHaveBeenCalledWith(0.24, 5.1);
 
-    // Choke open_hat when closed_hat hits at 5.35s
+    // Simulate gain.value still matching lookahead value and choke with closed_hat at 5.35s
     engine.triggerHit(
       "acoustic_studio",
       "acoustic_room",
@@ -254,8 +257,25 @@ describe("DrumEngine", () => {
       5.35,
       110,
     );
+    expect(openHatGain.gain.setValueAtTime).toHaveBeenCalledWith(0.7 * 0.85, 5.35);
     expect(openHatSrc.stop).toHaveBeenCalledWith(5.35 + 0.015);
     expect(webAudio.sourceNodes[1]?.playbackRate.value).toBe(1.05);
+
+    // Second closed_hat does NOT re-choke the already-choked open_hat
+    engine.triggerHit(
+      "acoustic_studio",
+      "acoustic_room",
+      { voice: "pedal_hat", velocity: 0.6, offsetBeats: 0, offsetMs: 0, pan: 0.2, rate: 1 },
+      5.4,
+      110,
+    );
+    expect(openHatSrc.stop).toHaveBeenCalledTimes(1);
+
+    // Natural onended on a running voice disconnects its audio chain cleanly before stopAll()
+    const runningVoice = webAudio.sourceNodes[2]!;
+    expect(runningVoice.disconnect).not.toHaveBeenCalled();
+    runningVoice.onended?.();
+    expect(runningVoice.disconnect).toHaveBeenCalledTimes(1);
 
     // Smooth volume clamp & stopAll (resilient even if stop() throws on ended node)
     engine.setVolume(1.5);
@@ -265,10 +285,6 @@ describe("DrumEngine", () => {
       throw new Error("already ended");
     });
     expect(() => engine.stopAll()).not.toThrow();
-
-    // Firing onended callback cleanly disconnects nodes
-    webAudio.sourceNodes[1]?.onended?.();
-    expect(webAudio.sourceNodes[1]?.disconnect).toHaveBeenCalled();
 
     engine.dispose();
     expect(engine.isKitReady("acoustic_studio")).toBe(false);
@@ -318,6 +334,29 @@ describe("DrumEngine", () => {
       5.0,
       0.03,
     );
+
+    // Repeating at same BPM reuses cached delay time without redundant AudioParam automation
+    const callCountAfterChange = webAudio.delayNodes[0]!.delayTime.setTargetAtTime.mock.calls.length;
+    engine.triggerHit(
+      "world_cinematic",
+      "dub_delay",
+      { voice: "rim", velocity: 0.8, offsetBeats: 0, offsetMs: 0, pan: 0.14, rate: 1 },
+      5.6,
+      80,
+    );
+    expect(webAudio.delayNodes[0]!.delayTime.setTargetAtTime).toHaveBeenCalledTimes(
+      callCountAfterChange,
+    );
+
+    // Non-finite velocity/rate values degrade cleanly without NaN
+    engine.triggerHit(
+      "world_cinematic",
+      "dub_delay",
+      { voice: "kick", velocity: Number.NaN, offsetBeats: 0, offsetMs: 0, pan: Number.NaN, rate: Number.NaN },
+      5.7,
+      80,
+    );
+    expect(Number.isFinite(webAudio.sourceNodes.at(-1)!.playbackRate.value)).toBe(true);
     engine.dispose();
   });
 

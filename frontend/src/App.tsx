@@ -809,7 +809,7 @@ export default function App() {
     }
     store.deleteTrack(trackId);
     setSelectedTrackId((current) => (current === trackId ? null : current));
-    if (store.tracks.length === 1 && isPlaying) {
+    if (store.tracks.length === 1 && !store.drumsEnabled && isPlaying) {
       engineRef.current?.stop();
       setIsPlaying(false);
       setCurrentBeat(0);

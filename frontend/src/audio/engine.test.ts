@@ -176,7 +176,7 @@ describe("LoopAudioEngine", () => {
     expect(mockContext.close).toHaveBeenCalled();
   });
 
-  it("supports solo drum auditioning when tracks array is empty and applies negative offsetMs clamping", async () => {
+  it("supports solo drum auditioning, schedules micro-timing offsets, and clamps past hit times", async () => {
     const sf = createMockSoundfont();
     const drumEngine = createMockDrumEngine();
     const engine = new LoopAudioEngine({
@@ -186,7 +186,7 @@ describe("LoopAudioEngine", () => {
 
     engine.updateState({
       tracks: [],
-      bpm: 88,
+      bpm: 120,
       bars: 4,
       genre: "lofi_neosoul",
       drumsEnabled: true,
@@ -197,17 +197,25 @@ describe("LoopAudioEngine", () => {
     });
 
     await engine.start();
+    // Window [0, 0.26] at start; advance time so next tick processes beat 1 (snare at beat 1.0 + 14ms offset)
+    mockContext.currentTime = 10.6;
+    vi.advanceTimersByTime(25);
+
     expect(drumEngine.preloadKit).toHaveBeenCalledWith("acoustic_studio");
-    expect(drumEngine.triggerHit).toHaveBeenCalledWith(
-      "acoustic_studio",
-      "lofi_warm",
-      expect.objectContaining({ voice: "kick" }),
-      expect.any(Number),
-      88,
+    const calls = drumEngine.triggerHit.mock.calls;
+    expect(calls.some((c) => c[2].voice === "kick" && c[3] === 10.03)).toBe(true);
+    // Snare at beat 1 (10.53s at 120 BPM + 0.014s offsetMs = 10.544s) falls behind now (10.6s) and clamps to now!
+    const snareCall = calls.find((c) => c[2].voice === "snare");
+    expect(snareCall).toBeDefined();
+    expect(snareCall?.[3]).toBe(10.6);
+
+    // Jump into clean lookahead range for Bar 2 beat 5 snare (2.5s after 10.03 = 12.53 + 0.014 = 12.544s)
+    mockContext.currentTime = 12.48;
+    vi.advanceTimersByTime(25);
+    const laterSnare = drumEngine.triggerHit.mock.calls.find(
+      (c) => c[2].voice === "snare" && c[3] > 12.5,
     );
-    for (const call of drumEngine.triggerHit.mock.calls) {
-      expect(call[3]).toBeGreaterThanOrEqual(mockContext.currentTime);
-    }
+    expect(laterSnare?.[3]).toBeCloseTo(12.544, 3);
 
     engine.dispose();
   });

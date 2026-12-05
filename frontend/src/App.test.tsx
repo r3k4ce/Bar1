@@ -2089,7 +2089,8 @@ describe("App studio workflow", () => {
     );
   });
 
-  it("allows solo drum auditioning via Play and Spacebar when tracks are empty and syncs drum state to engine", async () => {
+  it("allows solo drum auditioning via Play and Spacebar when tracks are empty and keeps drums playing when deleting last track", async () => {
+    generate(GENERATED_TRACK);
     render(<App />);
     await screen.findByRole("button", { name: /Drums/i });
 
@@ -2120,5 +2121,19 @@ describe("App studio workflow", () => {
 
     fireEvent.keyDown(document, { code: "Space", key: " " });
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
+
+    // Deleting the last melodic track while Drums is enabled keeps drum playback alive
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled());
+    const stopsBeforeDelete = engineMocks.stop.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
+    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(engineMocks.stop).toHaveBeenCalledTimes(stopsBeforeDelete);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
   });
 });
