@@ -104,19 +104,29 @@ export interface SuggestIdeasResponse {
   fallback_used: boolean;
 }
 
+export type SymbolicRole = "chords" | "pad" | "bass" | "arp";
+
 export interface UsageStats {
   model: string;
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
   cost_usd: number | null;
-  routed_via: "llm" | "jev_assisted_llm" | "jev_deterministic";
+  routed_via: "llm" | "jev_assisted_llm" | "jev_deterministic" | "symbolic_engine";
   jev_action: string | null;
+  symbolic_engine?: SymbolicRole | null;
+  critic_repaired?: boolean;
+  critic_clamped?: number;
 }
 
 export interface TrackGenerationResponse {
   track: TrackData;
   usage: UsageStats;
+}
+
+export interface ComposeTrackResponse extends TrackGenerationResponse {
+  chords_used: string[];
+  chords_auto_generated: boolean;
 }
 
 export interface AppConfig {

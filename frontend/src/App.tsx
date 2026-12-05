@@ -2,6 +2,7 @@ import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  composeTrack,
   createArrangement,
   deleteArrangement,
   downloadLoopMidi,
@@ -33,8 +34,16 @@ import type {
   QuickIdea,
   SavedArrangement,
   SavedArrangementSummary,
+  SymbolicRole,
   TrackData,
 } from "./types/music";
+
+const INITIAL_INSTANT_VARIATIONS: Record<SymbolicRole, number> = {
+  chords: 0,
+  pad: 0,
+  bass: 0,
+  arp: 0,
+};
 
 function toArrangementSummary(saved: SavedArrangement): SavedArrangementSummary {
   return {
@@ -98,6 +107,10 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isComposingInstant, setIsComposingInstant] = useState(false);
+  const [instantVariationByRole, setInstantVariationByRole] = useState<
+    Record<SymbolicRole, number>
+  >(INITIAL_INSTANT_VARIATIONS);
   const [isSuggestingChords, setIsSuggestingChords] = useState(false);
   const [quickIdeas, setQuickIdeas] = useState<QuickIdea[]>(QUICK_IDEAS);
   const [isSuggestingIdeas, setIsSuggestingIdeas] = useState(false);
@@ -598,6 +611,9 @@ export default function App() {
   };
 
   const handleGenerateTrack = async (instrumentId: string | null, prompt: string) => {
+    if (isGenerating || isComposingInstant) {
+      return;
+    }
     setErrorMessage(null);
     setIsGenerating(true);
     try {
@@ -615,6 +631,38 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : "Failed to generate part.");
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleComposeInstant = async (role: SymbolicRole, instrumentId: string | null) => {
+    if (isGenerating || isComposingInstant) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsComposingInstant(true);
+    const variation = instantVariationByRole[role];
+    try {
+      const response = await composeTrack({
+        settings: store.settings,
+        role,
+        instrument_id: instrumentId,
+        existing_tracks: store.tracks,
+        variation,
+      });
+      store.addTrack(response.track);
+      store.setLastUsage(response.usage);
+      if (response.chords_auto_generated) {
+        stopChordPreview();
+        store.setChords(response.chords_used);
+      }
+      setInstantVariationByRole((prev) => ({
+        ...prev,
+        [role]: prev[role] + 1,
+      }));
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to compose instant part.");
+    } finally {
+      setIsComposingInstant(false);
     }
   };
 
@@ -787,6 +835,7 @@ export default function App() {
     setCurrentBeat(0);
     setErrorMessage(null);
     setSelectedTrackId(null);
+    setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
     store.resetLoop();
   }, [stopChordPreview, store]);
 
@@ -890,6 +939,7 @@ export default function App() {
       setCurrentBeat(0);
       setSelectedTrackId(null);
       setErrorMessage(null);
+      setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
       store.loadArrangement(loaded);
       setDialogMode("closed");
       return true;
@@ -1047,6 +1097,7 @@ export default function App() {
         selectedTrack={selectedTrack}
         selectedInstrument={selectedInstrument}
         isGenerating={isGenerating}
+        isComposingInstant={isComposingInstant}
         isUploadingRef={isUploadingRef}
         isRefiningSelected={isRefiningSelected}
         ideas={quickIdeas}
@@ -1057,6 +1108,7 @@ export default function App() {
         onSelectReferenceId={store.setSelectedReferenceId}
         onUploadReference={handleUploadReference}
         onGenerate={handleGenerateTrack}
+        onComposeInstant={handleComposeInstant}
         onRefine={handleRefineTrack}
         onClearSelection={handleClearSelection}
       />

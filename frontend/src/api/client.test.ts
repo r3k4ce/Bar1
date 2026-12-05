@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  composeTrack,
   createArrangement,
   deleteArrangement,
   deleteReferenceMidi,
@@ -510,5 +511,97 @@ describe("api client", () => {
     await expect(
       suggestIdeas({ settings, existing_tracks: [] }),
     ).rejects.toThrow("Bad request");
+  });
+
+  it("posts composeTrack to /api/tracks/compose and throws formatted error on failure", async () => {
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "lofi_neosoul",
+      swing: 0.35,
+      swing_grid: "16th" as const,
+      humanize: 0.018,
+      chords: [],
+    };
+    const composed = {
+      track: {
+        id: "sym-1",
+        name: "Rhodes Chords",
+        instrument_id: "electric_piano_1",
+        prompt: "Instant symbolic chords",
+        musical_summary: "Am9 · Fmaj7 · Dm9 · E7alt",
+        notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 4, velocity: 84 }],
+        bars: 4 as const,
+        muted: false,
+        solo: false,
+        volume: 0.8,
+      },
+      usage: {
+        model: "bar1-symbolic",
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+        routed_via: "symbolic_engine" as const,
+        jev_action: "chords",
+        symbolic_engine: "chords" as const,
+        critic_repaired: false,
+        critic_clamped: 0,
+      },
+      chords_used: ["Am9", "Fmaj7", "Dm9", "E7alt"],
+      chords_auto_generated: true,
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(composed), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Unsupported instrument" }), { status: 400 }),
+      )
+      .mockResolvedValueOnce(new Response("server crash", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await composeTrack({
+      settings,
+      role: "chords",
+      instrument_id: null,
+      existing_tracks: [],
+      variation: 0,
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/tracks/compose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        settings,
+        role: "chords",
+        instrument_id: null,
+        existing_tracks: [],
+        variation: 0,
+      }),
+    });
+    expect(result).toEqual(composed);
+
+    await expect(
+      composeTrack({
+        settings,
+        role: "bass",
+        instrument_id: "bad_inst",
+        existing_tracks: [],
+        variation: 1,
+      }),
+    ).rejects.toThrow("Unsupported instrument");
+
+    await expect(
+      composeTrack({
+        settings,
+        role: "arp",
+        instrument_id: null,
+        existing_tracks: [],
+        variation: 0,
+      }),
+    ).rejects.toThrow("Request failed with status 500");
   });
 });

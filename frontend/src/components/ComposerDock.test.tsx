@@ -650,4 +650,122 @@ describe("ComposerDock", () => {
       "lofi_neosoul",
     ]);
   });
+
+  it("add mode: renders Instant ($0) strip, passes role and selected instrument, and disables while busy", async () => {
+    const onComposeInstant = vi.fn(async () => {});
+    const instrumentsWithSynthBass = [
+      ...INSTRUMENTS,
+      makeInstrument("synth_bass_1", "Synth Bass 1", "Bass"),
+    ];
+
+    const { props, rerender } = renderDock({
+      instruments: instrumentsWithSynthBass,
+    });
+
+    expect(screen.queryByText("Instant ($0)")).not.toBeInTheDocument();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        instruments={instrumentsWithSynthBass}
+        onComposeInstant={onComposeInstant}
+      />,
+    );
+
+    expect(screen.getByText("Instant ($0)")).toBeInTheDocument();
+    const chordsBtn = screen.getByRole("button", { name: "Chords" });
+    const padBtn = screen.getByRole("button", { name: "Pad" });
+    const bassBtn = screen.getByRole("button", { name: "Bass" });
+    const arpBtn = screen.getByRole("button", { name: "Arp" });
+    expect(chordsBtn).toBeEnabled();
+    expect(padBtn).toBeEnabled();
+    expect(bassBtn).toBeEnabled();
+    expect(arpBtn).toBeEnabled();
+
+    fireEvent.click(bassBtn);
+    await waitFor(() => expect(onComposeInstant).toHaveBeenCalledWith("bass", null));
+
+    fireEvent.change(screen.getByLabelText("Instrument"), {
+      target: { value: "synth_bass_1" },
+    });
+    fireEvent.click(bassBtn);
+    await waitFor(() =>
+      expect(onComposeInstant).toHaveBeenLastCalledWith("bass", "synth_bass_1"),
+    );
+
+    fireEvent.click(chordsBtn);
+    fireEvent.click(padBtn);
+    fireEvent.click(arpBtn);
+    expect(onComposeInstant).toHaveBeenCalledWith("chords", "synth_bass_1");
+    expect(onComposeInstant).toHaveBeenCalledWith("pad", "synth_bass_1");
+    expect(onComposeInstant).toHaveBeenCalledWith("arp", "synth_bass_1");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        instruments={instrumentsWithSynthBass}
+        onComposeInstant={onComposeInstant}
+        isComposingInstant
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Chords" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pad" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Arp" })).toBeDisabled();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        instruments={instrumentsWithSynthBass}
+        onComposeInstant={onComposeInstant}
+        isGenerating
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
+  });
+
+  it("usage readout formats symbolic_engine and [symbolic: <role>] annotations", () => {
+    const { props, rerender } = renderDock({
+      lastUsage: {
+        model: "bar1-symbolic",
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+        routed_via: "symbolic_engine",
+        jev_action: "arp",
+        symbolic_engine: "arp",
+      } as UsageStats,
+    });
+
+    const symbolicReadout = screen
+      .getByText(/Symbolic Instant \(arp\)/)
+      .closest("[aria-live='polite']");
+    expect(symbolicReadout).toHaveTextContent("0 tok");
+    expect(symbolicReadout).toHaveTextContent("$0.00000");
+
+    rerender(
+      <ComposerDock
+        {...props}
+        lastUsage={{
+          model: "deepseek/deepseek-v4.1-flash",
+          prompt_tokens: 400,
+          completion_tokens: 100,
+          total_tokens: 500,
+          cost_usd: 0.00012,
+          routed_via: "jev_assisted_llm",
+          jev_action: "electric_piano_1, chords",
+          symbolic_engine: "chords",
+        } as UsageStats}
+      />,
+    );
+
+    const assistedWithSymbolic = screen
+      .getByText(/\[symbolic: chords\]/)
+      .closest("[aria-live='polite']");
+    expect(assistedWithSymbolic).toHaveTextContent(
+      "Jev + deepseek/deepseek-v4.1-flash (electric_piano_1, chords) [symbolic: chords]",
+    );
+    expect(assistedWithSymbolic).toHaveTextContent("500 tok");
+  });
 });

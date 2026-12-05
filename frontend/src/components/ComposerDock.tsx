@@ -1,4 +1,4 @@
-import { ChevronDown, Loader2, PlusCircle, RefreshCw, Sparkles, Upload } from "lucide-react";
+import { ChevronDown, Loader2, PlusCircle, RefreshCw, Sparkles, Upload, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
   GenreOption,
@@ -8,6 +8,7 @@ import type {
   ModelOption,
   QuickIdea,
   ReferenceClip,
+  SymbolicRole,
   TrackData,
   UsageStats,
 } from "../types/music";
@@ -91,6 +92,7 @@ export interface ComposerDockProps {
   selectedTrack: TrackData | null;
   selectedInstrument?: InstrumentOption;
   isGenerating: boolean;
+  isComposingInstant?: boolean;
   isUploadingRef: boolean;
   isRefiningSelected: boolean;
   ideas?: QuickIdea[];
@@ -101,11 +103,19 @@ export interface ComposerDockProps {
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
   onGenerate(instrumentId: string | null, prompt: string): Promise<void>;
+  onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void>;
   onRefine(track: TrackData, prompt: string): Promise<boolean>;
   onClearSelection(): void;
 }
 
 const CATEGORIES: InstrumentCategory[] = ["Keys", "Bass", "Guitar", "Orchestral", "Synth"];
+
+const INSTANT_ROLES: readonly { role: SymbolicRole; label: string }[] = [
+  { role: "chords", label: "Chords" },
+  { role: "pad", label: "Pad" },
+  { role: "bass", label: "Bass" },
+  { role: "arp", label: "Arp" },
+];
 
 // eslint-disable-next-line react-refresh/only-export-components -- Static fallback presets shared with App and tests.
 export const QUICK_IDEAS: QuickIdea[] = [
@@ -160,6 +170,7 @@ export function ComposerDock({
   selectedTrack,
   selectedInstrument,
   isGenerating,
+  isComposingInstant = false,
   isUploadingRef,
   isRefiningSelected,
   ideas,
@@ -170,6 +181,7 @@ export function ComposerDock({
   onSelectReferenceId,
   onUploadReference,
   onGenerate,
+  onComposeInstant,
   onRefine,
   onClearSelection,
 }: ComposerDockProps) {
@@ -178,6 +190,7 @@ export function ComposerDock({
   const [refineDrafts, setRefineDrafts] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
+  const isAddBusy = isGenerating || isComposingInstant;
 
   useEffect(() => {
     selectedTrackIdRef.current = selectedTrack?.id ?? null;
@@ -192,7 +205,7 @@ export function ComposerDock({
   const handleGenerateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = addPrompt.trim();
-    if (!clean || isGenerating) {
+    if (!clean || isAddBusy) {
       return;
     }
     await onGenerate(instrumentId === "auto" ? null : instrumentId, clean);
@@ -345,14 +358,17 @@ export function ComposerDock({
               aria-live="polite"
               className="mc-mono inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#28282d] bg-[var(--mc-header-control)] px-2.5 text-[10px] leading-none text-[#b4b4bc]"
             >
-              {lastUsage.routed_via === "jev_deterministic" ? (
+              {lastUsage.routed_via === "jev_deterministic" ||
+              lastUsage.routed_via === "symbolic_engine" ? (
                 <>
                   <span
                     className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
                     aria-hidden="true"
                   />
                   <span className="font-semibold text-[var(--mc-green)]">
-                    Jev Instant ({lastUsage.jev_action})
+                    {lastUsage.routed_via === "symbolic_engine"
+                      ? `Symbolic Instant (${lastUsage.symbolic_engine ?? lastUsage.jev_action})`
+                      : `Jev Instant (${lastUsage.jev_action})`}
                   </span>
                 </>
               ) : (
@@ -360,6 +376,7 @@ export function ComposerDock({
                   {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
                   {lastUsage.model}
                   {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
+                  {lastUsage.symbolic_engine ? ` [symbolic: ${lastUsage.symbolic_engine}]` : ""}
                 </span>
               )}
               {" · "}
@@ -432,7 +449,7 @@ export function ComposerDock({
                 <select
                   id="dock-instrument"
                   value={instrumentId}
-                  disabled={isGenerating}
+                  disabled={isAddBusy}
                   onChange={(event) => setInstrumentId(event.target.value)}
                   className={SELECT_CLASS}
                 >
@@ -469,7 +486,7 @@ export function ComposerDock({
                 </label>
                 <button
                   type="button"
-                  disabled={isGenerating || isUploadingRef}
+                  disabled={isAddBusy || isUploadingRef}
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#bdbdbd] transition hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -485,7 +502,7 @@ export function ComposerDock({
                   type="file"
                   accept=".mid,.midi"
                   aria-label="Upload reference MIDI file"
-                  disabled={isGenerating || isUploadingRef}
+                  disabled={isAddBusy || isUploadingRef}
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -494,7 +511,7 @@ export function ComposerDock({
                 <select
                   id="dock-reference"
                   value={displayReferenceId}
-                  disabled={isGenerating}
+                  disabled={isAddBusy}
                   onChange={(event) => onSelectReferenceId(event.target.value)}
                   className={SELECT_CLASS}
                 >
@@ -534,7 +551,7 @@ export function ComposerDock({
                 id="dock-part-prompt"
                 type="text"
                 value={addPrompt}
-                disabled={isGenerating}
+                disabled={isAddBusy}
                 onChange={(event) => setAddPrompt(event.target.value)}
                 placeholder="Describe the chords, bassline, arpeggio, or melody..."
                 className={PROMPT_CLASS}
@@ -543,7 +560,7 @@ export function ComposerDock({
 
             <button
               type="submit"
-              disabled={isGenerating || !addPrompt.trim()}
+              disabled={isAddBusy || !addPrompt.trim()}
               className={PRIMARY_BUTTON_CLASS}
             >
               {isGenerating ? (
@@ -560,7 +577,7 @@ export function ComposerDock({
               <button
                 key={`${idea.label}-${index}`}
                 type="button"
-                disabled={isGenerating}
+                disabled={isAddBusy}
                 onClick={() => {
                   setInstrumentId(idea.instrument_id);
                   setAddPrompt(idea.prompt);
@@ -575,7 +592,7 @@ export function ComposerDock({
                 type="button"
                 aria-label="Refresh prompt ideas"
                 title="Refresh prompt ideas"
-                disabled={isGenerating || isSuggestingIdeas}
+                disabled={isAddBusy || isSuggestingIdeas}
                 onClick={onRefreshIdeas}
                 className="inline-flex h-[19px] items-center justify-center rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 text-[9px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -586,6 +603,28 @@ export function ComposerDock({
               </button>
             )}
           </div>
+
+          {onComposeInstant && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--mc-seam)] px-2.5 py-1.5">
+              <span className={`inline-flex items-center gap-1 ${LABEL_CLASS}`}>
+                <Zap className="h-2.5 w-2.5 text-[var(--mc-green)]" aria-hidden="true" />
+                Instant ($0)
+              </span>
+              {INSTANT_ROLES.map(({ role, label }) => (
+                <button
+                  key={role}
+                  type="button"
+                  disabled={isAddBusy}
+                  onClick={() =>
+                    void onComposeInstant(role, instrumentId === "auto" ? null : instrumentId)
+                  }
+                  className={CHIP_CLASS}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>

@@ -1,5 +1,6 @@
 import type {
   AppConfig,
+  ComposeTrackResponse,
   KeyMode,
   LoopBars,
   LoopSettings,
@@ -8,6 +9,7 @@ import type {
   SavedArrangementSummary,
   SuggestChordsResponse,
   SuggestIdeasResponse,
+  SymbolicRole,
   TrackData,
   TrackGenerationResponse,
 } from "../types/music";
@@ -116,6 +118,24 @@ export async function extendTrack(params: {
     throw new Error(await parseErrorDetail(response));
   }
   return (await response.json()) as TrackGenerationResponse;
+}
+
+export async function composeTrack(params: {
+  settings: LoopSettings;
+  role: SymbolicRole;
+  instrument_id: string | null;
+  existing_tracks: TrackData[];
+  variation: number;
+}): Promise<ComposeTrackResponse> {
+  const response = await fetch("/api/tracks/compose", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
+  return (await response.json()) as ComposeTrackResponse;
 }
 
 export async function downloadLoopMidi(
