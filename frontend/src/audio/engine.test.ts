@@ -49,22 +49,15 @@ function createMockSoundfont(): Soundfont & {
   };
 }
 
-function createMockDrumEngine(): DrumEngineInterface & {
-  preloadKit: ReturnType<typeof vi.fn>;
-  isKitReady: ReturnType<typeof vi.fn>;
-  triggerHit: ReturnType<typeof vi.fn>;
-  setVolume: ReturnType<typeof vi.fn>;
-  stopAll: ReturnType<typeof vi.fn>;
-  dispose: ReturnType<typeof vi.fn>;
-} {
+function createMockDrumEngine() {
   return {
-    preloadKit: vi.fn().mockResolvedValue(undefined),
-    isKitReady: vi.fn().mockReturnValue(true),
-    triggerHit: vi.fn(),
-    setVolume: vi.fn(),
-    stopAll: vi.fn(),
-    dispose: vi.fn(),
-  };
+    preloadKit: vi.fn<DrumEngineInterface["preloadKit"]>().mockResolvedValue(undefined),
+    isKitReady: vi.fn<DrumEngineInterface["isKitReady"]>().mockReturnValue(true),
+    triggerHit: vi.fn<DrumEngineInterface["triggerHit"]>(),
+    setVolume: vi.fn<DrumEngineInterface["setVolume"]>(),
+    stopAll: vi.fn<DrumEngineInterface["stopAll"]>(),
+    dispose: vi.fn<DrumEngineInterface["dispose"]>(),
+  } satisfies DrumEngineInterface;
 }
 
 const sampleTrack: TrackData = {
