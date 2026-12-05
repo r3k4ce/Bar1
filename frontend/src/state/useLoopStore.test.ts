@@ -31,7 +31,9 @@ describe("useLoopStore", () => {
 
     act(() => {
       result.current.updateSettings({ bpm: 128, key_root: "D", key_mode: "major" });
-      result.current.setMetronomeEnabled(true);
+      result.current.setDrumsEnabled(true);
+      result.current.setDrumVariation("B");
+      result.current.setDrumVolume(0.6);
       result.current.setSelectedModel("qwen/qwen3.8-flash");
       result.current.setCustomModel("custom/model");
       result.current.addTrack(makeTrack("t1", "Rhodes"));
@@ -40,9 +42,15 @@ describe("useLoopStore", () => {
     const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
       settings: { bpm: number };
       tracks: TrackData[];
+      drumsEnabled: boolean;
+      drumVariation: string;
+      drumVolume: number;
     };
     expect(saved.settings.bpm).toBe(128);
     expect(saved.tracks).toHaveLength(1);
+    expect(saved.drumsEnabled).toBe(true);
+    expect(saved.drumVariation).toBe("B");
+    expect(saved.drumVolume).toBe(0.6);
   });
 
   it("supports refine with undo, mixer controls, delete, and reset", () => {
@@ -95,10 +103,26 @@ describe("useLoopStore", () => {
     );
     const { result: hydrated } = renderHook(() => useLoopStore());
     expect(hydrated.current.selectedModel).toBe("qwen/qwen3.8-flash");
-    expect(hydrated.current.metronomeEnabled).toBe(true);
+    expect(hydrated.current.drumsEnabled).toBe(false);
+    expect(hydrated.current.drumVariation).toBe("A");
+    expect(hydrated.current.drumVolume).toBe(0.75);
     expect(hydrated.current.settings.bars).toBe(4);
     expect(hydrated.current.settings.genre).toBe("auto");
     expect(hydrated.current.settings.chords).toEqual([]);
+
+    act(() => {
+      hydrated.current.setDrumsEnabled(true);
+      hydrated.current.setDrumVariation("B");
+      hydrated.current.setDrumVolume(1.5);
+    });
+    expect(hydrated.current.drumsEnabled).toBe(true);
+    expect(hydrated.current.drumVariation).toBe("B");
+    expect(hydrated.current.drumVolume).toBe(1);
+
+    const { result: rehydratedDrums } = renderHook(() => useLoopStore());
+    expect(rehydratedDrums.current.drumsEnabled).toBe(true);
+    expect(rehydratedDrums.current.drumVariation).toBe("B");
+    expect(rehydratedDrums.current.drumVolume).toBe(1);
 
     window.localStorage.setItem(
       STORAGE_KEY,
@@ -320,14 +344,28 @@ describe("useLoopStore", () => {
         },
         tracks: [makeTrack("t9", "Funk Bass")],
         metronome_enabled: true,
+        drums_enabled: false,
+        drum_variation: "A",
+        drum_volume: 0.75,
       });
     });
     expect(result.current.activeArrangementId).toBe("arr-2");
     expect(result.current.activeArrangementName).toBe("Funk Jam");
     expect(result.current.tracks.map((t) => t.id)).toEqual(["t9"]);
     expect(result.current.settings.bpm).toBe(104);
-    expect(result.current.metronomeEnabled).toBe(true);
+    expect(result.current.drumsEnabled).toBe(false);
+    expect(result.current.drumVariation).toBe("A");
+    expect(result.current.drumVolume).toBe(0.75);
     expect(result.current.undoByTrackId).toEqual({});
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.setDrumsEnabled(true);
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.setDrumsEnabled(false);
+    });
     expect(result.current.isDirty).toBe(false);
 
     // Sync rename updates active name only when ID matches.

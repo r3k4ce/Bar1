@@ -158,6 +158,8 @@ export interface SavedArrangementSummary {
   track_count: number;
 }
 
+export type DrumVariation = "A" | "B";
+
 export interface SavedArrangement {
   id: string;
   name: string;
@@ -165,5 +167,8 @@ export interface SavedArrangement {
   updated_at: string;
   settings: LoopSettings;
   tracks: TrackData[];
-  metronome_enabled: boolean;
+  drums_enabled?: boolean;
+  drum_variation?: DrumVariation;
+  drum_volume?: number;
+  metronome_enabled?: boolean;
 }

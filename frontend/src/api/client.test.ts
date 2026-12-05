@@ -378,7 +378,9 @@ describe("api client", () => {
       updated_at: "2026-12-02T20:00:00Z",
       settings,
       tracks: [track],
-      metronome_enabled: false,
+      drums_enabled: true,
+      drum_variation: "B" as const,
+      drum_volume: 0.65,
     };
 
     const fetchMock = vi
@@ -399,14 +401,23 @@ describe("api client", () => {
     expect(await listArrangements()).toEqual([summary]);
     expect(await getArrangement("arr-1")).toEqual(full);
     expect(
-      await createArrangement({ name: "Late Night", settings, tracks: [track], metronome_enabled: false }),
+      await createArrangement({
+        name: "Late Night",
+        settings,
+        tracks: [track],
+        drums_enabled: true,
+        drum_variation: "B",
+        drum_volume: 0.65,
+      }),
     ).toEqual(full);
     expect(
       await updateArrangement("arr-1", {
         name: "Late Night",
         settings,
         tracks: [track],
-        metronome_enabled: false,
+        drums_enabled: false,
+        drum_variation: "A",
+        drum_volume: 0.8,
       }),
     ).toEqual(full);
     expect((await renameArrangement("arr-1", "Renamed")).name).toBe("Renamed");
@@ -417,7 +428,9 @@ describe("api client", () => {
         name: "Late Night",
         settings,
         tracks: [track],
-        metronome_enabled: false,
+        drums_enabled: false,
+        drum_variation: "A",
+        drum_volume: 0.75,
       });
       expect.unreachable("should throw ApiError");
     } catch (err) {

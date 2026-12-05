@@ -1,16 +1,17 @@
 import {
   ChevronDown,
   Download,
+  Drum,
   FolderOpen,
   Play,
   RotateCcw,
   Save,
   Square,
-  Volume2,
 } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { barsToBeats, formatBarBeat } from "../audio/scheduler";
 import type {
+  DrumVariation,
   GenreOption,
   KeyMode,
   LoopBars,
@@ -18,6 +19,7 @@ import type {
   SwingGrid,
 } from "../types/music";
 import { DragNumber } from "./DragNumber";
+import { VolumeKnob } from "./VolumeKnob";
 
 export interface ToolbarProps {
   settings: LoopSettings;
@@ -30,7 +32,9 @@ export interface ToolbarProps {
   isPlaying: boolean;
   isLoadingAudio: boolean;
   currentBeat: number;
-  metronomeEnabled: boolean;
+  drumsEnabled: boolean;
+  drumVariation: DrumVariation;
+  drumVolume: number;
   hasTracks: boolean;
   activeArrangementName?: string | null;
   isDirty?: boolean;
@@ -39,7 +43,9 @@ export interface ToolbarProps {
   onTogglePlay(): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
   onSelectGenre(genreId: string): void;
-  onToggleMetronome(): void;
+  onToggleDrums(): void;
+  onChangeDrumVariation(variation: DrumVariation): void;
+  onChangeDrumVolume(volume: number): void;
   onSave?(): void;
   onOpenLibrary?(): void;
   onExportFullMidi(): void;
@@ -150,7 +156,9 @@ export function Toolbar({
   isPlaying,
   isLoadingAudio,
   currentBeat,
-  metronomeEnabled,
+  drumsEnabled,
+  drumVariation,
+  drumVolume,
   hasTracks,
   activeArrangementName = null,
   isDirty = false,
@@ -159,7 +167,9 @@ export function Toolbar({
   onTogglePlay,
   onUpdateSettings,
   onSelectGenre,
-  onToggleMetronome,
+  onToggleDrums,
+  onChangeDrumVariation,
+  onChangeDrumVolume,
   onSave,
   onOpenLibrary,
   onExportFullMidi,
@@ -239,7 +249,7 @@ export function Toolbar({
         <div className="inline-flex flex-wrap items-center gap-2 rounded-[8px] border border-[#26262b] bg-[var(--mc-header-well)] px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]">
           <button
             type="button"
-            disabled={!isPlaying && !hasTracks}
+            disabled={!isPlaying && !hasTracks && !drumsEnabled}
             onClick={onTogglePlay}
             className={`inline-flex h-[26px] min-w-[64px] items-center justify-center gap-1.5 rounded-[5px] border px-2.5 text-[11px] transition disabled:cursor-not-allowed disabled:opacity-40 ${
               isPlaying
@@ -290,25 +300,58 @@ export function Toolbar({
 
           <span className="mc-mono px-1 text-[11px] font-semibold text-[#8a8a93]">4/4</span>
 
-          <button
-            type="button"
-            aria-pressed={metronomeEnabled}
-            onClick={onToggleMetronome}
-            className={`inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border px-2 text-[11px] font-medium transition ${
-              metronomeEnabled
-                ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
-                : "border-[#2a2a30] bg-[#16161a] text-[#9a9aa3] hover:border-[#383840] hover:text-[#e4e4e7]"
-            }`}
-          >
-            <Volume2 className="h-3 w-3" aria-hidden="true" />
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                metronomeEnabled ? "bg-[var(--mc-green)]" : "bg-[#4a4a52]"
+          <div className="inline-flex items-center gap-1.5 rounded-[5px] border border-[#2a2a30] bg-[#16161a] px-1.5 py-0.5">
+            <button
+              type="button"
+              aria-pressed={drumsEnabled}
+              onClick={onToggleDrums}
+              className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                drumsEnabled
+                  ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
+                  : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
               }`}
-              aria-hidden="true"
+            >
+              <Drum className="h-3 w-3" aria-hidden="true" />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  drumsEnabled ? "bg-[var(--mc-green)]" : "bg-[#4a4a52]"
+                }`}
+                aria-hidden="true"
+              />
+              Drums
+            </button>
+
+            <div
+              role="group"
+              aria-label="Drum variation"
+              className="inline-flex h-[22px] items-center rounded-[4px] border border-[#26262c] bg-[#101014] p-0.5"
+            >
+              {(["A", "B"] as const).map((variation) => {
+                const active = drumVariation === variation;
+                return (
+                  <button
+                    key={variation}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onChangeDrumVariation(variation)}
+                    className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-[3px] px-1.5 text-[10px] font-semibold transition ${
+                      active
+                        ? "bg-[#2a2a33] text-[var(--mc-orange)]"
+                        : "text-[#8a8a94] hover:text-[#d4d4d8]"
+                    }`}
+                  >
+                    {variation}
+                  </button>
+                );
+              })}
+            </div>
+
+            <VolumeKnob
+              volume={drumVolume}
+              label="Drum volume"
+              onVolumeChange={onChangeDrumVolume}
             />
-            Metronome
-          </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">

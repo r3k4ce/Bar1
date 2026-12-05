@@ -307,7 +307,7 @@ describe("App studio workflow", () => {
     fireEvent.keyDown(volumeKnob, { key: "ArrowUp" });
     expect(volumeKnob).toHaveAttribute("aria-valuenow", "81");
 
-    // Key, Mode, Genre, Swing, BPM, Metronome, and Custom Model controls.
+    // Key, Mode, Genre, Swing, BPM, Drums companion, and Custom Model controls.
     fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "D" } });
     fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "dorian" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
@@ -320,11 +320,15 @@ describe("App studio workflow", () => {
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
     fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("111.0");
-    fireEvent.click(screen.getByRole("button", { name: /Metronome/i }));
-    expect(screen.getByRole("button", { name: /Metronome/i })).toHaveAttribute(
+    fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    fireEvent.click(screen.getByRole("button", { name: "B" }));
+    expect(screen.getByRole("button", { name: "B" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("slider", { name: "Drum volume" })).toHaveAttribute("aria-valuenow", "75");
+    expect(screen.queryByRole("button", { name: /Metronome/i })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^Model$/i), { target: { value: "__custom__" } });
     fireEvent.change(screen.getByLabelText(/Custom OpenRouter model ID/i), {
       target: { value: "qwen/qwen3.8-flash" },
@@ -1184,7 +1188,9 @@ describe("App studio workflow", () => {
         chords: [],
       },
       tracks: [GENERATED_TRACK],
-      metronome_enabled: false,
+      drums_enabled: false,
+      drum_variation: "A" as const,
+      drum_volume: 0.75,
     };
     const savedTwo = {
       id: "arr-2",
@@ -1204,6 +1210,9 @@ describe("App studio workflow", () => {
       },
       tracks: [SECOND_TRACK],
       metronome_enabled: true,
+      drums_enabled: false,
+      drum_variation: "A" as const,
+      drum_volume: 0.75,
     };
     vi.spyOn(client, "listArrangements").mockResolvedValue([
       {
@@ -2078,5 +2087,38 @@ describe("App studio workflow", () => {
       5,
       expect.objectContaining({ role: "bass", variation: 0 }),
     );
+  });
+
+  it("allows solo drum auditioning via Play and Spacebar when tracks are empty and syncs drum state to engine", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /Drums/i });
+
+    const playBtn = screen.getByRole("button", { name: "Play" });
+    expect(playBtn).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // Spacebar with 0 tracks and Drums OFF does nothing
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    expect(engineMocks.start).not.toHaveBeenCalled();
+
+    // Turn Drums ON -> Play and Spacebar enable while Save stays disabled
+    fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(engineMocks.updateState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        genre: "auto",
+      }),
+    );
+
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
+
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    expect(engineMocks.stop).toHaveBeenCalledTimes(1);
   });
 });

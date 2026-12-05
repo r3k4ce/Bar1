@@ -62,12 +62,16 @@ function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
     isPlaying: false,
     isLoadingAudio: false,
     currentBeat: 0,
-    metronomeEnabled: false,
+    drumsEnabled: false,
+    drumVariation: "A",
+    drumVolume: 0.75,
     hasTracks: true,
     onTogglePlay: vi.fn(),
     onUpdateSettings: vi.fn(),
     onSelectGenre: vi.fn(),
-    onToggleMetronome: vi.fn(),
+    onToggleDrums: vi.fn(),
+    onChangeDrumVariation: vi.fn(),
+    onChangeDrumVolume: vi.fn(),
     onExportFullMidi: vi.fn(),
     onConfirmResetLoop: vi.fn(),
     ...overrides,
@@ -97,9 +101,37 @@ describe("Toolbar", () => {
     fireEvent.click(stopBtn);
     expect(props.onTogglePlay).toHaveBeenCalledTimes(2);
 
-    rerender(<Toolbar {...props} isPlaying={false} hasTracks={false} />);
+    rerender(<Toolbar {...props} isPlaying={false} hasTracks={false} drumsEnabled={false} />);
     expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+
+    rerender(<Toolbar {...props} isPlaying={false} hasTracks={false} drumsEnabled />);
+    expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
+  });
+
+  it("renders the Drums backing companion cluster without Metronome and triggers callbacks", () => {
+    const { props } = renderToolbar({ drumsEnabled: true, drumVariation: "B", drumVolume: 0.8 });
+
+    expect(screen.queryByRole("button", { name: /Metronome/i })).not.toBeInTheDocument();
+
+    const drumsBtn = screen.getByRole("button", { name: /Drums/i });
+    expect(drumsBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(drumsBtn);
+    expect(props.onToggleDrums).toHaveBeenCalledTimes(1);
+
+    const varGroup = screen.getByRole("group", { name: "Drum variation" });
+    expect(varGroup).toBeInTheDocument();
+    const varA = screen.getByRole("button", { name: "A" });
+    const varB = screen.getByRole("button", { name: "B" });
+    expect(varA).toHaveAttribute("aria-pressed", "false");
+    expect(varB).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(varA);
+    expect(props.onChangeDrumVariation).toHaveBeenCalledWith("A");
+
+    const drumVol = screen.getByRole("slider", { name: "Drum volume" });
+    expect(drumVol).toHaveAttribute("aria-valuenow", "80");
+    fireEvent.keyDown(drumVol, { key: "ArrowUp" });
+    expect(props.onChangeDrumVolume).toHaveBeenCalledWith(0.81);
   });
 
   it("renders BPM and Swing as role=slider with clamped ranges", () => {

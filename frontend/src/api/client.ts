@@ -1,6 +1,7 @@
 import type {
   AppConfig,
   ComposeTrackResponse,
+  DrumVariation,
   KeyMode,
   LoopBars,
   LoopSettings,
@@ -252,7 +253,9 @@ export interface SaveArrangementPayload {
   name: string;
   settings: LoopSettings;
   tracks: TrackData[];
-  metronome_enabled: boolean;
+  drums_enabled: boolean;
+  drum_variation: DrumVariation;
+  drum_volume: number;
 }
 
 export async function listArrangements(): Promise<SavedArrangementSummary[]> {

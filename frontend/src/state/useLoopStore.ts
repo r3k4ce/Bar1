@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { canShiftOctave, shiftNotesOctave } from "../music/pitch";
 import type {
+  DrumVariation,
   LoopBars,
   LoopSettings,
   SavedArrangement,
@@ -25,7 +26,9 @@ export const DEFAULT_SETTINGS: LoopSettings = {
 
 export interface PersistedLoopState {
   settings: LoopSettings;
-  metronomeEnabled: boolean;
+  drumsEnabled: boolean;
+  drumVariation: DrumVariation;
+  drumVolume: number;
   selectedModel: string;
   customModel: string;
   selectedReferenceId: string;
@@ -36,9 +39,13 @@ export interface PersistedLoopState {
   savedSignature: string | null;
 }
 
+const DEFAULT_DRUM_VOLUME = 0.75;
+
 const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   settings: DEFAULT_SETTINGS,
-  metronomeEnabled: false,
+  drumsEnabled: false,
+  drumVariation: "A",
+  drumVolume: DEFAULT_DRUM_VOLUME,
   selectedModel: "deepseek/deepseek-v4.1-flash",
   customModel: "",
   selectedReferenceId: "auto",
@@ -49,12 +56,25 @@ const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   savedSignature: null,
 };
 
+function clampDrumVolume(volume: unknown): number {
+  if (typeof volume !== "number" || !Number.isFinite(volume)) {
+    return DEFAULT_DRUM_VOLUME;
+  }
+  return Math.max(0, Math.min(1, volume));
+}
+
+function normalizeDrumVariation(variation: unknown): DrumVariation {
+  return variation === "B" ? "B" : "A";
+}
+
 function computeArrangementSignature(
   settings: LoopSettings,
   tracks: TrackData[],
-  metronomeEnabled: boolean,
+  drumsEnabled: boolean,
+  drumVariation: DrumVariation,
+  drumVolume: number,
 ): string {
-  return JSON.stringify({ settings, tracks, metronomeEnabled });
+  return JSON.stringify({ settings, tracks, drumsEnabled, drumVariation, drumVolume });
 }
 
 function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData {
@@ -103,7 +123,9 @@ function loadInitialState(): PersistedLoopState {
     }
     return {
       settings: mergedSettings,
-      metronomeEnabled: Boolean(parsed.metronomeEnabled),
+      drumsEnabled: Boolean(parsed.drumsEnabled),
+      drumVariation: normalizeDrumVariation(parsed.drumVariation),
+      drumVolume: clampDrumVolume(parsed.drumVolume),
       selectedModel:
         typeof parsed.selectedModel === "string" && parsed.selectedModel.trim()
           ? parsed.selectedModel
@@ -171,8 +193,16 @@ export function useLoopStore() {
     });
   }, []);
 
-  const setMetronomeEnabled = useCallback((enabled: boolean) => {
-    setState((prev) => ({ ...prev, metronomeEnabled: enabled }));
+  const setDrumsEnabled = useCallback((enabled: boolean) => {
+    setState((prev) => ({ ...prev, drumsEnabled: enabled }));
+  }, []);
+
+  const setDrumVariation = useCallback((variation: DrumVariation) => {
+    setState((prev) => ({ ...prev, drumVariation: variation }));
+  }, []);
+
+  const setDrumVolume = useCallback((volume: number) => {
+    setState((prev) => ({ ...prev, drumVolume: clampDrumVolume(volume) }));
   }, []);
 
   const setSelectedModel = useCallback((model: string) => {
@@ -319,7 +349,9 @@ export function useLoopStore() {
       savedSignature: computeArrangementSignature(
         prev.settings,
         prev.tracks,
-        prev.metronomeEnabled,
+        prev.drumsEnabled,
+        prev.drumVariation,
+        prev.drumVolume,
       ),
     }));
   }, []);
@@ -338,19 +370,25 @@ export function useLoopStore() {
       const normalizedTracks = arrangement.tracks.map((track) =>
         normalizeTrackBars(track, normalizedSettings.bars),
       );
-      const metronomeEnabled = Boolean(arrangement.metronome_enabled);
+      const drumsEnabled = Boolean(arrangement.drums_enabled);
+      const drumVariation = normalizeDrumVariation(arrangement.drum_variation);
+      const drumVolume = clampDrumVolume(arrangement.drum_volume);
       return {
         ...prev,
         settings: normalizedSettings,
         tracks: normalizedTracks,
-        metronomeEnabled,
+        drumsEnabled,
+        drumVariation,
+        drumVolume,
         undoByTrackId: {},
         activeArrangementId: arrangement.id,
         activeArrangementName: arrangement.name,
         savedSignature: computeArrangementSignature(
           normalizedSettings,
           normalizedTracks,
-          metronomeEnabled,
+          drumsEnabled,
+          drumVariation,
+          drumVolume,
         ),
       };
     });
@@ -380,8 +418,21 @@ export function useLoopStore() {
   }, []);
 
   const currentSignature = useMemo(
-    () => computeArrangementSignature(state.settings, state.tracks, state.metronomeEnabled),
-    [state.settings, state.tracks, state.metronomeEnabled],
+    () =>
+      computeArrangementSignature(
+        state.settings,
+        state.tracks,
+        state.drumsEnabled,
+        state.drumVariation,
+        state.drumVolume,
+      ),
+    [
+      state.settings,
+      state.tracks,
+      state.drumsEnabled,
+      state.drumVariation,
+      state.drumVolume,
+    ],
   );
   const isDirty =
     state.activeArrangementId !== null
@@ -396,7 +447,9 @@ export function useLoopStore() {
     updateSettings,
     setChords,
     updateChordBar,
-    setMetronomeEnabled,
+    setDrumsEnabled,
+    setDrumVariation,
+    setDrumVolume,
     setSelectedModel,
     setCustomModel,
     setSelectedReferenceId,

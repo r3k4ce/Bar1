@@ -203,7 +203,10 @@ export default function App() {
       tracks: store.tracks,
       bpm: store.settings.bpm,
       bars: store.settings.bars,
-      metronomeEnabled: store.metronomeEnabled,
+      genre: store.settings.genre,
+      drumsEnabled: store.drumsEnabled,
+      drumVariation: store.drumVariation,
+      drumVolume: store.drumVolume,
       swing: store.settings.swing,
       swingGrid: store.settings.swing_grid,
     });
@@ -212,7 +215,10 @@ export default function App() {
     store.tracks,
     store.settings.bpm,
     store.settings.bars,
-    store.metronomeEnabled,
+    store.settings.genre,
+    store.drumsEnabled,
+    store.drumVariation,
+    store.drumVolume,
     store.settings.swing,
     store.settings.swing_grid,
   ]);
@@ -374,7 +380,7 @@ export default function App() {
   }, [store.selectedModel, store.customModel, config.default_model]);
 
   const handlePlay = useCallback(async () => {
-    if (isPlaying || store.tracks.length === 0) {
+    if (isPlaying || (store.tracks.length === 0 && !store.drumsEnabled)) {
       return;
     }
     stopChordPreview();
@@ -387,7 +393,7 @@ export default function App() {
       setErrorMessage(err instanceof Error ? err.message : "Audio playback failed.");
       setIsPlaying(false);
     }
-  }, [getEngine, isPlaying, stopChordPreview, store.tracks.length]);
+  }, [getEngine, isPlaying, stopChordPreview, store.drumsEnabled, store.tracks.length]);
 
   const handleStop = useCallback(() => {
     getEngine().stop();
@@ -489,7 +495,7 @@ export default function App() {
       ) {
         return;
       }
-      if (store.tracks.length === 0 && !isPlaying) {
+      if (store.tracks.length === 0 && !store.drumsEnabled && !isPlaying) {
         return;
       }
       spaceHandledRef.current = true;
@@ -514,7 +520,7 @@ export default function App() {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("keyup", handleKeyUp);
     };
-  }, [dialogMode, handleTogglePlay, isPlaying, store.tracks.length]);
+  }, [dialogMode, handleTogglePlay, isPlaying, store.drumsEnabled, store.tracks.length]);
 
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
@@ -871,7 +877,9 @@ export default function App() {
         name: activeName,
         settings: store.settings,
         tracks: store.tracks,
-        metronome_enabled: store.metronomeEnabled,
+        drums_enabled: store.drumsEnabled,
+        drum_variation: store.drumVariation,
+        drum_volume: store.drumVolume,
       });
       upsertArrangementSummary(toArrangementSummary(updated));
       store.markArrangementSaved(updated.id, updated.name);
@@ -911,7 +919,9 @@ export default function App() {
         name,
         settings: store.settings,
         tracks: store.tracks,
-        metronome_enabled: store.metronomeEnabled,
+        drums_enabled: store.drumsEnabled,
+        drum_variation: store.drumVariation,
+        drum_volume: store.drumVolume,
       });
       upsertArrangementSummary(toArrangementSummary(saved));
       store.markArrangementSaved(saved.id, saved.name);
@@ -1002,7 +1012,9 @@ export default function App() {
         isPlaying={isPlaying}
         isLoadingAudio={isLoadingAudio}
         currentBeat={currentBeat}
-        metronomeEnabled={store.metronomeEnabled}
+        drumsEnabled={store.drumsEnabled}
+        drumVariation={store.drumVariation}
+        drumVolume={store.drumVolume}
         hasTracks={store.tracks.length > 0}
         activeArrangementName={store.activeArrangementName}
         isDirty={store.isDirty}
@@ -1011,7 +1023,9 @@ export default function App() {
         onTogglePlay={handleTogglePlay}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={handleSelectGenre}
-        onToggleMetronome={() => store.setMetronomeEnabled(!store.metronomeEnabled)}
+        onToggleDrums={() => store.setDrumsEnabled(!store.drumsEnabled)}
+        onChangeDrumVariation={store.setDrumVariation}
+        onChangeDrumVolume={store.setDrumVolume}
         onSave={() => void handleToolbarSave()}
         onOpenLibrary={handleOpenLibrary}
         onExportFullMidi={() => void handleExportFullMidi()}
