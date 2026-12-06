@@ -2801,3 +2801,58 @@ async def test_openrouter_compiles_melody_blueprint_and_falls_back_on_invalid_bl
     assert fb_track.name == "Fallback Melody"
     assert len(fb_track.notes) == 8
     assert fb_usage.blueprint_mode == "raw_bars"
+
+
+@pytest.mark.anyio
+async def test_openrouter_melody_blueprint_respects_locked_chords() -> None:
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=100,
+        bars=4,
+        genre="lofi_neosoul",
+        chords=["Am", "Am", "Am", "Am"],
+    )
+    payload_with_conflicting_chords = {
+        "name": "Locked Chord Lead",
+        "instrument_id": "lead_2_sawtooth",
+        "musical_summary": "Root-anchored melody",
+        "melody_blueprint": {
+            "register": "mid",
+            "base_velocity": 86,
+            "chords": ["F#m", "F#m", "F#m", "F#m"],
+            "motifs": {
+                "A": [[0.0, 1.0, "1", "accent"], [2.0, 1.0, "5", "normal"]],
+            },
+            "bars": [
+                {"bar": 1, "motif": "A", "op": "state"},
+                {"bar": 2, "motif": "A", "op": "repeat"},
+                {"bar": 3, "motif": "A", "op": "repeat"},
+                {"bar": 4, "motif": "A", "op": "repeat"},
+            ],
+        },
+    }
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return _chat_completion_response(payload_with_conflicting_chords)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=settings,
+            prompt="Simple root-fifth lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+            genre=get_genre("lofi_neosoul"),
+        )
+
+    assert usage.blueprint_mode == "melody_blueprint"
+    assert usage.critic_repaired is False
+    assert usage.critic_clamped == 0
+    # Locked chart is Am (root A=9, fifth E=4); conflicting blueprint.chords F#m must be ignored
+    pcs = {note.midi % 12 for note in track.notes}
+    assert pcs == {9, 4}

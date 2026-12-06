@@ -9,7 +9,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import httpx
@@ -566,8 +566,13 @@ class OpenRouterClient:
                     )
                 else:
                     bp_chords = []
+                compiled_blueprint = (
+                    replace(blueprint, chords=None)
+                    if chords_locked and blueprint.chords is not None
+                    else blueprint
+                )
                 compiled_melody = compile_melody_blueprint(
-                    blueprint=blueprint,
+                    blueprint=compiled_blueprint,
                     settings=settings,
                     instrument=resolved_instrument,
                     genre=genre,
