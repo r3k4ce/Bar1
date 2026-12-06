@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Literal
 
 from pychord import Chord
@@ -18,6 +19,15 @@ from bar1_backend.theory import parse_bar_chords, root_semitone
 
 ChordSpice = Literal["classic", "lush", "adventurous"]
 ModeMatch = Literal["exact", "family", "other"]
+ChordTransform = Literal[
+    "simplify_triads",
+    "add_extensions",
+    "make_spicier",
+    "add_turnaround",
+    "darker_color",
+    "brighter_color",
+]
+ChordAlternativeCategory = Literal["color", "substitute", "borrowed", "leading"]
 
 _MODE_MATCH_ORDER: dict[ModeMatch, int] = {"exact": 0, "family": 1, "other": 2}
 _VALID_GENRE_IDS: frozenset[str] = frozenset(GENRE_IDS)
@@ -73,6 +83,26 @@ class ResolvedProgression(BaseModel):
     mode_match: ModeMatch
     chords: list[str]
     roman_numerals: list[str]
+
+
+class ChordAlternative(BaseModel):
+    """Context-aware single-bar chord substitution option."""
+
+    symbol: str
+    category: ChordAlternativeCategory
+    label: str
+
+
+class SuggestedProgressionResult(BaseModel):
+    """Result of deterministic progression suggestion or locked-bar shuffle."""
+
+    chords: list[str]
+    genre_used: str
+    progression_id: str | None
+    title: str | None
+    feeling: str | None
+    roman_numerals: list[str]
+    spice: ChordSpice
 
 
 def _matches_frontend_grammar(symbol: str) -> bool:
@@ -1427,3 +1457,948 @@ def list_progressions(
 
     resolved_items.sort(key=lambda item: _MODE_MATCH_ORDER[item.mode_match])
     return resolved_items, resolved_genre, inferred
+
+
+_SHARP_PC_NAMES: tuple[str, ...] = (
+    "C",
+    "C#",
+    "D",
+    "D#",
+    "E",
+    "F",
+    "F#",
+    "G",
+    "G#",
+    "A",
+    "A#",
+    "B",
+)
+_FLAT_PC_NAMES: tuple[str, ...] = (
+    "C",
+    "Db",
+    "D",
+    "Eb",
+    "E",
+    "F",
+    "Gb",
+    "G",
+    "Ab",
+    "A",
+    "Bb",
+    "B",
+)
+_MODE_REL_MAJOR_OFFSETS: dict[KeyMode, int] = {
+    "major": 0,
+    "minor": 9,
+    "dorian": 2,
+    "phrygian": 4,
+    "lydian": 5,
+    "mixolydian": 7,
+    "harmonic_minor": 9,
+    "pentatonic_minor": 9,
+}
+_SHARP_MAJOR_PITCH_CLASSES: frozenset[int] = frozenset({0, 7, 2, 9, 4, 11, 6, 1})
+_MODE_SCALES: dict[KeyMode, tuple[int, ...]] = {
+    "major": (0, 2, 4, 5, 7, 9, 11),
+    "minor": (0, 2, 3, 5, 7, 8, 10),
+    "dorian": (0, 2, 3, 5, 7, 9, 10),
+    "phrygian": (0, 1, 3, 5, 7, 8, 10),
+    "lydian": (0, 2, 4, 6, 7, 9, 11),
+    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
+    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
+    "pentatonic_minor": (0, 2, 3, 5, 7, 8, 10),
+}
+_TRIAD_SUFFIX_MAP: dict[tuple[int, int, int], str] = {
+    (0, 4, 7): "",
+    (0, 3, 7): "m",
+    (0, 3, 6): "dim",
+    (0, 4, 8): "aug",
+}
+_SEVENTH_SUFFIX_MAP: dict[tuple[int, int, int, int], str] = {
+    (0, 4, 7, 11): "maj7",
+    (0, 4, 7, 10): "7",
+    (0, 3, 7, 10): "m7",
+    (0, 3, 6, 10): "m7b5",
+    (0, 3, 7, 11): "mmaj7",
+    (0, 4, 8, 11): "maj7+5",
+    (0, 3, 6, 9): "dim7",
+}
+_JAZZY_GENRES: frozenset[str] = frozenset(
+    {"lofi_neosoul", "jazz_swing", "bossa_nova", "deep_house", "uk_garage", "afrobeat"}
+)
+_DARK_GENRES: frozenset[str] = frozenset({"trap_dark_rnb", "techno_acid", "cinematic_ambient"})
+
+ChordKind = Literal[
+    "major",
+    "minor",
+    "dominant",
+    "half_dim",
+    "dim",
+    "aug",
+    "sus4",
+    "sus2",
+    "power",
+]
+
+
+@dataclass(frozen=True)
+class _ParsedChord:
+    root: str
+    root_pc: int
+    kind: ChordKind
+    ext: str
+    mod_tokens: tuple[str, ...]
+    is_explicit_maj: bool
+    slash_bass: str | None
+
+
+def _normalize_bars_arg(bars: int) -> LoopBars:
+    if bars == 4:
+        return 4
+    if bars == 8:
+        return 8
+    raise ValueError(f"Unsupported loop bars: {bars!r}")
+
+
+def _normalize_locked_bars(locked_bars: list[int] | None, bars: LoopBars) -> set[int]:
+    return {i for i in (locked_bars or []) if 0 <= i < bars}
+
+
+def _pad_chords_to_bars(chords: list[str], bars: LoopBars) -> list[str]:
+    padded = [chords[i].strip() if i < len(chords) else "" for i in range(bars)]
+    if bars == 8 and any(padded[:4]):
+        for i in range(4, 8):
+            if not padded[i] and padded[i - 4]:
+                padded[i] = padded[i - 4]
+    return padded
+
+
+def _use_flat_names(key_root: str, key_mode: KeyMode) -> bool:
+    if "b" in key_root:
+        return True
+    if "#" in key_root:
+        return False
+    rel_major_pc = (root_semitone(key_root) - _MODE_REL_MAJOR_OFFSETS[key_mode]) % 12
+    return rel_major_pc not in _SHARP_MAJOR_PITCH_CLASSES
+
+
+def _pc_name(pc: int, key_root: str, key_mode: KeyMode) -> str:
+    names = _FLAT_PC_NAMES if _use_flat_names(key_root, key_mode) else _SHARP_PC_NAMES
+    return names[pc % 12]
+
+
+def _parse_single_chord(symbol: str) -> _ParsedChord | None:
+    clean = symbol.strip()
+    if not clean:
+        return None
+    slash_bass: str | None = None
+    chord_part = clean
+    if "/" in clean:
+        slash_match = _SLASH_BASS_RE.match(clean)
+        if slash_match is None:
+            return None
+        chord_part = slash_match.group(1).strip()
+        slash_bass = slash_match.group(2)
+
+    root_match = _ROOT_RE.match(chord_part)
+    if root_match is None:
+        return None
+
+    root = root_match.group(1).upper() + root_match.group(2)
+    try:
+        root_pc = root_semitone(root) % 12
+    except ValueError:
+        return None
+
+    unwrapped = _PAREN_MODIFIER_RE.sub(r"\1", root_match.group(3))
+    base_quality = "plain"
+    remainder = unwrapped
+    for pattern, quality_name in _QUALITY_PREFIXES:
+        match = pattern.match(unwrapped)
+        if match is not None:
+            base_quality = quality_name
+            remainder = match.group(1)
+            break
+
+    ext_match = _EXTENSION_RE.match(remainder.lower())
+    if ext_match is None:
+        return None
+    ext = ext_match.group(1) or ""
+    tail = ext_match.group(2) or ""
+    tokens: list[str] = []
+    while tail:
+        mod_match = _MODIFIER_RE.match(tail)
+        if mod_match is None:
+            return None
+        tokens.append(mod_match.group(1))
+        tail = mod_match.group(2)
+    mod_tokens = tuple(tokens)
+
+    is_explicit_maj = base_quality in {"maj", "delta"}
+    if ext == "5" and base_quality == "plain":
+        kind: ChordKind = "power"
+    elif base_quality == "hdim" or (base_quality == "min" and "b5" in mod_tokens):
+        kind = "half_dim"
+    elif base_quality == "dim":
+        kind = "dim"
+    elif base_quality == "aug":
+        kind = "aug"
+    elif "sus4" in mod_tokens or "sus" in mod_tokens:
+        kind = "sus4"
+    elif "sus2" in mod_tokens:
+        kind = "sus2"
+    elif base_quality in {"min", "mmaj"}:
+        kind = "minor"
+    elif base_quality == "plain" and (
+        ext in {"7", "9", "11", "13"}
+        or any(t in {"#9", "b9", "#5", "b13", "#11", "alt"} for t in mod_tokens)
+    ):
+        kind = "dominant"
+    else:
+        kind = "major"
+
+    return _ParsedChord(
+        root=root,
+        root_pc=root_pc,
+        kind=kind,
+        ext=ext,
+        mod_tokens=mod_tokens,
+        is_explicit_maj=is_explicit_maj,
+        slash_bass=slash_bass,
+    )
+
+
+def _validate_and_build(root: str, suffix: str, slash_bass: str | None, fallback: str) -> str:
+    if slash_bass:
+        with_slash = f"{root}{suffix}/{slash_bass}"
+        if validate_chord_bar(with_slash):
+            return with_slash
+    plain = f"{root}{suffix}"
+    if validate_chord_bar(plain):
+        return plain
+    return fallback
+
+
+def _is_dominant_function(parsed: _ParsedChord, key_root_pc: int, key_mode: KeyMode) -> bool:
+    if parsed.kind == "dominant":
+        return True
+    if parsed.kind == "major" and not parsed.is_explicit_maj:
+        interval = (parsed.root_pc - key_root_pc) % 12
+        if interval == 7:
+            return True
+        if key_mode == "mixolydian" and interval == 0:
+            return True
+        if key_mode == "dorian" and interval == 5:
+            return True
+    return False
+
+
+def _spice_suffix_for_parsed(
+    parsed: _ParsedChord,
+    key_root_pc: int,
+    key_mode: KeyMode,
+    spice: ChordSpice,
+) -> str:
+    interval = (parsed.root_pc - key_root_pc) % 12
+    is_minor_mode = mode_family_for_key_mode(key_mode) == "minor"
+    dominant = _is_dominant_function(parsed, key_root_pc, key_mode)
+
+    if spice == "classic":
+        if parsed.kind == "power":
+            return "5"
+        if parsed.kind == "sus2":
+            return "sus2"
+        if parsed.kind == "sus4":
+            return "7sus4" if parsed.ext in {"7", "9", "11", "13"} else "sus4"
+        if parsed.kind == "half_dim":
+            return "m7b5"
+        if parsed.kind == "dim":
+            return "dim7" if parsed.ext == "7" else "dim"
+        if parsed.kind == "aug":
+            return "aug"
+        if parsed.kind == "minor":
+            return "m" if parsed.ext in {"", "6", "69"} and not parsed.mod_tokens else "m7"
+        if dominant:
+            return "7" if parsed.ext or parsed.kind == "dominant" else ""
+        if parsed.is_explicit_maj or parsed.ext in {"7", "9", "11", "13"}:
+            return "maj7"
+        return ""
+
+    if spice == "lush":
+        if parsed.kind == "power":
+            return "sus2"
+        if parsed.kind == "sus2":
+            return "add9"
+        if parsed.kind == "sus4":
+            return "9sus4"
+        if parsed.kind == "half_dim":
+            return "m7b5"
+        if parsed.kind == "dim":
+            return "dim7"
+        if parsed.kind == "aug":
+            return "7#5" if dominant else "maj7"
+        if parsed.kind == "minor":
+            return "m11" if interval == 5 and parsed.ext in {"9", "11"} else "m9"
+        if dominant:
+            if is_minor_mode and interval == 7 and not parsed.ext:
+                return "7"
+            return "13" if parsed.ext == "9" else "9"
+        if interval == 5 and key_mode == "lydian":
+            return "maj9"
+        return "maj9"
+
+    # spice == "adventurous"
+    if parsed.kind == "power":
+        return "m9" if is_minor_mode else "add9"
+    if parsed.kind == "sus2":
+        return "m11" if is_minor_mode else "maj7#11"
+    if parsed.kind == "sus4":
+        return "9sus4"
+    if parsed.kind == "half_dim":
+        return "m7b5"
+    if parsed.kind == "dim":
+        return "dim7"
+    if parsed.kind == "aug":
+        return "7#5"
+    if parsed.kind == "minor":
+        if parsed.ext == "11":
+            return "m69"
+        if parsed.ext == "9":
+            return "m11"
+        return "m11" if interval in {0, 5} else "m9"
+    if dominant:
+        if is_minor_mode:
+            return "7b13" if parsed.ext == "7" and "#9" in parsed.mod_tokens else "7#9"
+        return "7#9" if parsed.ext == "13" else "13"
+    if (key_mode == "lydian" and interval == 0) or (not is_minor_mode and interval == 5):
+        return "maj7#11"
+    if parsed.ext == "9":
+        return "maj7#11"
+    return "maj9" if interval in {3, 8} else "69"
+
+
+def _simplify_triad_suffix(parsed: _ParsedChord) -> str:
+    mapping: dict[ChordKind, str] = {
+        "major": "",
+        "dominant": "",
+        "minor": "m",
+        "half_dim": "dim",
+        "dim": "dim",
+        "aug": "aug",
+        "sus4": "sus4",
+        "sus2": "sus2",
+        "power": "5",
+    }
+    return mapping[parsed.kind]
+
+
+def _step_spicier_suffix(parsed: _ParsedChord, key_root_pc: int, key_mode: KeyMode) -> str:
+    is_minor_mode = mode_family_for_key_mode(key_mode) == "minor"
+    dominant = _is_dominant_function(parsed, key_root_pc, key_mode)
+    if not parsed.ext and not parsed.mod_tokens and parsed.kind in {"major", "minor", "dominant"}:
+        return _spice_suffix_for_parsed(parsed, key_root_pc, key_mode, "lush")
+    if parsed.ext == "7" and not parsed.mod_tokens:
+        if parsed.kind == "minor":
+            return "m9"
+        if dominant:
+            return "7#9" if is_minor_mode else "13"
+        return "maj9"
+    return _spice_suffix_for_parsed(parsed, key_root_pc, key_mode, "adventurous")
+
+
+def _darker_color_segment(
+    parsed: _ParsedChord,
+    key_root: str,
+    key_root_pc: int,
+    key_mode: KeyMode,
+    original: str,
+) -> str:
+    interval = (parsed.root_pc - key_root_pc) % 12
+    is_minor_mode = mode_family_for_key_mode(key_mode) == "minor"
+
+    if parsed.kind == "dominant" or (parsed.kind == "major" and interval == 7):
+        return _validate_and_build(parsed.root, "7b9", parsed.slash_bass, original)
+    if not is_minor_mode:
+        if interval == 5 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "m7", parsed.slash_bass, original)
+        if interval == 9 and parsed.kind == "minor":
+            b6_root = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+            return _validate_and_build(b6_root, "maj7", None, original)
+        if interval == 4 and parsed.kind == "minor":
+            b3_root = _pc_name((key_root_pc + 3) % 12, key_root, key_mode)
+            return _validate_and_build(b3_root, "maj7", None, original)
+        if interval == 2 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "m7b5", parsed.slash_bass, original)
+        if interval == 0 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "maj7", parsed.slash_bass, original)
+    else:
+        if interval == 5 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "m7", parsed.slash_bass, original)
+        if interval == 5 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "m7b5", parsed.slash_bass, original)
+        if interval == 2 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "m7b5", parsed.slash_bass, original)
+        if interval == 10 and parsed.kind == "major":
+            b6_root = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+            return _validate_and_build(b6_root, "maj7", None, original)
+        if interval == 8 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "m7", parsed.slash_bass, original)
+        if interval == 0 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "m6", parsed.slash_bass, original)
+    return original
+
+
+def _brighter_color_segment(
+    parsed: _ParsedChord,
+    key_root: str,
+    key_root_pc: int,
+    key_mode: KeyMode,
+    original: str,
+) -> str:
+    interval = (parsed.root_pc - key_root_pc) % 12
+    is_minor_mode = mode_family_for_key_mode(key_mode) == "minor"
+
+    if parsed.kind == "dominant":
+        return _validate_and_build(parsed.root, "13", parsed.slash_bass, original)
+    if is_minor_mode:
+        if interval == 5 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "9", parsed.slash_bass, original)
+        if interval == 7 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "9", parsed.slash_bass, original)
+        if interval == 8 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "maj7#11", parsed.slash_bass, original)
+        if interval == 1 and parsed.kind == "major":
+            ii_root = _pc_name((key_root_pc + 2) % 12, key_root, key_mode)
+            return _validate_and_build(ii_root, "m7", None, original)
+        if interval == 0 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "m69", parsed.slash_bass, original)
+    else:
+        if interval == 5 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "maj9", parsed.slash_bass, original)
+        if interval == 5 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "maj7#11", parsed.slash_bass, original)
+        if interval == 2 and parsed.kind == "minor":
+            return _validate_and_build(parsed.root, "9", parsed.slash_bass, original)
+        if interval == 0 and parsed.kind == "major":
+            return _validate_and_build(parsed.root, "maj7#11", parsed.slash_bass, original)
+    return original
+
+
+def _transform_bar_segments(
+    bar_symbol: str,
+    key_root: str,
+    key_mode: KeyMode,
+    segment_fn: tuple[str, ChordSpice | None],
+) -> str:
+    segments = parse_bar_chords(bar_symbol)
+    if not segments:
+        return bar_symbol
+    key_root_pc = root_semitone(key_root) % 12
+    mode_name, spice_arg = segment_fn
+    out_parts: list[str] = []
+    for seg in segments:
+        parsed = _parse_single_chord(seg.symbol)
+        if parsed is None:
+            out_parts.append(seg.symbol)
+            continue
+        if mode_name == "spice" and spice_arg is not None:
+            suffix = _spice_suffix_for_parsed(parsed, key_root_pc, key_mode, spice_arg)
+            transformed = _validate_and_build(parsed.root, suffix, parsed.slash_bass, seg.symbol)
+        elif mode_name == "simplify_triads":
+            suffix = _simplify_triad_suffix(parsed)
+            transformed = _validate_and_build(parsed.root, suffix, parsed.slash_bass, seg.symbol)
+        elif mode_name == "make_spicier":
+            suffix = _step_spicier_suffix(parsed, key_root_pc, key_mode)
+            transformed = _validate_and_build(parsed.root, suffix, parsed.slash_bass, seg.symbol)
+        elif mode_name == "darker_color":
+            transformed = _darker_color_segment(parsed, key_root, key_root_pc, key_mode, seg.symbol)
+        elif mode_name == "brighter_color":
+            transformed = _brighter_color_segment(
+                parsed, key_root, key_root_pc, key_mode, seg.symbol
+            )
+        else:
+            transformed = seg.symbol
+        out_parts.append(transformed)
+    joined = " | ".join(out_parts)
+    return joined if validate_chord_bar(joined) else bar_symbol
+
+
+def apply_spice_level(
+    chords: list[str],
+    key_root: str,
+    key_mode: KeyMode,
+    spice: ChordSpice,
+    locked_bars: list[int] | None = None,
+    bars: LoopBars = 4,
+) -> list[str]:
+    """Deterministically restyle unlocked bars to match classic, lush, or adventurous spice."""
+    loop_bars = _normalize_bars_arg(bars)
+    locked = _normalize_locked_bars(locked_bars, loop_bars)
+    padded = _pad_chords_to_bars(chords, loop_bars)
+    return [
+        bar
+        if idx in locked or not bar
+        else _transform_bar_segments(bar, key_root, key_mode, ("spice", spice))
+        for idx, bar in enumerate(padded)
+    ]
+
+
+def _build_turnaround_bar(
+    current_bar: str,
+    target_bar: str,
+    key_root: str,
+    key_mode: KeyMode,
+) -> str:
+    key_root_pc = root_semitone(key_root) % 12
+    target_segments = parse_bar_chords(target_bar)
+    target_parsed = _parse_single_chord(target_segments[0].symbol) if target_segments else None
+    target_pc = target_parsed.root_pc if target_parsed is not None else key_root_pc
+    target_is_minor = (
+        target_parsed.kind in {"minor", "half_dim", "dim"}
+        if target_parsed is not None
+        else mode_family_for_key_mode(key_mode) == "minor"
+    )
+    ii_name = _pc_name((target_pc + 2) % 12, key_root, key_mode)
+    v_name = _pc_name((target_pc + 7) % 12, key_root, key_mode)
+
+    if target_is_minor:
+        ii_chord = f"{ii_name}m7" if key_mode == "dorian" else f"{ii_name}m7b5"
+        v_chord = f"{v_name}7#9"
+    else:
+        ii_chord = f"{ii_name}m9"
+        v_chord = f"{v_name}13"
+
+    split_turnaround = f"{ii_chord} | {v_chord}"
+    if "|" in current_bar and current_bar.strip() == split_turnaround:
+        alt_v = f"{v_name}7b9" if target_is_minor else f"{v_name}7#9"
+        alt_split = f"{ii_chord} | {alt_v}"
+        if validate_chord_bar(alt_split):
+            return alt_split
+    if validate_chord_bar(split_turnaround):
+        return split_turnaround
+    fallback_dom = f"{v_name}7#9"
+    return fallback_dom if validate_chord_bar(fallback_dom) else current_bar
+
+
+def transform_chords(
+    chords: list[str],
+    key_root: str,
+    key_mode: KeyMode,
+    transform: ChordTransform,
+    locked_bars: list[int] | None = None,
+    bars: LoopBars = 4,
+) -> list[str]:
+    """Apply a deterministic harmonic transform across unlocked bars while preserving locks."""
+    loop_bars = _normalize_bars_arg(bars)
+    locked = _normalize_locked_bars(locked_bars, loop_bars)
+    padded = _pad_chords_to_bars(chords, loop_bars)
+
+    if transform == "add_turnaround":
+        out = list(padded)
+        last_idx = loop_bars - 1
+        if last_idx not in locked:
+            out[last_idx] = _build_turnaround_bar(
+                padded[last_idx], padded[0], key_root, key_mode
+            )
+        return out
+
+    mode_map: dict[ChordTransform, tuple[str, ChordSpice | None]] = {
+        "simplify_triads": ("simplify_triads", None),
+        "add_extensions": ("spice", "lush"),
+        "make_spicier": ("make_spicier", None),
+        "darker_color": ("darker_color", None),
+        "brighter_color": ("brighter_color", None),
+    }
+    tx_spec = mode_map[transform]
+    return [
+        bar
+        if idx in locked or not bar
+        else _transform_bar_segments(bar, key_root, key_mode, tx_spec)
+        for idx, bar in enumerate(padded)
+    ]
+
+
+def _diatonic_degree_chords(
+    key_root: str,
+    key_mode: KeyMode,
+    spice: ChordSpice,
+) -> list[str]:
+    base_scale = _MODE_SCALES[key_mode]
+    root_pc = root_semitone(key_root) % 12
+    scale_len = len(base_scale)
+    candidates: list[str] = []
+    for deg in range(scale_len):
+        deg_interval = base_scale[deg]
+        chord_root_pc = (root_pc + deg_interval) % 12
+        chord_root_name = _pc_name(chord_root_pc, key_root, key_mode)
+        third = (base_scale[(deg + 2) % scale_len] - deg_interval) % 12
+        fifth = (base_scale[(deg + 4) % scale_len] - deg_interval) % 12
+        seventh = (base_scale[(deg + 6) % scale_len] - deg_interval) % 12
+        if spice == "classic":
+            suffix = _TRIAD_SUFFIX_MAP.get((0, third, fifth), "")
+            base_sym = f"{chord_root_name}{suffix}"
+        else:
+            suffix = _SEVENTH_SUFFIX_MAP.get((0, third, fifth, seventh), "")
+            base_sym = f"{chord_root_name}{suffix}"
+            if spice != "classic":
+                base_sym = _transform_bar_segments(
+                    base_sym, key_root, key_mode, ("spice", spice)
+                )
+        if validate_chord_bar(base_sym):
+            candidates.append(base_sym)
+    return candidates
+
+
+def suggest_progression(
+    genre_id: str,
+    key_root: str,
+    key_mode: KeyMode,
+    bars: LoopBars = 4,
+    variation: int = 0,
+    spice: ChordSpice | None = None,
+    current_chords: list[str] | None = None,
+    locked_bars: list[int] | None = None,
+    bpm: int = 110,
+) -> SuggestedProgressionResult:
+    """Suggest a mode-ranked progression or shuffle unlocked bars around locked slots."""
+    loop_bars = _normalize_bars_arg(bars)
+    items, genre_used, _ = list_progressions(
+        genre_id=genre_id,
+        key_root=key_root,
+        key_mode=key_mode,
+        bars=loop_bars,
+        bpm=bpm,
+    )
+    selected = items[variation % len(items)]
+    effective_spice: ChordSpice = spice if spice is not None else selected.spice
+    locked = _normalize_locked_bars(locked_bars, loop_bars)
+
+    if current_chords is not None and len(current_chords) >= loop_bars and len(locked) == loop_bars:
+        return SuggestedProgressionResult(
+            chords=list(current_chords[:loop_bars]),
+            genre_used=genre_used,
+            progression_id=None,
+            title=None,
+            feeling=None,
+            roman_numerals=[],
+            spice=effective_spice,
+        )
+
+    candidate_chords = list(selected.chords)
+    if spice is not None and spice != selected.spice:
+        candidate_chords = apply_spice_level(
+            candidate_chords,
+            key_root,
+            key_mode,
+            spice,
+            locked_bars=None,
+            bars=loop_bars,
+        )
+
+    if not locked or not current_chords:
+        return SuggestedProgressionResult(
+            chords=candidate_chords,
+            genre_used=genre_used,
+            progression_id=selected.id,
+            title=selected.title,
+            feeling=selected.feeling,
+            roman_numerals=list(selected.roman_numerals),
+            spice=effective_spice,
+        )
+
+    out = list(candidate_chords)
+    pinnable = {i for i in locked if i < len(current_chords) and current_chords[i].strip()}
+    for i in pinnable:
+        out[i] = current_chords[i].strip()
+
+    diatonic_pool = _diatonic_degree_chords(key_root, key_mode, effective_spice)
+    for i in range(loop_bars):
+        if i in pinnable:
+            continue
+        left_collide = i > 0 and out[i] == out[i - 1] and (
+            (i - 1) in pinnable or candidate_chords[i] != candidate_chords[i - 1]
+        )
+        right_collide = i + 1 < loop_bars and out[i] == out[i + 1] and (
+            (i + 1) in pinnable or candidate_chords[i] != candidate_chords[i + 1]
+        )
+        if not (left_collide or right_collide):
+            continue
+        neighbors = {
+            out[j]
+            for j in (i - 1, i + 1)
+            if 0 <= j < loop_bars
+        }
+        for alt in diatonic_pool:
+            if alt not in neighbors:
+                out[i] = alt
+                break
+
+    return SuggestedProgressionResult(
+        chords=out,
+        genre_used=genre_used,
+        progression_id=selected.id,
+        title=selected.title,
+        feeling=selected.feeling,
+        roman_numerals=list(selected.roman_numerals),
+        spice=effective_spice,
+    )
+
+
+@dataclass(frozen=True)
+class _ScoredAlternative:
+    alt: ChordAlternative
+    score: float
+
+
+def _score_alternative(
+    symbol: str,
+    category: ChordAlternativeCategory,
+    spice: ChordSpice,
+    genre_id: str,
+    base_weight: float,
+) -> float:
+    score = base_weight
+    has_altered = any(tok in symbol for tok in ("#9", "b9", "#5", "b13", "#11"))
+    has_ext = any(tok in symbol for tok in ("9", "11", "13", "69"))
+    has_7 = "7" in symbol
+    is_split = "|" in symbol
+
+    if spice == "classic":
+        if has_altered:
+            score -= 2.5
+        elif has_ext and not is_split:
+            score -= 0.8
+        elif has_7 or not has_ext:
+            score += 1.5
+    elif spice == "lush":
+        if has_ext:
+            score += 1.6
+        if has_altered:
+            score += 0.2
+    else:  # adventurous
+        if has_altered or is_split:
+            score += 2.0
+        if has_ext:
+            score += 1.2
+        if category in {"borrowed", "substitute"}:
+            score += 0.6
+
+    if (
+        (genre_id in _JAZZY_GENRES and (is_split or has_ext))
+        or (genre_id in _DARK_GENRES and ("b9" in symbol or "m7b5" in symbol or "sus" in symbol))
+    ):
+        score += 0.7
+    return score
+
+
+def compute_bar_alternatives(
+    chords: list[str],
+    bar_index: int,
+    key_root: str,
+    key_mode: KeyMode,
+    genre_id: str,
+    spice: ChordSpice = "lush",
+    bars: LoopBars = 4,
+) -> list[ChordAlternative]:
+    """Return 4-6 ranked, unique, validated harmonic alternatives for one bar."""
+    loop_bars = _normalize_bars_arg(bars)
+    if not 0 <= bar_index < loop_bars:
+        raise ValueError(f"bar_index out of range: {bar_index!r}")
+
+    padded = _pad_chords_to_bars(chords, loop_bars)
+    current_bar = padded[bar_index]
+    next_bar = padded[(bar_index + 1) % loop_bars]
+
+    key_root_pc = root_semitone(key_root) % 12
+    is_minor_mode = mode_family_for_key_mode(key_mode) == "minor"
+
+    current_segs = parse_bar_chords(current_bar)
+    current_parsed = _parse_single_chord(current_segs[0].symbol) if current_segs else None
+    next_segs = parse_bar_chords(next_bar)
+    next_parsed = _parse_single_chord(next_segs[0].symbol) if next_segs else None
+
+    raw_candidates: list[_ScoredAlternative] = []
+
+    def add_candidate(
+        symbol: str,
+        category: ChordAlternativeCategory,
+        label: str,
+        base_weight: float,
+    ) -> None:
+        if symbol == current_bar or not validate_chord_bar(symbol):
+            return
+        raw_candidates.append(
+            _ScoredAlternative(
+                alt=ChordAlternative(symbol=symbol, category=category, label=label),
+                score=_score_alternative(symbol, category, spice, genre_id, base_weight),
+            )
+        )
+
+    # 1. Color (same-root variations, or diatonic fallback when bar is blank/unparseable)
+    if current_parsed is not None:
+        r = current_parsed.root
+        dominant = _is_dominant_function(current_parsed, key_root_pc, key_mode)
+        if dominant:
+            color_specs = [
+                ("9", "Dominant 9th color", 4.0),
+                ("13", "Warm 13th voicing", 3.8),
+                ("7sus4", "Suspended dominant", 3.5),
+                ("7", "Clean dominant 7th", 3.4),
+                ("7#9", "Soulful #9 tension", 3.3),
+                ("7b9", "Dark b9 tension", 3.1),
+            ]
+        elif current_parsed.kind == "minor":
+            color_specs = [
+                ("m9", "Minor 9th warmth", 4.2),
+                ("m7", "Classic minor 7th", 3.9),
+                ("m11", "Spacious minor 11th", 3.7),
+                ("m69", "Velvet minor 6/9", 3.4),
+                ("madd9", "Open minor add9", 3.2),
+                ("m", "Clean minor triad", 3.0),
+            ]
+        elif current_parsed.kind in {"half_dim", "dim"}:
+            color_specs = [
+                ("m7b5", "Half-diminished 7th", 4.0),
+                ("dim7", "Full diminished 7th", 3.6),
+                ("m7", "Softened minor 7th", 3.2),
+            ]
+        elif current_parsed.kind in {"sus2", "sus4", "power"}:
+            color_specs = [
+                ("9sus4", "Lush 9sus4 suspension", 4.1),
+                ("7sus4", "Classic 7sus4", 3.8),
+                ("add9", "Open add9 color", 3.6),
+                ("sus2", "Airy sus2 voicing", 3.3),
+                ("m9" if is_minor_mode else "maj9", "Resolved 9th color", 3.1),
+            ]
+        else:
+            color_specs = [
+                ("maj9", "Lush major 9th", 4.2),
+                ("maj7", "Classic major 7th", 3.9),
+                ("69", "Warm major 6/9", 3.6),
+                ("maj7#11", "Lydian #11 shimmer", 3.4),
+                ("add9", "Bright add9 triad", 3.2),
+                ("", "Clean major triad", 3.0),
+            ]
+        for suffix, label, weight in color_specs:
+            sym = _validate_and_build(r, suffix, current_parsed.slash_bass, "")
+            if sym:
+                add_candidate(sym, "color", label, weight)
+    else:
+        diatonic = _diatonic_degree_chords(key_root, key_mode, spice)
+        neighbor_bars = {
+            padded[(bar_index - 1) % loop_bars],
+            padded[(bar_index + 1) % loop_bars],
+        }
+        for rank, sym in enumerate(diatonic):
+            bonus = 0.8 if sym not in neighbor_bars else 0.0
+            add_candidate(sym, "color", "Diatonic fit", 4.0 + bonus - rank * 0.15)
+
+    # 2. Functional substitutes
+    if current_parsed is not None:
+        if _is_dominant_function(current_parsed, key_root_pc, key_mode):
+            tritone_root = _pc_name((current_parsed.root_pc + 6) % 12, key_root, key_mode)
+            add_candidate(f"{tritone_root}7", "substitute", "Tritone sub (bII7)", 4.1)
+            add_candidate(f"{tritone_root}9", "substitute", "Tritone sub 9th", 3.9)
+            add_candidate(f"{tritone_root}7#11", "substitute", "Tritone sub #11", 3.7)
+            vii_dim_root = _pc_name((current_parsed.root_pc + 4) % 12, key_root, key_mode)
+            add_candidate(f"{vii_dim_root}dim7", "substitute", "Diminished dominant sub", 3.3)
+        elif current_parsed.kind == "minor":
+            rel_maj = _pc_name((current_parsed.root_pc + 3) % 12, key_root, key_mode)
+            sub_maj = _pc_name((current_parsed.root_pc + 8) % 12, key_root, key_mode)
+            add_candidate(f"{rel_maj}maj7", "substitute", "Relative major sub", 4.0)
+            add_candidate(f"{rel_maj}maj9", "substitute", "Relative major 9th", 3.8)
+            add_candidate(f"{sub_maj}maj7", "substitute", "Third-related sub", 3.5)
+        else:
+            rel_min = _pc_name((current_parsed.root_pc + 9) % 12, key_root, key_mode)
+            ii_rel = _pc_name((current_parsed.root_pc + 2) % 12, key_root, key_mode)
+            add_candidate(f"{rel_min}m7", "substitute", "Relative minor sub", 4.0)
+            add_candidate(f"{rel_min}m9", "substitute", "Relative minor 9th", 3.8)
+            add_candidate(f"{ii_rel}m7", "substitute", "Mediant/subdominant sub", 3.4)
+    else:
+        for sym in _diatonic_degree_chords(key_root, key_mode, "classic")[1:4]:
+            add_candidate(sym, "substitute", "Diatonic substitute", 3.5)
+
+    # 3. Modal interchange / borrowed chords
+    if is_minor_mode:
+        iv_name = _pc_name((key_root_pc + 5) % 12, key_root, key_mode)
+        b2_name = _pc_name((key_root_pc + 1) % 12, key_root, key_mode)
+        v_name = _pc_name((key_root_pc + 7) % 12, key_root, key_mode)
+        i_name = _pc_name(key_root_pc, key_root, key_mode)
+        borrowed_pool = [
+            (f"{iv_name}9", "Dorian IV9 lift", 3.8),
+            (f"{b2_name}maj7", "Phrygian bIImaj7", 3.7),
+            (f"{v_name}7b9", "Harmonic minor V7b9", 3.6),
+            (f"{i_name}maj7", "Picardy major lift", 3.2),
+        ]
+    else:
+        iv_name = _pc_name((key_root_pc + 5) % 12, key_root, key_mode)
+        b6_name = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+        b7_name = _pc_name((key_root_pc + 10) % 12, key_root, key_mode)
+        b3_name = _pc_name((key_root_pc + 3) % 12, key_root, key_mode)
+        borrowed_pool = [
+            (f"{iv_name}m7", "Borrowed minor iv7", 3.9),
+            (f"{b6_name}maj7", "Borrowed bVImaj7", 3.7),
+            (f"{b7_name}9", "Mixolydian bVII9", 3.6),
+            (f"{b3_name}maj7", "Borrowed bIIImaj7", 3.3),
+        ]
+    for sym, label, weight in borrowed_pool:
+        add_candidate(sym, "borrowed", label, weight)
+
+    # 4. Leading (secondary dominant or ii | V into next bar)
+    target_pc = next_parsed.root_pc if next_parsed is not None else key_root_pc
+    target_is_minor = (
+        next_parsed.kind in {"minor", "half_dim", "dim"}
+        if next_parsed is not None
+        else is_minor_mode
+    )
+    lead_v = _pc_name((target_pc + 7) % 12, key_root, key_mode)
+    lead_ii = _pc_name((target_pc + 2) % 12, key_root, key_mode)
+    if target_is_minor:
+        leading_pool = [
+            (f"{lead_v}7#9", "Altered V7#9 lead-in", 4.3),
+            (f"{lead_ii}m7b5 | {lead_v}7#9", "Half-bar iiø-V7#9 turnaround", 4.1),
+            (f"{lead_ii}m7b5 | {lead_v}7", "Half-bar iiø-V7 turnaround", 3.9),
+            (f"{lead_v}7b9", "Harmonic V7b9 lead-in", 3.8),
+            (f"{lead_v}7", "Dominant V7 lead-in", 3.7),
+        ]
+    else:
+        leading_pool = [
+            (f"{lead_v}13", "Lush V13 lead-in", 4.2),
+            (f"{lead_ii}m9 | {lead_v}13", "Half-bar ii9-V13 turnaround", 4.1),
+            (f"{lead_ii}m7 | {lead_v}7", "Half-bar ii-V7 turnaround", 3.9),
+            (f"{lead_v}9sus4", "Suspended V9sus4 lead-in", 3.7),
+            (f"{lead_v}7", "Secondary V7 lead-in", 3.6),
+        ]
+    for sym, label, weight in leading_pool:
+        add_candidate(sym, "leading", label, weight)
+
+    # Deduplicate by symbol keeping highest score, prioritizing leading on tie
+    best_by_symbol: dict[str, _ScoredAlternative] = {}
+    for entry in raw_candidates:
+        existing = best_by_symbol.get(entry.alt.symbol)
+        if existing is None or (entry.score, entry.alt.category == "leading") > (
+            existing.score,
+            existing.alt.category == "leading",
+        ):
+            best_by_symbol[entry.alt.symbol] = entry
+
+    ranked = sorted(best_by_symbol.values(), key=lambda item: item.score, reverse=True)
+    selected: list[ChordAlternative] = []
+    seen_symbols: set[str] = set()
+
+    # Guarantee category diversity (at least one leading/color/substitute/borrowed when available)
+    for cat in ("leading", "color", "substitute", "borrowed"):
+        for item in ranked:
+            if item.alt.category == cat and item.alt.symbol not in seen_symbols:
+                selected.append(item.alt)
+                seen_symbols.add(item.alt.symbol)
+                break
+
+    for item in ranked:
+        if len(selected) >= 6:
+            break
+        if item.alt.symbol not in seen_symbols:
+            selected.append(item.alt)
+            seen_symbols.add(item.alt.symbol)
+
+    return selected[:6]

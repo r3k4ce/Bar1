@@ -6,8 +6,12 @@ from bar1_backend.catalog import GENRE_IDS, KEY_MODES, KEY_ROOTS, mode_family_fo
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS,
     CHORD_PROGRESSIONS_BY_ID,
+    apply_spice_level,
+    compute_bar_alternatives,
     infer_genre_from_settings,
     list_progressions,
+    suggest_progression,
+    transform_chords,
     transpose_bar_chord,
     validate_chord_bar,
 )
@@ -178,3 +182,208 @@ def test_genres_suggest_chord_progression_remains_backward_compatible() -> None:
     assert len(chords_4) == 4
     chords_8, _ = suggest_chord_progression("jazz_swing", "F", "major", variation=0, bars=8)
     assert len(chords_8) == 8
+
+
+def test_apply_spice_level_respects_locked_bars_and_validates() -> None:
+    base = ["Am", "F", "Dm", "E"]
+    lush = apply_spice_level(base, "A", "minor", "lush", locked_bars=[0], bars=4)
+    assert lush[0] == "Am"
+    assert lush != base
+    assert all(validate_chord_bar(c) for c in lush)
+
+    classic = apply_spice_level(
+        ["Am9", "Fmaj9", "Dm11", "E7#9"], "A", "minor", "classic", locked_bars=[3], bars=4
+    )
+    assert classic[3] == "E7#9"
+    assert classic[0] in {"Am", "Am7"}
+    assert all(validate_chord_bar(c) for c in classic)
+
+
+def test_transform_chords_all_six_transforms_preserve_locks() -> None:
+    start = ["Am9", "Fmaj7", "Dm9", "E7"]
+    for tx in (
+        "simplify_triads",
+        "add_extensions",
+        "make_spicier",
+        "add_turnaround",
+        "darker_color",
+        "brighter_color",
+    ):
+        out = transform_chords(start, "A", "minor", tx, locked_bars=[1], bars=4)
+        assert len(out) == 4
+        assert out[1] == "Fmaj7"
+        assert all(validate_chord_bar(c) for c in out)
+
+
+def test_suggest_progression_preserves_locked_bars_and_handles_all_locked() -> None:
+    current = ["Am9", "Fmaj7", "Dm9", "E7#9"]
+    partial = suggest_progression(
+        "lofi_neosoul",
+        "A",
+        "minor",
+        bars=4,
+        variation=1,
+        current_chords=current,
+        locked_bars=[0, 2],
+    )
+    assert partial.chords[0] == "Am9"
+    assert partial.chords[2] == "Dm9"
+    assert all(validate_chord_bar(c) for c in partial.chords)
+
+    # Review Focus #1: all bars locked returns untouched without error
+    all_locked = suggest_progression(
+        "lofi_neosoul",
+        "A",
+        "minor",
+        bars=4,
+        variation=2,
+        current_chords=current,
+        locked_bars=[0, 1, 2, 3, 7],  # out-of-range lock ignored
+    )
+    assert all_locked.chords == current
+
+
+def test_compute_bar_alternatives_returns_ranked_valid_unique_swaps() -> None:
+    alts = compute_bar_alternatives(
+        ["Am9", "Fmaj7", "Dm9", "E7"],
+        bar_index=3,
+        key_root="A",
+        key_mode="minor",
+        genre_id="lofi_neosoul",
+        spice="lush",
+        bars=4,
+    )
+    assert 4 <= len(alts) <= 6
+    symbols = [a.symbol for a in alts]
+    assert len(symbols) == len(set(symbols))
+    assert "E7" not in symbols
+    assert all(validate_chord_bar(s) for s in symbols)
+    assert any(a.category == "leading" for a in alts)
+
+    # Review Focus #3: blank or unparseable bar still returns valid diatonic/modal alternatives
+    for bad in ("", "Xyz?"):
+        recovered = compute_bar_alternatives(
+            ["Am9", bad, "Dm9", "E7"],
+            bar_index=1,
+            key_root="A",
+            key_mode="minor",
+            genre_id="lofi_neosoul",
+            spice="classic",
+            bars=4,
+        )
+        assert 4 <= len(recovered) <= 6
+        assert all(validate_chord_bar(a.symbol) for a in recovered)
+
+
+def test_apply_spice_level_handles_splits_slash_and_8_bars() -> None:
+    split_and_slash = ["Cmaj7", "G/B", "Dm7 | G7", ""]
+    adventurous = apply_spice_level(
+        split_and_slash, "C", "major", "adventurous", locked_bars=None, bars=8
+    )
+    assert len(adventurous) == 8
+    assert "|" in adventurous[2]
+    assert validate_chord_bar(adventurous[2])
+    assert validate_chord_bar(adventurous[1])
+    assert adventurous[3] == ""
+    assert adventurous[4] == adventurous[0]
+
+
+def test_transform_chords_semantic_behaviors_and_turnaround_lock() -> None:
+    triads = transform_chords(
+        ["Cmaj9", "Am9", "Dm11", "G7#9"], "C", "major", "simplify_triads", bars=4
+    )
+    assert triads == ["C", "Am", "Dm", "G"]
+
+    extended = transform_chords(["C", "Am", "Dm", "G"], "C", "major", "add_extensions", bars=4)
+    assert extended[0] == "Cmaj9"
+    assert extended[1] == "Am9"
+
+    spicier = transform_chords(["Cmaj7", "Am7", "Dm7", "G7"], "C", "major", "make_spicier", bars=4)
+    assert spicier != ["Cmaj7", "Am7", "Dm7", "G7"]
+    assert all(validate_chord_bar(c) for c in spicier)
+
+    turnaround = transform_chords(["Am9", "Fmaj7", "Dm9", "E7"], "A", "minor", "add_turnaround")
+    assert "|" in turnaround[3]
+    assert validate_chord_bar(turnaround[3])
+
+    turnaround_locked = transform_chords(
+        ["Am9", "Fmaj7", "Dm9", "E7"], "A", "minor", "add_turnaround", locked_bars=[3]
+    )
+    assert turnaround_locked[3] == "E7"
+
+    darker_maj = transform_chords(["C", "Am", "F", "G"], "C", "major", "darker_color", bars=4)
+    assert darker_maj != ["C", "Am", "F", "G"]
+    assert all(validate_chord_bar(c) for c in darker_maj)
+
+    brighter_min = transform_chords(
+        ["Am", "F", "Dm", "E7"], "A", "minor", "brighter_color", bars=4
+    )
+    assert brighter_min != ["Am", "F", "Dm", "E7"]
+    assert all(validate_chord_bar(c) for c in brighter_min)
+
+
+def test_suggest_progression_spice_override_and_duplicate_avoidance() -> None:
+    classic = suggest_progression(
+        "lofi_neosoul", "C", "major", bars=4, variation=0, spice="classic"
+    )
+    assert classic.spice == "classic"
+    assert classic.progression_id is not None
+    assert classic.title is not None
+    assert len(classic.chords) == 4
+    assert all(validate_chord_bar(c) for c in classic.chords)
+
+    # Pinning bar 0 to the same chord that candidate variation=0 puts in bar 1 triggers replacement
+    base_0 = suggest_progression("lofi_neosoul", "A", "minor", bars=4, variation=0)
+    colliding_current = [base_0.chords[1], "X", "Y", "Z"]
+    deduped = suggest_progression(
+        "lofi_neosoul",
+        "A",
+        "minor",
+        bars=4,
+        variation=0,
+        current_chords=colliding_current,
+        locked_bars=[0],
+    )
+    assert deduped.chords[0] == base_0.chords[1]
+    assert deduped.chords[1] != deduped.chords[0]
+    assert all(validate_chord_bar(c) for c in deduped.chords)
+
+
+def test_compute_bar_alternatives_across_modes_genres_and_errors() -> None:
+    major_alts = compute_bar_alternatives(
+        ["Cmaj9", "Am9", "Dm9", "G13", "Cmaj9", "Fmaj7", "Dm7 | G7", "Cmaj9"],
+        bar_index=7,
+        key_root="C",
+        key_mode="major",
+        genre_id="jazz_swing",
+        spice="adventurous",
+        bars=8,
+    )
+    assert 4 <= len(major_alts) <= 6
+    assert "Cmaj9" not in {a.symbol for a in major_alts}
+    assert any(a.category == "leading" for a in major_alts)
+
+    sus_alts = compute_bar_alternatives(
+        ["C5", "Csus2", "Eb5", "Gsus4"],
+        bar_index=3,
+        key_root="C",
+        key_mode="minor",
+        genre_id="techno_acid",
+        spice="lush",
+        bars=4,
+    )
+    assert 4 <= len(sus_alts) <= 6
+    assert all(validate_chord_bar(a.symbol) for a in sus_alts)
+
+    with pytest.raises(ValueError, match="bar_index"):
+        compute_bar_alternatives(["Cm", "Fm", "Ab", "G"], 4, "C", "minor", "lofi_neosoul", bars=4)
+
+    with pytest.raises(ValueError, match="Unsupported loop bars"):
+        compute_bar_alternatives(
+            ["Cm", "Fm", "Ab", "G"],
+            0,
+            "C",
+            "minor",
+            "lofi_neosoul",
+            bars=6,  # type: ignore[arg-type]
+        )
