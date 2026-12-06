@@ -13,10 +13,12 @@ from bar1_backend.catalog import (
     MUSICAL_ROLES,
     InstrumentSpec,
     KeyMode,
+    LoopBars,
     MusicalRole,
     SwingGrid,
     infer_role_from_instrument,
 )
+from bar1_backend.chord_engine import list_progressions
 from bar1_backend.genre_blueprints import (
     DEFAULT_ROLE_METRICS,
     GENRE_BLUEPRINTS,
@@ -1154,17 +1156,6 @@ def format_few_shot_example(genre: GenrePack, target_key_root: str, role: str | 
     return json.dumps(transposed, separators=(",", ":"))
 
 
-def _transpose_chord_symbol(symbol: str, semitones: int) -> str:
-    if semitones == 0:
-        return symbol
-    try:
-        chord = Chord(symbol)
-        chord.transpose(semitones)
-        return chord.chord
-    except ValueError:
-        return symbol
-
-
 def suggest_chord_progression(
     genre_id: str,
     key_root: str,
@@ -1173,21 +1164,15 @@ def suggest_chord_progression(
     bars: int = 4,
 ) -> tuple[list[str], str]:
     """Generate a 4-bar or 8-bar chord progression for the requested genre and key."""
-    resolved_genre_id = genre_id if genre_id in GENRES_BY_ID else "lofi_neosoul"
-    pack = GENRES_BY_ID[resolved_genre_id]
-    if bars == 4:
-        halves = [half for tmpl in pack.chord_templates for half in (tmpl[:4], tmpl[4:8])]
-        template = halves[variation % len(halves)]
-    else:
-        template = pack.chord_templates[variation % len(pack.chord_templates)]
-    semitones = root_semitone(key_root)
-    chords = [_transpose_chord_symbol(symbol, semitones) for symbol in template[:bars]]
-
-    # If user picked major but template bar 1 starts minor (or vice versa), adapt bar 1 cleanly
-    # only when major/minor contrast is clear; keep modal color progressions intact otherwise.
-    if key_mode == "major" and chords[0] == f"{key_root}m":
-        chords[0] = key_root
-    return chords, resolved_genre_id
+    loop_bars: LoopBars = 8 if bars >= 8 else 4
+    items, resolved_genre_id, _ = list_progressions(
+        genre_id=genre_id,
+        key_root=key_root,
+        key_mode=key_mode,
+        bars=loop_bars,
+    )
+    selected = items[variation % len(items)]
+    return list(selected.chords[:bars]), resolved_genre_id
 
 
 def _describe_single_chord_tones(symbol: str) -> str:

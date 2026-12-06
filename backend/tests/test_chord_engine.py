@@ -1,0 +1,134 @@
+import pytest
+
+from bar1_backend.catalog import GENRE_IDS, KEY_MODES, KEY_ROOTS, mode_family_for_key_mode
+from bar1_backend.chord_engine import (
+    CHORD_PROGRESSIONS,
+    CHORD_PROGRESSIONS_BY_ID,
+    infer_genre_from_settings,
+    list_progressions,
+    transpose_bar_chord,
+    validate_chord_bar,
+)
+from bar1_backend.genres import describe_chord_tones, suggest_chord_progression
+
+
+def test_catalog_has_six_valid_progressions_per_genre_across_all_keys() -> None:
+    assert len(CHORD_PROGRESSIONS) == len(GENRE_IDS) * 6
+    assert len(CHORD_PROGRESSIONS_BY_ID) == len(CHORD_PROGRESSIONS)
+    ids = [p.id for p in CHORD_PROGRESSIONS]
+    assert len(ids) == len(set(ids))
+
+    for genre_id in GENRE_IDS:
+        genre_presets = [p for p in CHORD_PROGRESSIONS if p.genre_id == genre_id]
+        assert len(genre_presets) == 6
+        spices = {p.spice for p in genre_presets}
+        assert {"classic", "lush", "adventurous"}.issubset(spices)
+        families = {mode_family_for_key_mode(p.mode) for p in genre_presets}
+        assert families == {"major", "minor"}, f"{genre_id} missing major/minor family coverage"
+        for preset in genre_presets:
+            assert CHORD_PROGRESSIONS_BY_ID[preset.id] == preset
+            assert 2 <= len(preset.title.split()) <= 5
+            assert len(preset.feeling.strip()) >= 8
+            assert len(preset.chords_c_4) == 4
+            assert len(preset.chords_c_8) == 8
+            assert len(preset.roman_numerals_4) == 4
+            assert len(preset.roman_numerals_8) == 8
+            for bar_symbol in (*preset.chords_c_4, *preset.chords_c_8):
+                assert validate_chord_bar(bar_symbol), f"{preset.id}: {bar_symbol}"
+
+    for root in KEY_ROOTS:
+        for genre_id in GENRE_IDS:
+            items, used, inferred = list_progressions(genre_id, root, "minor", bars=4)
+            assert used == genre_id
+            assert inferred is False
+            assert len(items) == 6
+            for item in items:
+                assert len(item.chords) == 4
+                assert len(item.roman_numerals) == 4
+                assert all(validate_chord_bar(ch) for ch in item.chords)
+                assert all("(" in desc for desc in describe_chord_tones(item.chords, bars=4))
+
+            items_8, _, _ = list_progressions(genre_id, root, "major", bars=8)
+            assert len(items_8) == 6
+            for item in items_8:
+                assert len(item.chords) == 8
+                assert len(item.roman_numerals) == 8
+                assert all(validate_chord_bar(ch) for ch in item.chords)
+
+
+def test_list_progressions_ranks_exact_then_family_then_other() -> None:
+    major_items, _, _ = list_progressions("lofi_neosoul", "G", "major", bars=4)
+    assert major_items[0].mode_match == "exact"
+    assert major_items[0].mode == "major"
+    ranks = [{"exact": 0, "family": 1, "other": 2}[i.mode_match] for i in major_items]
+    assert ranks == sorted(ranks)
+
+    pent_items, _, _ = list_progressions("funk", "A", "pentatonic_minor", bars=4)
+    assert pent_items[0].mode_match in {"exact", "family"}
+
+
+def test_transpose_bar_chord_handles_slash_and_half_bar_splits() -> None:
+    assert transpose_bar_chord("Dm7 | G7", 2) == "Em7 | A7"
+    assert transpose_bar_chord("G/B", 5) == "C/E"
+    assert transpose_bar_chord("Cm9", 0) == "Cm9"
+    assert transpose_bar_chord("", 2) == ""
+
+
+def test_validate_chord_bar_accepts_valid_and_rejects_invalid_symbols() -> None:
+    assert validate_chord_bar("Cm9") is True
+    assert validate_chord_bar("Dm7b5 | G7#9") is True
+    assert validate_chord_bar("G/B") is True
+    assert validate_chord_bar("Cmaj7#11") is True
+    assert validate_chord_bar("Bdim7") is True
+    assert validate_chord_bar("C69") is True
+    assert validate_chord_bar("Cmmaj7") is True
+
+    assert validate_chord_bar("") is False
+    assert validate_chord_bar("   ") is False
+    assert validate_chord_bar("H7") is False
+    assert validate_chord_bar("G7alt") is False
+    assert validate_chord_bar("EbMaj7") is False
+    assert validate_chord_bar("C6/9") is False
+    assert validate_chord_bar("Cmaj(foo)") is False
+    assert validate_chord_bar("Cmmaj") is False
+    assert validate_chord_bar("Cm5") is False
+    assert validate_chord_bar("Cmalt") is False
+    assert validate_chord_bar("Cm | ") is False
+    assert validate_chord_bar("Cm | Dm | Em") is False
+
+
+def test_infer_genre_from_settings_and_auto_listing() -> None:
+    assert infer_genre_from_settings(138, "minor") == "classic_trance"
+    assert infer_genre_from_settings(122, "dorian") == "deep_house"
+    assert infer_genre_from_settings(80, "lydian") == "cinematic_ambient"
+    assert infer_genre_from_settings(78, "major") == "reggae_dub"
+    assert infer_genre_from_settings(130, "minor") == "uk_garage"
+    assert infer_genre_from_settings(130, "phrygian") == "techno_acid"
+    assert infer_genre_from_settings(150, "phrygian") == "trap_dark_rnb"
+    assert infer_genre_from_settings(150, "major") == "jazz_swing"
+    for bpm in (68, 82, 100, 112, 122, 130, 138, 150):
+        for mode in KEY_MODES:
+            assert infer_genre_from_settings(bpm, mode) in GENRE_IDS
+
+    items, used, inferred = list_progressions("auto", "A", "minor", bars=4, bpm=138)
+    assert used == "classic_trance"
+    assert inferred is True
+    assert len(items) == 6
+
+    fallback_items, fallback_used, fallback_inferred = list_progressions(
+        "unknown_genre", "C", "minor", bars=4
+    )
+    assert fallback_used == "lofi_neosoul"
+    assert fallback_inferred is False
+    assert len(fallback_items) == 6
+
+    with pytest.raises(ValueError, match="Unsupported loop bars"):
+        list_progressions("lofi_neosoul", "C", "minor", bars=6)  # type: ignore[arg-type]
+
+
+def test_genres_suggest_chord_progression_remains_backward_compatible() -> None:
+    chords_4, used = suggest_chord_progression("jazz_swing", "F", "major", variation=0, bars=4)
+    assert used == "jazz_swing"
+    assert len(chords_4) == 4
+    chords_8, _ = suggest_chord_progression("jazz_swing", "F", "major", variation=0, bars=8)
+    assert len(chords_8) == 8
