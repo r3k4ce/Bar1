@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from bar1_backend.arrangement import ArrangementContext
 from bar1_backend.catalog import (
     KEY_MODES,
     InstrumentSpec,
@@ -20,9 +21,11 @@ from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 from bar1_backend.theory import (
     BEATS_PER_BAR,
     MIN_DURATION_BEATS,
+    BarChordSegment,
     chord_pitch_classes,
     loop_beats_for_bars,
     midi_to_pitch,
+    parse_bar_chords,
     parse_octave_range,
     scale_pitch_classes,
 )
@@ -76,6 +79,16 @@ _ROLE_LABELS: dict[SymbolicRole, str] = {
     "arp": "Arp",
 }
 _DEFAULT_GENRE_ID = "lofi_neosoul"
+_DEFAULT_STRUM_ROLL_GENRES: frozenset[str] = frozenset({"lofi_neosoul", "bossa_nova"})
+_DEFAULT_STRUM_ROLL = 0.02
+_MAX_STRUM_ROLL = 0.08
+_ACCENT_VEL_DELTA: dict[str, int] = {
+    "accent": 8,
+    "strong": 8,
+    "normal": 0,
+    "soft": -8,
+    "ghost": -12,
+}
 
 
 class SymbolicDirective(BaseModel):
@@ -93,6 +106,9 @@ class SymbolicDirective(BaseModel):
     turnaround: bool | None = None
     variation: int = Field(default=0, ge=0)
     chords: list[str] | None = None
+    bar_patterns: dict[str, list[list[Any]]] | None = None
+    strum_roll: float | None = Field(default=None, ge=0.0, le=0.08)
+    arp_steps: list[int | str] | None = None
 
 
 class GenreSymbolicPreset(BaseModel):
@@ -532,6 +548,100 @@ def _coerce_optional_gate(raw_val: Any) -> float | None:
     return round(val, 4) if 0.20 <= val <= 0.95 else None
 
 
+def _coerce_optional_strum_roll(raw_val: Any) -> float | None:
+    if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
+        return None
+    val = float(raw_val)
+    return round(val, 4) if 0.0 <= val <= _MAX_STRUM_ROLL else None
+
+
+def _coerce_optional_bar_patterns(raw_val: Any) -> dict[str, list[list[Any]]] | None:
+    if not isinstance(raw_val, dict):
+        return None
+    cleaned: dict[str, list[list[Any]]] = {}
+    for raw_key, raw_rows in raw_val.items():
+        try:
+            bar_num = int(str(raw_key).strip())
+        except ValueError:
+            continue
+        if not 1 <= bar_num <= 8 or not isinstance(raw_rows, list):
+            continue
+        valid_rows: list[list[Any]] = []
+        for row in raw_rows:
+            if not isinstance(row, (list, tuple)) or len(row) < 2:
+                continue
+            raw_beat, raw_dur = row[0], row[1]
+            if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
+                continue
+            if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
+                continue
+            beat = float(raw_beat)
+            dur = float(raw_dur)
+            if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
+                continue
+            valid_rows.append([round(beat, 4), round(dur, 4), *list(row[2:])])
+        if valid_rows:
+            cleaned[str(bar_num)] = valid_rows
+    return cleaned or None
+
+
+def _coerce_optional_arp_steps(raw_val: Any) -> list[int | str] | None:
+    if not isinstance(raw_val, list):
+        return None
+    cleaned: list[int | str] = []
+    for item in raw_val:
+        if isinstance(item, bool):
+            continue
+        if isinstance(item, int):
+            if 0 <= item <= 15:
+                cleaned.append(item)
+            continue
+        if isinstance(item, str):
+            token = item.strip()
+            if token in (".", "-", "_") or token.lower() == "rest":
+                cleaned.append(".")
+            elif token.isdigit():
+                val = int(token)
+                if 0 <= val <= 15:
+                    cleaned.append(val)
+    if not cleaned or not any(isinstance(step, int) for step in cleaned):
+        return None
+    return cleaned
+
+
+def _accent_vel_delta(raw_val: Any) -> int:
+    if isinstance(raw_val, str):
+        return _ACCENT_VEL_DELTA.get(raw_val.strip().lower(), 0)
+    if not isinstance(raw_val, bool) and isinstance(raw_val, (int, float)):
+        return max(-20, min(20, round(raw_val)))
+    return 0
+
+
+def _select_bar_pattern_rows(
+    bar_patterns: dict[str, list[list[Any]]],
+    bar_idx: int,
+) -> list[list[Any]] | None:
+    by_num: dict[int, list[list[Any]]] = {}
+    for raw_key, rows in bar_patterns.items():
+        try:
+            bar_num = int(str(raw_key).strip())
+        except ValueError:
+            continue
+        if 1 <= bar_num <= 8 and isinstance(rows, list) and rows:
+            by_num[bar_num] = rows
+    if not by_num:
+        return None
+    direct_key = bar_idx + 1
+    if direct_key in by_num:
+        return by_num[direct_key]
+    period = max(by_num.keys())
+    cycled_key = (bar_idx % period) + 1
+    if cycled_key in by_num:
+        return by_num[cycled_key]
+    sorted_keys = sorted(by_num.keys())
+    return by_num[sorted_keys[bar_idx % len(sorted_keys)]]
+
+
 def parse_symbolic_directive(raw: dict[str, Any]) -> SymbolicDirective:
     """Parse and resiliently coerce an LLM-emitted symbolic JSON block into SymbolicDirective."""
     if not isinstance(raw, dict):
@@ -583,6 +693,9 @@ def parse_symbolic_directive(raw: dict[str, Any]) -> SymbolicDirective:
         turnaround=turnaround,
         variation=variation,
         chords=chords,
+        bar_patterns=_coerce_optional_bar_patterns(raw.get("bar_patterns")),
+        strum_roll=_coerce_optional_strum_roll(raw.get("strum_roll")),
+        arp_steps=_coerce_optional_arp_steps(raw.get("arp_steps")),
     )
 
 
@@ -608,11 +721,18 @@ def resolve_effective_bars_chords(
         if not clean:
             resolved.append(fallback_symbol)
             continue
-        root_pc, _, tone_pcs = chord_pitch_classes(clean)
-        if root_pc is None or not tone_pcs:
+        segments = parse_bar_chords(clean)
+        if not segments:
             resolved.append(fallback_symbol)
-        else:
-            resolved.append(clean)
+            continue
+        valid_parts: list[str] = []
+        for seg in segments:
+            root_pc, _, tone_pcs = chord_pitch_classes(seg.symbol)
+            if root_pc is None or not tone_pcs:
+                valid_parts.append(fallback_symbol)
+            else:
+                valid_parts.append(seg.symbol)
+        resolved.append(" | ".join(valid_parts))
     return resolved
 
 
@@ -684,8 +804,15 @@ def _compute_chord_register(
     role: Literal["chords", "pad"],
     voicing: str,
     octave_shift: int,
+    arrangement: ArrangementContext | None = None,
 ) -> tuple[int, int]:
     span = max_midi - min_midi
+    if arrangement is not None:
+        arr_low = max(min_midi, arrangement.target_low_midi)
+        arr_high = min(max_midi, arrangement.target_high_midi)
+        if arr_high - arr_low >= min(12, span):
+            return arr_low, arr_high
+
     shift = max(-1, min(1, octave_shift)) * 12
     if role == "pad":
         pref_low, pref_high = 48, 72
@@ -1027,6 +1154,59 @@ def _turnaround_top_shift(
     return list(voicing_notes)
 
 
+def _segment_index_for_beat(segments: list[BarChordSegment], beat_in_bar: float) -> int:
+    for idx, seg in enumerate(segments):
+        if seg.start_beat <= beat_in_bar < seg.end_beat:
+            return idx
+    return len(segments) - 1
+
+
+def _custom_chord_slots(rows: list[list[Any]]) -> list[tuple[float, float, int, bool]]:
+    slots: list[tuple[float, float, int, bool]] = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        raw_beat, raw_dur = row[0], row[1]
+        if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
+            continue
+        if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
+            continue
+        beat = float(raw_beat)
+        dur = float(raw_dur)
+        if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
+            continue
+        vel_delta = _accent_vel_delta(row[2]) if len(row) >= 3 else 0
+        anticipate_next = bool(row[3]) if len(row) >= 4 and isinstance(row[3], bool) else False
+        slots.append((round(beat, 4), round(dur, 4), vel_delta, anticipate_next))
+    slots.sort(key=lambda item: item[0])
+    return slots
+
+
+def _custom_bass_slots(rows: list[list[Any]]) -> list[tuple[float, float, str, int]]:
+    slots: list[tuple[float, float, str, int]] = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        raw_beat, raw_dur = row[0], row[1]
+        if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
+            continue
+        if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
+            continue
+        beat = float(raw_beat)
+        dur = float(raw_dur)
+        if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
+            continue
+        token = (
+            row[2].strip().lower()
+            if len(row) >= 3 and isinstance(row[2], str) and row[2].strip()
+            else "root"
+        )
+        vel_delta = _accent_vel_delta(row[3]) if len(row) >= 4 else 0
+        slots.append((round(beat, 4), round(dur, 4), token, vel_delta))
+    slots.sort(key=lambda item: item[0])
+    return slots
+
+
 def compose_chords(
     chords: list[str],
     key_root: str,
@@ -1041,12 +1221,22 @@ def compose_chords(
     turnaround: bool = True,
     variation: int = 0,
     genre: GenrePack | None = None,
+    bar_patterns: dict[str, list[list[Any]]] | None = None,
+    strum_roll: float | None = None,
+    arrangement: ArrangementContext | None = None,
 ) -> list[NoteEvent]:
     """Compose voice-led straight-grid chord or pad NoteEvents inside instrument range."""
     resolved_voicing = voicing if voicing in VALID_VOICINGS else "close"
     resolved_rhythm = rhythm if rhythm in VALID_CHORD_RHYTHMS else "sustained"
     if genre is not None and genre.offbeat_chords_only and role == "chords":
         resolved_rhythm = "reggae_skank"
+
+    if strum_roll is not None:
+        effective_roll = max(0.0, min(_MAX_STRUM_ROLL, float(strum_roll)))
+    elif role == "chords" and genre is not None and genre.id in _DEFAULT_STRUM_ROLL_GENRES:
+        effective_roll = _DEFAULT_STRUM_ROLL
+    else:
+        effective_roll = 0.0
 
     min_midi, max_midi = parse_octave_range(instrument.octave_range)
     reg_low, reg_high = _compute_chord_register(
@@ -1055,11 +1245,36 @@ def compose_chords(
         role=role,
         voicing=resolved_voicing,
         octave_shift=octave_shift,
+        arrangement=arrangement,
     )
     scale_pcs = scale_pitch_classes(key_root, key_mode)
     resolved_chords = resolve_effective_bars_chords(chords, key_root, key_mode, loop_bars)
-    harmonies = [_parse_bar_harmony(sym, key_root, key_mode, scale_pcs) for sym in resolved_chords]
-    bar_voicings = _solve_bar_voicings(harmonies, resolved_voicing, reg_low, reg_high)
+
+    bar_seg_lists: list[list[BarChordSegment]] = []
+    all_harmonies: list[tuple[int, int | None, set[int]]] = []
+    for sym in resolved_chords:
+        segs = parse_bar_chords(sym)
+        if not segs:
+            segs = [
+                BarChordSegment(
+                    0.0, float(BEATS_PER_BAR), _fallback_tonic_triad(key_root, key_mode)
+                )
+            ]
+        bar_seg_lists.append(segs)
+        for seg in segs:
+            all_harmonies.append(_parse_bar_harmony(seg.symbol, key_root, key_mode, scale_pcs))
+
+    all_voicings = _solve_bar_voicings(all_harmonies, resolved_voicing, reg_low, reg_high)
+    bar_entries: list[
+        list[tuple[BarChordSegment, tuple[int, int | None, set[int]], list[int]]]
+    ] = []
+    cursor = 0
+    for segs in bar_seg_lists:
+        entries: list[tuple[BarChordSegment, tuple[int, int | None, set[int]], list[int]]] = []
+        for seg in segs:
+            entries.append((seg, all_harmonies[cursor], all_voicings[cursor]))
+            cursor += 1
+        bar_entries.append(entries)
 
     loop_beats = loop_beats_for_bars(loop_bars)
     notes: list[NoteEvent] = []
@@ -1067,45 +1282,78 @@ def compose_chords(
 
     for bar_idx in range(loop_bars):
         bar_start = bar_idx * float(BEATS_PER_BAR)
-        voicing_notes = bar_voicings[bar_idx]
-        if not voicing_notes:
+        entries = bar_entries[bar_idx]
+        segs = bar_seg_lists[bar_idx]
+        if not any(v for _, _, v in entries):
             continue
-        slots = _chord_rhythm_slots(resolved_rhythm, bar_idx, variation, genre)
+
+        using_custom_slots = False
+        slots: list[tuple[float, float, int, bool]] = []
+        if bar_patterns:
+            custom_rows = _select_bar_pattern_rows(bar_patterns, bar_idx)
+            if custom_rows:
+                slots = _custom_chord_slots(custom_rows)
+                using_custom_slots = bool(slots)
+
+        if not using_custom_slots:
+            slots = [
+                (beat, dur, vel_delta, False)
+                for beat, dur, vel_delta in _chord_rhythm_slots(
+                    resolved_rhythm, bar_idx, variation, genre
+                )
+            ]
+            if len(entries) == 2 and not any(beat >= 2.0 for beat, _, _, _ in slots):
+                slots.append((2.0, 1.85, -2, False))
+                slots.sort(key=lambda item: item[0])
 
         # Subtle turnaround anticipation on bar 4 (and bar 8) for held chord rhythms.
         is_turn_bar = turnaround and bar_idx in (3, loop_bars - 1)
         if (
-            is_turn_bar
+            not using_custom_slots
+            and is_turn_bar
             and role == "chords"
             and resolved_rhythm in ("sustained", "half_bar_pulse")
             and not (genre is not None and genre.offbeat_chords_only)
         ):
-            last_beat, last_dur, last_vel = slots[-1]
+            last_beat, last_dur, last_vel, last_ant = slots[-1]
             slots = [
                 *slots[:-1],
-                (last_beat, min(last_dur, max(0.5, 3.4 - last_beat)), last_vel),
-                (3.5, 0.45, -2),
+                (last_beat, min(last_dur, max(0.5, 3.4 - last_beat)), last_vel, last_ant),
+                (3.5, 0.45, -2, False),
             ]
 
-        _, _, tone_pcs = harmonies[bar_idx]
-        allowed_pcs = scale_pcs | tone_pcs
-        turn_voicing = (
-            _turnaround_top_shift(voicing_notes, allowed_pcs, reg_low, reg_high)
-            if is_turn_bar
-            else voicing_notes
-        )
-
-        for slot_idx, (beat_in_bar, planned_dur, beat_vel_delta) in enumerate(slots):
+        for slot_idx, (beat_in_bar, planned_dur, beat_vel_delta, anticipate_next) in enumerate(
+            slots
+        ):
             next_beat = (
                 slots[slot_idx + 1][0] if slot_idx + 1 < len(slots) else float(BEATS_PER_BAR)
             )
+            if len(entries) == 2 and beat_in_bar < 2.0 and not anticipate_next:
+                next_beat = min(next_beat, 2.0)
             dur = min(planned_dur, max(MIN_DURATION_BEATS, next_beat - beat_in_bar - 0.03))
             start = bar_start + beat_in_bar
-            use_notes = (
-                turn_voicing
-                if is_turn_bar and (slot_idx == len(slots) - 1 and beat_in_bar >= 2.0)
-                else voicing_notes
-            )
+
+            if anticipate_next:
+                _, (_, _, tone_pcs), voicing_notes = bar_entries[(bar_idx + 1) % loop_bars][0]
+            else:
+                seg_idx = _segment_index_for_beat(segs, beat_in_bar)
+                _, (_, _, tone_pcs), voicing_notes = entries[seg_idx]
+
+            if not voicing_notes:
+                continue
+
+            if (
+                not anticipate_next
+                and is_turn_bar
+                and slot_idx == len(slots) - 1
+                and beat_in_bar >= 2.0
+            ):
+                use_notes = _turnaround_top_shift(
+                    voicing_notes, scale_pcs | tone_pcs, reg_low, reg_high
+                )
+            else:
+                use_notes = voicing_notes
+
             num_voices = len(use_notes)
             for v_idx, midi in enumerate(use_notes):
                 # Expressive inner/top voice shaping so velocities are never flat.
@@ -1118,11 +1366,13 @@ def compose_chords(
                 vel = (
                     velocity + phrase_arc[bar_idx % len(phrase_arc)] + beat_vel_delta + voice_delta
                 )
+                voice_offset = round(v_idx * effective_roll, 4)
+                voice_dur = max(MIN_DURATION_BEATS, dur - voice_offset)
                 notes.append(
                     _make_note(
                         midi=midi,
-                        start_beat=start,
-                        duration_beats=dur,
+                        start_beat=start + voice_offset,
+                        duration_beats=voice_dur,
                         velocity=vel,
                         min_midi=min_midi,
                         max_midi=max_midi,
@@ -1331,6 +1581,33 @@ def _enforce_strict_monophony(notes: list[NoteEvent], loop_beats: float) -> list
     return trimmed
 
 
+def _pick_diatonic_passing_midi(
+    anchor_midi: int,
+    next_anchor_midi: int,
+    scale_pcs: set[int],
+    bass_low: int,
+    bass_high: int,
+) -> int:
+    low_bound = min(anchor_midi, next_anchor_midi)
+    high_bound = max(anchor_midi, next_anchor_midi)
+    if high_bound - low_bound >= 2:
+        between = [
+            m
+            for m in range(max(bass_low, low_bound + 1), min(bass_high, high_bound - 1) + 1)
+            if (m % 12) in scale_pcs
+        ]
+        if between:
+            mid = (anchor_midi + next_anchor_midi) / 2.0
+            return min(between, key=lambda m: (abs(m - mid), abs(m - anchor_midi), m))
+    return _pick_diatonic_approach_midi(
+        anchor_midi=anchor_midi,
+        next_anchor_midi=next_anchor_midi,
+        scale_pcs=scale_pcs,
+        bass_low=bass_low,
+        bass_high=bass_high,
+    )
+
+
 def compose_bass(
     chords: list[str],
     key_root: str,
@@ -1343,6 +1620,7 @@ def compose_bass(
     turnaround: bool = True,
     variation: int = 0,
     genre: GenrePack | None = None,
+    bar_patterns: dict[str, list[list[Any]]] | None = None,
 ) -> list[NoteEvent]:
     """Compose a strictly monophonic genre bassline inside instrument range."""
     resolved_pattern = pattern if pattern in VALID_BASS_PATTERNS else "pocket_sync"
@@ -1369,64 +1647,108 @@ def compose_bass(
 
     scale_pcs = scale_pitch_classes(key_root, key_mode)
     resolved_chords = resolve_effective_bars_chords(chords, key_root, key_mode, loop_bars)
-    harmonies = [_parse_bar_harmony(sym, key_root, key_mode, scale_pcs) for sym in resolved_chords]
 
-    anchors: list[int] = []
-    for root_pc, slash_bass_pc, _ in harmonies:
-        anchor_pc = slash_bass_pc if slash_bass_pc is not None else root_pc
-        anchors.append(_fit_pc_in_range(anchor_pc, target_midi, bass_low, bass_high))
+    bar_seg_lists: list[list[BarChordSegment]] = []
+    bar_entries: list[list[tuple[BarChordSegment, tuple[int, int | None, set[int]], int]]] = []
+    for sym in resolved_chords:
+        segs = parse_bar_chords(sym)
+        if not segs:
+            segs = [
+                BarChordSegment(
+                    0.0, float(BEATS_PER_BAR), _fallback_tonic_triad(key_root, key_mode)
+                )
+            ]
+        bar_seg_lists.append(segs)
+        entries: list[tuple[BarChordSegment, tuple[int, int | None, set[int]], int]] = []
+        for seg in segs:
+            harmony = _parse_bar_harmony(seg.symbol, key_root, key_mode, scale_pcs)
+            root_pc, slash_bass_pc, _ = harmony
+            anchor_pc = slash_bass_pc if slash_bass_pc is not None else root_pc
+            anchor_midi = _fit_pc_in_range(anchor_pc, target_midi, bass_low, bass_high)
+            entries.append((seg, harmony, anchor_midi))
+        bar_entries.append(entries)
 
     loop_beats = loop_beats_for_bars(loop_bars)
     raw_notes: list[NoteEvent] = []
 
     for bar_idx in range(loop_bars):
         bar_start = bar_idx * float(BEATS_PER_BAR)
-        root_pc, _, tone_pcs = harmonies[bar_idx]
-        anchor_midi = anchors[bar_idx]
-        next_anchor_midi = anchors[(bar_idx + 1) % loop_bars]
+        segs = bar_seg_lists[bar_idx]
+        entries = bar_entries[bar_idx]
 
-        fifth_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (7, 6, 8))
-        third_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (3, 4, 2, 5))
-        seventh_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (10, 11, 9))
+        using_custom_slots = False
+        slots: list[tuple[float, float, str, int]] = []
+        if bar_patterns:
+            custom_rows = _select_bar_pattern_rows(bar_patterns, bar_idx)
+            if custom_rows:
+                slots = _custom_bass_slots(custom_rows)
+                using_custom_slots = bool(slots)
+        if not using_custom_slots:
+            slots = _bass_rhythm_slots(resolved_pattern, bar_idx, variation, turnaround)
 
-        octave_midi = anchor_midi + 12 if anchor_midi + 12 <= bass_high else anchor_midi
-        fifth_midi = (
-            _fit_pc_in_range(fifth_pc, anchor_midi + 5, bass_low, bass_high)
-            if fifth_pc is not None
-            else octave_midi
-        )
-        third_midi = (
-            _fit_pc_in_range(third_pc, anchor_midi + 3, bass_low, bass_high)
-            if third_pc is not None
-            else fifth_midi
-        )
-        seventh_midi = (
-            _fit_pc_in_range(seventh_pc, anchor_midi + 8, bass_low, bass_high)
-            if seventh_pc is not None
-            else fifth_midi
-        )
-        approach_midi = _pick_diatonic_approach_midi(
-            anchor_midi=anchor_midi,
-            next_anchor_midi=next_anchor_midi,
-            scale_pcs=scale_pcs,
-            bass_low=bass_low,
-            bass_high=bass_high,
-        )
-
-        token_map = {
-            "anchor": anchor_midi,
-            "octave": octave_midi,
-            "fifth": fifth_midi,
-            "third": third_midi,
-            "b7_or_fifth": seventh_midi,
-            "approach": approach_midi,
-        }
-
-        slots = _bass_rhythm_slots(resolved_pattern, bar_idx, variation, turnaround)
+        seen_seg_indices: set[int] = set()
         for beat_in_bar, dur, token, vel_delta in slots:
             if genre is not None and genre.bass_avoid_downbeat and beat_in_bar <= 0.05:
                 continue
-            midi = token_map.get(token, anchor_midi)
+            seg_idx = _segment_index_for_beat(segs, beat_in_bar)
+            is_first_in_new_seg = seg_idx > 0 and seg_idx not in seen_seg_indices
+            seen_seg_indices.add(seg_idx)
+            effective_token = (
+                "anchor" if (is_first_in_new_seg and not using_custom_slots) else token
+            )
+            _, (root_pc, _, tone_pcs), anchor_midi = entries[seg_idx]
+            if seg_idx + 1 < len(entries):
+                next_anchor_midi = entries[seg_idx + 1][2]
+            else:
+                next_anchor_midi = bar_entries[(bar_idx + 1) % loop_bars][0][2]
+
+            fifth_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (7, 6, 8))
+            third_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (3, 4, 2, 5))
+            seventh_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (10, 11, 9))
+
+            octave_midi = anchor_midi + 12 if anchor_midi + 12 <= bass_high else anchor_midi
+            fifth_midi = (
+                _fit_pc_in_range(fifth_pc, anchor_midi + 5, bass_low, bass_high)
+                if fifth_pc is not None
+                else octave_midi
+            )
+            third_midi = (
+                _fit_pc_in_range(third_pc, anchor_midi + 3, bass_low, bass_high)
+                if third_pc is not None
+                else fifth_midi
+            )
+            seventh_midi = (
+                _fit_pc_in_range(seventh_pc, anchor_midi + 8, bass_low, bass_high)
+                if seventh_pc is not None
+                else fifth_midi
+            )
+            approach_midi = _pick_diatonic_approach_midi(
+                anchor_midi=anchor_midi,
+                next_anchor_midi=next_anchor_midi,
+                scale_pcs=scale_pcs,
+                bass_low=bass_low,
+                bass_high=bass_high,
+            )
+            passing_midi = _pick_diatonic_passing_midi(
+                anchor_midi=anchor_midi,
+                next_anchor_midi=next_anchor_midi,
+                scale_pcs=scale_pcs,
+                bass_low=bass_low,
+                bass_high=bass_high,
+            )
+
+            token_map = {
+                "anchor": anchor_midi,
+                "root": anchor_midi,
+                "octave": octave_midi,
+                "fifth": fifth_midi,
+                "third": third_midi,
+                "seventh": seventh_midi,
+                "b7_or_fifth": seventh_midi,
+                "approach": approach_midi,
+                "passing": passing_midi,
+            }
+            midi = token_map.get(effective_token, anchor_midi)
             raw_notes.append(
                 _make_note(
                     midi=midi,
@@ -1448,19 +1770,36 @@ def _build_arp_pool(
     max_midi: int,
     octaves: Literal[1, 2],
     octave_shift: int,
+    arrangement: ArrangementContext | None = None,
 ) -> list[int]:
-    span = max_midi - min_midi
+    eff_min = min_midi
+    eff_max = max_midi
+    has_arr_window = False
+    if arrangement is not None:
+        arr_low = max(min_midi, arrangement.target_low_midi)
+        arr_high = min(max_midi, arrangement.target_high_midi)
+        if arr_high - arr_low >= min(12, max_midi - min_midi):
+            eff_min, eff_max = arr_low, arr_high
+            has_arr_window = True
+
+    span = eff_max - eff_min
     effective_octaves: Literal[1, 2] = 1 if span < 18 else octaves
     window_width = 24 if effective_octaves == 2 else 12
     shift = max(-1, min(1, octave_shift)) * 12
 
-    pref_low = 48 + shift if effective_octaves == 2 else 60 + shift
-    win_low = max(min_midi, pref_low)
-    if win_low + window_width > max_midi:
-        win_low = max(min_midi, max_midi - window_width)
-    win_high = min(max_midi, win_low + window_width)
+    if has_arr_window:
+        win_low = eff_min
+        win_high = min(eff_max, win_low + window_width)
+    else:
+        pref_low = 48 + shift if effective_octaves == 2 else 60 + shift
+        win_low = max(eff_min, pref_low)
+        if win_low + window_width > eff_max:
+            win_low = max(eff_min, eff_max - window_width)
+        win_high = min(eff_max, win_low + window_width)
 
     pool = [m for m in range(win_low, win_high + 1) if (m % 12) in tone_pcs]
+    if not pool:
+        pool = [m for m in range(eff_min, eff_max + 1) if (m % 12) in tone_pcs]
     if not pool:
         pool = [m for m in range(min_midi, max_midi + 1) if (m % 12) in tone_pcs]
     return pool
@@ -1533,6 +1872,8 @@ def compose_arp(
     turnaround: bool = True,
     variation: int = 0,
     genre: GenrePack | None = None,
+    arp_steps: list[int | str] | None = None,
+    arrangement: ArrangementContext | None = None,
 ) -> list[NoteEvent]:
     """Compose a straight-grid chord-tone arpeggiator inside instrument range."""
     resolved_pattern = pattern if pattern in VALID_ARP_PATTERNS else "up"
@@ -1542,9 +1883,19 @@ def compose_arp(
     note_dur = round(max(MIN_DURATION_BEATS, step * clamped_gate), 4)
 
     min_midi, max_midi = parse_octave_range(instrument.octave_range)
+    arp_upper_limit = max_midi
+    if arrangement is not None:
+        arr_low = max(min_midi, arrangement.target_low_midi)
+        arr_high = min(max_midi, arrangement.target_high_midi)
+        if arr_high - arr_low >= min(12, max_midi - min_midi):
+            arp_upper_limit = arr_high
+
     scale_pcs = scale_pitch_classes(key_root, key_mode)
     resolved_chords = resolve_effective_bars_chords(chords, key_root, key_mode, loop_bars)
-    harmonies = [_parse_bar_harmony(sym, key_root, key_mode, scale_pcs) for sym in resolved_chords]
+
+    use_custom_steps = bool(
+        arp_steps and any(isinstance(tok, int) and not isinstance(tok, bool) for tok in arp_steps)
+    )
 
     loop_beats = loop_beats_for_bars(loop_bars)
     steps_per_bar = round(BEATS_PER_BAR / step)
@@ -1552,19 +1903,28 @@ def compose_arp(
 
     for bar_idx in range(loop_bars):
         bar_start = bar_idx * float(BEATS_PER_BAR)
-        _, _, tone_pcs = harmonies[bar_idx]
-        pool = _build_arp_pool(
-            tone_pcs=tone_pcs,
-            min_midi=min_midi,
-            max_midi=max_midi,
-            octaves=octaves,
-            octave_shift=octave_shift,
-        )
-        if not pool:
-            continue
-        seq = _arp_sequence_for_pool(pool, resolved_pattern, bar_idx, variation)
-        is_turn_bar = turnaround and bar_idx in (3, loop_bars - 1)
+        segs = parse_bar_chords(resolved_chords[bar_idx])
+        if not segs:
+            segs = [
+                BarChordSegment(
+                    0.0, float(BEATS_PER_BAR), _fallback_tonic_triad(key_root, key_mode)
+                )
+            ]
+        seg_pools: list[tuple[list[int], list[int]]] = []
+        for seg in segs:
+            _, _, tone_pcs = _parse_bar_harmony(seg.symbol, key_root, key_mode, scale_pcs)
+            pool = _build_arp_pool(
+                tone_pcs=tone_pcs,
+                min_midi=min_midi,
+                max_midi=max_midi,
+                octaves=octaves,
+                octave_shift=octave_shift,
+                arrangement=arrangement,
+            )
+            seq = _arp_sequence_for_pool(pool, resolved_pattern, bar_idx, variation) if pool else []
+            seg_pools.append((pool, seq))
 
+        is_turn_bar = turnaround and bar_idx in (3, loop_bars - 1)
         emit_idx = 0
         for step_idx in range(steps_per_bar):
             beat_in_bar = round(step_idx * step, 4)
@@ -1572,9 +1932,21 @@ def compose_arp(
                 mod_beat = beat_in_bar % 1.0
                 if abs(mod_beat) < 1e-6:
                     continue
-            midi = seq[emit_idx % len(seq)]
-            emit_idx += 1
-            if is_turn_bar and beat_in_bar >= 2.0 and midi + 12 <= max_midi:
+            seg_idx = _segment_index_for_beat(segs, beat_in_bar)
+            pool, seq = seg_pools[seg_idx]
+            if not pool:
+                continue
+
+            if use_custom_steps and arp_steps is not None:
+                token = arp_steps[step_idx % len(arp_steps)]
+                if isinstance(token, bool) or not isinstance(token, int):
+                    continue
+                midi = pool[token % len(pool)]
+            else:
+                midi = seq[emit_idx % len(seq)]
+                emit_idx += 1
+
+            if is_turn_bar and beat_in_bar >= 2.0 and midi + 12 <= arp_upper_limit:
                 midi += 12
             vel = _arp_metric_velocity(velocity, beat_in_bar, bar_idx)
             notes.append(
@@ -1600,10 +1972,11 @@ def compile_symbolic_directive(
     genre: GenrePack | None,
     effective_chords: list[str],
     loop_bars: LoopBars,
+    arrangement: ArrangementContext | None = None,
 ) -> list[NoteEvent]:
     """Compile a validated SymbolicDirective into straight-grid NoteEvents."""
     genre_id = _resolve_genre_id(genre, settings)
-    resolved_genre = genre if genre is not None else GENRES_BY_ID.get(genre_id)
+    resolved_genre = genre if genre is not None else GENRES_BY_ID.get(settings.genre)
     presets = GENRE_SYMBOLIC_PRESETS[genre_id][directive.engine]
     preset = presets[directive.variation % len(presets)]
     octave_shift = preset.octave_shift if directive.octave_shift is None else directive.octave_shift
@@ -1625,6 +1998,9 @@ def compile_symbolic_directive(
             turnaround=turnaround,
             variation=directive.variation,
             genre=resolved_genre,
+            bar_patterns=directive.bar_patterns,
+            strum_roll=directive.strum_roll,
+            arrangement=arrangement,
         )
 
     if directive.engine == "bass":
@@ -1640,6 +2016,7 @@ def compile_symbolic_directive(
             turnaround=turnaround,
             variation=directive.variation,
             genre=resolved_genre,
+            bar_patterns=directive.bar_patterns,
         )
 
     return compose_arp(
@@ -1657,6 +2034,8 @@ def compile_symbolic_directive(
         turnaround=turnaround,
         variation=directive.variation,
         genre=resolved_genre,
+        arp_steps=directive.arp_steps,
+        arrangement=arrangement,
     )
 
 
@@ -1667,6 +2046,7 @@ def compose_symbolic_track(
     genre: GenrePack,
     effective_chords: list[str],
     variation: int = 0,
+    arrangement: ArrangementContext | None = None,
 ) -> TrackData:
     """Compose a complete TrackData directly from a genre preset and variation index."""
     genre_id = _resolve_genre_id(genre, settings)
@@ -1695,6 +2075,7 @@ def compose_symbolic_track(
         genre=genre,
         effective_chords=resolved_chords,
         loop_bars=settings.bars,
+        arrangement=arrangement,
     )
 
     role_label = _ROLE_LABELS[role]

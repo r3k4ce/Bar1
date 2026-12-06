@@ -6,6 +6,7 @@ from itertools import pairwise
 
 import pytest
 
+from bar1_backend.arrangement import ArrangementContext
 from bar1_backend.catalog import SYMBOLIC_ROLES, InstrumentSpec, SymbolicRole, get_instrument
 from bar1_backend.critic import critique_track
 from bar1_backend.genres import GENRES, get_genre, suggest_chord_progression
@@ -621,12 +622,20 @@ def test_all_13_genres_x_4_roles_x_bars_and_variations_pass_critic_with_zero_har
                     assert track.notes
                     assert track.bars == bars
                     assert track.notes == sorted(track.notes, key=lambda n: (n.start_beat, n.midi))
+                    has_default_roll = role == "chords" and genre.id in (
+                        "lofi_neosoul",
+                        "bossa_nova",
+                    )
                     assert all(
                         0.0 <= n.start_beat < bars * 4.0
                         and n.duration_beats >= MIN_DURATION_BEATS
                         and n.start_beat + n.duration_beats <= bars * 4.0 + 1e-6
                         and 45 <= n.velocity <= 120
-                        and abs(n.start_beat * 4.0 - round(n.start_beat * 4.0)) < 1e-6
+                        and (
+                            (n.start_beat % 0.25) <= 0.08 + 1e-6
+                            if has_default_roll
+                            else abs(n.start_beat * 4.0 - round(n.start_beat * 4.0)) < 1e-6
+                        )
                         for n in track.notes
                     )
                     assert len({n.velocity for n in track.notes}) > 1
@@ -693,3 +702,335 @@ def test_minimal_parsed_directive_inherits_genre_preset_defaults() -> None:
 
 def test_turnaround_top_shift_preserves_single_note_voicing() -> None:
     assert _turnaround_top_shift([60], {0, 2, 4, 5, 7, 9, 11}, 48, 72) == [60]
+
+
+def test_symbolic_chords_custom_bar_patterns_with_anticipation_and_roll() -> None:
+    ep = get_instrument("electric_piano_1")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+    settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
+    directive = SymbolicDirective(
+        engine="chords",
+        voicing="rootless",
+        strum_roll=0.03,
+        bar_patterns={
+            "1": [[0.0, 2.0, "normal"], [3.5, 0.5, "accent", True]],
+            "2": [[1.5, 1.5, "soft"]],
+        },
+    )
+    notes = compile_symbolic_directive(
+        directive=directive,
+        settings=settings,
+        instrument=ep,
+        genre=get_genre("funk"),
+        effective_chords=chords,
+        loop_bars=4,
+    )
+    assert notes
+
+    # Bar 1 beat 0.0: staggered roll onsets (+0.03 per voice)
+    bar1_hit1 = sorted(
+        [n for n in notes if 0.0 <= n.start_beat < 0.5], key=lambda n: (n.start_beat, n.midi)
+    )
+    assert len(bar1_hit1) >= 3
+    for idx, note in enumerate(bar1_hit1):
+        assert note.start_beat == pytest.approx(idx * 0.03, abs=1e-4)
+
+    # Bar 1 beat 3.5 anticipation slot uses bar 2's chord (G7: G=7, B=11, D=2, F=5)
+    bar1_antic = [n for n in notes if 3.5 <= n.start_beat < 4.0]
+    assert len(bar1_antic) >= 3
+    _, _, g7_pcs = chord_pitch_classes("G7")
+    assert {n.midi % 12 for n in bar1_antic} <= g7_pcs
+    assert 11 in {n.midi % 12 for n in bar1_antic}  # B natural distinguishes G7 from Dm7
+
+    # Bar 2 uses pattern "2" at beat 1.5 (global beat 5.5)
+    bar2_notes = [n for n in notes if 4.0 <= n.start_beat < 8.0]
+    assert bar2_notes
+    assert min(n.start_beat for n in bar2_notes) == pytest.approx(5.5, abs=1e-4)
+
+    # 2-bar pattern tiles cleanly across bars 3 and 4
+    bar3_hit1 = [n for n in notes if 8.0 <= n.start_beat < 8.5]
+    bar3_antic = [n for n in notes if 11.5 <= n.start_beat < 12.0]
+    bar4_notes = [n for n in notes if 12.0 <= n.start_beat < 16.0]
+    assert len(bar3_hit1) >= 3
+    assert len(bar3_antic) >= 3
+    assert min(n.start_beat for n in bar4_notes) == pytest.approx(13.5, abs=1e-4)
+    _, _, am7_pcs = chord_pitch_classes("Am7")
+    assert {n.midi % 12 for n in bar3_antic} <= am7_pcs
+
+
+def test_symbolic_bass_custom_bar_patterns_with_tone_tokens() -> None:
+    bass_inst = get_instrument("electric_bass_finger")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+    settings = LoopSettings(
+        key_root="C", key_mode="major", bars=4, genre="deep_house", chords=chords
+    )
+    directive = SymbolicDirective(
+        engine="bass",
+        bar_patterns={
+            "1": [
+                [0.75, 0.5, "root", "accent"],
+                [2.5, 0.5, "fifth", "normal"],
+                [3.5, 0.5, "approach", "soft"],
+            ]
+        },
+    )
+    notes = compile_symbolic_directive(
+        directive=directive,
+        settings=settings,
+        instrument=bass_inst,
+        genre=get_genre("deep_house"),
+        effective_chords=chords,
+        loop_bars=4,
+    )
+    assert len(notes) == 12  # 3 notes/bar x 4 bars
+    assert all((n.start_beat % 4.0) > 0.05 for n in notes)
+    for prev, curr in pairwise(notes):
+        assert curr.start_beat - prev.start_beat > 0.05
+        assert prev.start_beat + prev.duration_beats <= curr.start_beat + 1e-6
+
+    # Bar 1: Dm7 root=D(2), fifth=A(9), approach into G7(7) within 1..3 semitones in C major
+    bar1 = [n for n in notes if 0.0 <= n.start_beat < 4.0]
+    assert [n.start_beat for n in bar1] == pytest.approx([0.75, 2.5, 3.5])
+    assert bar1[0].midi % 12 == 2  # D
+    assert bar1[1].midi % 12 == 9  # A
+    bar2_root = next(n for n in notes if 4.0 <= n.start_beat < 8.0)
+    assert bar2_root.midi % 12 == 7  # G
+    assert 1 <= abs(bar1[2].midi - bar2_root.midi) <= 3
+    assert (bar1[2].midi % 12) in scale_pitch_classes("C", "major")
+    assert bar1[0].velocity > bar1[1].velocity > bar1[2].velocity
+
+
+def test_symbolic_arp_custom_steps_with_rests() -> None:
+    ep = get_instrument("electric_piano_1")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+    settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
+    directive = SymbolicDirective(
+        engine="arp",
+        arp_rate="16th",
+        arp_steps=[0, ".", 2, 1, ".", 3],
+    )
+    notes = compile_symbolic_directive(
+        directive=directive,
+        settings=settings,
+        instrument=ep,
+        genre=get_genre("funk"),
+        effective_chords=chords,
+        loop_bars=4,
+    )
+    bar1 = [n for n in notes if 0.0 <= n.start_beat < 4.0]
+    # 16 steps with indices 1, 4, 7, 10, 13 being "." rests -> 11 active steps
+    expected_beats = [
+        step_idx * 0.25 for step_idx in range(16) if [0, ".", 2, 1, ".", 3][step_idx % 6] != "."
+    ]
+    assert [round(n.start_beat, 4) for n in bar1] == pytest.approx(expected_beats)
+    _, _, dm7_pcs = chord_pitch_classes("Dm7")
+    assert {n.midi % 12 for n in bar1} <= dm7_pcs
+
+
+def test_symbolic_half_bar_chord_split_changes_voicing_at_beat_2() -> None:
+    ep = get_instrument("electric_piano_1")
+    bass_inst = get_instrument("electric_bass_finger")
+    chords = ["Dm7 | G7", "Cmaj7", "Am7", "Fmaj7"]
+
+    chord_notes = compose_chords(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=ep,
+        voicing="close",
+        rhythm="sustained",
+        turnaround=False,
+    )
+    _, _, dm7_pcs = chord_pitch_classes("Dm7")
+    _, _, g7_pcs = chord_pitch_classes("G7")
+    first_half = [n for n in chord_notes if 0.0 <= n.start_beat < 2.0]
+    second_half = [n for n in chord_notes if 2.0 <= n.start_beat < 4.0]
+    assert first_half
+    assert second_half
+    assert {n.midi % 12 for n in first_half} <= dm7_pcs
+    assert {n.midi % 12 for n in second_half} <= g7_pcs
+    assert 11 in {n.midi % 12 for n in second_half}  # B natural from G7
+    assert all(n.start_beat + n.duration_beats <= 2.0 + 1e-6 for n in first_half)
+
+    bass_notes = compose_bass(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=bass_inst,
+        pattern="walking_quarter",
+        turnaround=False,
+    )
+    bass_beat0 = [n for n in bass_notes if abs(n.start_beat - 0.0) < 1e-4]
+    bass_beat2 = [n for n in bass_notes if abs(n.start_beat - 2.0) < 1e-4]
+    assert bass_beat0
+    assert bass_beat0[0].midi % 12 == 2  # D
+    assert bass_beat2
+    assert bass_beat2[0].midi % 12 == 7  # G
+
+    arp_notes = compose_arp(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=ep,
+        pattern="up",
+        rate="8th",
+        turnaround=False,
+    )
+    arp_first = [n for n in arp_notes if 0.0 <= n.start_beat < 2.0]
+    arp_second = [n for n in arp_notes if 2.0 <= n.start_beat < 4.0]
+    assert arp_first
+    assert {n.midi % 12 for n in arp_first} <= dm7_pcs
+    assert arp_second
+    assert {n.midi % 12 for n in arp_second} <= g7_pcs
+
+
+def test_symbolic_chords_respect_arrangement_register_window() -> None:
+    ep = get_instrument("electric_piano_1")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+    settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
+    arrangement = ArrangementContext(
+        loop_bars=4,
+        track_occupancies=(),
+        occupied_non_bass_range=(48, 63),
+        open_pockets=(0.5, 2.5),
+        target_low_midi=64,
+        target_high_midi=81,
+        bar_active_pcs={},
+    )
+    directive = SymbolicDirective(engine="chords", voicing="close", rhythm="half_bar_pulse")
+    notes = compile_symbolic_directive(
+        directive=directive,
+        settings=settings,
+        instrument=ep,
+        genre=get_genre("funk"),
+        effective_chords=chords,
+        loop_bars=4,
+        arrangement=arrangement,
+    )
+    assert notes
+    assert all(64 <= n.midi <= 81 for n in notes)
+
+    arp_notes = compile_symbolic_directive(
+        directive=SymbolicDirective(engine="arp", arp_pattern="up", arp_rate="8th"),
+        settings=settings,
+        instrument=ep,
+        genre=get_genre("funk"),
+        effective_chords=chords,
+        loop_bars=4,
+        arrangement=arrangement,
+    )
+    assert arp_notes
+    assert all(64 <= n.midi <= 81 for n in arp_notes)
+
+
+def test_parse_symbolic_directive_programmable_fields_resilience() -> None:
+    parsed = parse_symbolic_directive(
+        {
+            "engine": "chords",
+            "strum_roll": 0.04,
+            "bar_patterns": {
+                "1": [[0.0, 1.5, "accent"], ["bad", 1.0], [5.0, 0.5]],
+                "9": [[0.0, 1.0]],
+                "bad": "nope",
+            },
+            "arp_steps": [0, ".", 2, "rest", 99, True, "bad", "3"],
+        }
+    )
+    assert parsed.strum_roll == 0.04
+    assert parsed.bar_patterns == {"1": [[0.0, 1.5, "accent"]]}
+    assert parsed.arp_steps == [0, ".", 2, ".", 3]
+
+    invalid = parse_symbolic_directive(
+        {
+            "engine": "arp",
+            "strum_roll": 0.5,
+            "bar_patterns": "not-a-dict",
+            "arp_steps": [".", "."],
+        }
+    )
+    assert invalid.strum_roll is None
+    assert invalid.bar_patterns is None
+    assert invalid.arp_steps is None
+
+
+def test_default_strum_roll_and_passing_bass_tokens_and_track_arrangement() -> None:
+    ep = get_instrument("electric_piano_1")
+    bass_inst = get_instrument("electric_bass_finger")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+
+    lofi_chords = compose_chords(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=ep,
+        role="chords",
+        rhythm="sustained",
+        genre=get_genre("lofi_neosoul"),
+    )
+    first_hit = sorted([n for n in lofi_chords if n.start_beat < 0.2], key=lambda n: n.start_beat)
+    assert len(first_hit) >= 3
+    for idx, note in enumerate(first_hit):
+        assert note.start_beat == pytest.approx(idx * 0.02, abs=1e-4)
+
+    lofi_pad = compose_chords(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=ep,
+        role="pad",
+        rhythm="sustained",
+        genre=get_genre("lofi_neosoul"),
+    )
+    pad_hit = [n for n in lofi_pad if n.start_beat < 0.2]
+    assert all(n.start_beat == pytest.approx(0.0, abs=1e-4) for n in pad_hit)
+
+    bass_notes = compose_bass(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=bass_inst,
+        bar_patterns={
+            "1": [
+                [0.0, 0.5, "root", "accent"],
+                [1.0, 0.5, "third", 0],
+                [2.0, 0.5, "seventh", "normal"],
+                [2.5, 0.4, "octave", "normal"],
+                [3.5, 0.4, "passing", "ghost"],
+            ]
+        },
+    )
+    bar1 = [n for n in bass_notes if 0.0 <= n.start_beat < 4.0]
+    assert len(bar1) == 5
+    assert bar1[0].midi % 12 == 2  # D
+    assert bar1[1].midi % 12 == 5  # F (minor 3rd of Dm7)
+    assert bar1[2].midi % 12 == 0  # C (b7 of Dm7)
+    assert bar1[3].midi % 12 == 2  # D octave
+    assert (bar1[4].midi % 12) in scale_pitch_classes("C", "major")
+
+    arrangement = ArrangementContext(
+        loop_bars=4,
+        track_occupancies=(),
+        occupied_non_bass_range=(48, 63),
+        open_pockets=(0.5, 2.5),
+        target_low_midi=64,
+        target_high_midi=81,
+        bar_active_pcs={},
+    )
+    settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
+    track = compose_symbolic_track(
+        settings=settings,
+        role="chords",
+        instrument=ep,
+        genre=get_genre("funk"),
+        effective_chords=chords,
+        variation=0,
+        arrangement=arrangement,
+    )
+    assert track.notes
+    assert all(64 <= n.midi <= 81 for n in track.notes)
