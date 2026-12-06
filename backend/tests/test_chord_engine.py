@@ -6,6 +6,7 @@ from bar1_backend.catalog import GENRE_IDS, KEY_MODES, KEY_ROOTS, mode_family_fo
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS,
     CHORD_PROGRESSIONS_BY_ID,
+    _score_alternative,
     apply_spice_level,
     compute_bar_alternatives,
     infer_genre_from_settings,
@@ -315,9 +316,7 @@ def test_transform_chords_semantic_behaviors_and_turnaround_lock() -> None:
     assert darker_maj != ["C", "Am", "F", "G"]
     assert all(validate_chord_bar(c) for c in darker_maj)
 
-    brighter_min = transform_chords(
-        ["Am", "F", "Dm", "E7"], "A", "minor", "brighter_color", bars=4
-    )
+    brighter_min = transform_chords(["Am", "F", "Dm", "E7"], "A", "minor", "brighter_color", bars=4)
     assert brighter_min != ["Am", "F", "Dm", "E7"]
     assert all(validate_chord_bar(c) for c in brighter_min)
 
@@ -387,3 +386,28 @@ def test_compute_bar_alternatives_across_modes_genres_and_errors() -> None:
             "lofi_neosoul",
             bars=6,  # type: ignore[arg-type]
         )
+
+
+def test_score_alternative_does_not_misclassify_root_accidentals_as_alterations() -> None:
+    for spice in ("classic", "lush", "adventurous"):
+        for genre in ("lofi_neosoul", "trap_dark_rnb"):
+            assert _score_alternative("Bb9", "borrowed", spice, genre, 3.6) == _score_alternative(
+                "C9", "borrowed", spice, genre, 3.6
+            )
+            assert _score_alternative("F#11", "color", spice, genre, 3.6) == _score_alternative(
+                "G11", "color", spice, genre, 3.6
+            )
+            assert _score_alternative("Bb13", "color", spice, genre, 3.6) == _score_alternative(
+                "C13", "color", spice, genre, 3.6
+            )
+            assert _score_alternative("F#5", "color", spice, genre, 3.6) == _score_alternative(
+                "G5", "color", spice, genre, 3.6
+            )
+
+    # True altered tensions on flat/sharp roots are still detected
+    assert _score_alternative(
+        "Bb7b9", "leading", "classic", "lofi_neosoul", 3.6
+    ) < _score_alternative("Bb9", "leading", "classic", "lofi_neosoul", 3.6)
+    assert _score_alternative(
+        "Bb7b9", "leading", "adventurous", "trap_dark_rnb", 3.6
+    ) > _score_alternative("Bb9", "leading", "adventurous", "trap_dark_rnb", 3.6)

@@ -1997,9 +1997,7 @@ def transform_chords(
         out = list(padded)
         last_idx = loop_bars - 1
         if last_idx not in locked:
-            out[last_idx] = _build_turnaround_bar(
-                padded[last_idx], padded[0], key_root, key_mode
-            )
+            out[last_idx] = _build_turnaround_bar(padded[last_idx], padded[0], key_root, key_mode)
         return out
 
     mode_map: dict[ChordTransform, tuple[str, ChordSpice | None]] = {
@@ -2041,9 +2039,7 @@ def _diatonic_degree_chords(
             suffix = _SEVENTH_SUFFIX_MAP.get((0, third, fifth, seventh), "")
             base_sym = f"{chord_root_name}{suffix}"
             if spice != "classic":
-                base_sym = _transform_bar_segments(
-                    base_sym, key_root, key_mode, ("spice", spice)
-                )
+                base_sym = _transform_bar_segments(base_sym, key_root, key_mode, ("spice", spice))
         if validate_chord_bar(base_sym):
             candidates.append(base_sym)
     return candidates
@@ -2115,19 +2111,19 @@ def suggest_progression(
     for i in range(loop_bars):
         if i in pinnable:
             continue
-        left_collide = i > 0 and out[i] == out[i - 1] and (
-            (i - 1) in pinnable or candidate_chords[i] != candidate_chords[i - 1]
+        left_collide = (
+            i > 0
+            and out[i] == out[i - 1]
+            and ((i - 1) in pinnable or candidate_chords[i] != candidate_chords[i - 1])
         )
-        right_collide = i + 1 < loop_bars and out[i] == out[i + 1] and (
-            (i + 1) in pinnable or candidate_chords[i] != candidate_chords[i + 1]
+        right_collide = (
+            i + 1 < loop_bars
+            and out[i] == out[i + 1]
+            and ((i + 1) in pinnable or candidate_chords[i] != candidate_chords[i + 1])
         )
         if not (left_collide or right_collide):
             continue
-        neighbors = {
-            out[j]
-            for j in (i - 1, i + 1)
-            if 0 <= j < loop_bars
-        }
+        neighbors = {out[j] for j in (i - 1, i + 1) if 0 <= j < loop_bars}
         for alt in diatonic_pool:
             if alt not in neighbors:
                 out[i] = alt
@@ -2150,6 +2146,11 @@ class _ScoredAlternative:
     score: float
 
 
+_ALTERED_MODIFIERS: frozenset[str] = frozenset(
+    {"#9", "b9", "+9", "-9", "#5", "+5", "b13", "-13", "#11", "+11", "alt"}
+)
+
+
 def _score_alternative(
     symbol: str,
     category: ChordAlternativeCategory,
@@ -2158,9 +2159,16 @@ def _score_alternative(
     base_weight: float,
 ) -> float:
     score = base_weight
-    has_altered = any(tok in symbol for tok in ("#9", "b9", "#5", "b13", "#11"))
-    has_ext = any(tok in symbol for tok in ("9", "11", "13", "69"))
-    has_7 = "7" in symbol
+    segments = parse_bar_chords(symbol)
+    parsed_segments = [
+        parsed for seg in segments if (parsed := _parse_single_chord(seg.symbol)) is not None
+    ]
+    has_altered = any(tok in _ALTERED_MODIFIERS for p in parsed_segments for tok in p.mod_tokens)
+    has_ext = any(p.ext in {"9", "11", "13", "69"} for p in parsed_segments)
+    has_7 = any(p.ext == "7" for p in parsed_segments)
+    has_dark_color = any(
+        p.kind in {"half_dim", "sus2", "sus4"} or "b9" in p.mod_tokens for p in parsed_segments
+    )
     is_split = "|" in symbol
 
     if spice == "classic":
@@ -2183,9 +2191,8 @@ def _score_alternative(
         if category in {"borrowed", "substitute"}:
             score += 0.6
 
-    if (
-        (genre_id in _JAZZY_GENRES and (is_split or has_ext))
-        or (genre_id in _DARK_GENRES and ("b9" in symbol or "m7b5" in symbol or "sus" in symbol))
+    if (genre_id in _JAZZY_GENRES and (is_split or has_ext)) or (
+        genre_id in _DARK_GENRES and has_dark_color
     ):
         score += 0.7
     return score
