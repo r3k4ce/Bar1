@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from bar1_backend.catalog import GENRE_IDS, KEY_MODES, KEY_ROOTS, mode_family_for_key_mode
@@ -10,6 +12,32 @@ from bar1_backend.chord_engine import (
     validate_chord_bar,
 )
 from bar1_backend.genres import describe_chord_tones, suggest_chord_progression
+from bar1_backend.theory import root_semitone
+
+_ROMAN_ROOT_RE = re.compile(r"^([#b]?)(iii|ii|iv|vii|vi|i|v|III|II|IV|VII|VI|I|V)")
+_DEGREE_SEMITONES: dict[str, int] = {
+    "I": 0,
+    "II": 2,
+    "III": 4,
+    "IV": 5,
+    "V": 7,
+    "VI": 9,
+    "VII": 11,
+}
+_CHORD_ROOT_RE = re.compile(r"^([A-G][#b]?)")
+
+
+def _roman_root_pc(token: str) -> int | None:
+    match = _ROMAN_ROOT_RE.match(token)
+    if match is None:
+        return None
+    accidental, numeral = match.groups()
+    pc = _DEGREE_SEMITONES[numeral.upper()]
+    if accidental == "#":
+        pc = (pc + 1) % 12
+    elif accidental == "b":
+        pc = (pc - 1) % 12
+    return pc
 
 
 def test_catalog_has_six_valid_progressions_per_genre_across_all_keys() -> None:
@@ -35,6 +63,24 @@ def test_catalog_has_six_valid_progressions_per_genre_across_all_keys() -> None:
             assert len(preset.roman_numerals_8) == 8
             for bar_symbol in (*preset.chords_c_4, *preset.chords_c_8):
                 assert validate_chord_bar(bar_symbol), f"{preset.id}: {bar_symbol}"
+            for ch_bar, rn_bar in zip(
+                (*preset.chords_c_4, *preset.chords_c_8),
+                (*preset.roman_numerals_4, *preset.roman_numerals_8),
+                strict=True,
+            ):
+                ch_segs = [seg.strip() for seg in ch_bar.split("|")]
+                rn_segs = [seg.strip() for seg in rn_bar.split("|")]
+                assert len(ch_segs) == len(rn_segs), f"{preset.id}: {ch_bar} vs {rn_bar}"
+                for ch_seg, rn_seg in zip(ch_segs, rn_segs, strict=True):
+                    for part in rn_seg.split("/"):
+                        assert _ROMAN_ROOT_RE.match(part.strip()), (
+                            f"{preset.id}: invalid Roman numeral {rn_seg!r}"
+                        )
+                    chord_match = _CHORD_ROOT_RE.match(ch_seg)
+                    assert chord_match is not None
+                    chord_pc = root_semitone(chord_match.group(1)) % 12
+                    roman_pc = _roman_root_pc(rn_seg.split("/")[0].strip())
+                    assert roman_pc == chord_pc, f"{preset.id}: {ch_seg} vs {rn_seg}"
 
     for root in KEY_ROOTS:
         for genre_id in GENRE_IDS:
