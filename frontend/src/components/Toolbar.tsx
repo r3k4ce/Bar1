@@ -18,6 +18,7 @@ import type {
   LoopSettings,
   SwingGrid,
 } from "../types/music";
+import { Bar1LogoMark } from "./Bar1LogoMark";
 import { DragNumber } from "./DragNumber";
 import { VolumeKnob } from "./VolumeKnob";
 
@@ -220,10 +221,7 @@ export function Toolbar({
       {/* Tier 1: Brand, Transport Deck, and Primary File Actions */}
       <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--mc-orange)] shadow-[0_0_8px_rgba(255,158,44,0.75)]"
-            aria-hidden="true"
-          />
+          <Bar1LogoMark data-testid="bar1-logo-mark" className="h-5 w-5 shrink-0" />
           <h1 className="shrink-0 text-[12px] font-bold tracking-[0.14em] text-[#f0f0f2]">
             BAR<span className="text-[var(--mc-orange)]">1</span>
           </h1>

@@ -1,6 +1,10 @@
 <div align="center">
 
-# BAR<span style="color:#ff9e2c">1</span>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bar1-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bar1-logo-light.svg" />
+  <img src="docs/assets/bar1-logo-dark.svg" alt="Bar1" width="180" />
+</picture>
 
 **AI-assisted MIDI loop & arrangement studio for music producers and beat makers.**
 

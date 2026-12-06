@@ -279,8 +279,11 @@ describe("Toolbar", () => {
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
 
-  it("renders the Bar1 studio wordmark", () => {
+  it("renders the Bar1 studio wordmark and logo mark", () => {
     renderToolbar();
+    const mark = screen.getByTestId("bar1-logo-mark");
+    expect(mark.tagName.toLowerCase()).toBe("svg");
+    expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("BAR1");
   });
 });
