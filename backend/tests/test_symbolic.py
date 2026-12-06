@@ -1034,3 +1034,32 @@ def test_default_strum_roll_and_passing_bass_tokens_and_track_arrangement() -> N
     )
     assert track.notes
     assert all(64 <= n.midi <= 81 for n in track.notes)
+
+
+def test_symbolic_bass_bar_patterns_accept_numeric_degree_aliases() -> None:
+    bass_inst = get_instrument("electric_bass_finger")
+    chords = ["Dm7", "G7", "Cmaj7", "Am7"]
+    notes = compose_bass(
+        chords=chords,
+        key_root="C",
+        key_mode="major",
+        loop_bars=4,
+        instrument=bass_inst,
+        bar_patterns={
+            "1": [
+                [0.0, 0.5, "1", "accent"],
+                [0.75, 0.5, "3", "normal"],
+                [1.5, 0.5, "5", "normal"],
+                [2.25, 0.5, "7", "soft"],
+                [3.0, 0.5, "8", "normal"],
+            ]
+        },
+    )
+    bar1 = [n for n in notes if 0.0 <= n.start_beat < 4.0]
+    assert len(bar1) == 5
+    # Dm7: root=D(2), 3rd=F(5), 5th=A(9), 7th=C(0), octave=D(2) +12 semitones above root
+    assert bar1[0].midi % 12 == 2
+    assert bar1[1].midi % 12 == 5
+    assert bar1[2].midi % 12 == 9
+    assert bar1[3].midi % 12 == 0
+    assert bar1[4].midi == bar1[0].midi + 12

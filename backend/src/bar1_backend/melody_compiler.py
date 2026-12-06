@@ -279,11 +279,13 @@ def _resolve_target_band(
     if ctx.occupied_non_bass_range is not None:
         occ_low, occ_high = ctx.occupied_non_bass_range
         if band_low > occ_high:
+            min_floor = max(min_floor, occ_high + 1)
             nudged_low = occ_high + _REGISTER_CLEARANCE_SEMITONES
             if band_high - nudged_low >= _MIN_BAND_SPAN:
                 band_low = max(band_low, nudged_low)
                 min_floor = max(min_floor, nudged_low)
         elif band_high < occ_low:
+            max_ceil = min(max_ceil, occ_low - 1)
             nudged_high = occ_low - _REGISTER_CLEARANCE_SEMITONES
             if nudged_high - band_low >= _MIN_BAND_SPAN:
                 band_high = min(band_high, nudged_high)

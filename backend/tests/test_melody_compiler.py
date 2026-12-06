@@ -6,7 +6,7 @@ from itertools import pairwise
 
 import pytest
 
-from bar1_backend.arrangement import analyze_arrangement
+from bar1_backend.arrangement import ArrangementContext, analyze_arrangement
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
 from bar1_backend.critic import critique_track, score_melodic_craft
 from bar1_backend.genres import get_genre
@@ -566,3 +566,69 @@ def test_parse_melody_blueprint_validation_edge_cases() -> None:
         parse_melody_blueprint(
             {"motifs": valid_motif, "bars": [{"bar": 1, "motif": "Z", "op": "rest"}]}
         )
+
+
+def test_low_register_melody_never_slides_into_occupied_chord_band() -> None:
+    chord_notes: list[NoteEvent] = []
+    for bar_idx in range(4):
+        bar_start = bar_idx * 4.0
+        for midi in (48, 52, 55, 60, 64):  # C3-E4 (48..64)
+            chord_notes.append(_note(midi, bar_start, duration_beats=3.5, velocity=74))
+
+    existing_chords = TrackData(
+        id="trk-chords",
+        name="Piano Chords",
+        instrument_id="acoustic_grand_piano",
+        notes=chord_notes,
+        bars=4,
+    )
+    settings = LoopSettings(
+        key_root="C",
+        key_mode="major",
+        bpm=100,
+        bars=4,
+        genre="lofi_neosoul",
+        chords=["Cmaj7", "Am7", "Dm7", "G7"],
+    )
+    instrument = INSTRUMENTS_BY_ID["acoustic_grand_piano"]  # C2-C6 (36..84)
+    genre = get_genre("lofi_neosoul")
+    arrangement = ArrangementContext(
+        loop_bars=4,
+        track_occupancies=(),
+        occupied_non_bass_range=(48, 64),
+        open_pockets=(0.5, 2.5),
+        target_low_midi=67,
+        target_high_midi=79,
+        bar_active_pcs={},
+    )
+    blueprint = MelodyBlueprint(
+        register="low",
+        motifs={
+            "A": [
+                [0.0, 0.75, "1", "accent"],
+                [1.0, 0.5, "step-1", "normal"],
+                [1.5, 0.5, "step-1", "soft"],
+                [2.0, 1.0, "3", "normal"],
+            ]
+        },
+        bars=[
+            MelodyBarPlan(bar=1, motif="A", op="state"),
+            MelodyBarPlan(bar=2, motif="A", op="repeat"),
+            MelodyBarPlan(bar=3, motif="A", op="sequence", shift=-1),
+            MelodyBarPlan(bar=4, motif="A", op="turnaround", resolve="1"),
+        ],
+    )
+
+    notes = compile_melody_blueprint(
+        blueprint=blueprint,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        effective_chords=settings.chords,
+        loop_bars=4,
+        existing_tracks=[existing_chords],
+        arrangement=arrangement,
+    )
+
+    assert notes
+    assert all(note.midi >= 65 for note in notes)

@@ -234,20 +234,24 @@ def build_symbolic_plan_hint(
         role_fields = (
             f"voicing ({'|'.join(sorted(VALID_VOICINGS))}), "
             f"rhythm ({'|'.join(sorted(VALID_CHORD_RHYTHMS))}), "
-            'optional bar_patterns ({"1": [[beat, dur, vel_offset, strum?], ...]}), '
+            'optional bar_patterns ({"1": [[beat, dur, accent ("ghost"|"soft"|"normal"|"accent" '
+            "or vel_offset), anticipate_next? (bool, voices next bar's chord)], ...]}), "
             "optional strum_roll (0.0..0.08)"
         )
     elif role == "bass":
         role_fields = (
             f"rhythm ({'|'.join(sorted(VALID_BASS_PATTERNS))}), "
-            'optional bar_patterns ({"1": [[beat, dur, degree, vel_offset], ...]})'
+            'optional bar_patterns ({"1": [[beat, dur, tone '
+            '("root"|"fifth"|"third"|"seventh"|"octave"|"approach"|"passing"), '
+            "accent/vel_offset], ...]})"
         )
     else:
         role_fields = (
             f"arp_pattern ({'|'.join(sorted(VALID_ARP_PATTERNS))}), "
             f"arp_rate ({'|'.join(sorted(VALID_ARP_RATES))}), "
             "octaves (1|2), gate (0.20..0.95), "
-            'optional arp_steps (e.g. ["1","3","5","7","9"])'
+            'optional arp_steps (0-based chord-tone pool indices + "." rests, '
+            'e.g. [0, 1, 2, ".", 3])'
         )
 
     refine_rule = (
@@ -341,7 +345,7 @@ def build_generate_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
-        include_few_shot=not bool(reference_bars_json),
+        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
     arrangement_section = _arrangement_block(
@@ -410,7 +414,7 @@ def build_refine_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
-        include_few_shot=not bool(reference_bars_json),
+        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
     arrangement_section = _arrangement_block(
@@ -476,7 +480,7 @@ def build_extend_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
-        include_few_shot=not bool(reference_bars_json),
+        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
     arrangement_section = _arrangement_block(

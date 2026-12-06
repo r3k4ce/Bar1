@@ -2697,6 +2697,62 @@ def test_prompts_deduplicate_few_shot_when_reference_present_and_include_arrange
     assert "2-bar idiom anchor" not in extend_prompt
     assert "melody_blueprint" not in extend_prompt
 
+    # When reference_bars_json is present without reference_name, _reference_block is omitted
+    # so the genre few-shot anchor must remain included across generate, refine, and extend.
+    gen_partial_ref = build_generate_user_prompt(
+        settings=settings,
+        prompt="Expressive lyrical top-line melody",
+        instrument=lead_inst,
+        existing_tracks=[existing_chords],
+        jev_role="melody",
+        genre=genre,
+        reference_name=None,
+        reference_bars_json='{"1":[["E5",0.5,0.75,88]]}',
+    )
+    assert "Reference MIDI Anchor" not in gen_partial_ref
+    assert "2-bar idiom anchor" in gen_partial_ref
+
+    refine_partial_ref = build_refine_user_prompt(
+        settings=settings,
+        target_track=lead_track,
+        refinement_prompt="Lift bar 3",
+        other_tracks=[existing_chords],
+        instrument=lead_inst,
+        genre=genre,
+        reference_name="",
+        reference_bars_json='{"1":[["E5",0.5,0.75,88]]}',
+    )
+    assert "Reference MIDI Anchor" not in refine_partial_ref
+    assert "2-bar idiom anchor" in refine_partial_ref
+
+    extend_partial_ref = build_extend_user_prompt(
+        settings=settings,
+        target_track=lead_track,
+        other_tracks=[existing_chords],
+        instrument=lead_inst,
+        genre=genre,
+        reference_name=None,
+        reference_bars_json='{"1":[["E5",0.5,0.75,88]]}',
+    )
+    assert "Reference MIDI Anchor" not in extend_partial_ref
+    assert "2-bar idiom anchor" in extend_partial_ref
+
+
+def test_build_symbolic_plan_hint_matches_symbolic_compiler_schema() -> None:
+    for role in ("chords", "pad"):
+        hint = build_symbolic_plan_hint(role, "generate")
+        assert "strum?" not in hint
+        assert "anticipate_next?" in hint
+        assert '"ghost"|"soft"|"normal"|"accent"' in hint
+
+    bass_hint = build_symbolic_plan_hint("bass", "generate")
+    assert '"root"|"fifth"|"third"|"seventh"|"octave"|"approach"|"passing"' in bass_hint
+
+    arp_hint = build_symbolic_plan_hint("arp", "generate")
+    assert "0-based" in arp_hint
+    assert '[0, 1, 2, ".", 3]' in arp_hint
+    assert '["1","3","5","7","9"]' not in arp_hint
+
 
 @pytest.mark.anyio
 async def test_openrouter_compiles_melody_blueprint_and_falls_back_on_invalid_blueprint(
