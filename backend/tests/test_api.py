@@ -654,6 +654,8 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
         target_key_root,
         role=None,
         key_mode=None,
+        prompt="",
+        density_label=None,
     ):
         rag_calls.append(
             {
@@ -670,6 +672,8 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
             target_key_root=target_key_root,
             role=role,
             key_mode=key_mode,
+            prompt=prompt,
+            density_label=density_label,
         )
 
     monkeypatch.setattr(lib, "retrieve_reference_context", spy_retrieve)
@@ -1315,6 +1319,29 @@ def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monk
                 ],
                 "usage": {"prompt_tokens": 110, "completion_tokens": 45, "cost": 0.00006},
             },
+            {
+                "model": "deepseek/deepseek-v4.1-flash",
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "name": "Jev Melody C",
+                                    "instrument_id": "lead_2_sawtooth",
+                                    "musical_summary": "Steady line C",
+                                    "bars": {
+                                        "1": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "2": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "3": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                        "4": [["A4", 0.0, 0.5, 80], ["A4", 0.5, 0.5, 80]],
+                                    },
+                                }
+                            )
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40, "cost": 0.00005},
+            },
         ]
     )
 
@@ -1344,6 +1371,75 @@ def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monk
     body = res.json()
     assert body["track"]["name"] == "Jev Melody B"
     assert body["usage"]["routed_via"] == "jev_assisted_llm"
-    assert body["usage"]["best_of_n"] == 2
+    assert body["usage"]["best_of_n"] == 3
     assert body["usage"]["reasoning_effort"] == "low"
-    assert body["usage"]["total_tokens"] == 325
+    assert body["usage"]["total_tokens"] == 465
+
+
+def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register() -> None:
+    from bar1_backend.critic import critique_track
+    from bar1_backend.genres import get_genre
+    from bar1_backend.schemas import LoopSettings
+
+    existing_mid_pad = TrackData(
+        id="t-existing-mid",
+        name="Mid Pad",
+        instrument_id="pad_2_warm",
+        prompt="warm mid pad",
+        bars=4,
+        notes=[
+            NoteEvent(midi=48, pitch="C3", start_beat=0.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=55, pitch="G3", start_beat=0.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=64, pitch="E4", start_beat=0.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=48, pitch="C3", start_beat=4.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=55, pitch="G3", start_beat=4.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=64, pitch="E4", start_beat=4.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=48, pitch="C3", start_beat=8.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=55, pitch="G3", start_beat=8.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=64, pitch="E4", start_beat=8.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=48, pitch="C3", start_beat=12.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=55, pitch="G3", start_beat=12.0, duration_beats=4.0, velocity=78),
+            NoteEvent(midi=64, pitch="E4", start_beat=12.0, duration_beats=4.0, velocity=78),
+        ],
+    )
+
+    client = TestClient(app)
+    for role in ("arp", "chords"):
+        res = client.post(
+            "/api/tracks/compose",
+            json={
+                "settings": {
+                    "key_root": "C",
+                    "key_mode": "major",
+                    "bpm": 118,
+                    "bars": 4,
+                    "genre": "synthwave",
+                    "chords": ["C", "G", "Am", "F"],
+                },
+                "role": role,
+                "existing_tracks": [existing_mid_pad.model_dump()],
+                "variation": 0,
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        composed = TrackData.model_validate(body["track"])
+        settings = LoopSettings(
+            key_root="C",
+            key_mode="major",
+            bpm=118,
+            bars=4,
+            genre="synthwave",
+            chords=["C", "G", "Am", "F"],
+        )
+        report = critique_track(
+            track=composed,
+            settings=settings,
+            instrument=INSTRUMENTS_BY_ID[composed.instrument_id],
+            existing_tracks=[existing_mid_pad],
+            genre=get_genre("synthwave"),
+            role=role,
+            effective_chords=body["chords_used"],
+        )
+        crowding = [issue for issue in report.hard_issues if issue.category == "register_crowding"]
+        assert crowding == [], f"Expected 0 register_crowding for {role}, got: {crowding}"

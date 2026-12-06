@@ -11,6 +11,7 @@ from typing import Annotated
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 
+from bar1_backend.arrangement import analyze_arrangement
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import (
     DEFAULT_QUICK_IDEAS,
@@ -136,6 +137,8 @@ def _resolve_genre_and_reference(
     *,
     role: MusicalRole | None,
     genre_id_override: str | None = None,
+    prompt: str = "",
+    density_label: str | None = None,
 ) -> tuple[GenrePack | None, str | None, str | None]:
     effective_genre_id = settings.genre if settings.genre != "auto" else genre_id_override
     genre_pack = GENRES_BY_ID.get(effective_genre_id) if effective_genre_id else None
@@ -145,6 +148,8 @@ def _resolve_genre_and_reference(
         target_key_root=settings.key_root,
         role=role,
         key_mode=settings.key_mode,
+        prompt=prompt,
+        density_label=density_label,
     )
     return genre_pack, ref_name, ref_bars_json
 
@@ -387,6 +392,8 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
         request.reference_id,
         role=resolved_role,
         genre_id_override=jev_plan.genre_id if jev_plan is not None else None,
+        prompt=request.prompt,
+        density_label=jev_plan.density_label if jev_plan is not None else None,
     )
 
     try:
@@ -428,6 +435,7 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
             critic_clamped=llm_usage.critic_clamped,
             best_of_n=llm_usage.best_of_n,
             reasoning_effort=llm_usage.reasoning_effort,
+            blueprint_mode=llm_usage.blueprint_mode,
         )
     else:
         usage = llm_usage
@@ -489,6 +497,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
         request.settings,
         request.reference_id,
         role=resolved_role,
+        prompt=request.refinement_prompt,
     )
 
     llm_client = OpenRouterClient()
@@ -525,6 +534,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             critic_clamped=llm_usage.critic_clamped,
             best_of_n=llm_usage.best_of_n,
             reasoning_effort=llm_usage.reasoning_effort,
+            blueprint_mode=llm_usage.blueprint_mode,
         )
     else:
         usage = llm_usage
@@ -547,6 +557,7 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
         request.settings,
         request.reference_id,
         role=resolved_role,
+        prompt=request.target_track.prompt,
     )
 
     llm_client = OpenRouterClient()
@@ -645,6 +656,14 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
         genre_pack,
         request.existing_tracks,
     )
+    arrangement = analyze_arrangement(
+        existing_tracks=request.existing_tracks,
+        settings=request.settings,
+        instrument=instrument,
+        genre=genre_pack,
+        role=request.role,
+        loop_bars=request.settings.bars,
+    )
     track = compose_symbolic_track(
         settings=request.settings,
         role=request.role,
@@ -652,6 +671,7 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
         genre=genre_pack,
         effective_chords=effective_chords,
         variation=request.variation,
+        arrangement=arrangement,
     )
 
     report = critique_track(
@@ -672,6 +692,7 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
             genre=genre_pack,
             role=request.role,
             effective_chords=effective_chords,
+            existing_tracks=request.existing_tracks,
         )
 
     return ComposeTrackResponse(
@@ -687,6 +708,7 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
             symbolic_engine=request.role,
             critic_repaired=False,
             critic_clamped=clamped_count,
+            blueprint_mode="symbolic",
         ),
         chords_used=effective_chords,
         chords_auto_generated=chords_auto_generated,

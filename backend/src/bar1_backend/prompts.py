@@ -3,6 +3,11 @@
 import json
 from typing import Literal
 
+from bar1_backend.arrangement import (
+    ArrangementContext,
+    analyze_arrangement,
+    format_arrangement_for_prompt,
+)
 from bar1_backend.catalog import (
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
@@ -141,6 +146,7 @@ def _genre_guidance_block(
     genre: GenrePack | None,
     key_root: str,
     resolved_role: MusicalRole | None,
+    include_few_shot: bool = True,
 ) -> str:
     if genre is None:
         return ""
@@ -160,10 +166,13 @@ def _genre_guidance_block(
                 f"register {recipe.register_hint}; rhythm {recipe.rhythm_recipe}; "
                 f"contour/voicing {recipe.voicing_or_contour}"
             )
-    few_shot = format_few_shot_example(genre, target_key_root=key_root, role=resolved_role)
-    lines.append(
-        f"- 2-bar idiom anchor in {key_root} (match feel, do not copy verbatim): {few_shot}\n"
-    )
+    if include_few_shot:
+        few_shot = format_few_shot_example(genre, target_key_root=key_root, role=resolved_role)
+        lines.append(
+            f"- 2-bar idiom anchor in {key_root} (match feel, do not copy verbatim): {few_shot}\n"
+        )
+    else:
+        lines[-1] = lines[-1] + "\n"
     return "\n".join(lines)
 
 
@@ -175,6 +184,31 @@ def _reference_block(reference_name: str | None, reference_bars_json: str | None
         f"borrow rhythmic pocket & voicing spacing without copying verbatim):\n"
         f"{reference_bars_json}\n"
     )
+
+
+def _arrangement_block(
+    arrangement: ArrangementContext | None,
+    existing_tracks: list[TrackData],
+    settings: LoopSettings,
+    instrument: InstrumentSpec | None,
+    genre: GenrePack | None,
+    role: MusicalRole | None,
+    loop_bars: int,
+) -> str:
+    ctx = arrangement
+    if ctx is None and existing_tracks:
+        ctx = analyze_arrangement(
+            existing_tracks=existing_tracks,
+            settings=settings,
+            instrument=instrument,
+            genre=genre,
+            role=role,
+            loop_bars=loop_bars,
+        )
+    if ctx is None:
+        return ""
+    formatted = format_arrangement_for_prompt(ctx, instrument=instrument, role=role)
+    return f"\n{formatted}\n" if formatted else ""
 
 
 def _chord_section(
@@ -199,15 +233,21 @@ def build_symbolic_plan_hint(
     if role in ("chords", "pad"):
         role_fields = (
             f"voicing ({'|'.join(sorted(VALID_VOICINGS))}), "
-            f"rhythm ({'|'.join(sorted(VALID_CHORD_RHYTHMS))})"
+            f"rhythm ({'|'.join(sorted(VALID_CHORD_RHYTHMS))}), "
+            'optional bar_patterns ({"1": [[beat, dur, vel_offset, strum?], ...]}), '
+            "optional strum_roll (0.0..0.08)"
         )
     elif role == "bass":
-        role_fields = f"rhythm ({'|'.join(sorted(VALID_BASS_PATTERNS))})"
+        role_fields = (
+            f"rhythm ({'|'.join(sorted(VALID_BASS_PATTERNS))}), "
+            'optional bar_patterns ({"1": [[beat, dur, degree, vel_offset], ...]})'
+        )
     else:
         role_fields = (
             f"arp_pattern ({'|'.join(sorted(VALID_ARP_PATTERNS))}), "
             f"arp_rate ({'|'.join(sorted(VALID_ARP_RATES))}), "
-            "octaves (1|2), gate (0.20..0.95)"
+            "octaves (1|2), gate (0.20..0.95), "
+            'optional arp_steps (e.g. ["1","3","5","7","9"])'
         )
 
     refine_rule = (
@@ -221,8 +261,38 @@ def build_symbolic_plan_hint(
         f'"symbolic": {{"engine": "{role}", ...}} alongside "name", "instrument_id", '
         f'and "musical_summary" so Python compiles voice-led MIDI locally.\n'
         f"- Options for {role}: {role_fields}; optional octave_shift (-1|0|1), "
-        "velocity (45..115), turnaround (true|false), and chords (bar symbol list if no "
-        f"chart is locked).{refine_rule}\n"
+        "velocity (45..115), turnaround (true|false), and chords (bar symbol list, "
+        'supporting "|" half-bar splits like "Dm7|G7", if no chart is locked).'
+        f"{refine_rule}\n"
+    )
+
+
+def build_melody_blueprint_hint(
+    role: MusicalRole | None,
+    mode: Literal["generate", "refine"],
+) -> str:
+    """Return motif-first melody_blueprint guidance for melody/counter_melody roles."""
+    if role not in ("melody", "counter_melody"):
+        return ""
+
+    refine_rule = (
+        ' Use "bars" for targeted note edits; use "melody_blueprint" when rewriting the '
+        "overall motif, contour, or phrase structure."
+        if mode == "refine"
+        else ""
+    )
+    return (
+        f'\nMelody blueprint option ({role}): instead of raw "bars", you may return '
+        '"melody_blueprint" alongside "name", "instrument_id", and "musical_summary" '
+        "so Python compiles a clash-free, monophonic, motif-coherent melody:\n"
+        '- Schema: "melody_blueprint": {"register": "low|mid|high", "base_velocity": 84, '
+        '"motifs": {"A": [[beat, dur, token, accent?], ...]}, '
+        '"bars": [{"bar": 1, "motif": "A", "op": "state|repeat|sequence|answer|embellish|'
+        'turnaround|rest", "shift": 0, "resolve": "1|3|5"}]}\n'
+        '- Tokens: chord degrees ("1","3","5","7","9","11","13"), relative moves '
+        '("step+1","step-1","leap+2","leap-2","same"), or "approach" (chromatic/diatonic '
+        'lead-in). Accents: "ghost"|"soft"|"normal"|"accent".'
+        f"{refine_rule}\n"
     )
 
 
@@ -239,6 +309,7 @@ def build_generate_user_prompt(
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
     resolved_role: MusicalRole | _UnsetType | None = _UNSET,
+    arrangement: ArrangementContext | None = None,
 ) -> str:
     """Build the user message for generating a brand-new track layer."""
     instrument_directive = (
@@ -270,9 +341,20 @@ def build_generate_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
+        include_few_shot=not bool(reference_bars_json),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
+    arrangement_section = _arrangement_block(
+        arrangement=arrangement,
+        existing_tracks=existing_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=active_role,
+        loop_bars=settings.bars,
+    )
     symbolic_section = build_symbolic_plan_hint(active_role, mode="generate")
+    melody_blueprint_section = build_melody_blueprint_hint(active_role, mode="generate")
     existing_json = tracks_to_compact_context(existing_tracks, loop_bars=settings.bars)
 
     return (
@@ -280,9 +362,9 @@ def build_generate_user_prompt(
         f"Tempo = {settings.bpm} BPM, {settings.bars} bars of 4/4 "
         f"(return bars '1'..'{settings.bars}').\n"
         f"Instrument directive: {instrument_directive}{hint_block}"
-        f"{genre_section}{chord_section}{ref_section}"
+        f"{genre_section}{chord_section}{ref_section}{arrangement_section}"
         f"\nExisting tracks (compact JSON):\n{existing_json}\n"
-        f"{symbolic_section}\n"
+        f"{symbolic_section}{melody_blueprint_section}\n"
         f"New part prompt: {prompt.strip()}"
     )
 
@@ -299,6 +381,7 @@ def build_refine_user_prompt(
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
     resolved_role: MusicalRole | _UnsetType | None = _UNSET,
+    arrangement: ArrangementContext | None = None,
 ) -> str:
     """Build the user message for refining an existing track while preserving loop lock."""
     target_bars_count = target_track.bars
@@ -327,9 +410,20 @@ def build_refine_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
+        include_few_shot=not bool(reference_bars_json),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
+    arrangement_section = _arrangement_block(
+        arrangement=arrangement,
+        existing_tracks=other_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=active_role,
+        loop_bars=target_bars_count,
+    )
     symbolic_section = build_symbolic_plan_hint(active_role, mode="refine")
+    melody_blueprint_section = build_melody_blueprint_hint(active_role, mode="refine")
     others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
 
     return (
@@ -337,11 +431,11 @@ def build_refine_user_prompt(
         f"Tempo = {settings.bpm} BPM, {target_bars_count} bars of 4/4.\n"
         f"Target instrument_id: {instrument.id!r} "
         f"({instrument.label}, range {instrument.octave_range})."
-        f"{genre_section}{chord_section}{ref_section}"
+        f"{genre_section}{chord_section}{ref_section}{arrangement_section}"
         f"\nOther tracks to stay locked with:\n{others_json}\n\n"
         f"Current target track '{target_track.name}' "
         f"(summary: {target_track.musical_summary}):\n{target_bars}\n"
-        f"{symbolic_section}\n"
+        f"{symbolic_section}{melody_blueprint_section}\n"
         f"Refinement instruction: {refinement_prompt.strip()}\n"
         f"Return the complete updated {target_bars_count}-bar JSON "
         f"(bars '1'..'{target_bars_count}') for this target track."
@@ -359,6 +453,7 @@ def build_extend_user_prompt(
     effective_chords: list[str] | None = None,
     chords_inferred: bool = False,
     resolved_role: MusicalRole | _UnsetType | None = _UNSET,
+    arrangement: ArrangementContext | None = None,
 ) -> str:
     """Build the user message for extending a 4-bar track into bars 5-8 with A' variation."""
     original_bars = json.dumps(
@@ -381,8 +476,18 @@ def build_extend_user_prompt(
         genre,
         key_root=settings.key_root,
         resolved_role=active_role,
+        include_few_shot=not bool(reference_bars_json),
     )
     ref_section = _reference_block(reference_name, reference_bars_json)
+    arrangement_section = _arrangement_block(
+        arrangement=arrangement,
+        existing_tracks=other_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=active_role,
+        loop_bars=8,
+    )
     others_json = tracks_to_compact_context(other_tracks, loop_bars=8)
     original_prompt_line = (
         f"Original part prompt: {target_track.prompt.strip()}\n"
@@ -396,7 +501,7 @@ def build_extend_user_prompt(
         f"Target instrument_id: {instrument.id!r} "
         f"({instrument.label}, range {instrument.octave_range}).\n"
         f"{original_prompt_line}"
-        f"{genre_section}{chord_section}{ref_section}"
+        f"{genre_section}{chord_section}{ref_section}{arrangement_section}"
         f"\nOther tracks across bars 1-8 (4-bar tracks repeat verbatim in bars 5-8):\n"
         f"{others_json}\n\n"
         f"Existing bars 1-4 of '{target_track.name}' "

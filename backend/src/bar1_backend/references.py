@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import math
 import re
 import uuid
 from pathlib import Path
@@ -12,6 +14,7 @@ from typing import Any
 import mido
 
 from bar1_backend.catalog import (
+    KEY_ROOTS,
     MUSICAL_ROLES,
     KeyMode,
     ModeFamily,
@@ -48,6 +51,37 @@ _COMPATIBLE_ROLES: dict[MusicalRole, frozenset[MusicalRole]] = {
 }
 
 
+_KS_MAJOR_PROFILE: tuple[float, ...] = (
+    6.35,
+    2.23,
+    3.48,
+    2.33,
+    4.38,
+    4.09,
+    2.52,
+    5.19,
+    2.39,
+    3.66,
+    2.29,
+    2.88,
+)
+_KS_MINOR_PROFILE: tuple[float, ...] = (
+    6.33,
+    2.68,
+    3.52,
+    5.38,
+    2.60,
+    3.53,
+    2.54,
+    4.75,
+    3.98,
+    2.69,
+    3.34,
+    3.17,
+)
+_KS_OVERRIDE_MARGIN = 0.20
+
+
 def _quantize_quarter(value: float, step: float = 0.25) -> float:
     return round(round(value / step) * step, 4)
 
@@ -58,6 +92,40 @@ def _median(values: list[float]) -> float:
     if len(ordered) % 2 == 1:
         return ordered[mid]
     return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _pearson_corr(xs: list[float], ys: tuple[float, ...]) -> float:
+    n = len(xs)
+    if n == 0 or n != len(ys):
+        return 0.0
+    mean_x = sum(xs) / n
+    mean_y = sum(ys) / n
+    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
+    den_x = sum((x - mean_x) ** 2 for x in xs)
+    den_y = sum((y - mean_y) ** 2 for y in ys)
+    denom = math.sqrt(den_x * den_y)
+    return (num / denom) if denom > 1e-12 else 0.0
+
+
+def _density_bucket_from_label(label: str | None) -> str | None:
+    if not label:
+        return None
+    low = label.strip().lower()
+    if any(tok in low for tok in ("sparse", "minimal", "airy", "light", "open", "sustained")):
+        return "sparse"
+    if any(tok in low for tok in ("dense", "busy", "driving", "energetic", "fast", "active")):
+        return "dense"
+    if any(tok in low for tok in ("balanced", "moderate", "medium", "groove", "steady")):
+        return "balanced"
+    return None
+
+
+def _clip_density_bucket(clip: ReferenceClipMeta) -> str:
+    if clip.note_count <= 12:
+        return "sparse"
+    if clip.note_count <= 28:
+        return "balanced"
+    return "dense"
 
 
 def _extract_midi_notes(
@@ -76,10 +144,11 @@ def _extract_midi_notes(
     key_sig_is_minor = False
     max_beats = float(max_bars * BEATS_PER_BAR)
 
-    extracted: list[tuple[float, int, float, int]] = []
+    non_empty_tracks: list[list[tuple[float, int, float, int]]] = []
     for track in midi_file.tracks:
         abs_ticks = 0
         active: dict[tuple[int, int], tuple[int, int]] = {}
+        track_notes: list[tuple[float, int, float, int]] = []
         for msg in track:
             abs_ticks += msg.time
             if msg.type == "key_signature":
@@ -104,13 +173,106 @@ def _extract_midi_notes(
                 if _quantize_quarter(start_beat) >= max_beats:
                     continue
                 dur_beats = max(0.0625, (abs_ticks - start_tick) / tpb)
-                extracted.append((start_beat, msg.note, dur_beats, velocity))
+                track_notes.append((start_beat, msg.note, dur_beats, velocity))
+        if track_notes:
+            track_notes.sort(key=lambda item: (item[0], item[1]))
+            non_empty_tracks.append(track_notes)
 
-    if not extracted:
+    if not non_empty_tracks:
         raise ValueError("MIDI file contained no pitched notes within the first bars.")
 
-    extracted.sort(key=lambda item: (item[0], item[1]))
+    if len(non_empty_tracks) == 1:
+        extracted = non_empty_tracks[0]
+    else:
+        extracted = max(non_empty_tracks, key=lambda notes: (len(notes), -notes[0][0]))
+
     return extracted, detected_root, has_key_sig, key_sig_is_minor
+
+
+def detect_midi_key_and_mode(
+    events: list[tuple[float, int, float, int]],
+    meta_root: str,
+    has_key_sig: bool,
+    meta_is_minor: bool,
+) -> tuple[str, ModeFamily]:
+    """Infer MIDI key root and mode family using Krumhansl-Schmuckler correlation."""
+    if not events:
+        return meta_root, ("minor" if meta_is_minor else "major")
+
+    ordered = sorted(events, key=lambda item: (item[0], item[1]))
+    clusters: list[list[tuple[float, int, float, int]]] = []
+    for event in ordered:
+        if clusters and event[0] - clusters[-1][0][0] <= 0.08 + 1e-9:
+            clusters[-1].append(event)
+        else:
+            clusters.append([event])
+
+    global_min_midi = min(midi for _start, midi, _dur, _vel in ordered)
+    hist = [0.0] * 12
+    for cluster in clusters:
+        cluster_min = min(midi for _start, midi, _dur, _vel in cluster)
+        for _start, midi, dur, _vel in cluster:
+            is_bass_or_lowest = (
+                (len(cluster) >= 2 and midi == cluster_min) or midi < 55 or midi == global_min_midi
+            )
+            weight = max(0.0625, dur) * (1.5 if is_bass_or_lowest else 1.0)
+            hist[midi % 12] += weight
+
+    best_pc = 0
+    best_mode: ModeFamily = "major"
+    best_corr = -2.0
+    c_major_corr = _pearson_corr(hist, _KS_MAJOR_PROFILE)
+
+    for pc in range(12):
+        rotated = [hist[(pc + offset) % 12] for offset in range(12)]
+        maj_corr = _pearson_corr(rotated, _KS_MAJOR_PROFILE)
+        if maj_corr > best_corr:
+            best_corr = maj_corr
+            best_pc = pc
+            best_mode = "major"
+        min_corr = _pearson_corr(rotated, _KS_MINOR_PROFILE)
+        if min_corr > best_corr:
+            best_corr = min_corr
+            best_pc = pc
+            best_mode = "minor"
+
+    if not has_key_sig:
+        return KEY_ROOTS[best_pc], best_mode
+
+    distinct_pcs = sum(1 for weight in hist if weight > 0.0)
+    total_weight = sum(hist)
+    c_major_weight = sum(hist[pc] for pc in (0, 2, 4, 5, 7, 9, 11))
+    c_major_ratio = (c_major_weight / total_weight) if total_weight > 0.0 else 1.0
+    if (
+        meta_root == "C"
+        and not meta_is_minor
+        and distinct_pcs >= 4
+        and c_major_ratio < 0.80
+        and (best_corr - c_major_corr) >= _KS_OVERRIDE_MARGIN
+    ):
+        return KEY_ROOTS[best_pc], best_mode
+
+    root_pc = root_semitone(meta_root) % 12
+    minor_score = 0
+    major_score = 0
+    for _start, midi_note, _dur, _vel in ordered:
+        interval = (midi_note - root_pc) % 12
+        if interval == 3:
+            minor_score += 2
+        elif interval in {8, 10}:
+            minor_score += 1
+        elif interval == 4:
+            major_score += 2
+        elif interval in {9, 11}:
+            major_score += 1
+
+    if minor_score > major_score:
+        mode_family: ModeFamily = "minor"
+    elif major_score > minor_score:
+        mode_family = "major"
+    else:
+        mode_family = "minor" if meta_is_minor else "major"
+    return meta_root, mode_family
 
 
 def parse_midi_reference_bytes(
@@ -118,8 +280,14 @@ def parse_midi_reference_bytes(
     max_bars: int = MAX_REFERENCE_BARS,
 ) -> tuple[dict[str, list[list[Any]]], str, int]:
     """Parse raw .mid bytes into compact bar tuples (up to max_bars), root key, and count."""
-    extracted, detected_root, _has_key_sig, _is_minor = _extract_midi_notes(
+    extracted, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(
         raw_bytes, max_bars=max_bars
+    )
+    resolved_root, _mode_family = detect_midi_key_and_mode(
+        extracted,
+        meta_root=detected_root,
+        has_key_sig=has_key_sig,
+        meta_is_minor=key_sig_is_minor,
     )
     quantized = [
         (
@@ -140,33 +308,18 @@ def parse_midi_reference_bytes(
         bars.setdefault(str(bar_num), []).append(
             [midi_to_pitch(midi_note), beat_in_bar, dur_beats, velocity]
         )
-    return bars, detected_root, len(trimmed)
+    return bars, resolved_root, len(trimmed)
 
 
 def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily]:
     """Heuristically classify a MIDI clip's musical role and minor/major mode family."""
     events, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(raw_bytes)
-
-    root_pc = (root_semitone(detected_root) % 12) if has_key_sig else (events[0][1] % 12)
-    minor_score = 0
-    major_score = 0
-    for _start, midi_note, _dur, _vel in events:
-        interval = (midi_note - root_pc) % 12
-        if interval == 3:
-            minor_score += 2
-        elif interval in {8, 10}:
-            minor_score += 1
-        elif interval == 4:
-            major_score += 2
-        elif interval in {9, 11}:
-            major_score += 1
-
-    if minor_score > major_score:
-        mode_family: ModeFamily = "minor"
-    elif major_score > minor_score:
-        mode_family = "major"
-    else:
-        mode_family = "minor" if key_sig_is_minor else "major"
+    _resolved_root, mode_family = detect_midi_key_and_mode(
+        events,
+        meta_root=detected_root,
+        has_key_sig=has_key_sig,
+        meta_is_minor=key_sig_is_minor,
+    )
 
     clusters: list[list[tuple[float, int, float, int]]] = []
     for event in events:
@@ -407,6 +560,8 @@ class ReferenceLibrary:
         target_key_root: str,
         role: MusicalRole | None = None,
         key_mode: KeyMode | None = None,
+        prompt: str = "",
+        density_label: str | None = None,
     ) -> tuple[str | None, str | None]:
         """Select the best role-safe reference MIDI clip and format transposed compact bars."""
         if reference_id == "none":
@@ -432,14 +587,26 @@ class ReferenceLibrary:
                 target_mode_family: ModeFamily | None = (
                     mode_family_for_key_mode(key_mode) if key_mode is not None else None
                 )
-                selected = max(
-                    candidates,
-                    key=lambda clip: (
+                target_density = _density_bucket_from_label(density_label)
+
+                def _candidate_score(clip: ReferenceClipMeta) -> tuple[bool, bool, bool, bool]:
+                    return (
                         clip.source == "upload",
                         (clip.role == "chords") if role is None else (clip.role == role),
                         target_mode_family is not None and clip.mode_family == target_mode_family,
-                    ),
+                        target_density is not None and _clip_density_bucket(clip) == target_density,
+                    )
+
+                best_score = max(_candidate_score(c) for c in candidates)
+                top_candidates = sorted(
+                    (c for c in candidates if _candidate_score(c) == best_score),
+                    key=lambda c: c.id,
                 )
+                if len(top_candidates) == 1:
+                    selected = top_candidates[0]
+                else:
+                    digest = hashlib.md5(f"{prompt}:{target_key_root}".encode()).hexdigest()
+                    selected = top_candidates[int(digest, 16) % len(top_candidates)]
 
         if selected is None:
             return None, None

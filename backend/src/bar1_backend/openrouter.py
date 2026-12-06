@@ -15,6 +15,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from bar1_backend.arrangement import ArrangementContext, analyze_arrangement
 from bar1_backend.catalog import (
     DEFAULT_MODEL,
     DEFAULT_OPENROUTER_BASE_URL,
@@ -36,6 +37,7 @@ from bar1_backend.critic import (
     score_melodic_craft,
 )
 from bar1_backend.genres import GenrePack, resolve_musical_role, suggest_chord_progression
+from bar1_backend.melody_compiler import compile_melody_blueprint, parse_melody_blueprint
 from bar1_backend.prompts import (
     EXTEND_SYSTEM_PROMPT,
     SUGGESTIONS_SYSTEM_PROMPT,
@@ -77,12 +79,16 @@ class GenerationParseError(ValueError):
     """Raised when the model output cannot be parsed into valid 8-bar MIDI notes."""
 
 
+BlueprintMode = Literal["symbolic", "melody_blueprint", "raw_bars"]
+
+
 class _RawGeneratedTrack(BaseModel):
     name: str
     instrument_id: str | None = None
     musical_summary: str = ""
     bars: dict[str, Any] | None = None
     symbolic: dict[str, Any] | None = None
+    melody_blueprint: dict[str, Any] | None = None
 
 
 class _RawExtendedTrack(BaseModel):
@@ -104,7 +110,7 @@ class OpenRouterConfig:
     suggestions_model: str = DEFAULT_SUGGESTIONS_MODEL
     base_url: str = DEFAULT_OPENROUTER_BASE_URL
     timeout_seconds: float = 45.0
-    melody_best_of_n: int = 2
+    melody_best_of_n: int = 3
     melody_reasoning_effort: str = "low"
 
     @classmethod
@@ -115,11 +121,11 @@ class OpenRouterConfig:
             timeout = max(5.0, float(timeout_raw))
         except ValueError:
             timeout = 45.0
-        best_of_n_raw = os.getenv("OPENROUTER_MELODY_BEST_OF_N", "2").strip()
+        best_of_n_raw = os.getenv("OPENROUTER_MELODY_BEST_OF_N", "3").strip()
         try:
             melody_best_of_n = max(1, min(3, int(best_of_n_raw)))
         except ValueError:
-            melody_best_of_n = 2
+            melody_best_of_n = 3
         effort_raw = os.getenv("OPENROUTER_MELODY_REASONING_EFFORT", "low").strip().lower()
         melody_reasoning_effort = effort_raw if effort_raw in _VALID_REASONING_EFFORTS else "low"
         return cls(
@@ -198,6 +204,7 @@ def _merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
         critic_clamped=base.critic_clamped + extra.critic_clamped,
         best_of_n=max(base.best_of_n, extra.best_of_n),
         reasoning_effort=extra.reasoning_effort or base.reasoning_effort,
+        blueprint_mode=extra.blueprint_mode or base.blueprint_mode,
     )
 
 
@@ -232,6 +239,7 @@ class _ParsedCandidate:
     effective_chords: list[str] | None
     report: CriticReport
     melodic_craft: float
+    blueprint_mode: BlueprintMode | None = None
 
     @property
     def selection_key(self) -> tuple[float, int, float, int]:
@@ -476,7 +484,9 @@ class OpenRouterClient:
         muted: bool = False,
         solo: bool = False,
         loop_bars: LoopBars = 8,
-    ) -> tuple[TrackData, SymbolicRole | None, list[str] | None]:
+        existing_tracks: list[TrackData] | None = None,
+        arrangement: ArrangementContext | None = None,
+    ) -> tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode]:
         raw_obj = extract_json_object(raw_text)
         try:
             parsed = _RawGeneratedTrack.model_validate(raw_obj)
@@ -494,7 +504,9 @@ class OpenRouterClient:
         notes: list[NoteEvent] | None = None
         symbolic_engine: SymbolicRole | None = None
         resolved_chords: list[str] | None = None
+        blueprint_mode: BlueprintMode = "raw_bars"
         symbolic_err: Exception | None = None
+        blueprint_err: Exception | None = None
 
         if parsed.symbolic is not None:
             try:
@@ -514,14 +526,64 @@ class OpenRouterClient:
                     genre=genre,
                     effective_chords=directive_chords,
                     loop_bars=loop_bars,
+                    arrangement=arrangement,
                 )
                 if not compiled_notes:
                     raise ValueError("Symbolic directive compiled to zero notes.")
                 notes = compiled_notes
                 symbolic_engine = directive.engine
                 resolved_chords = directive_chords
+                blueprint_mode = "symbolic"
             except (ValidationError, ValueError) as exc:
                 symbolic_err = exc
+
+        if notes is None and parsed.melody_blueprint is not None:
+            try:
+                blueprint = parse_melody_blueprint(parsed.melody_blueprint)
+                locked_source = (
+                    effective_chords if effective_chords is not None else settings.chords
+                )
+                if chords_locked and any(symbol.strip() for symbol in locked_source):
+                    bp_chords = resolve_effective_bars_chords(
+                        list(locked_source),
+                        settings.key_root,
+                        settings.key_mode,
+                        loop_bars,
+                    )
+                elif blueprint.chords:
+                    bp_chords = resolve_effective_bars_chords(
+                        list(blueprint.chords),
+                        settings.key_root,
+                        settings.key_mode,
+                        loop_bars,
+                    )
+                elif any(symbol.strip() for symbol in locked_source):
+                    bp_chords = resolve_effective_bars_chords(
+                        list(locked_source),
+                        settings.key_root,
+                        settings.key_mode,
+                        loop_bars,
+                    )
+                else:
+                    bp_chords = []
+                compiled_melody = compile_melody_blueprint(
+                    blueprint=blueprint,
+                    settings=settings,
+                    instrument=resolved_instrument,
+                    genre=genre,
+                    effective_chords=bp_chords,
+                    loop_bars=loop_bars,
+                    existing_tracks=existing_tracks,
+                    arrangement=arrangement,
+                )
+                if not compiled_melody:
+                    raise ValueError("Melody blueprint compiled to zero notes.")
+                notes = compiled_melody
+                symbolic_engine = None
+                resolved_chords = bp_chords or None
+                blueprint_mode = "melody_blueprint"
+            except (ValidationError, ValueError) as exc:
+                blueprint_err = exc
 
         if notes is None:
             if parsed.bars is not None:
@@ -531,11 +593,15 @@ class OpenRouterClient:
                     raise GenerationParseError(str(exc)) from exc
                 symbolic_engine = None
                 resolved_chords = None
+                blueprint_mode = "raw_bars"
+            elif blueprint_err is not None:
+                raise GenerationParseError(str(blueprint_err)) from blueprint_err
             elif symbolic_err is not None:
                 raise GenerationParseError(str(symbolic_err)) from symbolic_err
             else:
                 raise GenerationParseError(
-                    "Model response must include valid 'bars' or 'symbolic' content."
+                    "Model response must include valid 'bars', 'symbolic', or "
+                    "'melody_blueprint' content."
                 )
 
         clean_name = parsed.name.strip()[:120] or resolved_instrument.label
@@ -551,7 +617,7 @@ class OpenRouterClient:
             solo=solo,
             volume=volume,
         )
-        return track, symbolic_engine, resolved_chords
+        return track, symbolic_engine, resolved_chords, blueprint_mode
 
     def _parse_extend_response(
         self,
@@ -634,12 +700,14 @@ class OpenRouterClient:
         track: TrackData,
         symbolic_engine: SymbolicRole | None,
         candidate_chords: list[str] | None,
+        blueprint_mode: BlueprintMode | None,
         settings: LoopSettings,
         existing_tracks: list[TrackData],
         genre: GenrePack | None,
         role: MusicalRole | None,
         effective_chords: list[str] | None,
         check_bar_range: tuple[int, int],
+        prompt: str = "",
     ) -> _ParsedCandidate:
         track_instrument = get_instrument(track.instrument_id)
         resolved_role = role or infer_role_from_instrument(track_instrument)
@@ -653,6 +721,7 @@ class OpenRouterClient:
             role=resolved_role,
             effective_chords=cand_chords,
             check_bar_range=check_bar_range,
+            prompt=prompt,
         )
         craft = score_melodic_craft(
             track=track,
@@ -660,6 +729,8 @@ class OpenRouterClient:
             instrument=track_instrument,
             effective_chords=cand_chords,
             check_bar_range=check_bar_range,
+            genre=genre,
+            role=resolved_role,
         )
         return _ParsedCandidate(
             index=index,
@@ -671,6 +742,7 @@ class OpenRouterClient:
             effective_chords=cand_chords,
             report=report,
             melodic_craft=craft,
+            blueprint_mode=blueprint_mode,
         )
 
     async def _run_completion_with_critic(
@@ -679,9 +751,12 @@ class OpenRouterClient:
         model: str,
         system_prompt: str,
         user_prompt: str,
-        parse_initial: Callable[[str], tuple[TrackData, SymbolicRole | None, list[str] | None]],
+        parse_initial: Callable[
+            [str], tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode | None]
+        ],
         parse_musical_repair: Callable[
-            [str, InstrumentSpec], tuple[TrackData, SymbolicRole | None, list[str] | None]
+            [str, InstrumentSpec],
+            tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode | None],
         ],
         json_repair_prompt: Callable[[GenerationParseError], str],
         bars_spec: str,
@@ -692,6 +767,7 @@ class OpenRouterClient:
         effective_chords: list[str] | None,
         check_bar_range: tuple[int, int],
         mode: Literal["generate", "refine", "extend"] = "generate",
+        prompt: str = "",
     ) -> tuple[TrackData, UsageStats]:
         messages: list[dict[str, str]] = [
             {"role": "system", "content": system_prompt},
@@ -704,7 +780,7 @@ class OpenRouterClient:
         first_parse_err: GenerationParseError | None = None
         for idx, raw_text in raw_texts:
             try:
-                parsed_track, parsed_engine, parsed_chords = parse_initial(raw_text)
+                parsed_track, parsed_engine, parsed_chords, parsed_bp_mode = parse_initial(raw_text)
             except GenerationParseError as exc:
                 if first_parse_err is None:
                     first_parse_err = exc
@@ -716,12 +792,14 @@ class OpenRouterClient:
                     track=parsed_track,
                     symbolic_engine=parsed_engine,
                     candidate_chords=parsed_chords,
+                    blueprint_mode=parsed_bp_mode,
                     settings=settings,
                     existing_tracks=existing_tracks,
                     genre=genre,
                     role=role,
                     effective_chords=effective_chords,
                     check_bar_range=check_bar_range,
+                    prompt=prompt,
                 )
             )
 
@@ -745,19 +823,21 @@ class OpenRouterClient:
             )
             repair_text = _coerce_message_text(repair_payload)
             total_usage = _merge_usage(total_usage, _parse_usage(model, repair_payload))
-            rep_track, rep_engine, rep_chords = parse_initial(repair_text)
+            rep_track, rep_engine, rep_chords, rep_bp_mode = parse_initial(repair_text)
             winner = self._build_parsed_candidate(
                 index=fallback_idx,
                 raw_text=repair_text,
                 track=rep_track,
                 symbolic_engine=rep_engine,
                 candidate_chords=rep_chords,
+                blueprint_mode=rep_bp_mode,
                 settings=settings,
                 existing_tracks=existing_tracks,
                 genre=genre,
                 role=role,
                 effective_chords=effective_chords,
                 check_bar_range=check_bar_range,
+                prompt=prompt,
             )
 
         critic_repaired = False
@@ -782,7 +862,7 @@ class OpenRouterClient:
                 )
                 critic_text = _coerce_message_text(critic_payload)
                 total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
-                rep_track, rep_engine, rep_chords = parse_musical_repair(
+                rep_track, rep_engine, rep_chords, rep_bp_mode = parse_musical_repair(
                     critic_text, winner.instrument
                 )
                 repaired_candidate = self._build_parsed_candidate(
@@ -791,12 +871,14 @@ class OpenRouterClient:
                     track=rep_track,
                     symbolic_engine=rep_engine,
                     candidate_chords=rep_chords,
+                    blueprint_mode=rep_bp_mode,
                     settings=settings,
                     existing_tracks=existing_tracks,
                     genre=genre,
                     role=role,
                     effective_chords=effective_chords,
                     check_bar_range=check_bar_range,
+                    prompt=prompt,
                 )
             except OpenRouterRequestError as exc:
                 logger.warning("Musical critic repair request failed open: %s", exc)
@@ -821,6 +903,8 @@ class OpenRouterClient:
                 role=winner.resolved_role,
                 effective_chords=winner.effective_chords,
                 check_bar_range=check_bar_range,
+                existing_tracks=existing_tracks,
+                prompt=prompt,
             )
 
         final_usage = total_usage.model_copy(
@@ -830,6 +914,7 @@ class OpenRouterClient:
                 "critic_clamped": clamped_count,
                 "best_of_n": best_of_n,
                 "reasoning_effort": None if effort == "none" else effort,
+                "blueprint_mode": winner.blueprint_mode,
             }
         )
         return selected_track, final_usage
@@ -851,6 +936,8 @@ class OpenRouterClient:
         solo: bool = False,
         loop_bars: LoopBars = 8,
         mode: Literal["generate", "refine", "extend"] = "generate",
+        arrangement: ArrangementContext | None = None,
+        critic_prompt: str | None = None,
     ) -> tuple[TrackData, UsageStats]:
         chords_locked = bool(
             effective_chords and any(symbol.strip() for symbol in effective_chords)
@@ -858,7 +945,7 @@ class OpenRouterClient:
 
         def parse_take(
             raw_text: str, resolved_inst: InstrumentSpec | None = None
-        ) -> tuple[TrackData, SymbolicRole | None, list[str] | None]:
+        ) -> tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode]:
             return self._parse_track_response_with_chords(
                 raw_text,
                 requested_instrument=requested_instrument or resolved_inst,
@@ -872,6 +959,8 @@ class OpenRouterClient:
                 muted=muted,
                 solo=solo,
                 loop_bars=loop_bars,
+                existing_tracks=existing_tracks,
+                arrangement=arrangement,
             )
 
         return await self._run_completion_with_critic(
@@ -893,6 +982,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             check_bar_range=(1, loop_bars),
             mode=mode,
+            prompt=critic_prompt if critic_prompt is not None else prompt_text,
         )
 
     async def generate_track(
@@ -917,6 +1007,14 @@ class OpenRouterClient:
             source_tracks=existing_tracks,
             loop_bars=settings.bars,
         )
+        arrangement = analyze_arrangement(
+            existing_tracks=existing_tracks,
+            settings=settings,
+            instrument=instrument,
+            genre=genre,
+            role=resolved_role,
+            loop_bars=settings.bars,
+        )
         user_prompt = build_generate_user_prompt(
             settings=settings,
             prompt=prompt,
@@ -930,6 +1028,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
             resolved_role=resolved_role,
+            arrangement=arrangement,
         )
         return await self._complete_with_repair(
             model=chosen_model,
@@ -943,6 +1042,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             loop_bars=settings.bars,
             mode="generate",
+            arrangement=arrangement,
         )
 
     async def refine_track(
@@ -972,6 +1072,14 @@ class OpenRouterClient:
             source_tracks=other_tracks,
             loop_bars=target_track.bars,
         )
+        arrangement = analyze_arrangement(
+            existing_tracks=other_tracks,
+            settings=settings,
+            instrument=instrument,
+            genre=genre,
+            role=resolved_role,
+            loop_bars=target_track.bars,
+        )
         user_prompt = build_refine_user_prompt(
             settings=settings,
             target_track=target_track,
@@ -984,6 +1092,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
             resolved_role=resolved_role,
+            arrangement=arrangement,
         )
         return await self._complete_with_repair(
             model=chosen_model,
@@ -1001,6 +1110,8 @@ class OpenRouterClient:
             solo=target_track.solo,
             loop_bars=target_track.bars,
             mode="refine",
+            arrangement=arrangement,
+            critic_prompt=f"{target_track.prompt} {refinement_prompt}".strip(),
         )
 
     async def extend_track(
@@ -1025,6 +1136,14 @@ class OpenRouterClient:
             source_tracks=source_tracks,
             loop_bars=8,
         )
+        arrangement = analyze_arrangement(
+            existing_tracks=other_tracks,
+            settings=settings,
+            instrument=instrument,
+            genre=genre,
+            role=resolved_role,
+            loop_bars=8,
+        )
         user_prompt = build_extend_user_prompt(
             settings=settings,
             target_track=target_track,
@@ -1036,6 +1155,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             chords_inferred=chords_inferred,
             resolved_role=resolved_role,
+            arrangement=arrangement,
         )
         return await self._run_completion_with_critic(
             model=chosen_model,
@@ -1045,11 +1165,13 @@ class OpenRouterClient:
                 self._parse_extend_response(raw, target_track=target_track),
                 None,
                 None,
+                "raw_bars",
             ),
             parse_musical_repair=lambda raw, _inst: (
                 self._parse_extend_response(raw, target_track=target_track),
                 None,
                 None,
+                "raw_bars",
             ),
             json_repair_prompt=lambda err: (
                 f"Your previous JSON failed validation ({err}). "
@@ -1064,6 +1186,7 @@ class OpenRouterClient:
             effective_chords=effective_chords,
             check_bar_range=(5, 8),
             mode="extend",
+            prompt=target_track.prompt,
         )
 
     def _parse_suggestions_response(

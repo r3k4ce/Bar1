@@ -10,6 +10,7 @@ from bar1_backend.genres import GENRES_BY_ID
 from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS
 from bar1_backend.references import (
     ReferenceLibrary,
+    detect_midi_key_and_mode,
     detect_midi_role_and_mode,
     parse_midi_reference_bytes,
 )
@@ -513,3 +514,199 @@ def test_all_52_checked_in_starter_midis_pass_critic_with_zero_hard_issues() -> 
                     f"{clip.id} ({key_mode}, inst={inst.id}, eval_role={eval_role}) "
                     f"had hard issues: {report.hard_issues}"
                 )
+
+
+def test_detect_midi_key_overrides_bogus_default_c_tag() -> None:
+    # F# minor progression: F#m (54,57,61), D (50,54,57), Bm (47,50,54), C#m (49,52,56)
+    f_sharp_minor_events = [
+        (42, 0.0, 2.0),
+        (54, 0.0, 2.0),
+        (57, 0.0, 2.0),
+        (61, 0.0, 2.0),
+        (66, 0.5, 1.5),
+        (38, 4.0, 2.0),
+        (54, 4.0, 2.0),
+        (57, 4.0, 2.0),
+        (62, 4.0, 2.0),
+        (47, 8.0, 2.0),
+        (54, 8.0, 2.0),
+        (59, 8.0, 2.0),
+        (62, 8.0, 2.0),
+        (49, 12.0, 2.0),
+        (56, 12.0, 2.0),
+        (61, 12.0, 2.0),
+        (64, 12.0, 2.0),
+        (42, 14.0, 2.0),
+        (54, 14.0, 2.0),
+        (61, 14.0, 2.0),
+    ]
+    bogus_c_raw = _make_poly_midi(key="C", events=f_sharp_minor_events, include_key_sig=True)
+    no_tag_raw = _make_poly_midi(key="C", events=f_sharp_minor_events, include_key_sig=False)
+
+    events_tuples = [(start, midi, dur, 84) for midi, start, dur in f_sharp_minor_events]
+    assert detect_midi_key_and_mode(
+        events_tuples, meta_root="C", has_key_sig=True, meta_is_minor=False
+    ) == ("F#", "minor")
+    assert detect_midi_key_and_mode(
+        events_tuples, meta_root="C", has_key_sig=False, meta_is_minor=False
+    ) == ("F#", "minor")
+
+    _bars_c, root_c, _count_c = parse_midi_reference_bytes(bogus_c_raw)
+    assert root_c == "F#"
+    assert detect_midi_role_and_mode(bogus_c_raw)[1] == "minor"
+
+    _bars_none, root_none, _count_none = parse_midi_reference_bytes(no_tag_raw)
+    assert root_none == "F#"
+    assert detect_midi_role_and_mode(no_tag_raw)[1] == "minor"
+
+
+def test_extract_midi_notes_selects_primary_pitched_track_on_multitrack_upload() -> None:
+    tpb = 480
+    mid = mido.MidiFile(type=1, ticks_per_beat=tpb)
+
+    # Track 0: sparse metadata track
+    meta = mido.MidiTrack(
+        [
+            mido.MetaMessage("key_signature", key="Am", time=0),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    mid.tracks.append(meta)
+
+    # Track 1: drums on channel 9 (must be skipped)
+    drums = mido.MidiTrack()
+    for _step in range(16):
+        drums.append(mido.Message("note_on", note=36, velocity=100, channel=9, time=0))
+        drums.append(mido.Message("note_off", note=36, velocity=0, channel=9, time=240))
+    drums.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(drums)
+
+    # Track 2: 16-note primary chord track (4 chords x 4 notes)
+    chords = mido.MidiTrack()
+    for bar_idx, chord_notes in enumerate(
+        [(57, 60, 64, 67), (53, 57, 60, 64), (50, 53, 57, 60), (52, 55, 59, 62)]
+    ):
+        for idx, pitch in enumerate(chord_notes):
+            chords.append(
+                mido.Message(
+                    "note_on",
+                    note=pitch,
+                    velocity=84,
+                    channel=0,
+                    time=0 if idx > 0 or bar_idx == 0 else 480,
+                )
+            )
+        for idx, pitch in enumerate(chord_notes):
+            chords.append(
+                mido.Message(
+                    "note_off",
+                    note=pitch,
+                    velocity=0,
+                    channel=0,
+                    time=1440 if idx == 0 else 0,
+                )
+            )
+    chords.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(chords)
+
+    # Track 3: 4-note tag/watermark track in high register (must NOT be merged)
+    tag = mido.MidiTrack()
+    for pitch in (84, 86, 88, 91):
+        tag.append(mido.Message("note_on", note=pitch, velocity=70, channel=1, time=0))
+        tag.append(mido.Message("note_off", note=pitch, velocity=0, channel=1, time=480))
+    tag.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(tag)
+
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    bars, root, count = parse_midi_reference_bytes(buf.getvalue())
+    assert root == "A"
+    assert count == 16
+    all_pitches = [item[0] for bar_items in bars.values() for item in bar_items]
+    assert all(pitch_to_midi(str(p)) < 80 for p in all_pitches)
+
+
+def test_retrieve_reference_context_diversifies_across_multiple_matching_clips(tmp_path) -> None:
+    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+
+    sparse_chords = _make_poly_midi(
+        key="Cm",
+        events=[
+            (60, 0.0, 2.0),
+            (63, 0.0, 2.0),
+            (67, 0.0, 2.0),
+            (56, 4.0, 2.0),
+            (60, 4.0, 2.0),
+            (63, 4.0, 2.0),
+        ],
+    )
+    dense_events: list[tuple[int, float, float]] = []
+    for bar in range(4):
+        for beat in (0.0, 1.0, 2.0, 3.0):
+            base = bar * 4.0 + beat
+            dense_events.extend([(60, base, 0.5), (63, base, 0.5), (67, base, 0.5)])
+    dense_chords = _make_poly_midi(key="Cm", events=dense_events)
+
+    lib.save_uploaded_reference(
+        "sparse.mid",
+        sparse_chords,
+        genre_id="lofi_neosoul",
+        custom_name="Sparse Rhodes",
+        role="chords",
+    )
+    lib.save_uploaded_reference(
+        "dense.mid",
+        dense_chords,
+        genre_id="lofi_neosoul",
+        custom_name="Dense Rhodes",
+        role="chords",
+    )
+
+    sparse_pick, _ = lib.retrieve_reference_context(
+        genre_id="lofi_neosoul",
+        reference_id="auto",
+        target_key_root="A",
+        role="chords",
+        key_mode="minor",
+        prompt="chill chords",
+        density_label="Sparse",
+    )
+    dense_pick, _ = lib.retrieve_reference_context(
+        genre_id="lofi_neosoul",
+        reference_id="auto",
+        target_key_root="A",
+        role="chords",
+        key_mode="minor",
+        prompt="chill chords",
+        density_label="Dense",
+    )
+    assert sparse_pick == "Sparse Rhodes"
+    assert dense_pick == "Dense Rhodes"
+
+    # Also verify hash tie-breaking rotates across equally-scored clips over distinct prompts
+    lib.save_uploaded_reference(
+        "sparse_alt.mid",
+        sparse_chords,
+        genre_id="funk",
+        custom_name="Funk Chords A",
+        role="chords",
+    )
+    lib.save_uploaded_reference(
+        "sparse_alt2.mid",
+        sparse_chords,
+        genre_id="funk",
+        custom_name="Funk Chords B",
+        role="chords",
+    )
+    picks = {
+        lib.retrieve_reference_context(
+            genre_id="funk",
+            reference_id="auto",
+            target_key_root="E",
+            role="chords",
+            key_mode="minor",
+            prompt=f"funk prompt variant {idx}",
+        )[0]
+        for idx in range(12)
+    }
+    assert picks == {"Funk Chords A", "Funk Chords B"}

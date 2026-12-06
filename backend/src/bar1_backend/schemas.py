@@ -141,6 +141,7 @@ class UsageStats(BaseModel):
     critic_clamped: int = 0
     best_of_n: int = Field(default=1, ge=1)
     reasoning_effort: str | None = None
+    blueprint_mode: Literal["symbolic", "melody_blueprint", "raw_bars"] | None = None
 
 
 class TrackGenerationResponse(BaseModel):

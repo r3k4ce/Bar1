@@ -2148,7 +2148,7 @@ def test_openrouter_config_parses_melody_best_of_n_and_reasoning_effort(
     monkeypatch.delenv("OPENROUTER_MELODY_BEST_OF_N", raising=False)
     monkeypatch.delenv("OPENROUTER_MELODY_REASONING_EFFORT", raising=False)
     cfg = OpenRouterConfig.from_env()
-    assert cfg.melody_best_of_n == 2
+    assert cfg.melody_best_of_n == 3
     assert cfg.melody_reasoning_effort == "low"
 
     monkeypatch.setenv("OPENROUTER_MELODY_BEST_OF_N", "0")
@@ -2183,7 +2183,7 @@ async def test_generate_melody_runs_concurrent_best_of_2_picks_higher_craft_and_
     def melody_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         melody_calls.append(body)
-        if len(melody_calls) == 1:
+        if len(melody_calls) != 2:
             return _chat_completion_response(
                 {
                     "name": "Flat Melody",
@@ -2227,17 +2227,17 @@ async def test_generate_melody_runs_concurrent_best_of_2_picks_higher_craft_and_
             jev_role="melody",
         )
 
-    assert len(melody_calls) == 2
-    assert {body["temperature"] for body in melody_calls} == {0.65, 0.85}
+    assert len(melody_calls) == 3
+    assert {body["temperature"] for body in melody_calls} == {0.65, 0.85, 0.75}
     assert all(body["reasoning"] == {"effort": "low", "exclude": True} for body in melody_calls)
     assert track.name == "Singable Lead"
-    assert usage.best_of_n == 2
+    assert usage.best_of_n == 3
     assert usage.reasoning_effort == "low"
     assert usage.critic_repaired is False
-    assert usage.prompt_tokens == 420
-    assert usage.completion_tokens == 130
-    assert usage.total_tokens == 550
-    assert usage.cost_usd == pytest.approx(0.00025)
+    assert usage.prompt_tokens == 620
+    assert usage.completion_tokens == 190
+    assert usage.total_tokens == 810
+    assert usage.cost_usd == pytest.approx(0.00035)
 
     # Non-melody roles remain single-take with minimal reasoning and temperature 0.7.
     chord_calls: list[dict[str, Any]] = []
@@ -2370,8 +2370,8 @@ async def test_refine_melody_elevates_reasoning_with_single_take_and_extend_uses
             other_tracks=[],
         )
 
-    assert len(extend_calls) == 2
-    assert extend_usage.best_of_n == 2
+    assert len(extend_calls) == 3
+    assert extend_usage.best_of_n == 3
     assert extend_usage.reasoning_effort == "low"
     assert extended.musical_summary == "Expressive B phrase"
 
@@ -2406,7 +2406,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(partial_handler)) as http_client:
         client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
             http_client=http_client,
         )
         surviving, partial_usage = await client.generate_track(
@@ -2455,7 +2455,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
         transport=httpx.MockTransport(all_bad_json_handler)
     ) as http_client:
         client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
             http_client=http_client,
         )
         recovered, json_usage = await client.generate_track(
@@ -2506,7 +2506,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(both_hard_handler)) as http_client:
         client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
             http_client=http_client,
         )
         repaired_track, repair_usage = await client.generate_track(
@@ -2548,7 +2548,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
         transport=httpx.MockTransport(no_reasoning_handler)
     ) as http_client:
         client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
             http_client=http_client,
         )
         compat, compat_usage = await client.generate_track(
@@ -2622,3 +2622,182 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
                 existing_tracks=[],
                 jev_role="melody",
             )
+
+
+def test_prompts_deduplicate_few_shot_when_reference_present_and_include_arrangement_map() -> None:
+    genre = get_genre("lofi_neosoul")
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=92,
+        bars=4,
+        genre="lofi_neosoul",
+        chords=["Am9", "Fmaj7", "Dm9", "E7"],
+    )
+    existing_chords = TrackData(
+        id="t-chords",
+        name="Rhodes Chords",
+        instrument_id="electric_piano_1",
+        prompt="warm neo-soul chords",
+        bars=4,
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=82),
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.0, velocity=80),
+            NoteEvent(midi=64, pitch="E4", start_beat=0.0, duration_beats=2.0, velocity=78),
+        ],
+    )
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+
+    prompt_with_ref = build_generate_user_prompt(
+        settings=settings,
+        prompt="Expressive lyrical top-line melody",
+        instrument=lead_inst,
+        existing_tracks=[existing_chords],
+        jev_role="melody",
+        genre=genre,
+        reference_name="Starter: Neo-Soul Lyrical Hook",
+        reference_bars_json='{"1":[["E5",0.5,0.75,88]]}',
+    )
+    assert "Arrangement space & rhythmic pockets:" in prompt_with_ref
+    assert "Recommended target register" in prompt_with_ref
+    assert "2-bar idiom anchor" not in prompt_with_ref
+    assert "Reference MIDI Anchor (Starter: Neo-Soul Lyrical Hook" in prompt_with_ref
+    assert "melody_blueprint" in prompt_with_ref
+
+    prompt_without_ref = build_generate_user_prompt(
+        settings=settings,
+        prompt="Expressive lyrical top-line melody",
+        instrument=lead_inst,
+        existing_tracks=[existing_chords],
+        jev_role="melody",
+        genre=genre,
+    )
+    assert "2-bar idiom anchor" in prompt_without_ref
+    assert "melody_blueprint" in prompt_without_ref
+
+    # Extend remains raw-"bars"-only: includes Arrangement Map, NO melody_blueprint hint
+    lead_track = TrackData(
+        id="t-lead",
+        name="Lead Line",
+        instrument_id="lead_2_sawtooth",
+        prompt="Expressive lyrical top-line melody",
+        bars=4,
+        notes=[NoteEvent(midi=76, pitch="E5", start_beat=0.5, duration_beats=1.0, velocity=88)],
+    )
+    extend_prompt = build_extend_user_prompt(
+        settings=settings,
+        target_track=lead_track,
+        other_tracks=[existing_chords],
+        instrument=lead_inst,
+        genre=genre,
+        reference_name="Starter: Neo-Soul Lyrical Hook",
+        reference_bars_json='{"1":[["E5",0.5,0.75,88]]}',
+    )
+    assert "Arrangement space & rhythmic pockets:" in extend_prompt
+    assert "2-bar idiom anchor" not in extend_prompt
+    assert "melody_blueprint" not in extend_prompt
+
+
+@pytest.mark.anyio
+async def test_openrouter_compiles_melody_blueprint_and_falls_back_on_invalid_blueprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.delenv("OPENROUTER_MELODY_BEST_OF_N", raising=False)
+    assert OpenRouterConfig.from_env().melody_best_of_n == 3
+
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=96,
+        bars=4,
+        genre="lofi_neosoul",
+        chords=["Am9", "Fmaj7", "Dm9", "Em7"],
+    )
+
+    valid_blueprint_payload = {
+        "name": "Blueprint Hook",
+        "instrument_id": "lead_2_sawtooth",
+        "musical_summary": "Motif-first lyrical hook with turnaround",
+        "melody_blueprint": {
+            "register": "mid",
+            "base_velocity": 86,
+            "motifs": {
+                "A": [
+                    [0.0, 0.75, "5", "accent"],
+                    [1.0, 0.5, "step-1", "normal"],
+                    [2.0, 1.0, "3", "normal"],
+                ],
+                "B": [
+                    [0.0, 0.5, "3", "normal"],
+                    [0.75, 0.5, "approach", "soft"],
+                    [1.5, 1.5, "1", "accent"],
+                ],
+            },
+            "bars": [
+                {"bar": 1, "motif": "A", "op": "state"},
+                {"bar": 2, "motif": "A", "op": "answer"},
+                {"bar": 3, "motif": "A", "op": "sequence", "shift": 1},
+                {"bar": 4, "motif": "B", "op": "turnaround", "resolve": "1"},
+            ],
+        },
+    }
+
+    def bp_handler(_request: httpx.Request) -> httpx.Response:
+        return _chat_completion_response(valid_blueprint_payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(bp_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
+            http_client=http_client,
+        )
+        track, usage = await client.generate_track(
+            settings=settings,
+            prompt="Soulful lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+            genre=get_genre("lofi_neosoul"),
+        )
+
+    assert track.name == "Blueprint Hook"
+    assert len(track.notes) >= 8
+    assert usage.blueprint_mode == "melody_blueprint"
+
+    # Invalid melody_blueprint paired with valid bars falls back cleanly to raw_bars
+    fallback_payload = {
+        "name": "Fallback Melody",
+        "instrument_id": "lead_2_sawtooth",
+        "musical_summary": "Raw bars fallback",
+        "melody_blueprint": {
+            "motifs": {},
+            "bars": [{"bar": 1, "motif": "MISSING", "op": "invalid_op"}],
+        },
+        "bars": {
+            "1": [["C5", 0.0, 0.75, 90], ["E5", 1.0, 1.0, 94]],
+            "2": [["A4", 0.0, 1.0, 86], ["C5", 1.5, 1.0, 90]],
+            "3": [["D5", 0.0, 0.75, 92], ["A4", 1.0, 1.0, 84]],
+            "4": [["B4", 0.0, 1.0, 88], ["E4", 1.5, 1.5, 78]],
+        },
+    }
+
+    def fallback_handler(_request: httpx.Request) -> httpx.Response:
+        return _chat_completion_response(fallback_payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
+            http_client=http_client,
+        )
+        fb_track, fb_usage = await client.generate_track(
+            settings=settings,
+            prompt="Soulful lead melody",
+            instrument_id="lead_2_sawtooth",
+            existing_tracks=[],
+            jev_role="melody",
+            genre=get_genre("lofi_neosoul"),
+        )
+
+    assert fb_track.name == "Fallback Melody"
+    assert len(fb_track.notes) == 8
+    assert fb_usage.blueprint_mode == "raw_bars"
