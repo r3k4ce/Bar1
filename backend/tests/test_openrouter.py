@@ -1116,10 +1116,10 @@ async def test_critic_soft_only_skips_repair_and_hard_carries_soft_advisory() ->
                 "instrument_id": "electric_piano_1",
                 "musical_summary": "Overlaps existing pad register but in key and range",
                 "bars": {
-                    "1": [["A3", 0.0, 2.0, 82]],
-                    "2": [["C4", 0.0, 2.0, 80]],
-                    "3": [["D4", 0.0, 2.0, 82]],
-                    "4": [["E4", 0.0, 2.0, 84]],
+                    "1": [["A3", 0.0, 2.0, 82], ["A5", 2.5, 1.0, 78]],
+                    "2": [["C4", 0.0, 2.0, 80], ["C5", 2.5, 1.0, 78]],
+                    "3": [["D4", 0.0, 2.0, 82], ["E4", 0.5, 1.0, 76]],
+                    "4": [["E4", 0.0, 2.0, 84], ["E5", 2.5, 1.0, 78]],
                 },
             }
         )

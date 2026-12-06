@@ -8,11 +8,13 @@ from bar1_backend.critic import (
     clamp_track_violations,
     critique_track,
     infer_role_from_instrument,
+    score_genre_fit,
     score_melodic_craft,
 )
 from bar1_backend.genres import GENRES, get_genre
+from bar1_backend.reference_starters import STARTER_SPECS
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
-from bar1_backend.theory import pitch_to_midi
+from bar1_backend.theory import midi_to_pitch, parse_octave_range, pitch_to_midi, tile_notes_to_bars
 
 
 def _note(
@@ -74,7 +76,17 @@ def _few_shot_track(
 
 def test_constants_types_and_infer_role_from_instrument() -> None:
     assert (
-        frozenset({"octave_range", "bass_polyphony", "scale_clash", "chord_clash"})
+        frozenset(
+            {
+                "octave_range",
+                "bass_polyphony",
+                "lead_polyphony",
+                "scale_clash",
+                "chord_clash",
+                "inter_track_clash",
+                "register_crowding",
+            }
+        )
         == CLAMPABLE_CATEGORIES
     )
     issue = CriticIssue(severity="hard", bar=1, category="octave_range", message="out of range")
@@ -546,13 +558,18 @@ def test_register_masking_and_sparse_bars_are_soft_only_and_score_ordering() -> 
         name="Bass",
     )
 
-    # 3/4 notes (75% > 60%) overlap within +/-3 semitones and beat intervals with existing_keys.
+    # 5/8 notes (62.5%: > 60% soft masking, <= 65% hard crowding) overlap within +/-3 semitones
+    # without minor-2nd rubs against existing_keys.
     masked_lead = _track(
         [
-            _note("D4", 0.5, 1.0),  # within 2 semitones of C4 (0..2)
-            _note("F4", 4.5, 1.0),  # within 2 semitones of Eb4 (4..6)
-            _note("Ab4", 8.5, 1.0),  # within 1 semitone of G4 (8..10)
-            _note("C6", 12.0, 1.0),  # far from Bb4
+            _note("D4", 0.5, 1.0),  # +2 semitones over C4 (0..2)
+            _note("C6", 2.5, 0.5),  # clear of C4
+            _note("F4", 4.5, 1.0),  # +2 semitones over Eb4 (4..6)
+            _note("C6", 6.5, 0.5),  # clear of Eb4
+            _note("Bb4", 8.5, 0.5),  # +3 semitones over G4 (8..10)
+            _note("F4", 9.0, 0.5),  # -2 semitones under G4 (8..10)
+            _note("C5", 12.5, 1.0),  # +2 semitones over Bb4 (12..14)
+            _note("C6", 14.5, 0.5),  # far from Bb4
         ],
         instrument_id="lead_2_sawtooth",
     )
@@ -908,3 +925,352 @@ def test_score_melodic_craft_handles_edge_inputs_without_errors() -> None:
         instrument_id="lead_2_sawtooth",
     )
     assert critique_track(clean_monotone, no_chord_settings, lead_inst, []).score == 1.0
+
+
+def test_critic_flags_and_clamps_inter_track_minor2nd_clash() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(
+        key_root="C",
+        key_mode="minor",
+        bars=4,
+        chords=["Cm7", "Cm7", "Cm7", "Cm7"],
+    )
+    existing_chords = _track(
+        [
+            _note("Eb4", 0.0, 4.0),
+            _note("G4", 0.0, 4.0),
+            _note("Eb4", 4.0, 4.0),
+            _note("G4", 4.0, 4.0),
+            _note("Eb4", 8.0, 4.0),
+            _note("G4", 8.0, 4.0),
+            _note("Eb4", 12.0, 4.0),
+            _note("G4", 12.0, 4.0),
+        ],
+        instrument_id="electric_piano_1",
+        track_id="chords",
+        name="Chords",
+    )
+    candidate_melody = _track(
+        [
+            _note("E4", 0.0, 1.0),  # major 3rd against Eb4 in Cm7 -> inter_track_clash
+            _note("C5", 4.0, 1.0),
+            _note("G5", 8.0, 1.0),
+            _note("C5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    report = critique_track(candidate_melody, settings, lead_inst, [existing_chords], role="melody")
+    assert any(
+        issue.category == "inter_track_clash" and issue.bar == 1 for issue in report.hard_issues
+    )
+
+    clamped, count = clamp_track_violations(
+        candidate_melody,
+        settings,
+        lead_inst,
+        role="melody",
+        existing_tracks=[existing_chords],
+    )
+    assert count >= 1
+    assert clamped.notes[0].midi % 12 in {0, 3, 7, 10}
+    recheck = critique_track(clamped, settings, lead_inst, [existing_chords], role="melody")
+    assert not any(issue.category == "inter_track_clash" for issue in recheck.hard_issues)
+    assert recheck.hard_issues == []
+
+
+def test_critic_promotes_severe_register_crowding_and_clamps_by_octave() -> None:
+    piano_inst = INSTRUMENTS_BY_ID["acoustic_grand_piano"]  # C2-C6 (36..84)
+    min_midi, max_midi = parse_octave_range(piano_inst.octave_range)
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+    existing_chords = _track(
+        [_note("C4", bar * 4.0, 3.5) for bar in range(4)]
+        + [_note("Eb4", bar * 4.0, 3.5) for bar in range(4)]
+        + [_note("G4", bar * 4.0, 3.5) for bar in range(4)],
+        instrument_id="electric_piano_1",
+        track_id="chords",
+        name="Chords",
+    )
+    # 100% of notes sit inside C4-G4 (within +/-3 semitones of existing_chords).
+    crowded_melody = _track(
+        [
+            _note("C4", 0.0, 1.0),
+            _note("Eb4", 2.0, 1.0),
+            _note("G4", 4.0, 1.0),
+            _note("Eb4", 6.0, 1.0),
+            _note("C4", 8.0, 1.0),
+            _note("G4", 10.0, 1.0),
+            _note("Eb4", 12.0, 1.0),
+            _note("C4", 14.0, 1.0),
+        ],
+        instrument_id="acoustic_grand_piano",
+    )
+
+    report = critique_track(crowded_melody, settings, piano_inst, [existing_chords], role="melody")
+    assert any(issue.category == "register_crowding" for issue in report.hard_issues)
+
+    clamped, count = clamp_track_violations(
+        crowded_melody,
+        settings,
+        piano_inst,
+        role="melody",
+        existing_tracks=[existing_chords],
+    )
+    assert count == len(crowded_melody.notes)
+    shifts = {
+        new.midi - old.midi for old, new in zip(crowded_melody.notes, clamped.notes, strict=True)
+    }
+    assert shifts in ({12}, {-12})
+    assert all(min_midi <= note.midi <= max_midi for note in clamped.notes)
+
+    recheck = critique_track(clamped, settings, piano_inst, [existing_chords], role="melody")
+    assert not any(issue.category == "register_crowding" for issue in recheck.hard_issues)
+
+
+def test_critic_narrow_instrument_register_clamp_stays_in_range() -> None:
+    pad_inst = INSTRUMENTS_BY_ID["pad_2_warm"]  # C3-C5 (48..72)
+    min_midi, max_midi = parse_octave_range(pad_inst.octave_range)
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+    existing_chords = _track(
+        [_note("C4", bar * 4.0, 3.5) for bar in range(4)]
+        + [_note("Eb4", bar * 4.0, 3.5) for bar in range(4)]
+        + [_note("G4", bar * 4.0, 3.5) for bar in range(4)],
+        instrument_id="electric_piano_1",
+        track_id="chords",
+        name="Chords",
+    )
+    # Case 1: Shiftable downward into C3-G3 while staying inside C3-C5.
+    shiftable_pad = _track(
+        [_note("C4", bar * 4.0, 2.0) for bar in range(4)]
+        + [_note("G4", bar * 4.0 + 2.0, 1.5) for bar in range(4)],
+        instrument_id="pad_2_warm",
+    )
+    clamped_shiftable, _ = clamp_track_violations(
+        shiftable_pad,
+        settings,
+        pad_inst,
+        role="pad",
+        existing_tracks=[existing_chords],
+    )
+    assert all(min_midi <= note.midi <= max_midi for note in clamped_shiftable.notes)
+
+    # Case 2: Spans full C3..C5 so neither +12 nor -12 fits -> never raises or leaves C3-C5.
+    full_span_pad = _track(
+        [
+            _note("C3", 0.0, 2.0),
+            _note("C4", 0.0, 2.0),
+            _note("Eb4", 4.0, 2.0),
+            _note("G4", 8.0, 2.0),
+            _note("Eb4", 12.0, 2.0),
+            _note("C5", 12.0, 2.0),
+        ],
+        instrument_id="pad_2_warm",
+    )
+    clamped_full, _ = clamp_track_violations(
+        full_span_pad,
+        settings,
+        pad_inst,
+        role="pad",
+        existing_tracks=[existing_chords],
+    )
+    assert all(min_midi <= note.midi <= max_midi for note in clamped_full.notes)
+
+
+def test_critic_flags_lead_polyphony_unless_prompt_asks_for_harmonized() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+    poly_lead = _track(
+        [
+            _note("C5", 0.0, 2.5, velocity=90),
+            _note("Eb5", 0.0, 2.5, velocity=86),  # simultaneous chordal lead -> top voice Eb5
+            _note("G5", 1.5, 1.0, velocity=88),  # starts while Eb5 tail overlaps -> trim Eb5 tail
+            _note("C5", 4.0, 1.0),
+            _note("Eb5", 8.0, 1.0),
+            _note("G5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    rep_default = critique_track(poly_lead, settings, lead_inst, [], role="melody")
+    assert any(
+        issue.category == "lead_polyphony" and issue.bar == 1 for issue in rep_default.hard_issues
+    )
+
+    clamped, count = clamp_track_violations(poly_lead, settings, lead_inst, role="melody")
+    assert count >= 1
+    bar1_notes = [n for n in clamped.notes if n.start_beat < 4.0]
+    assert [(n.pitch, n.start_beat) for n in bar1_notes] == [("Eb5", 0.0), ("G5", 1.5)]
+    assert bar1_notes[0].start_beat + bar1_notes[0].duration_beats <= 1.5 + 1e-6
+
+    recheck = critique_track(clamped, settings, lead_inst, [], role="melody")
+    assert not any(issue.category == "lead_polyphony" for issue in recheck.hard_issues)
+
+    rep_harmonized = critique_track(
+        poly_lead,
+        settings,
+        lead_inst,
+        [],
+        role="melody",
+        prompt="harmonized octave synth lead",
+    )
+    assert not any(issue.category == "lead_polyphony" for issue in rep_harmonized.hard_issues)
+
+
+def test_genre_profile_soft_advisory_has_zero_score_penalty() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    deep_house = get_genre("deep_house")
+    settings = LoopSettings(
+        key_root="C",
+        key_mode="dorian",
+        bars=4,
+        genre="deep_house",
+        chords=["Cm9", "Cm9", "Fm7", "Gm7"],
+    )
+    # Sparse ambient lead: 1 long on-beat note/bar -> violates deep_house melody metrics profile.
+    sparse_ambient_lead = _track(
+        [
+            _note("G5", 0.0, 3.5, 76),
+            _note("Bb5", 4.0, 3.5, 78),
+            _note("C5", 8.0, 3.5, 76),
+            _note("D5", 12.0, 3.5, 74),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    report = critique_track(
+        sparse_ambient_lead,
+        settings,
+        lead_inst,
+        [],
+        genre=deep_house,
+        role="melody",
+    )
+    assert report.hard_issues == []
+    assert any(issue.category == "genre_profile" for issue in report.soft_issues)
+    assert report.score == 1.0
+
+
+def test_score_melodic_craft_rewards_motivic_recurrence_over_wandering_and_verbatim_copy() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bars=4,
+        chords=["Am", "F", "Dm", "Em"],
+    )
+
+    # (a) Bar 1-2 motif echoed with melodic variation in bars 3-4.
+    motivic = _track(
+        [
+            # Bar 1 (Am)
+            _note("A4", 0.0, 0.75, 90),
+            _note("C5", 0.75, 0.5, 84),
+            _note("E5", 1.5, 1.0, 96),
+            _note("D5", 2.75, 0.5, 82),
+            # Bar 2 (F)
+            _note("C5", 4.0, 0.75, 88),
+            _note("A4", 4.75, 0.5, 82),
+            _note("C5", 5.5, 1.25, 92),
+            # Bar 3 (Dm): echoes bar 1 rhythm & rising contour shifted to Dm
+            _note("D5", 8.0, 0.75, 92),
+            _note("F5", 8.75, 0.5, 86),
+            _note("A5", 9.5, 1.0, 100),
+            _note("G5", 10.75, 0.5, 84),
+            # Bar 4 (Em): echoes bar 2 rhythm with resolving turnaround
+            _note("E5", 12.0, 0.75, 90),
+            _note("B4", 12.75, 0.5, 82),
+            _note("E5", 13.5, 1.25, 94),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    # (b) Aimless wandering scale notes with unrelated rhythms & contours across every bar.
+    wandering = _track(
+        [
+            _note("A4", 0.0, 0.5, 90),
+            _note("E5", 1.25, 0.25, 84),
+            _note("B4", 2.5, 0.75, 94),
+            _note("G5", 4.5, 0.25, 88),
+            _note("C5", 5.0, 0.5, 82),
+            _note("F5", 6.75, 0.75, 92),
+            _note("B4", 8.25, 0.25, 86),
+            _note("D5", 9.0, 1.0, 96),
+            _note("A5", 10.5, 0.25, 84),
+            _note("C5", 12.25, 0.5, 88),
+            _note("G4", 13.0, 0.25, 80),
+            _note("E5", 14.25, 1.25, 94),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    # (c) Bar 1 copied verbatim 4 times.
+    verbatim = _track(
+        [
+            _note(pitch, bar * 4.0 + beat, dur, vel)
+            for bar in range(4)
+            for pitch, beat, dur, vel in (
+                ("A4", 0.0, 0.75, 90),
+                ("C5", 0.75, 0.5, 84),
+                ("E5", 1.5, 1.0, 96),
+                ("D5", 2.75, 0.5, 82),
+            )
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    assert critique_track(motivic, settings, lead_inst, [], role="melody").hard_issues == []
+    assert critique_track(wandering, settings, lead_inst, [], role="melody").hard_issues == []
+    assert critique_track(verbatim, settings, lead_inst, [], role="melody").hard_issues == []
+
+    motivic_score = score_melodic_craft(motivic, settings, lead_inst, role="melody")
+    wandering_score = score_melodic_craft(wandering, settings, lead_inst, role="melody")
+    verbatim_score = score_melodic_craft(verbatim, settings, lead_inst, role="melody")
+
+    assert motivic_score > wandering_score
+    assert motivic_score > verbatim_score
+
+
+def test_critic_respects_half_bar_chord_splits() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    strict_genre = get_genre("synthwave")
+    # In F major, B4 is outside the key scale, so B4 on beat 2.0 is only legal because G7 is active!
+    settings = LoopSettings(
+        key_root="F",
+        key_mode="major",
+        bars=4,
+        chords=["Dm7 | G7", "Cmaj7", "Dm7 | G7", "Cmaj7"],
+    )
+    track = _track(
+        [
+            _note("F4", 0.0, 1.5),  # chord tone of Dm7 (first half of bar 1)
+            _note("B4", 2.0, 1.5),  # chord tone of G7 (second half of bar 1)
+            _note("E5", 4.0, 2.0),  # chord tone of Cmaj7
+            _note("F4", 8.0, 1.5),
+            _note("B4", 10.0, 1.5),
+            _note("E5", 12.0, 2.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    report = critique_track(track, settings, lead_inst, [], genre=strict_genre, role="melody")
+    assert report.hard_issues == []
+
+
+def test_bundled_starter_clips_score_well_on_genre_fit() -> None:
+    assert len(STARTER_SPECS) == 52
+    for spec in STARTER_SPECS:
+        genre = get_genre(spec.genre_id)
+        raw_notes = [
+            NoteEvent(
+                midi=midi,
+                pitch=midi_to_pitch(midi),
+                start_beat=start_beat,
+                duration_beats=duration_beats,
+                velocity=velocity,
+            )
+            for midi, start_beat, duration_beats, velocity in spec.notes
+        ]
+        tiled = tile_notes_to_bars(raw_notes, source_bars=2, target_bars=4)
+        track = _track(tiled, instrument_id="electric_piano_1", bars=4, name=spec.name)
+        fit = score_genre_fit(track, genre, spec.role)
+        assert fit >= 0.55, f"{spec.id} ({spec.genre_id}/{spec.role}) scored {fit} < 0.55"
