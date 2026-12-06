@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from bar1_backend.catalog import MusicalRole
 
 BarTuples = dict[str, list[list[str | float | int]]]
+
+
+class MetricsProfileValues(TypedDict):
+    """Default numeric rhythm, density, duration, and register envelope for a role."""
+
+    notes_per_bar_range: tuple[float, float]
+    syncopation_range: tuple[float, float]
+    median_duration_range: tuple[float, float]
+    register_band: str
+
+
+class MetricsProfileOverride(TypedDict, total=False):
+    """Optional per-genre overrides merged onto role metric defaults."""
+
+    notes_per_bar_range: tuple[float, float]
+    syncopation_range: tuple[float, float]
+    median_duration_range: tuple[float, float]
+    register_band: str
 
 
 class RoleRecipeDict(TypedDict):
@@ -24,6 +42,59 @@ class GenreBlueprint(TypedDict):
     avoid_rules: str
     role_recipes: dict[MusicalRole, RoleRecipeDict]
     extra_few_shots: dict[str, BarTuples]
+    metrics_overrides: NotRequired[dict[MusicalRole, MetricsProfileOverride]]
+
+
+DEFAULT_ROLE_METRICS: dict[MusicalRole, MetricsProfileValues] = {
+    "chords": {
+        "notes_per_bar_range": (4.0, 14.0),
+        "syncopation_range": (0.25, 0.85),
+        "median_duration_range": (0.35, 2.25),
+        "register_band": "C3-E5",
+    },
+    "pad": {
+        "notes_per_bar_range": (2.0, 8.0),
+        "syncopation_range": (0.0, 0.40),
+        "median_duration_range": (1.5, 4.0),
+        "register_band": "C3-C5",
+    },
+    "bass": {
+        "notes_per_bar_range": (2.0, 8.0),
+        "syncopation_range": (0.25, 0.90),
+        "median_duration_range": (0.25, 1.25),
+        "register_band": "C1-C3",
+    },
+    "arp": {
+        "notes_per_bar_range": (4.0, 16.0),
+        "syncopation_range": (0.40, 0.90),
+        "median_duration_range": (0.15, 0.60),
+        "register_band": "C4-E5",
+    },
+    "melody": {
+        "notes_per_bar_range": (2.0, 8.0),
+        "syncopation_range": (0.35, 1.0),
+        "median_duration_range": (0.30, 1.50),
+        "register_band": "C4-G5",
+    },
+    "counter_melody": {
+        "notes_per_bar_range": (1.0, 6.0),
+        "syncopation_range": (0.35, 1.0),
+        "median_duration_range": (0.35, 1.75),
+        "register_band": "C4-G5",
+    },
+}
+
+
+def _metrics(
+    notes_per_bar_range: tuple[float, float],
+    syncopation_range: tuple[float, float],
+    median_duration_range: tuple[float, float],
+) -> MetricsProfileOverride:
+    return {
+        "notes_per_bar_range": notes_per_bar_range,
+        "syncopation_range": syncopation_range,
+        "median_duration_range": median_duration_range,
+    }
 
 
 def _recipe(
@@ -120,6 +191,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((4.0, 12.0), (0.40, 1.0), (0.75, 2.75)),
+            "bass": _metrics((2.0, 6.5), (0.45, 1.0), (0.40, 1.50)),
+            "arp": _metrics((4.0, 10.0), (0.40, 0.85), (0.30, 0.85)),
+            "melody": _metrics((2.0, 6.5), (0.50, 1.0), (0.40, 1.50)),
+            "counter_melody": _metrics((1.0, 5.0), (0.45, 1.0), (0.50, 2.0)),
+        },
     },
     "deep_house": {
         "avoid_rules": (
@@ -197,6 +275,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["G4", 3.75, 0.25, 72],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((4.0, 12.0), (0.55, 1.0), (0.25, 1.0)),
+            "bass": _metrics((2.5, 7.0), (0.50, 1.0), (0.25, 0.85)),
+            "arp": _metrics((4.0, 10.0), (0.55, 1.0), (0.20, 0.60)),
+            "melody": _metrics((2.0, 7.0), (0.45, 1.0), (0.25, 1.25)),
+            "counter_melody": _metrics((1.5, 5.5), (0.50, 1.0), (0.35, 1.50)),
         },
     },
     "synthwave": {
@@ -279,6 +364,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["C5", 3.5, 0.35, 84],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((3.0, 10.0), (0.0, 0.35), (1.25, 4.0)),
+            "bass": _metrics((6.0, 16.0), (0.0, 0.60), (0.15, 0.60)),
+            "arp": _metrics((6.0, 16.0), (0.25, 0.65), (0.15, 0.55)),
+            "melody": _metrics((2.0, 6.5), (0.0, 0.50), (0.50, 2.0)),
+            "counter_melody": _metrics((1.5, 5.0), (0.0, 0.50), (0.75, 2.50)),
         },
     },
     "jazz_swing": {
@@ -363,6 +455,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["G4", 3.5, 0.45, 74],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((3.5, 11.0), (0.45, 1.0), (0.35, 1.50)),
+            "bass": _metrics((3.0, 6.5), (0.0, 0.45), (0.50, 1.25)),
+            "arp": _metrics((5.0, 12.0), (0.35, 0.85), (0.25, 0.75)),
+            "melody": _metrics((2.5, 9.0), (0.45, 1.0), (0.25, 1.0)),
+            "counter_melody": _metrics((1.5, 6.0), (0.40, 1.0), (0.40, 1.75)),
         },
     },
     "funk": {
@@ -450,6 +549,14 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((5.0, 14.0), (0.50, 1.0), (0.15, 0.60)),
+            "pad": _metrics((3.0, 8.0), (0.0, 0.65), (0.75, 3.0)),
+            "bass": _metrics((4.0, 11.0), (0.40, 0.90), (0.15, 0.60)),
+            "arp": _metrics((6.0, 14.0), (0.45, 0.95), (0.12, 0.45)),
+            "melody": _metrics((2.0, 7.5), (0.50, 1.0), (0.20, 0.90)),
+            "counter_melody": _metrics((1.5, 6.0), (0.50, 1.0), (0.15, 0.80)),
+        },
     },
     "bossa_nova": {
         "avoid_rules": (
@@ -534,6 +641,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((5.0, 13.0), (0.35, 0.85), (0.35, 1.25)),
+            "bass": _metrics((2.5, 6.5), (0.30, 0.75), (0.50, 1.35)),
+            "arp": _metrics((5.0, 12.0), (0.35, 0.80), (0.25, 0.75)),
+            "melody": _metrics((2.0, 6.5), (0.40, 0.95), (0.45, 1.50)),
+            "counter_melody": _metrics((1.0, 5.0), (0.35, 0.90), (0.60, 2.0)),
+        },
     },
     "trap_dark_rnb": {
         "avoid_rules": (
@@ -614,6 +728,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((2.5, 9.0), (0.0, 0.45), (1.0, 4.0)),
+            "bass": _metrics((1.5, 5.0), (0.15, 0.75), (0.60, 2.50)),
+            "arp": _metrics((5.0, 14.0), (0.30, 0.80), (0.20, 0.65)),
+            "melody": _metrics((2.0, 7.0), (0.20, 0.80), (0.30, 1.25)),
+            "counter_melody": _metrics((1.0, 4.5), (0.20, 0.80), (0.40, 1.75)),
+        },
     },
     "uk_garage": {
         "avoid_rules": (
@@ -691,6 +812,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["G4", 3.5, 0.3, 80],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((4.0, 12.0), (0.55, 1.0), (0.20, 0.85)),
+            "bass": _metrics((2.5, 7.0), (0.50, 1.0), (0.25, 0.85)),
+            "arp": _metrics((4.0, 10.0), (0.45, 0.95), (0.20, 0.60)),
+            "melody": _metrics((2.0, 7.0), (0.55, 1.0), (0.25, 1.0)),
+            "counter_melody": _metrics((1.5, 5.5), (0.50, 1.0), (0.25, 1.25)),
         },
     },
     "reggae_dub": {
@@ -772,6 +900,14 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((4.0, 14.0), (0.75, 1.0), (0.15, 0.50)),
+            "pad": _metrics((3.0, 8.0), (0.0, 1.0), (1.0, 3.5)),
+            "bass": _metrics((2.0, 5.5), (0.40, 0.95), (0.40, 1.35)),
+            "arp": _metrics((3.5, 8.5), (0.55, 1.0), (0.20, 0.65)),
+            "melody": _metrics((1.5, 5.0), (0.45, 1.0), (0.40, 1.50)),
+            "counter_melody": _metrics((1.0, 4.5), (0.45, 1.0), (0.40, 1.75)),
+        },
     },
     "afrobeat": {
         "avoid_rules": (
@@ -850,6 +986,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                 ],
             },
         },
+        "metrics_overrides": {
+            "chords": _metrics((4.0, 12.0), (0.45, 1.0), (0.25, 0.90)),
+            "bass": _metrics((2.0, 6.5), (0.45, 1.0), (0.25, 0.95)),
+            "arp": _metrics((4.0, 10.0), (0.45, 0.95), (0.20, 0.65)),
+            "melody": _metrics((2.0, 7.0), (0.45, 1.0), (0.30, 1.15)),
+            "counter_melody": _metrics((1.5, 5.5), (0.45, 1.0), (0.25, 1.10)),
+        },
     },
     "cinematic_ambient": {
         "avoid_rules": (
@@ -927,6 +1070,14 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["G4", 3.0, 0.9, 64],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((2.0, 9.0), (0.0, 0.35), (1.5, 4.0)),
+            "pad": _metrics((1.0, 6.0), (0.0, 0.25), (1.5, 4.0)),
+            "bass": _metrics((1.0, 6.0), (0.0, 0.30), (1.5, 4.0)),
+            "arp": _metrics((3.0, 10.0), (0.25, 0.75), (0.35, 1.50)),
+            "melody": _metrics((1.0, 6.0), (0.0, 1.0), (1.5, 4.0)),
+            "counter_melody": _metrics((1.0, 6.0), (0.0, 0.85), (1.5, 4.0)),
         },
     },
     "techno_acid": {
@@ -1023,6 +1174,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["C4", 3.75, 0.2, 82],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((2.0, 9.0), (0.55, 1.0), (0.12, 0.50)),
+            "bass": _metrics((4.0, 16.0), (0.45, 1.0), (0.12, 0.45)),
+            "arp": _metrics((8.0, 18.0), (0.50, 0.90), (0.12, 0.40)),
+            "melody": _metrics((2.0, 7.0), (0.50, 1.0), (0.15, 1.0)),
+            "counter_melody": _metrics((1.0, 5.0), (0.45, 1.0), (0.15, 0.85)),
         },
     },
     "classic_trance": {
@@ -1121,6 +1279,13 @@ GENRE_BLUEPRINTS: dict[str, GenreBlueprint] = {
                     ["G4", 3.75, 0.2, 84],
                 ],
             },
+        },
+        "metrics_overrides": {
+            "chords": _metrics((3.0, 14.0), (0.0, 0.60), (0.75, 4.0)),
+            "bass": _metrics((6.0, 16.0), (0.55, 1.0), (0.12, 0.45)),
+            "arp": _metrics((8.0, 18.0), (0.50, 0.90), (0.12, 0.40)),
+            "melody": _metrics((3.0, 12.0), (0.30, 0.85), (0.18, 1.25)),
+            "counter_melody": _metrics((2.0, 8.0), (0.20, 0.75), (0.40, 2.0)),
         },
     },
 }

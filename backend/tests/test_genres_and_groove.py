@@ -1,4 +1,5 @@
 import io
+import statistics
 
 import mido
 import pytest
@@ -20,11 +21,13 @@ from bar1_backend.critic import (
 )
 from bar1_backend.genres import (
     GENRES,
+    GenreMetricsProfile,
     RoleRecipe,
     describe_chord_tones,
     format_chord_chart_for_prompt,
     format_few_shot_example,
     get_genre,
+    get_genre_metrics_profile,
     resolve_musical_role,
     suggest_chord_progression,
     transpose_bars_from_c,
@@ -32,6 +35,7 @@ from bar1_backend.genres import (
 from bar1_backend.groove import apply_groove, apply_swing_to_beat
 from bar1_backend.midi_compiler import compile_loop_midi
 from bar1_backend.prompts import build_generate_user_prompt
+from bar1_backend.reference_starters import STARTER_SPECS
 from bar1_backend.schemas import LoopSettings, NoteEvent, ReferenceClipMeta, TrackData
 from bar1_backend.theory import parse_octave_range, pitch_to_midi
 
@@ -480,3 +484,117 @@ def test_describe_chord_tones_supports_half_bar_splits() -> None:
     assert tones[2] == ""
     assert tones[3].startswith("Fmaj7 (")
     assert "|" not in tones[3]
+
+
+def test_all_13_genres_have_valid_metrics_profiles_for_all_roles() -> None:
+    for genre in GENRES:
+        assert set(genre.metrics_profiles.keys()) == set(MUSICAL_ROLES)
+        for role in MUSICAL_ROLES:
+            profile = get_genre_metrics_profile(genre, role)
+            assert profile is not None
+            assert isinstance(profile, GenreMetricsProfile)
+            lo_n, hi_n = profile.notes_per_bar_range
+            assert 0.5 <= lo_n < hi_n
+            lo_s, hi_s = profile.syncopation_range
+            assert 0.0 <= lo_s <= hi_s <= 1.0
+            lo_d, hi_d = profile.median_duration_range
+            assert 0.1 <= lo_d <= hi_d <= 4.0
+            low_m, high_m = parse_octave_range(profile.register_band)
+            assert low_m < high_m
+            assert profile.register_band == genre.role_recipes[role].register_hint
+
+
+def test_get_genre_metrics_profile_handles_none_fallback_and_idiom_profiles() -> None:
+    lofi = get_genre("lofi_neosoul")
+    assert get_genre_metrics_profile(None, "bass") is None
+    assert get_genre_metrics_profile(lofi, None) is None
+    assert get_genre_metrics_profile(None, None) is None
+
+    # Direct GenrePack without pre-populated metrics_profiles falls back cleanly.
+    stripped = lofi.model_copy(update={"metrics_profiles": {}})
+    fallback_profile = get_genre_metrics_profile(stripped, "chords")
+    assert fallback_profile is not None
+    assert fallback_profile.register_band == lofi.role_recipes["chords"].register_hint
+
+    # Verify key genre idiom distinctions.
+    reggae_chords = get_genre_metrics_profile(get_genre("reggae_dub"), "chords")
+    assert reggae_chords is not None
+    assert reggae_chords.syncopation_range[0] >= 0.75
+    assert reggae_chords.median_duration_range[1] <= 0.5
+
+    ambient_pad = get_genre_metrics_profile(get_genre("cinematic_ambient"), "pad")
+    assert ambient_pad is not None
+    assert ambient_pad.notes_per_bar_range[1] <= 6.0
+    assert ambient_pad.median_duration_range[0] >= 1.5
+
+    deep_house_bass = get_genre_metrics_profile(get_genre("deep_house"), "bass")
+    assert deep_house_bass is not None
+    assert deep_house_bass.syncopation_range[0] >= 0.50
+
+    synthwave_bass = get_genre_metrics_profile(get_genre("synthwave"), "bass")
+    assert synthwave_bass is not None
+    assert synthwave_bass.notes_per_bar_range[0] >= 6.0
+    assert synthwave_bass.syncopation_range[0] == 0.0
+
+    trance_arp = get_genre_metrics_profile(get_genre("classic_trance"), "arp")
+    assert trance_arp is not None
+    assert trance_arp.notes_per_bar_range[1] >= 16.0
+
+
+def _assert_events_fit_profile(
+    label: str,
+    events: list[tuple[float, float]],
+    bars: int,
+    profile: GenreMetricsProfile,
+) -> None:
+    ordered = sorted(events, key=lambda item: item[0])
+    clusters: list[list[tuple[float, float]]] = []
+    for item in ordered:
+        if clusters and item[0] - clusters[-1][0][0] <= 0.05:
+            clusters[-1].append(item)
+        else:
+            clusters.append([item])
+
+    notes_per_bar = len(ordered) / float(bars)
+    syncopation = sum(
+        1 for cluster in clusters if min(cluster[0][0] % 1.0, 1.0 - (cluster[0][0] % 1.0)) > 0.08
+    ) / len(clusters)
+    median_duration = statistics.median(item[1] for item in ordered)
+
+    lo_n, hi_n = profile.notes_per_bar_range
+    lo_s, hi_s = profile.syncopation_range
+    lo_d, hi_d = profile.median_duration_range
+    assert lo_n <= notes_per_bar <= hi_n, f"{label}: notes_per_bar={notes_per_bar}"
+    assert lo_s <= syncopation <= hi_s, f"{label}: syncopation={syncopation}"
+    assert lo_d <= median_duration <= hi_d, f"{label}: median_duration={median_duration}"
+
+
+def test_all_52_starter_clips_and_65_few_shots_fit_genre_metrics_profile_ranges() -> None:
+    assert len(STARTER_SPECS) == 52
+    for spec in STARTER_SPECS:
+        genre = get_genre(spec.genre_id)
+        profile = get_genre_metrics_profile(genre, spec.role)
+        assert profile is not None
+        _assert_events_fit_profile(
+            spec.id,
+            [(item[1], item[2]) for item in spec.notes],
+            bars=2,
+            profile=profile,
+        )
+
+    for genre in GENRES:
+        for role in ("chords", "pad", "bass", "arp", "melody"):
+            profile = get_genre_metrics_profile(genre, role)
+            assert profile is not None
+            bars_dict = genre.few_shot_c_bars[role]
+            events = [
+                ((int(bar_key) - 1) * 4.0 + float(beat), float(dur))
+                for bar_key, tuples in bars_dict.items()
+                for _, beat, dur, _ in tuples
+            ]
+            _assert_events_fit_profile(
+                f"{genre.id}.{role}",
+                events,
+                bars=len(bars_dict),
+                profile=profile,
+            )

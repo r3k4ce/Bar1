@@ -17,7 +17,13 @@ from bar1_backend.catalog import (
     SwingGrid,
     infer_role_from_instrument,
 )
-from bar1_backend.genre_blueprints import GENRE_BLUEPRINTS, BarTuples
+from bar1_backend.genre_blueprints import (
+    DEFAULT_ROLE_METRICS,
+    GENRE_BLUEPRINTS,
+    BarTuples,
+    GenreBlueprint,
+    MetricsProfileOverride,
+)
 from bar1_backend.theory import parse_bar_chords, root_semitone, transpose_pitch_name
 
 ChromaticTolerance = Literal["strict", "moderate", "chromatic"]
@@ -30,6 +36,15 @@ class RoleRecipe(BaseModel):
     register_hint: str
     rhythm_recipe: str
     voicing_or_contour: str
+
+
+class GenreMetricsProfile(BaseModel):
+    """Numeric rhythm, density, duration, and register target envelope for one genre/role."""
+
+    notes_per_bar_range: tuple[float, float]
+    syncopation_range: tuple[float, float]
+    median_duration_range: tuple[float, float]
+    register_band: str
 
 
 class GenrePack(BaseModel):
@@ -51,6 +66,7 @@ class GenrePack(BaseModel):
     rhythmic_rules: str
     avoid_rules: str = ""
     role_recipes: dict[MusicalRole, RoleRecipe] = Field(default_factory=dict)
+    metrics_profiles: dict[MusicalRole, GenreMetricsProfile] = Field(default_factory=dict)
     chord_templates: tuple[tuple[str, ...], ...]
     few_shot_c_bars: dict[str, BarTuples]
 
@@ -889,6 +905,38 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
 )
 
 
+def _build_role_metrics_profile(
+    role: MusicalRole,
+    role_recipes: dict[MusicalRole, RoleRecipe],
+    override: MetricsProfileOverride | None = None,
+) -> GenreMetricsProfile:
+    base = DEFAULT_ROLE_METRICS[role]
+    ov = override or {}
+    recipe = role_recipes.get(role)
+    register_band = (
+        recipe.register_hint.strip()
+        if recipe is not None and recipe.register_hint.strip()
+        else ov.get("register_band", base["register_band"])
+    )
+    return GenreMetricsProfile(
+        notes_per_bar_range=ov.get("notes_per_bar_range", base["notes_per_bar_range"]),
+        syncopation_range=ov.get("syncopation_range", base["syncopation_range"]),
+        median_duration_range=ov.get("median_duration_range", base["median_duration_range"]),
+        register_band=register_band,
+    )
+
+
+def _build_metrics_profiles(
+    blueprint: GenreBlueprint,
+    role_recipes: dict[MusicalRole, RoleRecipe],
+) -> dict[MusicalRole, GenreMetricsProfile]:
+    overrides = blueprint.get("metrics_overrides", {})
+    return {
+        role: _build_role_metrics_profile(role, role_recipes, overrides.get(role))
+        for role in MUSICAL_ROLES
+    }
+
+
 def _attach_blueprint(pack: GenrePack) -> GenrePack:
     blueprint = GENRE_BLUEPRINTS[pack.id]
     role_recipes: dict[MusicalRole, RoleRecipe] = {
@@ -898,10 +946,12 @@ def _attach_blueprint(pack: GenrePack) -> GenrePack:
         **pack.few_shot_c_bars,
         **blueprint["extra_few_shots"],
     }
+    metrics_profiles = _build_metrics_profiles(blueprint, role_recipes)
     return pack.model_copy(
         update={
             "avoid_rules": blueprint["avoid_rules"],
             "role_recipes": role_recipes,
+            "metrics_profiles": metrics_profiles,
             "few_shot_c_bars": merged_few_shots,
         }
     )
@@ -1053,6 +1103,23 @@ def get_genre(genre_id: str) -> GenrePack:
     if genre_id not in GENRES_BY_ID:
         raise ValueError(f"Unknown genre: {genre_id!r}")
     return GENRES_BY_ID[genre_id]
+
+
+def get_genre_metrics_profile(
+    genre: GenrePack | None,
+    role: MusicalRole | None,
+) -> GenreMetricsProfile | None:
+    """Return the numeric metrics profile for `(genre, role)`, or `None` if unset."""
+    if genre is None or role is None:
+        return None
+    cached = genre.metrics_profiles.get(role)
+    if cached is not None:
+        return cached
+    if role not in DEFAULT_ROLE_METRICS:
+        return None
+    blueprint = GENRE_BLUEPRINTS.get(genre.id)
+    override = blueprint.get("metrics_overrides", {}).get(role) if blueprint is not None else None
+    return _build_role_metrics_profile(role, genre.role_recipes, override)
 
 
 def transpose_bars_from_c(bars: BarTuples, target_key_root: str) -> BarTuples:
