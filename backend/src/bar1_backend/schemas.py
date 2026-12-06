@@ -1,5 +1,7 @@
 """Pydantic schemas for loop settings, tracks, AI generation, genres, references, and export."""
 
+from __future__ import annotations
+
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -18,6 +20,25 @@ from bar1_backend.catalog import (
     SwingGrid,
     SymbolicRole,
 )
+
+ChordSpice = Literal["classic", "lush", "adventurous"]
+ModeMatch = Literal["exact", "family", "other"]
+ChordTransform = Literal[
+    "simplify_triads",
+    "add_extensions",
+    "make_spicier",
+    "add_turnaround",
+    "darker_color",
+    "brighter_color",
+]
+ChordAlternativeCategory = Literal["color", "substitute", "borrowed", "leading"]
+ResyncMode = Literal["backing_only", "all"]
+
+
+def _validate_supported_key_root(value: str) -> str:
+    if value not in KEY_ROOTS:
+        raise ValueError(f"Unsupported key_root {value!r}; expected one of {KEY_ROOTS}")
+    return value
 
 
 class NoteEvent(BaseModel):
@@ -38,6 +59,7 @@ class TrackData(BaseModel):
     instrument_id: str
     prompt: str = Field(default="", max_length=1000)
     musical_summary: str = Field(default="", max_length=500)
+    role: MusicalRole | None = None
     notes: list[NoteEvent]
     bars: LoopBars = DEFAULT_LOOP_BARS
     muted: bool = False
@@ -80,9 +102,7 @@ class LoopSettings(BaseModel):
     @field_validator("key_root")
     @classmethod
     def validate_key_root(cls, value: str) -> str:
-        if value not in KEY_ROOTS:
-            raise ValueError(f"Unsupported key_root {value!r}; expected one of {KEY_ROOTS}")
-        return value
+        return _validate_supported_key_root(value)
 
     @field_validator("genre")
     @classmethod
@@ -197,28 +217,207 @@ class GenreSummary(BaseModel):
 
 
 class SuggestChordsRequest(BaseModel):
-    """Request a 4-bar or 8-bar chord progression tailored to genre and key."""
+    """Request a 4-bar or 8-bar chord progression tailored to genre, key, mode, and locks."""
 
     genre: str = "lofi_neosoul"
     key_root: str = "A"
     key_mode: KeyMode = "minor"
     bars: LoopBars = DEFAULT_LOOP_BARS
+    bpm: int = Field(default=110, ge=60, le=200)
     variation: int = Field(default=0, ge=0)
+    spice: ChordSpice | None = None
+    current_chords: list[str] | None = None
+    locked_bars: list[int] = Field(default_factory=list)
 
     @field_validator("key_root")
     @classmethod
     def validate_key_root(cls, value: str) -> str:
-        if value not in KEY_ROOTS:
-            raise ValueError(f"Unsupported key_root {value!r}")
-        return value
+        return _validate_supported_key_root(value)
+
+    @field_validator("locked_bars", mode="before")
+    @classmethod
+    def coerce_locked_bars(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class SuggestChordsResponse(BaseModel):
-    """Suggested 8-bar chord chart and pychord tone expansions."""
+    """Suggested 4-bar or 8-bar chord chart, pychord tone expansions, and metadata."""
 
     chords: list[str]
     chord_tones: list[str]
     genre_used: str
+    progression_id: str | None = None
+    title: str | None = None
+    feeling: str | None = None
+    roman_numerals: list[str] = Field(default_factory=list)
+    spice: ChordSpice = "lush"
+
+
+class ChordProgressionItem(BaseModel):
+    """Key-transposed, mode-ranked curated progression item returned by the library API."""
+
+    id: str
+    genre_id: str
+    title: str
+    feeling: str
+    mode: KeyMode
+    spice: ChordSpice
+    mode_match: ModeMatch
+    chords: list[str]
+    roman_numerals: list[str]
+
+
+class ChordLibraryResponse(BaseModel):
+    """Curated mode-ranked progression library for the requested genre, key, and bar count."""
+
+    genre_used: str
+    genre_inferred: bool
+    progressions: list[ChordProgressionItem]
+
+
+class TransformChordsRequest(BaseModel):
+    """Request a deterministic $0 spice restyling or transform across unlocked bars."""
+
+    genre: str = "auto"
+    key_root: str = "A"
+    key_mode: KeyMode = "minor"
+    bars: LoopBars = DEFAULT_LOOP_BARS
+    bpm: int = Field(default=110, ge=60, le=200)
+    chords: list[str]
+    locked_bars: list[int] = Field(default_factory=list)
+    spice: ChordSpice | None = None
+    transform: ChordTransform | None = None
+
+    @field_validator("key_root")
+    @classmethod
+    def validate_key_root(cls, value: str) -> str:
+        return _validate_supported_key_root(value)
+
+    @field_validator("locked_bars", mode="before")
+    @classmethod
+    def coerce_locked_bars(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+    @model_validator(mode="after")
+    def validate_transform_or_spice(self) -> TransformChordsRequest:
+        if self.spice is None and self.transform is None:
+            raise ValueError("Provide either 'spice' or 'transform'.")
+        return self
+
+
+class TransformChordsResponse(BaseModel):
+    """Deterministically transformed chord progression and pychord tone descriptions."""
+
+    chords: list[str]
+    chord_tones: list[str]
+    genre_used: str
+    transform_applied: str
+
+
+class ChordAlternativesRequest(BaseModel):
+    """Request context-aware per-bar harmonic substitution options."""
+
+    genre: str = "auto"
+    key_root: str = "A"
+    key_mode: KeyMode = "minor"
+    bars: LoopBars = DEFAULT_LOOP_BARS
+    bpm: int = Field(default=110, ge=60, le=200)
+    spice: ChordSpice = "lush"
+    chords: list[str]
+    bar_index: int = Field(ge=0, lt=8)
+
+    @field_validator("key_root")
+    @classmethod
+    def validate_key_root(cls, value: str) -> str:
+        return _validate_supported_key_root(value)
+
+    @model_validator(mode="after")
+    def validate_bar_index_within_bars(self) -> ChordAlternativesRequest:
+        if self.bar_index >= self.bars:
+            raise ValueError(f"bar_index ({self.bar_index}) must be less than bars ({self.bars}).")
+        return self
+
+
+class ChordAlternativeItem(BaseModel):
+    """Single per-bar chord substitution option."""
+
+    symbol: str
+    category: ChordAlternativeCategory
+    label: str
+
+
+class ChordAlternativesResponse(BaseModel):
+    """Ranked harmonic alternatives for one bar of the progression."""
+
+    bar_index: int
+    current_symbol: str
+    alternatives: list[ChordAlternativeItem]
+
+
+class ChordAssistRequest(BaseModel):
+    """Request Jev-routed or LLM-composed chord progression assistance."""
+
+    settings: LoopSettings
+    prompt: str = Field(min_length=1, max_length=1000)
+    spice: ChordSpice = "lush"
+    locked_bars: list[int] = Field(default_factory=list)
+    existing_tracks: list[TrackData] = Field(default_factory=list)
+    model: str | None = None
+    force_llm: bool = False
+
+    @field_validator("locked_bars", mode="before")
+    @classmethod
+    def coerce_locked_bars(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+
+class ChordAssistResponse(BaseModel):
+    """Assisted chord progression paired with mood metadata and routing telemetry."""
+
+    chords: list[str]
+    chord_tones: list[str]
+    genre_used: str
+    title: str
+    feeling: str
+    roman_numerals: list[str] = Field(default_factory=list)
+    progression_id: str | None = None
+    usage: UsageStats
+
+
+class DetectChordsRequest(BaseModel):
+    """Request chord detection from existing arrangement tracks."""
+
+    settings: LoopSettings
+    existing_tracks: list[TrackData] = Field(default_factory=list)
+
+
+class DetectChordsResponse(BaseModel):
+    """Detected per-bar chord symbols, tone descriptions, and non-empty bar count."""
+
+    chords: list[str]
+    chord_tones: list[str]
+    detected_count: int
+
+
+class ResyncTracksRequest(BaseModel):
+    """Request safe opt-in harmonic re-synchronization across existing tracks."""
+
+    settings: LoopSettings
+    tracks: list[TrackData] = Field(default_factory=list)
+    mode: ResyncMode = "backing_only"
+    model: str | None = None
+    reference_id: str | None = None
+
+
+class ResyncTracksResponse(BaseModel):
+    """Re-synced tracks paired with per-track outcome IDs, warnings, and usage telemetry."""
+
+    tracks: list[TrackData]
+    synced_track_ids: list[str] = Field(default_factory=list)
+    skipped_track_ids: list[str] = Field(default_factory=list)
+    failed_track_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    usage: UsageStats
 
 
 class SuggestIdeasRequest(BaseModel):

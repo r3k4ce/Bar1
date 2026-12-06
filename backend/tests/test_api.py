@@ -1443,3 +1443,761 @@ def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register(
         )
         crowding = [issue for issue in report.hard_issues if issue.category == "register_crowding"]
         assert crowding == [], f"Expected 0 register_crowding for {role}, got: {crowding}"
+
+
+def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
+    async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
+        return JevPlanResult(
+            instrument_id="electric_piano_1",
+            musical_role="chords",
+            density_label="Balanced",
+            prompt_tokens=60,
+            cost_usd=0.000002,
+            genre_id="lofi_neosoul",
+        )
+
+    async def fake_gen(self, **_kwargs):
+        return _sample_track(), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=200,
+            completion_tokens=60,
+            total_tokens=260,
+            cost_usd=0.00005,
+        )
+
+    async def fake_classify(self, target_track, refinement_prompt):
+        return JevRefineDecision(
+            is_deterministic=True,
+            transform="transpose_up_octave",
+            noul_probability=0.95,
+            transform_confidence=0.92,
+            prompt_tokens=40,
+            cost_usd=0.000002,
+        )
+
+    async def fake_extend(self, target_track, **_kwargs):
+        extended_notes = [
+            *target_track.notes,
+            NoteEvent(midi=64, pitch="E4", start_beat=16.0, duration_beats=2.0, velocity=80),
+        ]
+        return target_track.model_copy(update={"bars": 8, "notes": extended_notes}), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=300,
+            completion_tokens=80,
+            total_tokens=380,
+            cost_usd=0.00008,
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
+    monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
+    monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
+
+    client = TestClient(app)
+
+    gen_res = client.post(
+        "/api/tracks/generate",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "prompt": "warm rhodes backing",
+            "instrument_id": None,
+            "existing_tracks": [],
+        },
+    )
+    assert gen_res.status_code == 200
+    assert gen_res.json()["track"]["role"] == "chords"
+
+    legacy_track = _sample_track().model_dump()
+    assert legacy_track["role"] is None
+    refine_det_res = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "target_track": legacy_track,
+            "refinement_prompt": "move up an octave",
+            "other_tracks": [],
+        },
+    )
+    assert refine_det_res.status_code == 200
+    assert refine_det_res.json()["track"]["role"] == "chords"
+
+    async def fake_classify_none(self, target_track, refinement_prompt):
+        return None
+
+    async def fake_refine_llm(self, target_track, **_kwargs):
+        return target_track.model_copy(update={"musical_summary": "Refined"}), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=200,
+            completion_tokens=50,
+            total_tokens=250,
+            cost_usd=0.00004,
+        )
+
+    monkeypatch.setattr(JevClient, "classify_refinement", fake_classify_none)
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_llm)
+    refine_llm_res = client.post(
+        "/api/tracks/refine",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "target_track": legacy_track,
+            "refinement_prompt": "make it a lead hook",
+            "other_tracks": [],
+        },
+    )
+    assert refine_llm_res.status_code == 200
+    assert refine_llm_res.json()["track"]["role"] == "melody"
+
+    extend_res = client.post(
+        "/api/tracks/extend",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 8},
+            "target_track": legacy_track,
+            "other_tracks": [],
+        },
+    )
+    assert extend_res.status_code == 200
+    assert extend_res.json()["track"]["role"] == "chords"
+
+    compose_res = client.post(
+        "/api/tracks/compose",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "role": "bass",
+            "existing_tracks": [],
+            "variation": 0,
+        },
+    )
+    assert compose_res.status_code == 200
+    assert compose_res.json()["track"]["role"] == "bass"
+
+
+def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
+    from bar1_backend.chord_engine import validate_chord_bar
+
+    client = TestClient(app)
+
+    # 1. GET /api/chords/library (known genre + auto)
+    lib_known = client.get(
+        "/api/chords/library",
+        params={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "bpm": 90,
+        },
+    )
+    assert lib_known.status_code == 200
+    known_body = lib_known.json()
+    assert known_body["genre_used"] == "lofi_neosoul"
+    assert known_body["genre_inferred"] is False
+    assert len(known_body["progressions"]) == 6
+    assert known_body["progressions"][0]["mode_match"] == "exact"
+    assert all(len(item["chords"]) == 4 for item in known_body["progressions"])
+
+    lib_auto = client.get(
+        "/api/chords/library",
+        params={"genre": "auto", "key_root": "D", "key_mode": "minor", "bars": 8, "bpm": 138},
+    )
+    assert lib_auto.status_code == 200
+    auto_body = lib_auto.json()
+    assert auto_body["genre_used"] == "classic_trance"
+    assert auto_body["genre_inferred"] is True
+    assert len(auto_body["progressions"]) == 6
+    assert all(len(item["chords"]) == 8 for item in auto_body["progressions"])
+
+    # 2. POST /api/chords/suggest with bpm (auto), locked_bars, and out-of-range lock indices
+    suggest_auto = client.post(
+        "/api/chords/suggest",
+        json={
+            "genre": "auto",
+            "key_root": "D",
+            "key_mode": "minor",
+            "bars": 4,
+            "bpm": 138,
+            "variation": 0,
+        },
+    )
+    assert suggest_auto.status_code == 200
+    auto_suggest_body = suggest_auto.json()
+    assert auto_suggest_body["genre_used"] == "classic_trance"
+    assert auto_suggest_body["progression_id"] is not None
+    assert auto_suggest_body["title"]
+    assert auto_suggest_body["feeling"]
+    assert len(auto_suggest_body["roman_numerals"]) == 4
+    assert auto_suggest_body["spice"] in {"classic", "lush", "adventurous"}
+
+    suggest_locked = client.post(
+        "/api/chords/suggest",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "C",
+            "key_mode": "minor",
+            "bars": 4,
+            "bpm": 90,
+            "variation": 1,
+            "spice": "lush",
+            "current_chords": ["Cm9", "Fm7", "Bb7", "Ebmaj7"],
+            "locked_bars": [0, 5, 99],
+        },
+    )
+    assert suggest_locked.status_code == 200
+    locked_body = suggest_locked.json()
+    assert locked_body["chords"][0] == "Cm9"
+    assert len(locked_body["chords"]) == 4
+    assert len(locked_body["chord_tones"]) == 4
+
+    # 3. POST /api/chords/transform preserving locked bars (spice & transform + validation)
+    tx_res = client.post(
+        "/api/chords/transform",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "chords": ["Am", "F", "Dm", "E"],
+            "locked_bars": [0, 2],
+            "spice": "adventurous",
+        },
+    )
+    assert tx_res.status_code == 200
+    tx_body = tx_res.json()
+    assert tx_body["genre_used"] == "lofi_neosoul"
+    assert tx_body["chords"][0] == "Am"
+    assert tx_body["chords"][2] == "Dm"
+    assert len(tx_body["chords"]) == 4
+    assert len(tx_body["chord_tones"]) == 4
+    assert tx_body["transform_applied"] == "adventurous"
+
+    tx_simplify_res = client.post(
+        "/api/chords/transform",
+        json={
+            "genre": "auto",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "bpm": 138,
+            "chords": ["Am9", "Fmaj9", "Dm9", "E7#9"],
+            "locked_bars": [0],
+            "transform": "simplify_triads",
+        },
+    )
+    assert tx_simplify_res.status_code == 200
+    assert tx_simplify_res.json()["genre_used"] == "classic_trance"
+    assert tx_simplify_res.json()["chords"][0] == "Am9"
+    assert tx_simplify_res.json()["transform_applied"] == "simplify_triads"
+
+    tx_missing_res = client.post(
+        "/api/chords/transform",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "chords": ["Am", "F", "Dm", "E"],
+        },
+    )
+    assert tx_missing_res.status_code == 422
+
+    # 4. POST /api/chords/alternatives (normal, invalid/blank bars, and out-of-range bar_index)
+    alt_res = client.post(
+        "/api/chords/alternatives",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "spice": "adventurous",
+            "chords": ["Am9", "Fmaj9", "Dm9", "E7#9"],
+            "bar_index": 3,
+        },
+    )
+    assert alt_res.status_code == 200
+    alt_body = alt_res.json()
+    assert alt_body["bar_index"] == 3
+    assert alt_body["current_symbol"] == "E7#9"
+    assert 4 <= len(alt_body["alternatives"]) <= 6
+    assert all(item["symbol"] != "E7#9" for item in alt_body["alternatives"])
+    assert all(validate_chord_bar(item["symbol"]) for item in alt_body["alternatives"])
+
+    alt_oob_res = client.post(
+        "/api/chords/alternatives",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "spice": "lush",
+            "chords": ["Am9", "Fmaj9", "Dm9", "E7#9"],
+            "bar_index": 4,
+        },
+    )
+    assert alt_oob_res.status_code == 422
+
+    alt_invalid_res = client.post(
+        "/api/chords/alternatives",
+        json={
+            "genre": "lofi_neosoul",
+            "key_root": "A",
+            "key_mode": "minor",
+            "bars": 4,
+            "spice": "lush",
+            "chords": ["Am9", "Xyz?", "", "E7#9"],
+            "bar_index": 1,
+        },
+    )
+    assert alt_invalid_res.status_code == 200
+    assert 4 <= len(alt_invalid_res.json()["alternatives"]) <= 6
+
+    # 5. POST /api/chords/detect
+    chord_track = TrackData(
+        id="t-detect",
+        name="Keys",
+        instrument_id="electric_piano_1",
+        prompt="chords",
+        bars=4,
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=4.0, velocity=82),
+            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=64, pitch="E4", start_beat=0.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=53, pitch="F3", start_beat=4.0, duration_beats=4.0, velocity=82),
+            NoteEvent(midi=57, pitch="A3", start_beat=4.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=60, pitch="C4", start_beat=4.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=50, pitch="D3", start_beat=8.0, duration_beats=4.0, velocity=82),
+            NoteEvent(midi=53, pitch="F3", start_beat=8.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=57, pitch="A3", start_beat=8.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=52, pitch="E3", start_beat=12.0, duration_beats=4.0, velocity=82),
+            NoteEvent(midi=56, pitch="G#3", start_beat=12.0, duration_beats=4.0, velocity=80),
+            NoteEvent(midi=59, pitch="B3", start_beat=12.0, duration_beats=4.0, velocity=80),
+        ],
+    )
+    detect_res = client.post(
+        "/api/chords/detect",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+            "existing_tracks": [chord_track.model_dump()],
+        },
+    )
+    assert detect_res.status_code == 200
+    detect_body = detect_res.json()
+    assert detect_body["detected_count"] == 4
+    assert len(detect_body["chords"]) == 4
+    assert len(detect_body["chord_tones"]) == 4
+    assert all(validate_chord_bar(sym) for sym in detect_body["chords"])
+
+
+def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) -> None:
+    from bar1_backend.chord_engine import CHORD_PROGRESSIONS
+    from bar1_backend.jev import JevChordDecision
+    from bar1_backend.openrouter import ComposedChordsResult
+
+    house_presets = [p for p in CHORD_PROGRESSIONS if p.genre_id == "deep_house"]
+    chosen_preset = house_presets[0]
+
+    # (a) Jev pick_curated with genre="auto" (2nd pick_chord_preset call + $0 LLM)
+    async def fake_plan_curated(
+        self,
+        settings,
+        prompt,
+        spice,
+        locked_bars,
+        existing_tracks,
+        candidate_presets=None,
+    ):
+        return JevChordDecision(
+            route="pick_curated",
+            genre_id=None,
+            preset_id=None,
+            transform=None,
+            route_confidence=0.88,
+            prompt_tokens=120,
+            cost_usd=0.000005,
+        )
+
+    seen_pick_genre: list[str] = []
+
+    async def fake_pick_preset(self, settings, prompt, spice, candidate_presets):
+        seen_pick_genre.append(candidate_presets[0].genre_id)
+        target = candidate_presets[0]
+        return target.id, 0.91, 80, 0.000003
+
+    async def fail_compose(*_args, **_kwargs):
+        raise AssertionError("compose_chords should not be called for deterministic Jev routes")
+
+    monkeypatch.setattr(JevClient, "plan_chord_assist", fake_plan_curated)
+    monkeypatch.setattr(JevClient, "pick_chord_preset", fake_pick_preset)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
+
+    client = TestClient(app)
+    curated_res = client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "warm club groove",
+            "spice": "lush",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert curated_res.status_code == 200
+    curated_body = curated_res.json()
+    assert seen_pick_genre == ["deep_house"]
+    assert curated_body["genre_used"] == "deep_house"
+    assert curated_body["progression_id"] == chosen_preset.id
+    assert curated_body["usage"]["routed_via"] == "jev_deterministic"
+    assert curated_body["usage"]["completion_tokens"] == 0
+    assert curated_body["usage"]["prompt_tokens"] == 200
+    assert len(curated_body["chords"]) == 4
+    assert len(curated_body["chord_tones"]) == 4
+
+    # (b) Jev deterministic_transform applies transform in place preserving locked bars
+    async def fake_plan_transform(
+        self,
+        settings,
+        prompt,
+        spice,
+        locked_bars,
+        existing_tracks,
+        candidate_presets=None,
+    ):
+        return JevChordDecision(
+            route="deterministic_transform",
+            genre_id=None,
+            preset_id=None,
+            transform="add_turnaround",
+            route_confidence=0.92,
+            prompt_tokens=95,
+            cost_usd=0.000004,
+        )
+
+    monkeypatch.setattr(JevClient, "plan_chord_assist", fake_plan_transform)
+    tx_res = client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 96,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+                "chords": ["Am9", "Fmaj9", "Dm9", "Em7"],
+            },
+            "prompt": "add a jazzy turnaround on the last bar",
+            "spice": "lush",
+            "locked_bars": [0, 1],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert tx_res.status_code == 200
+    tx_body = tx_res.json()
+    assert tx_body["chords"][:2] == ["Am9", "Fmaj9"]
+    assert tx_body["chords"][3] != "Em7"
+    assert tx_body["usage"]["routed_via"] == "jev_deterministic"
+    assert tx_body["usage"]["completion_tokens"] == 0
+    assert tx_body["usage"]["jev_action"] == "add_turnaround"
+
+    # (c) force_llm=True bypasses curated/transform and invokes compose_chords
+    monkeypatch.setattr(JevClient, "plan_chord_assist", fake_plan_curated)
+
+    async def fake_compose_chords(
+        self,
+        settings,
+        prompt,
+        spice,
+        locked_bars,
+        existing_tracks,
+        model=None,
+        genre=None,
+    ):
+        assert locked_bars == [0]
+        return (
+            ComposedChordsResult(
+                title="Midnight Haze",
+                feeling="Smoky custom nocturnal cadence",
+                chords=["Am9", "D13", "Fmaj9", "E7#9"],
+                roman_numerals=["i9", "IV13", "VImaj9", "V7#9"],
+            ),
+            UsageStats(
+                model=model or "deepseek/deepseek-v4.1-flash",
+                prompt_tokens=320,
+                completion_tokens=70,
+                total_tokens=390,
+                cost_usd=0.00012,
+                routed_via="llm",
+            ),
+        )
+
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fake_compose_chords)
+    llm_res = client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+                "chords": ["Am9", "Fmaj9", "Dm9", "E7#9"],
+            },
+            "prompt": "custom smoky noir bridge",
+            "spice": "adventurous",
+            "locked_bars": [0],
+            "existing_tracks": [],
+            "model": "qwen/qwen3.8-flash",
+            "force_llm": True,
+        },
+    )
+    assert llm_res.status_code == 200
+    llm_body = llm_res.json()
+    assert llm_body["chords"] == ["Am9", "D13", "Fmaj9", "E7#9"]
+    assert llm_body["title"] == "Midnight Haze"
+    assert llm_body["progression_id"] is None
+    assert llm_body["usage"]["routed_via"] in {"jev_assisted_llm", "llm"}
+    assert llm_body["usage"]["completion_tokens"] == 70
+
+    # (d) force_llm=True with explicit genre calls compose_chords directly (routed_via="llm")
+    llm_explicit_res = client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 96,
+                "bars": 4,
+                "genre": "lofi_neosoul",
+                "chords": ["Am9", "Fmaj9", "Dm9", "E7#9"],
+            },
+            "prompt": "late night Rhodes walkdown",
+            "spice": "lush",
+            "locked_bars": [0],
+            "existing_tracks": [],
+            "force_llm": True,
+        },
+    )
+    assert llm_explicit_res.status_code == 200
+    assert llm_explicit_res.json()["genre_used"] == "lofi_neosoul"
+    assert llm_explicit_res.json()["usage"]["routed_via"] == "llm"
+
+
+def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch) -> None:
+    chords_track = TrackData(
+        id="t-chords",
+        name="Main Keys",
+        instrument_id="electric_piano_1",
+        prompt="warm neo-soul chords",
+        musical_summary="Am9 comping",
+        role="chords",
+        bars=4,
+        muted=True,
+        volume=0.65,
+        notes=[NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=4.0, velocity=80)],
+    )
+    bass_track = TrackData(
+        id="t-bass",
+        name="Sub Pocket",
+        instrument_id="electric_bass_finger",
+        prompt="pocket bassline",
+        musical_summary="A2 root bass",
+        role="bass",
+        bars=8,
+        solo=True,
+        volume=0.90,
+        notes=[NoteEvent(midi=45, pitch="A2", start_beat=16.0, duration_beats=1.0, velocity=92)],
+    )
+    pizz_orig_notes = [
+        NoteEvent(midi=64, pitch="E4", start_beat=0.5, duration_beats=0.5, velocity=84),
+        NoteEvent(midi=67, pitch="G4", start_beat=1.5, duration_beats=0.5, velocity=82),
+    ]
+    pizz_track = TrackData(
+        id="t-pizz",
+        name="Pizzicato Pluck",
+        instrument_id="pizzicato_strings",
+        prompt="bouncy ostinato",
+        musical_summary="Plucked pattern",
+        role=None,
+        bars=4,
+        notes=pizz_orig_notes,
+    )
+    melody_orig_notes = [
+        NoteEvent(midi=72, pitch="C5", start_beat=0.0, duration_beats=1.0, velocity=90),
+    ]
+    melody_track = TrackData(
+        id="t-melody",
+        name="Lead Hook",
+        instrument_id="lead_2_sawtooth",
+        prompt="singing top-line melody",
+        musical_summary="Am hook",
+        role="melody",
+        bars=4,
+        notes=melody_orig_notes,
+    )
+    new_settings = {
+        "key_root": "C",
+        "key_mode": "major",
+        "bpm": 96,
+        "bars": 4,
+        "genre": "lofi_neosoul",
+        "chords": ["Cmaj9", "Am9", "Dm9", "G13"],
+    }
+    tracks_payload = [
+        chords_track.model_dump(),
+        bass_track.model_dump(),
+        pizz_track.model_dump(),
+        melody_track.model_dump(),
+    ]
+
+    client = TestClient(app)
+
+    # 1. mode="backing_only" without API key -> syncs chords (4 bars) & bass (8 bars) at $0;
+    # skips unclassified pizzicato_strings and melody.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    backing_res = client.post(
+        "/api/tracks/resync",
+        json={"settings": new_settings, "tracks": tracks_payload, "mode": "backing_only"},
+    )
+    assert backing_res.status_code == 200
+    backing_body = backing_res.json()
+    assert backing_body["synced_track_ids"] == ["t-chords", "t-bass"]
+    assert backing_body["skipped_track_ids"] == ["t-pizz", "t-melody"]
+    assert backing_body["failed_track_ids"] == []
+    assert backing_body["warnings"] == []
+    assert backing_body["usage"]["cost_usd"] == 0.0
+    assert backing_body["usage"]["routed_via"] == "symbolic_engine"
+
+    resynced_by_id = {item["id"]: item for item in backing_body["tracks"]}
+    assert resynced_by_id["t-chords"]["bars"] == 4
+    assert resynced_by_id["t-chords"]["name"] == "Main Keys"
+    assert resynced_by_id["t-chords"]["muted"] is True
+    assert resynced_by_id["t-chords"]["volume"] == 0.65
+    assert resynced_by_id["t-chords"]["role"] == "chords"
+    assert all(n["start_beat"] < 16.0 for n in resynced_by_id["t-chords"]["notes"])
+
+    assert resynced_by_id["t-bass"]["bars"] == 8
+    assert resynced_by_id["t-bass"]["name"] == "Sub Pocket"
+    assert resynced_by_id["t-bass"]["solo"] is True
+    assert resynced_by_id["t-bass"]["volume"] == 0.90
+    assert resynced_by_id["t-bass"]["role"] == "bass"
+    assert any(n["start_beat"] >= 16.0 for n in resynced_by_id["t-bass"]["notes"])
+
+    assert resynced_by_id["t-pizz"]["notes"] == [n.model_dump() for n in pizz_orig_notes]
+    assert resynced_by_id["t-melody"]["notes"] == [n.model_dump() for n in melody_orig_notes]
+
+    # 2. mode="all" with missing OPENROUTER_API_KEY -> HTTP 503 up front
+    missing_key_res = client.post(
+        "/api/tracks/resync",
+        json={"settings": new_settings, "tracks": tracks_payload, "mode": "all"},
+    )
+    assert missing_key_res.status_code == 503
+
+    # 3. mode="all" partial failure -> 200 with failed ID, warnings, and original notes preserved
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    updated_melody_notes = [
+        NoteEvent(midi=76, pitch="E5", start_beat=0.0, duration_beats=2.0, velocity=94),
+        NoteEvent(midi=74, pitch="D5", start_beat=4.0, duration_beats=2.0, velocity=90),
+    ]
+
+    async def fake_refine_partial(
+        self,
+        settings,
+        target_track,
+        refinement_prompt,
+        other_tracks,
+        **_kwargs,
+    ):
+        other_by_id = {track.id: track for track in other_tracks}
+        assert len(other_by_id["t-chords"].notes) > 1
+        assert any(n.start_beat >= 16.0 for n in other_by_id["t-bass"].notes)
+        if target_track.id == "t-pizz":
+            raise OpenRouterRequestError("Upstream timeout on pizzicato")
+        return target_track.model_copy(
+            update={"notes": updated_melody_notes, "musical_summary": "Updated Cmaj9 melody"}
+        ), UsageStats(
+            model="deepseek/deepseek-v4.1-flash",
+            prompt_tokens=260,
+            completion_tokens=65,
+            total_tokens=325,
+            cost_usd=0.00009,
+            routed_via="llm",
+        )
+
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_partial)
+    partial_res = client.post(
+        "/api/tracks/resync",
+        json={"settings": new_settings, "tracks": tracks_payload, "mode": "all"},
+    )
+    assert partial_res.status_code == 200
+    partial_body = partial_res.json()
+    assert partial_body["synced_track_ids"] == ["t-chords", "t-bass", "t-melody"]
+    assert partial_body["skipped_track_ids"] == []
+    assert partial_body["failed_track_ids"] == ["t-pizz"]
+    assert len(partial_body["warnings"]) == 1
+    assert "Pizzicato Pluck" in partial_body["warnings"][0]
+
+    partial_by_id = {item["id"]: item for item in partial_body["tracks"]}
+    assert partial_by_id["t-pizz"]["notes"] == [n.model_dump() for n in pizz_orig_notes]
+    assert partial_by_id["t-melody"]["notes"] == [n.model_dump() for n in updated_melody_notes]
+    assert partial_by_id["t-melody"]["role"] == "melody"
+    assert partial_body["usage"]["total_tokens"] == 325
+
+    # 4. mode="all" where every attempted track fails -> HTTP 502
+    async def fake_refine_all_fail(self, **_kwargs):
+        raise OpenRouterRequestError("All upstream calls failed")
+
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_all_fail)
+    all_fail_res = client.post(
+        "/api/tracks/resync",
+        json={
+            "settings": new_settings,
+            "tracks": [pizz_track.model_dump(), melody_track.model_dump()],
+            "mode": "all",
+        },
+    )
+    assert all_fail_res.status_code == 502
+
+    # 5. mode="all" where every attempted track fails parsing -> HTTP 422
+    async def fake_refine_parse_fail(self, **_kwargs):
+        raise GenerationParseError("Bad model JSON")
+
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_parse_fail)
+    parse_fail_res = client.post(
+        "/api/tracks/resync",
+        json={
+            "settings": new_settings,
+            "tracks": [melody_track.model_dump()],
+            "mode": "all",
+        },
+    )
+    assert parse_fail_res.status_code == 422
+
+    # 6. Symbolic dependency order (arp supplied before bass and chords) preserves order & roles
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    arp_track = TrackData(
+        id="t-arp",
+        name="Top Arp",
+        instrument_id="vibraphone",
+        prompt="shimmering arp",
+        role="arp",
+        bars=4,
+        notes=[NoteEvent(midi=72, pitch="C5", start_beat=0.0, duration_beats=0.5, velocity=78)],
+    )
+    dep_res = client.post(
+        "/api/tracks/resync",
+        json={
+            "settings": new_settings,
+            "tracks": [arp_track.model_dump(), bass_track.model_dump(), chords_track.model_dump()],
+            "mode": "backing_only",
+        },
+    )
+    assert dep_res.status_code == 200
+    dep_body = dep_res.json()
+    assert [t["id"] for t in dep_body["tracks"]] == ["t-arp", "t-bass", "t-chords"]
+    assert dep_body["synced_track_ids"] == ["t-arp", "t-bass", "t-chords"]
+    assert all(len(t["notes"]) > 0 for t in dep_body["tracks"])
