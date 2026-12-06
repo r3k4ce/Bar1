@@ -28,6 +28,7 @@ from bar1_backend.catalog import (
     SymbolicRole,
     get_instrument,
 )
+from bar1_backend.chord_engine import ChordSpice, validate_chord_bar
 from bar1_backend.critic import (
     CLAMPABLE_CATEGORIES,
     CriticReport,
@@ -36,12 +37,19 @@ from bar1_backend.critic import (
     infer_role_from_instrument,
     score_melodic_craft,
 )
-from bar1_backend.genres import GenrePack, resolve_musical_role, suggest_chord_progression
+from bar1_backend.genres import (
+    GENRES_BY_ID,
+    GenrePack,
+    resolve_musical_role,
+    suggest_chord_progression,
+)
 from bar1_backend.melody_compiler import compile_melody_blueprint, parse_melody_blueprint
 from bar1_backend.prompts import (
+    CHORD_SYSTEM_PROMPT,
     EXTEND_SYSTEM_PROMPT,
     SUGGESTIONS_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
+    build_chord_assist_user_prompt,
     build_extend_user_prompt,
     build_generate_user_prompt,
     build_refine_user_prompt,
@@ -94,6 +102,15 @@ class _RawGeneratedTrack(BaseModel):
 class _RawExtendedTrack(BaseModel):
     musical_summary: str = ""
     bars: dict[str, Any]
+
+
+class ComposedChordsResult(BaseModel):
+    """Validated chord progression composed by OpenRouter LLM."""
+
+    title: str
+    feeling: str
+    chords: list[str]
+    roman_numerals: list[str]
 
 
 _VALID_REASONING_EFFORTS: frozenset[str] = frozenset({"none", "minimal", "low", "medium", "high"})
@@ -1256,3 +1273,129 @@ class OpenRouterClient:
         payload = await self._post_completion(chosen_model, messages)
         raw_text = _coerce_message_text(payload)
         return self._parse_suggestions_response(raw_text, exclude_labels=clean_excluded)
+
+    def _parse_and_validate_chords(
+        self,
+        raw_text: str,
+        *,
+        settings: LoopSettings,
+        locked_set: set[int],
+    ) -> ComposedChordsResult:
+        raw_obj = extract_json_object(raw_text)
+        try:
+            parsed = ComposedChordsResult.model_validate(raw_obj)
+        except ValidationError as exc:
+            raise GenerationParseError(str(exc)) from exc
+
+        title = parsed.title.strip()[:120] or "Custom Progression"
+        feeling = parsed.feeling.strip()[:300] or "Tailored harmonic progression."
+        chords = [symbol.strip() for symbol in parsed.chords]
+        roman_numerals = [numeral.strip() for numeral in parsed.roman_numerals]
+
+        violations: list[str] = []
+        if len(chords) != settings.bars:
+            violations.append(f"Expected exactly {settings.bars} chords, got {len(chords)}.")
+        if len(roman_numerals) != settings.bars:
+            violations.append(
+                f"Expected exactly {settings.bars} roman_numerals, got {len(roman_numerals)}."
+            )
+
+        for idx in sorted(locked_set):
+            if idx < len(settings.chords) and settings.chords[idx].strip():
+                expected = settings.chords[idx].strip()
+                actual = chords[idx] if idx < len(chords) else ""
+                if actual != expected:
+                    violations.append(
+                        f"Bar {idx + 1} is locked and must remain verbatim {expected!r}, "
+                        f"got {actual!r}."
+                    )
+
+        for idx, bar_symbol in enumerate(chords):
+            if not validate_chord_bar(bar_symbol):
+                violations.append(
+                    f"Bar {idx + 1} chord {bar_symbol!r} is invalid; use a standard pychord "
+                    "symbol (no '7alt', 'Maj7', or '6/9') or 'A | B' split."
+                )
+
+        if violations:
+            raise GenerationParseError("; ".join(violations))
+
+        return ComposedChordsResult(
+            title=title,
+            feeling=feeling,
+            chords=chords,
+            roman_numerals=roman_numerals,
+        )
+
+    async def compose_chords(
+        self,
+        settings: LoopSettings,
+        prompt: str,
+        spice: ChordSpice,
+        locked_bars: list[int],
+        existing_tracks: list[TrackData],
+        model: str | None = None,
+        genre: GenrePack | None = None,
+    ) -> tuple[ComposedChordsResult, UsageStats]:
+        """Compose a validated 4-bar or 8-bar chord progression with 1-shot repair retry."""
+        chosen_model = (model or "").strip() or self._config.default_model
+        loop_bars = settings.bars
+        locked_set = {idx for idx in locked_bars if 0 <= idx < loop_bars}
+        if len(locked_set) == loop_bars and all(
+            idx < len(settings.chords) and settings.chords[idx].strip()
+            for idx in range(loop_bars)
+        ):
+            locked_chords = [settings.chords[idx].strip() for idx in range(loop_bars)]
+            return (
+                ComposedChordsResult(
+                    title="Locked Progression",
+                    feeling="All bars locked by user.",
+                    chords=locked_chords,
+                    roman_numerals=[""] * loop_bars,
+                ),
+                UsageStats(model=chosen_model, routed_via="llm"),
+            )
+
+        resolved_genre = genre or (
+            GENRES_BY_ID.get(settings.genre) if settings.genre != "auto" else None
+        )
+        user_prompt = build_chord_assist_user_prompt(
+            settings=settings,
+            prompt=prompt,
+            spice=spice,
+            locked_bars=sorted(locked_set),
+            existing_tracks=existing_tracks,
+            genre=resolved_genre,
+        )
+        messages: list[dict[str, str]] = [
+            {"role": "system", "content": CHORD_SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        payload = await self._post_completion(chosen_model, messages)
+        raw_text = _coerce_message_text(payload)
+        usage = _parse_usage(chosen_model, payload)
+
+        try:
+            result = self._parse_and_validate_chords(
+                raw_text, settings=settings, locked_set=locked_set
+            )
+            return result, usage
+        except GenerationParseError as exc:
+            repair_prompt = (
+                f"Your previous JSON failed chord validation: {exc}\n"
+                f"Return ONLY corrected valid JSON with exact length {loop_bars} for both "
+                "'chords' and 'roman_numerals', preserving all locked bars verbatim and using "
+                "only valid standard chord symbols (no '7alt', 'Maj7', or '6/9')."
+            )
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": raw_text},
+                {"role": "user", "content": repair_prompt},
+            ]
+            repair_payload = await self._post_completion(chosen_model, repair_messages)
+            repair_text = _coerce_message_text(repair_payload)
+            total_usage = _merge_usage(usage, _parse_usage(chosen_model, repair_payload))
+            repaired_result = self._parse_and_validate_chords(
+                repair_text, settings=settings, locked_set=locked_set
+            )
+            return repaired_result, total_usage

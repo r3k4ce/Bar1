@@ -17,6 +17,7 @@ from bar1_backend.catalog import (
     MusicalRole,
     infer_role_from_instrument,
 )
+from bar1_backend.chord_engine import ChordSpice
 from bar1_backend.genres import (
     GENRES_BY_ID,
     GenrePack,
@@ -604,4 +605,106 @@ def build_suggestions_user_prompt(
         f"Existing layers:\n{layers_block}"
         f"{exclude_section}\n"
         "Suggest 4 complementary next-layer ideas as JSON."
+    )
+
+
+CHORD_SYSTEM_PROMPT = """You are a seasoned session arranger and music theorist composing a \
+4-bar or 8-bar chord progression in 4/4 time.
+
+Return ONLY valid JSON (no markdown, no explanation) matching this exact schema:
+{
+  "title": "Short evocative progression title (2-5 words)",
+  "feeling": "1 concise sentence describing the harmonic color and emotional arc",
+  "chords": ["Am9", "Fmaj7", "Dm9", "E7#9"],
+  "roman_numerals": ["i9", "VImaj7", "iv9", "V7#9"]
+}
+
+Rules:
+1. Exact bar count: both "chords" and "roman_numerals" MUST contain the exact requested \
+number of bars (4 or 8), with 1-to-1 correspondence.
+2. Chord symbols (strict validator compatibility):
+   - Every bar in "chords" must use standard ASCII chord symbols parseable by pychord and \
+Bar1's voicing engine (e.g., "Am9", "Fmaj7", "Dm9", "G13", "Bm7b5", "E7#9", "E7b9", \
+"G7#5", "G7b13", "C69", "Dsus4", "C/E").
+   - Half-bar splits: at most 2 chords per bar separated by " | " (e.g., "Bm7b5 | E7b9").
+   - Avoid rejected non-standard spellings in "chords": NEVER output "7alt", uppercase \
+"Maj7" (use lowercase "maj7"/"maj9"), "6/9" (use "69"), or unicode symbols like "ø" or \
+"Δ" (use "m7b5" and "maj7").
+3. Locked bars: if any bar is marked LOCKED, copy its chord symbol verbatim at that exact \
+bar position.
+4. Musical craft: honor the requested Key, Mode, Tempo, Genre harmonic rules, and Spice \
+level, with smooth voice-leading and a clear cadence/turnaround at the end of the loop."""
+
+_CHORD_SPICE_GUIDANCE: dict[ChordSpice, str] = {
+    "classic": "Classic — clean diatonic triads, 7ths, and straightforward functional cadences.",
+    "lush": "Lush — warm 9ths, 11ths, 13ths, maj9/m9 colors, and smooth voice-leading.",
+    "adventurous": (
+        "Adventurous — rich extensions, modal mixture/borrowed chords, altered dominants "
+        "(7#9, 7b9, 7#5, 7b13), and tasteful half-bar 'A | B' turnarounds."
+    ),
+}
+
+
+def build_chord_assist_user_prompt(
+    settings: LoopSettings,
+    prompt: str,
+    spice: ChordSpice,
+    locked_bars: list[int],
+    existing_tracks: list[TrackData],
+    genre: GenrePack | None = None,
+) -> str:
+    """Build the user prompt for LLM chord progression composition with bar locks."""
+    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
+    bars = settings.bars
+    locked_set = {idx for idx in locked_bars if 0 <= idx < bars}
+
+    genre_lines = ""
+    if genre is not None:
+        genre_lines = f"\nGenre ({genre.label}) harmonic rules: {genre.harmonic_rules}"
+        if genre.avoid_rules.strip():
+            genre_lines += f"\nGenre avoid rules: {genre.avoid_rules}"
+
+    spice_desc = _CHORD_SPICE_GUIDANCE[spice]
+
+    chart_lines: list[str] = []
+    for idx in range(bars):
+        current = settings.chords[idx].strip() if idx < len(settings.chords) else ""
+        display = current or "(empty)"
+        if idx in locked_set and current:
+            chart_lines.append(f"- Bar {idx + 1} (LOCKED - keep verbatim): {display}")
+        elif idx in locked_set:
+            chart_lines.append(f"- Bar {idx + 1} (LOCKED): {display}")
+        else:
+            chart_lines.append(f"- Bar {idx + 1} (editable): {display}")
+
+    lock_note = (
+        f"\nLocked bar indices (0-based): {sorted(locked_set)}. "
+        "You MUST preserve every LOCKED bar's chord string verbatim at its exact position."
+        if locked_set
+        else ""
+    )
+
+    if existing_tracks:
+        track_lines: list[str] = []
+        for idx, track in enumerate(existing_tracks, start=1):
+            inst = INSTRUMENTS_BY_ID.get(track.instrument_id)
+            inst_desc = inst.label if inst is not None else track.instrument_id
+            detail = (track.musical_summary or track.prompt or "no summary").strip()
+            track_lines.append(
+                f"{idx}. {track.name} [{inst_desc}, {track.bars} bars, "
+                f"{len(track.notes)} notes]: {detail}"
+            )
+        tracks_block = "\n".join(track_lines)
+    else:
+        tracks_block = "None yet."
+
+    return (
+        f"Loop settings: Key = {settings.key_root} {mode_label}, "
+        f"Tempo = {settings.bpm} BPM, {bars} bars of 4/4 "
+        f"(return exactly {bars} chords and {bars} roman_numerals)."
+        f"{genre_lines}\n"
+        f"Harmonic spice level ({spice}): {spice_desc}\n\n"
+        "Current chord slots:\n" + "\n".join(chart_lines) + f"{lock_note}\n\n"
+        f"Existing tracks:\n{tracks_block}\n\n"
+        f"User request: {prompt.strip()}"
     )

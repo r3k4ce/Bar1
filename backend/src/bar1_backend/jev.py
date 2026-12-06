@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, cast
 
 import httpx
 
@@ -15,6 +15,7 @@ from bar1_backend.catalog import (
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
 )
+from bar1_backend.chord_engine import ChordProgressionPreset, ChordSpice, ChordTransform
 from bar1_backend.genres import GENRES, GENRES_BY_ID
 from bar1_backend.schemas import LoopSettings, TrackData
 
@@ -61,6 +62,52 @@ _REFINE_TRANSFORMS: dict[str, str] = {
 
 DETERMINISTIC_NOUL_THRESHOLD = 0.80
 DETERMINISTIC_CONFIDENCE_THRESHOLD = 0.75
+CHORD_CURATED_CONFIDENCE_THRESHOLD = 0.70
+CHORD_TRANSFORM_CONFIDENCE_THRESHOLD = 0.75
+
+_VALID_CHORD_TRANSFORMS: frozenset[str] = frozenset(
+    {
+        "simplify_triads",
+        "add_extensions",
+        "make_spicier",
+        "add_turnaround",
+        "darker_color",
+        "brighter_color",
+    }
+)
+
+_CHORD_TRANSFORMS: dict[str, str] = {
+    "simplify_triads": "Only asks to strip extensions back to basic triads (maj/min/dim/aug)",
+    "add_extensions": "Only asks to enrich existing chords with 7ths, 9ths, 11ths, or 13ths",
+    "make_spicier": "Only asks to make existing chords jazzier, richer, or more complex",
+    "add_turnaround": "Only asks to add or strengthen a cadence/turnaround on the last bar",
+    "darker_color": (
+        "Only asks to shift existing chord colors darker, moodier, or more minor/altered"
+    ),
+    "brighter_color": (
+        "Only asks to shift existing chord colors brighter, warmer, or more major/lydian"
+    ),
+    "none": (
+        "Does not match a single global chord transform (picking a fresh preset or custom "
+        "bar-level harmony)"
+    ),
+}
+
+_CHORD_ROUTES: dict[str, str] = {
+    "pick_curated": (
+        "No bars are locked and the user wants a fresh progression matching a style, mood, "
+        "or genre from the curated preset library"
+    ),
+    "deterministic_transform": (
+        "Current chords already exist and the user only asks for a single global harmonic "
+        "transform (simplify triads, add extensions, make spicier, add turnaround, darker color, "
+        "or brighter color)"
+    ),
+    "llm_compose": (
+        "Requires custom chord composition, bar-specific edits, rewriting unlocked bars around "
+        "locked bars, or creative reharmonization beyond presets or a single transform"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -127,6 +174,26 @@ class JevRefineDecision:
             and self.noul_probability >= DETERMINISTIC_NOUL_THRESHOLD
             and self.transform_confidence >= DETERMINISTIC_CONFIDENCE_THRESHOLD
         )
+
+
+@dataclass(frozen=True)
+class JevChordDecision:
+    """Structured routing decision returned by Jev for dock chord-assist."""
+
+    route: Literal["pick_curated", "deterministic_transform", "llm_compose"]
+    genre_id: str | None
+    preset_id: str | None
+    transform: ChordTransform | None
+    route_confidence: float
+    prompt_tokens: int
+    cost_usd: float | None
+
+
+def _preset_criteria(candidate_presets: list[ChordProgressionPreset]) -> dict[str, str]:
+    return {
+        preset.id: f"{preset.title} ({preset.mode}, {preset.spice}): {preset.feeling}"
+        for preset in candidate_presets
+    }
 
 
 def _extract_usage(payload: dict[str, Any]) -> tuple[int, float | None]:
@@ -355,3 +422,201 @@ class JevClient:
             prompt_tokens=tokens,
             cost_usd=cost,
         )
+
+    async def plan_chord_assist(
+        self,
+        settings: LoopSettings,
+        prompt: str,
+        spice: ChordSpice,
+        locked_bars: list[int],
+        existing_tracks: list[TrackData],
+        candidate_presets: list[ChordProgressionPreset] | None = None,
+    ) -> JevChordDecision | None:
+        """Route chord-assist between curated preset, deterministic transform, and LLM compose."""
+        normalized_locks = sorted({idx for idx in locked_bars if 0 <= idx < settings.bars})
+        current_chords = [symbol.strip() for symbol in settings.chords[: settings.bars]]
+        has_current_chords = any(current_chords)
+        has_locked_bars = bool(normalized_locks)
+
+        state: dict[str, Any] = {
+            "key": f"{settings.key_root} {settings.key_mode}",
+            "bpm": settings.bpm,
+            "bars": settings.bars,
+            "genre": settings.genre,
+            "spice": spice,
+            "current_chords": current_chords,
+            "has_current_chords": has_current_chords,
+            "locked_bars": normalized_locks,
+            "has_locked_bars": has_locked_bars,
+            "existing_layers": [
+                {
+                    "name": track.name,
+                    "instrument": track.instrument_id,
+                    "summary": track.musical_summary,
+                }
+                for track in existing_tracks
+            ],
+            "prompt": prompt.strip(),
+        }
+        questions: dict[str, Any] = {
+            "route": {
+                "type": "choice",
+                "instructions": (
+                    "Select how to fulfill this chord-assist request. "
+                    "If has_locked_bars is true, do not choose pick_curated. "
+                    "If has_current_chords is false, do not choose deterministic_transform."
+                ),
+                "criteria": _CHORD_ROUTES,
+            },
+            "transform": {
+                "type": "choice",
+                "instructions": (
+                    "Select the matching global chord transform if route is "
+                    "deterministic_transform, or 'none' otherwise."
+                ),
+                "criteria": _CHORD_TRANSFORMS,
+            },
+        }
+        if settings.genre == "auto":
+            questions["genre"] = {
+                "type": "choice",
+                "instructions": "Identify the closest musical genre from the prompt, BPM, and key.",
+                "criteria": {genre.id: f"{genre.label}: {genre.description}" for genre in GENRES},
+            }
+        if candidate_presets:
+            questions["preset_id"] = {
+                "type": "choice",
+                "instructions": (
+                    "Choose the best curated chord progression preset matching the prompt, "
+                    "mode, and spice level."
+                ),
+                "criteria": _preset_criteria(candidate_presets),
+            }
+
+        payload = await self._post_decisions(state, questions)
+        if payload is None:
+            return None
+
+        answers = payload.get("answers")
+        if not isinstance(answers, dict):
+            return None
+
+        route_answer = answers.get("route")
+        if not isinstance(route_answer, dict):
+            return None
+
+        raw_route = str(route_answer.get("choice") or "llm_compose")
+        route_conf = float(route_answer.get("confidence") or 0.0)
+
+        chosen_genre: str | None = settings.genre if settings.genre in GENRES_BY_ID else None
+        if settings.genre == "auto":
+            genre_answer = answers.get("genre")
+            if isinstance(genre_answer, dict):
+                candidate = genre_answer.get("choice")
+                if isinstance(candidate, str) and candidate in GENRES_BY_ID:
+                    chosen_genre = candidate
+
+        valid_preset_ids = {preset.id for preset in (candidate_presets or [])}
+        chosen_preset_id: str | None = None
+        if valid_preset_ids:
+            preset_answer = answers.get("preset_id")
+            if isinstance(preset_answer, dict):
+                candidate = preset_answer.get("choice")
+                if isinstance(candidate, str) and candidate in valid_preset_ids:
+                    chosen_preset_id = candidate
+
+        transform_answer = answers.get("transform")
+        raw_transform = (
+            str(transform_answer.get("choice") or "none")
+            if isinstance(transform_answer, dict)
+            else "none"
+        )
+        raw_tx_conf = (
+            transform_answer.get("confidence") if isinstance(transform_answer, dict) else None
+        )
+        transform_conf = (
+            float(raw_tx_conf) if isinstance(raw_tx_conf, (int, float)) else route_conf
+        )
+
+        route: Literal["pick_curated", "deterministic_transform", "llm_compose"] = "llm_compose"
+        final_preset_id: str | None = None
+        final_transform: ChordTransform | None = None
+
+        if raw_route == "pick_curated":
+            preset_ok = chosen_preset_id is not None if candidate_presets else True
+            if (
+                not has_locked_bars
+                and route_conf >= CHORD_CURATED_CONFIDENCE_THRESHOLD
+                and preset_ok
+            ):
+                route = "pick_curated"
+                final_preset_id = chosen_preset_id
+        elif raw_route == "deterministic_transform":
+            if (
+                has_current_chords
+                and raw_transform in _VALID_CHORD_TRANSFORMS
+                and route_conf >= CHORD_TRANSFORM_CONFIDENCE_THRESHOLD
+                and transform_conf >= CHORD_TRANSFORM_CONFIDENCE_THRESHOLD
+            ):
+                route = "deterministic_transform"
+                final_transform = cast(ChordTransform, raw_transform)
+
+        tokens, cost = _extract_usage(payload)
+        return JevChordDecision(
+            route=route,
+            genre_id=chosen_genre,
+            preset_id=final_preset_id,
+            transform=final_transform,
+            route_confidence=route_conf,
+            prompt_tokens=tokens,
+            cost_usd=cost,
+        )
+
+    async def pick_chord_preset(
+        self,
+        settings: LoopSettings,
+        prompt: str,
+        spice: ChordSpice,
+        candidate_presets: list[ChordProgressionPreset],
+    ) -> tuple[str | None, float, int, float | None]:
+        """Select one curated preset ID for an inferred genre via a 2nd Jev Decisions call."""
+        if not candidate_presets:
+            return None, 0.0, 0, None
+
+        state: dict[str, Any] = {
+            "key": f"{settings.key_root} {settings.key_mode}",
+            "bpm": settings.bpm,
+            "bars": settings.bars,
+            "genre": candidate_presets[0].genre_id,
+            "spice": spice,
+            "prompt": prompt.strip(),
+        }
+        questions: dict[str, Any] = {
+            "preset_id": {
+                "type": "choice",
+                "instructions": (
+                    "Choose the best curated chord progression preset matching the prompt, "
+                    "mode, and spice level."
+                ),
+                "criteria": _preset_criteria(candidate_presets),
+            }
+        }
+        payload = await self._post_decisions(state, questions)
+        if payload is None:
+            return None, 0.0, 0, None
+
+        tokens, cost = _extract_usage(payload)
+        answers = payload.get("answers")
+        if not isinstance(answers, dict):
+            return None, 0.0, tokens, cost
+
+        preset_answer = answers.get("preset_id")
+        if not isinstance(preset_answer, dict):
+            return None, 0.0, tokens, cost
+
+        choice = preset_answer.get("choice")
+        confidence = float(preset_answer.get("confidence") or 0.0)
+        valid_ids = {preset.id for preset in candidate_presets}
+        if isinstance(choice, str) and choice in valid_ids:
+            return choice, confidence, tokens, cost
+        return None, 0.0, tokens, cost

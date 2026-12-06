@@ -2912,3 +2912,193 @@ async def test_openrouter_melody_blueprint_respects_locked_chords() -> None:
     # Locked chart is Am (root A=9, fifth E=4); conflicting blueprint.chords F#m must be ignored
     pcs = {note.midi % 12 for note in track.notes}
     assert pcs == {9, 4}
+
+
+@pytest.mark.anyio
+async def test_compose_chords_validates_locks_and_repairs_bad_symbols() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # First attempt violates locked bar 0 and emits an invalid chord symbol
+            content = json.dumps(
+                {
+                    "title": "Bad",
+                    "feeling": "broken",
+                    "chords": ["Cm9", "NotAChord", "Dm9", "E7"],
+                    "roman_numerals": ["i", "?", "iv", "V"],
+                }
+            )
+        else:
+            content = json.dumps(
+                {
+                    "title": "Midnight Sway",
+                    "feeling": "Smoky neo-soul lift",
+                    "chords": ["Am9", "Fmaj9", "Dm9", "Bm7b5 | E7b9"],
+                    "roman_numerals": ["i9", "VImaj9", "iv9", "iiø | V7b9"],
+                }
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 200, "completion_tokens": 60, "total_tokens": 260},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=client,
+        )
+        result, usage = await or_client.compose_chords(
+            settings=LoopSettings(
+                key_root="A",
+                key_mode="minor",
+                bars=4,
+                chords=["Am9", "F", "Dm", "E7"],
+            ),
+            prompt="smoky turnaround bridging bar 1",
+            spice="adventurous",
+            locked_bars=[0],
+            existing_tracks=[],
+        )
+
+    assert calls == 2
+    assert result.title == "Midnight Sway"
+    assert result.chords[0] == "Am9"
+    assert result.chords[3] == "Bm7b5 | E7b9"
+    assert usage.routed_via == "llm"
+
+
+@pytest.mark.anyio
+async def test_compose_chords_all_bars_locked_skips_llm_call() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(500, text="should not be called")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=client,
+        )
+        result, usage = await or_client.compose_chords(
+            settings=LoopSettings(
+                key_root="A",
+                key_mode="minor",
+                bars=4,
+                chords=["Am9", "Fmaj7", "Dm9", "E7#9"],
+            ),
+            prompt="change nothing",
+            spice="lush",
+            locked_bars=[0, 1, 2, 3],
+            existing_tracks=[],
+        )
+
+    assert calls == 0
+    assert result.chords == ["Am9", "Fmaj7", "Dm9", "E7#9"]
+    assert usage.prompt_tokens == 0
+    assert usage.routed_via == "llm"
+
+
+@pytest.mark.anyio
+async def test_compose_chords_raises_after_failed_repair() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        # Always emits rejected '7alt' chord and wrong bar count on second try
+        content = json.dumps(
+            {
+                "title": "Bad",
+                "feeling": "broken",
+                "chords": ["Am9", "Fmaj7", "Dm9", "E7alt"],
+                "roman_numerals": ["i9", "VImaj7", "iv9", "V7alt"],
+            }
+            if calls == 1
+            else {
+                "title": "StillBad",
+                "feeling": "broken",
+                "chords": ["Am9", "Fmaj7"],
+                "roman_numerals": ["i9", "VImaj7"],
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=client,
+        )
+        with pytest.raises(GenerationParseError):
+            await or_client.compose_chords(
+                settings=LoopSettings(key_root="A", key_mode="minor", bars=4),
+                prompt="dark turnaround",
+                spice="adventurous",
+                locked_bars=[],
+                existing_tracks=[],
+            )
+
+    assert calls == 2
+
+
+def test_build_chord_assist_user_prompt_includes_locks_genre_spice_and_tracks() -> None:
+    from bar1_backend.prompts import CHORD_SYSTEM_PROMPT, build_chord_assist_user_prompt
+
+    assert "7alt" in CHORD_SYSTEM_PROMPT
+    assert "6/9" in CHORD_SYSTEM_PROMPT
+    assert "roman_numerals" in CHORD_SYSTEM_PROMPT
+
+    prompt_text = build_chord_assist_user_prompt(
+        settings=LoopSettings(
+            key_root="A",
+            key_mode="minor",
+            bpm=92,
+            bars=4,
+            genre="lofi_neosoul",
+            chords=["Am9", "Fmaj7", "Dm9", "E7#9"],
+        ),
+        prompt="give bar 4 a gospel turnaround",
+        spice="adventurous",
+        locked_bars=[0, 2],
+        existing_tracks=[
+            TrackData(
+                id="t1",
+                name="Warm Rhodes",
+                instrument_id="electric_piano_1",
+                musical_summary="Lush 9th voicings",
+                bars=4,
+                notes=[
+                    NoteEvent(
+                        midi=57,
+                        pitch="A3",
+                        start_beat=0.0,
+                        duration_beats=2.0,
+                        velocity=80,
+                    )
+                ],
+            )
+        ],
+        genre=get_genre("lofi_neosoul"),
+    )
+    assert "A Minor" in prompt_text
+    assert "92 BPM" in prompt_text
+    assert "4 bars" in prompt_text
+    assert "Lo-Fi / Neo-Soul" in prompt_text
+    assert "adventurous" in prompt_text
+    assert "Am9" in prompt_text
+    assert "LOCKED" in prompt_text
+    assert "Warm Rhodes" in prompt_text
+    assert "give bar 4 a gospel turnaround" in prompt_text
