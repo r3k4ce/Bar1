@@ -287,4 +287,26 @@ describe("ChannelRow", () => {
       screen.getByLabelText("8-bar piano roll preview with 2 notes"),
     ).toBeInTheDocument();
   });
+
+  it("opens piano roll via edit button or double-clicking NoteStrip and respects isBusy", () => {
+    const onEditNotes = vi.fn();
+    const props = makeProps({ onEditNotes, isEditingNotes: true });
+    const { rerender } = render(<ChannelRow {...props} />);
+
+    const editBtn = screen.getByRole("button", { name: "Edit notes for Warm Rhodes" });
+    expect(editBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(editBtn);
+    expect(onEditNotes).toHaveBeenCalledWith("track-1");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const strip = screen.getByLabelText("4-bar piano roll preview with 2 notes");
+    fireEvent.doubleClick(strip);
+    expect(onEditNotes).toHaveBeenCalledTimes(2);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    rerender(<ChannelRow {...props} isBusy={true} />);
+    expect(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" })).toBeDisabled();
+    fireEvent.doubleClick(strip);
+    expect(onEditNotes).toHaveBeenCalledTimes(2);
+  });
 });

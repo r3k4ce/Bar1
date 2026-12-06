@@ -1,6 +1,7 @@
-import { Download, Loader2, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
+import { TRACK_ACCENT_PALETTE } from "../music/pianoRollOps";
 import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
 import { NoteStrip } from "./NoteStrip";
 import { VolumeKnob } from "./VolumeKnob";
@@ -14,6 +15,7 @@ export interface ChannelRowProps {
   isBusy: boolean;
   busyMode?: "refine" | "regenerate" | "extend";
   isSelected: boolean;
+  isEditingNotes?: boolean;
   isPlaying: boolean;
   currentBeat: number;
   onToggleMute(trackId: string): void;
@@ -26,9 +28,8 @@ export interface ChannelRowProps {
   onDelete(trackId: string): void;
   onDownloadMidi(track: TrackData): void;
   onSelect(trackId: string): void;
+  onEditNotes?(trackId: string): void;
 }
-
-const ACCENT_PALETTE = ["#4fc76a", "#ff9e2c", "#58b7d8", "#e06fb4", "#ffd166", "#9d8cff"];
 
 const ACTION_BUTTON_CLASS =
   "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
@@ -45,6 +46,7 @@ export function ChannelRow({
   isBusy,
   busyMode = "refine",
   isSelected,
+  isEditingNotes = false,
   isPlaying,
   currentBeat,
   onToggleMute,
@@ -57,8 +59,9 @@ export function ChannelRow({
   onDelete,
   onDownloadMidi,
   onSelect,
+  onEditNotes,
 }: ChannelRowProps) {
-  const accentColor = ACCENT_PALETTE[index % ACCENT_PALETTE.length] ?? "#4fc76a";
+  const accentColor = TRACK_ACCENT_PALETTE[index % TRACK_ACCENT_PALETTE.length] ?? "#4fc76a";
   const instrumentLabel = instrument?.label ?? track.instrument_id;
   const pitchRange = formatPitchRange(track.notes);
   const canShiftDown = canShiftOctave(track.notes, -1);
@@ -145,7 +148,15 @@ export function ChannelRow({
         <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
       </div>
 
-      <div className={`relative min-w-0 flex-1 ${track.muted ? "opacity-50" : ""}`}>
+      <div
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          if (!isBusy) {
+            onEditNotes?.(track.id);
+          }
+        }}
+        className={`relative min-w-0 flex-1 ${track.muted ? "opacity-50" : ""}`}
+      >
         <NoteStrip
           trackBars={track.bars}
           displayBars={displayBars}
@@ -231,6 +242,22 @@ export function ChannelRow({
       </div>
 
       <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          disabled={isBusy}
+          aria-pressed={isEditingNotes}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditNotes?.(track.id);
+          }}
+          title="Open Piano Roll"
+          aria-label={`Edit notes for ${track.name}`}
+          className={`${ACTION_BUTTON_CLASS} ${
+            isEditingNotes ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]" : ""
+          }`}
+        >
+          <Piano className="h-3 w-3" aria-hidden="true" />
+        </button>
         <button
           type="button"
           disabled={isBusy}

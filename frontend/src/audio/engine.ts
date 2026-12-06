@@ -90,6 +90,7 @@ export class LoopAudioEngine {
   private scheduledUntilBeat = 0;
   private loadingCount = 0;
   private previewToken = 0;
+  private notePreviewToken = 0;
   private previewTimerIds: number[] = [];
 
   constructor(options: EngineOptions = {}) {
@@ -312,6 +313,43 @@ export class LoopAudioEngine {
     this.previewTimerIds.push(completeTimerId);
 
     return true;
+  }
+
+  async previewNote(
+    instrumentId: string,
+    midi: number,
+    velocity = 96,
+    durationSec = 0.25,
+  ): Promise<void> {
+    const token = ++this.notePreviewToken;
+    const context = this.ensureContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    if (token !== this.notePreviewToken || !this.context) {
+      return;
+    }
+
+    const sf = this.getOrLoadInstrument(instrumentId);
+    if (!this.readyFlags.has(instrumentId)) {
+      await (this.readyPromises.get(instrumentId) ?? Promise.resolve());
+    }
+    if (
+      token !== this.notePreviewToken ||
+      !this.context ||
+      !this.readyFlags.has(instrumentId)
+    ) {
+      return;
+    }
+
+    const clampedMidi = Math.max(0, Math.min(127, Math.round(midi)));
+    const clampedVelocity = Math.max(1, Math.min(127, Math.round(velocity)));
+    sf.start({
+      note: clampedMidi,
+      velocity: clampedVelocity,
+      time: this.context.currentTime,
+      duration: Math.max(0.05, durationSec),
+    });
   }
 
   private getMasterBeats(): number {

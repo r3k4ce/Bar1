@@ -10,6 +10,7 @@ export interface ChannelRackProps {
   previewChordBarIndex?: number | null;
   tracks: TrackData[];
   selectedTrackId: string | null;
+  editingTrackId?: string | null;
   undoByTrackId: Record<string, TrackData>;
   refiningTrackIds: ReadonlySet<string>;
   regeneratingTrackIds?: ReadonlySet<string>;
@@ -31,6 +32,7 @@ export interface ChannelRackProps {
   onDelete(trackId: string): void;
   onDownloadMidi(track: TrackData): void;
   onSelect(trackId: string): void;
+  onEditNotes?(trackId: string): void;
 }
 
 const CAPTION_BUTTON_CLASS =
@@ -47,6 +49,7 @@ export function ChannelRack({
   previewChordBarIndex = null,
   tracks,
   selectedTrackId,
+  editingTrackId = null,
   undoByTrackId,
   refiningTrackIds,
   regeneratingTrackIds,
@@ -68,6 +71,7 @@ export function ChannelRack({
   onDelete,
   onDownloadMidi,
   onSelect,
+  onEditNotes,
 }: ChannelRackProps) {
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
@@ -201,6 +205,7 @@ export function ChannelRack({
               isBusy={isBusy}
               busyMode={busyMode}
               isSelected={selectedTrackId === track.id}
+              isEditingNotes={editingTrackId === track.id}
               isPlaying={isPlaying}
               currentBeat={currentBeat}
               onToggleMute={onToggleMute}
@@ -213,6 +218,7 @@ export function ChannelRack({
               onDelete={onDelete}
               onDownloadMidi={onDownloadMidi}
               onSelect={onSelect}
+              onEditNotes={onEditNotes}
             />
           );
         })

@@ -453,4 +453,88 @@ describe("useLoopStore", () => {
     expect(primaryResult.current.settings.bpm).toBe(132);
     expect(primaryResult.current.tracks[0]?.name).toBe("Bar1 Lead");
   });
+
+  it("supports updateTrackNotesWithUndo, 20-step per-track undo, no-op guard, and preserves localStorage schema", () => {
+    const { result } = renderHook(() => useLoopStore());
+    const initial = makeTrack("t1", "Rhodes");
+
+    act(() => {
+      result.current.addTrack(initial);
+    });
+
+    // No-op note commit does not push undo snapshot
+    act(() => {
+      result.current.updateTrackNotesWithUndo("t1", [...initial.notes]);
+    });
+    expect(result.current.undoByTrackId.t1).toBeUndefined();
+
+    // 3 sequential edits undo cleanly step-by-step
+    act(() => {
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 1, velocity: 90 },
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 },
+      ]);
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 62, pitch: "D4", start_beat: 0.5, duration_beats: 1, velocity: 90 },
+      ]);
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 67, pitch: "G4", start_beat: 1.5, duration_beats: 1, velocity: 90 },
+      ]);
+    });
+
+    // Notes were sorted on commit
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(67);
+    expect(result.current.undoByTrackId.t1?.notes[0]?.midi).toBe(62);
+
+    // LocalStorage keeps PersistedLoopState schema without leaking undoStacks
+    const savedRaw = window.localStorage.getItem(STORAGE_KEY) ?? "{}";
+    const saved = JSON.parse(savedRaw) as Record<string, unknown>;
+    expect(saved.undoStacks).toBeUndefined();
+    expect(saved.undoByTrackId).toBeDefined();
+
+    act(() => {
+      result.current.undoTrack("t1");
+    });
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(62);
+    expect(result.current.undoByTrackId.t1?.notes[0]?.midi).toBe(60);
+
+    act(() => {
+      result.current.undoTrack("t1");
+    });
+    expect(result.current.tracks[0]?.notes.map((n) => n.midi)).toEqual([60, 64]);
+
+    act(() => {
+      result.current.undoTrack("t1");
+    });
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(57);
+    expect(result.current.undoByTrackId.t1).toBeUndefined();
+
+    // Stack caps at 20 entries
+    act(() => {
+      for (let step = 1; step <= 25; step += 1) {
+        result.current.updateTrackNotesWithUndo("t1", [
+          { midi: 60, pitch: "C4", start_beat: step * 0.25, duration_beats: 0.25, velocity: 80 },
+        ]);
+      }
+    });
+
+    let undoCount = 0;
+    while (result.current.undoByTrackId.t1) {
+      act(() => {
+        result.current.undoTrack("t1");
+      });
+      undoCount += 1;
+    }
+    expect(undoCount).toBe(20);
+    expect(result.current.tracks[0]?.notes[0]?.start_beat).toBe(5 * 0.25);
+
+    // Reset clears stacks
+    act(() => {
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 72, pitch: "C5", start_beat: 0, duration_beats: 1, velocity: 90 },
+      ]);
+      result.current.resetLoop();
+    });
+    expect(result.current.undoByTrackId).toEqual({});
+  });
 });

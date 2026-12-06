@@ -520,4 +520,64 @@ describe("LoopAudioEngine", () => {
 
     engine.dispose();
   });
+
+  it("auditions individual notes via previewNote without interrupting active loop playback (Review Focus #4)", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    engine.updateState({
+      tracks: [sampleTrack],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    sf.start.mockClear();
+    sf.stop.mockClear();
+
+    await engine.previewNote("acoustic_grand_piano", 67, 150, 0.3);
+    expect(sf.stop).not.toHaveBeenCalled();
+    expect(sf.start).toHaveBeenCalledWith({
+      note: 67,
+      velocity: 127,
+      time: mockContext.currentTime,
+      duration: 0.3,
+    });
+
+    // Rapid previewNote calls during pending instrument ready only play the latest pitch
+    let resolveReady!: () => void;
+    const deferredReady = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+    const pendingSf = createMockSoundfont();
+    (pendingSf as unknown as { ready: Promise<void> }).ready = deferredReady;
+    const engine2 = new LoopAudioEngine({
+      createSoundfont: () => pendingSf,
+    });
+
+    const first = engine2.previewNote("electric_piano_1", 60);
+    const second = engine2.previewNote("electric_piano_1", 64, 88, 0.2);
+    resolveReady();
+    await Promise.all([first, second]);
+
+    expect(pendingSf.start).toHaveBeenCalledTimes(1);
+    expect(pendingSf.start).toHaveBeenCalledWith({
+      note: 64,
+      velocity: 88,
+      time: mockContext.currentTime,
+      duration: 0.2,
+    });
+
+    engine.dispose();
+    engine2.dispose();
+  });
 });

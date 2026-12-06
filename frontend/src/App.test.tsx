@@ -16,6 +16,7 @@ const engineMocks = vi.hoisted(() => ({
   updateState: vi.fn(),
   getCurrentBeat: vi.fn().mockReturnValue(2.0),
   previewChords: vi.fn().mockResolvedValue(true),
+  previewNote: vi.fn().mockResolvedValue(undefined),
   stopPreview: vi.fn(),
 }));
 
@@ -2135,5 +2136,102 @@ describe("App studio workflow", () => {
     expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
     expect(engineMocks.stop).toHaveBeenCalledTimes(stopsBeforeDelete);
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("opens PianoRoll expanded by default, supports Split/Expand/Quantize/Undo/previewNote/Space, and closes on track delete or reset", async () => {
+    const offGridTrack: TrackData = {
+      ...GENERATED_TRACK,
+      notes: [
+        { midi: 57, pitch: "A3", start_beat: 0.12, duration_beats: 1.5, velocity: 82 },
+        { midi: 60, pitch: "C4", start_beat: 2.11, duration_beats: 1.5, velocity: 78 },
+      ],
+    };
+    generate(offGridTrack);
+    generate(SECOND_TRACK);
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Opening PianoRoll enters Expanded mode by default and selects the track in ComposerDock
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+    expect(screen.getByText(/AI — REFINE: Warm Rhodes/)).toBeInTheDocument();
+
+    // Auditioning a piano key calls engine.previewNote
+    fireEvent.click(screen.getByRole("button", { name: "Audition C4" }));
+    expect(engineMocks.previewNote).toHaveBeenCalledWith("electric_piano_1", 60, undefined);
+
+    // Spacebar still toggles playback while PianoRoll is open
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
+
+    // Quantize commits snapped beats to store + audio engine, and Undo reverts them
+    fireEvent.click(screen.getByRole("button", { name: "Quantize" }));
+    expect(engineMocks.updateState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tracks: expect.arrayContaining([
+          expect.objectContaining({
+            id: "track-1",
+            notes: [
+              expect.objectContaining({ midi: 57, start_beat: 0 }),
+              expect.objectContaining({ midi: 60, start_beat: 2 }),
+            ],
+          }),
+        ]),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
+    expect(engineMocks.updateState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tracks: expect.arrayContaining([
+          expect.objectContaining({
+            id: "track-1",
+            notes: [
+              expect.objectContaining({ midi: 57, start_beat: 0.12 }),
+              expect.objectContaining({ midi: 60, start_beat: 2.11 }),
+            ],
+          }),
+        ]),
+      }),
+    );
+
+    // Toggle Split -> shows both ChannelRack and PianoRoll; Expand hides ChannelRack again
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand piano roll" }));
+    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+
+    // Close button returns to ChannelRack
+    fireEvent.click(screen.getByRole("button", { name: "Close piano roll" }));
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+
+    // Deleting the edited track in Split mode closes PianoRoll cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Warm Rhodes" }));
+    expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+
+    // Resetting loop while PianoRoll is open closes it cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Finger Bass" }));
+    expect(screen.getByRole("region", { name: "Piano Roll for Finger Bass" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
+    const clearBtn = screen.queryByRole("button", { name: /Clear Loop/i });
+    if (clearBtn) {
+      fireEvent.click(clearBtn);
+    }
+    expect(screen.queryByRole("region", { name: "Piano Roll for Finger Bass" })).not.toBeInTheDocument();
+    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
   });
 });

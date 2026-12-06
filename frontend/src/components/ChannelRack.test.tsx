@@ -248,4 +248,25 @@ describe("ChannelRack", () => {
     fireEvent.click(stopBtn);
     expect(onToggleChordPreview).toHaveBeenCalledTimes(2);
   });
+
+  it("forwards editingTrackId and onEditNotes to the matching ChannelRow", () => {
+    const onEditNotes = vi.fn();
+    render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [TRACK_A, TRACK_B],
+          editingTrackId: TRACK_B.id,
+          onEditNotes,
+        })}
+      />,
+    );
+
+    const editA = screen.getByRole("button", { name: "Edit notes for Warm Rhodes" });
+    const editB = screen.getByRole("button", { name: "Edit notes for Finger Bass" });
+    expect(editA).toHaveAttribute("aria-pressed", "false");
+    expect(editB).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(editA);
+    expect(onEditNotes).toHaveBeenCalledWith(TRACK_A.id);
+  });
 });

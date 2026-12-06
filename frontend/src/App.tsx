@@ -24,6 +24,7 @@ import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog, type ArrangementsDialogMode } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock, CUSTOM_MODEL_OPTION, QUICK_IDEAS } from "./components/ComposerDock";
+import { PianoRoll } from "./components/PianoRoll";
 import { Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
 import type {
@@ -126,6 +127,8 @@ export default function App() {
     () => new Set<string>(),
   );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [pianoRollExpanded, setPianoRollExpanded] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
@@ -371,6 +374,11 @@ export default function App() {
       regeneratingTrackIds.has(selectedTrack.id) ||
       extendingTrackIds.has(selectedTrack.id)
     : false;
+  const editingTrackIndex = useMemo(
+    () => (editingTrackId ? store.tracks.findIndex((track) => track.id === editingTrackId) : -1),
+    [editingTrackId, store.tracks],
+  );
+  const editingTrack = editingTrackIndex >= 0 ? store.tracks[editingTrackIndex]! : null;
 
   const effectiveModel = useMemo(() => {
     if (store.selectedModel === CUSTOM_MODEL_OPTION) {
@@ -543,6 +551,28 @@ export default function App() {
   const handleClearSelection = useCallback(() => {
     setSelectedTrackId(null);
   }, []);
+
+  const handleOpenPianoRoll = useCallback(
+    (trackId: string) => {
+      if (editingTrackId === null) {
+        setPianoRollExpanded(true);
+      }
+      setEditingTrackId(trackId);
+      setSelectedTrackId(trackId);
+    },
+    [editingTrackId],
+  );
+
+  const handleClosePianoRoll = useCallback(() => {
+    setEditingTrackId(null);
+  }, []);
+
+  const handlePreviewNote = useCallback(
+    (instrumentId: string, midi: number, velocity?: number) => {
+      void getEngine().previewNote(instrumentId, midi, velocity);
+    },
+    [getEngine],
+  );
 
   const handleClearChords = useCallback(() => {
     stopChordPreview();
@@ -809,6 +839,7 @@ export default function App() {
     }
     store.deleteTrack(trackId);
     setSelectedTrackId((current) => (current === trackId ? null : current));
+    setEditingTrackId((current) => (current === trackId ? null : current));
     if (store.tracks.length === 1 && !store.drumsEnabled && isPlaying) {
       engineRef.current?.stop();
       setIsPlaying(false);
@@ -841,6 +872,7 @@ export default function App() {
     setCurrentBeat(0);
     setErrorMessage(null);
     setSelectedTrackId(null);
+    setEditingTrackId(null);
     setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
     store.resetLoop();
   }, [stopChordPreview, store]);
@@ -948,6 +980,7 @@ export default function App() {
       setIsPlaying(false);
       setCurrentBeat(0);
       setSelectedTrackId(null);
+      setEditingTrackId(null);
       setErrorMessage(null);
       setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
       store.loadArrangement(loaded);
@@ -1064,38 +1097,96 @@ export default function App() {
         </div>
       )}
 
-      <main className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        <ChannelRack
-          displayBars={masterBars}
-          chords={store.settings.chords}
-          isSuggesting={isSuggestingChords}
-          isPreviewingChords={isPreviewingChords}
-          previewChordBarIndex={previewChordBarIndex}
-          tracks={store.tracks}
-          selectedTrackId={selectedTrackId}
-          undoByTrackId={store.undoByTrackId}
-          refiningTrackIds={refiningTrackIds}
-          regeneratingTrackIds={regeneratingTrackIds}
-          extendingTrackIds={extendingTrackIds}
-          isPlaying={isPlaying}
-          currentBeat={currentBeat}
-          instrumentById={(id) => instrumentMap.get(id)}
-          onUpdateChordBar={handleUpdateChordBar}
-          onSuggestChords={() => void handleSuggestChords()}
-          onClearChords={handleClearChords}
-          onToggleChordPreview={() => void handleToggleChordPreview()}
-          onToggleMute={store.toggleMute}
-          onToggleSolo={store.toggleSolo}
-          onVolumeChange={store.setVolume}
-          onShiftOctave={store.shiftTrackOctave}
-          onExtend={(track) => void handleExtendTrack(track)}
-          onRegenerate={(track) => void handleRegenerateTrack(track)}
-          onUndo={handleUndoTrack}
-          onDelete={handleDeleteTrack}
-          onDownloadMidi={(track) => void handleExportTrackMidi(track)}
-          onSelect={handleSelectTrack}
-        />
-      </main>
+      {(() => {
+        const channelRackNode = (
+          <ChannelRack
+            displayBars={masterBars}
+            chords={store.settings.chords}
+            isSuggesting={isSuggestingChords}
+            isPreviewingChords={isPreviewingChords}
+            previewChordBarIndex={previewChordBarIndex}
+            tracks={store.tracks}
+            selectedTrackId={selectedTrackId}
+            editingTrackId={editingTrackId}
+            undoByTrackId={store.undoByTrackId}
+            refiningTrackIds={refiningTrackIds}
+            regeneratingTrackIds={regeneratingTrackIds}
+            extendingTrackIds={extendingTrackIds}
+            isPlaying={isPlaying}
+            currentBeat={currentBeat}
+            instrumentById={(id) => instrumentMap.get(id)}
+            onUpdateChordBar={handleUpdateChordBar}
+            onSuggestChords={() => void handleSuggestChords()}
+            onClearChords={handleClearChords}
+            onToggleChordPreview={() => void handleToggleChordPreview()}
+            onToggleMute={store.toggleMute}
+            onToggleSolo={store.toggleSolo}
+            onVolumeChange={store.setVolume}
+            onShiftOctave={store.shiftTrackOctave}
+            onExtend={(track) => void handleExtendTrack(track)}
+            onRegenerate={(track) => void handleRegenerateTrack(track)}
+            onUndo={handleUndoTrack}
+            onDelete={handleDeleteTrack}
+            onDownloadMidi={(track) => void handleExportTrackMidi(track)}
+            onSelect={handleSelectTrack}
+            onEditNotes={handleOpenPianoRoll}
+          />
+        );
+
+        if (!editingTrack) {
+          return <main className="min-h-0 flex-1 overflow-y-auto p-1.5">{channelRackNode}</main>;
+        }
+
+        const isEditingExtending = extendingTrackIds.has(editingTrack.id);
+        const isEditingRegenerating = regeneratingTrackIds.has(editingTrack.id);
+        const isEditingBusy =
+          refiningTrackIds.has(editingTrack.id) || isEditingRegenerating || isEditingExtending;
+        const editingBusyMode = isEditingExtending
+          ? "extend"
+          : isEditingRegenerating
+            ? "regenerate"
+            : "refine";
+
+        const pianoRollNode = (
+          <PianoRoll
+            track={editingTrack}
+            tracks={store.tracks}
+            trackIndex={editingTrackIndex}
+            instrument={instrumentMap.get(editingTrack.instrument_id)}
+            instrumentById={(id) => instrumentMap.get(id)}
+            keyRoot={store.settings.key_root}
+            keyMode={store.settings.key_mode}
+            canUndo={Boolean(store.undoByTrackId[editingTrack.id])}
+            isBusy={isEditingBusy}
+            busyMode={editingBusyMode}
+            isPlaying={isPlaying}
+            currentBeat={currentBeat}
+            isExpanded={pianoRollExpanded}
+            isDialogOpen={dialogMode !== "closed"}
+            onCommitNotes={store.updateTrackNotesWithUndo}
+            onUndo={handleUndoTrack}
+            onPreviewNote={handlePreviewNote}
+            onSelectEditTrack={handleOpenPianoRoll}
+            onToggleExpanded={() => setPianoRollExpanded((prev) => !prev)}
+            onClose={handleClosePianoRoll}
+          />
+        );
+
+        if (pianoRollExpanded) {
+          return (
+            <main className="flex min-h-0 flex-1 flex-col overflow-hidden p-1.5">
+              {pianoRollNode}
+            </main>
+          );
+        }
+
+        return (
+          <main className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-1.5">
+            <div className="max-h-[42%] shrink-0 overflow-y-auto">{channelRackNode}</div>
+            <div className="flex min-h-0 flex-1 flex-col">{pianoRollNode}</div>
+          </main>
+        );
+      })()}
 
       <ComposerDock
         loopBars={store.settings.bars}
