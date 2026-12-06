@@ -3007,6 +3007,52 @@ async def test_compose_chords_all_bars_locked_skips_llm_call() -> None:
 
 
 @pytest.mark.anyio
+async def test_compose_chords_partial_lock_preserves_legacy_non_canonical_chord() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        content = json.dumps(
+            {
+                "title": "Legacy Lock Keep",
+                "feeling": "Keeps locked legacy G7alt while refreshing earlier bars",
+                "chords": ["Am9", "Fmaj9", "Dm9", "G7alt"],
+                "roman_numerals": ["i9", "VImaj9", "iv9", "V7alt"],
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 180, "completion_tokens": 45},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        or_client = OpenRouterClient(
+            config=OpenRouterConfig(api_key="sk-test"),
+            http_client=client,
+        )
+        result, usage = await or_client.compose_chords(
+            settings=LoopSettings(
+                key_root="A",
+                key_mode="minor",
+                bars=4,
+                chords=["Am", "F", "Dm", "G7alt"],
+            ),
+            prompt="lush neo-soul upgrade on bars 1-3",
+            spice="lush",
+            locked_bars=[3],
+            existing_tracks=[],
+        )
+
+    assert calls == 1
+    assert result.chords == ["Am9", "Fmaj9", "Dm9", "G7alt"]
+    assert usage.routed_via == "llm"
+
+
+@pytest.mark.anyio
 async def test_compose_chords_raises_after_failed_repair() -> None:
     calls = 0
 

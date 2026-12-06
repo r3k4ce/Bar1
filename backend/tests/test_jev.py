@@ -280,6 +280,46 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
     assert low_curated is not None
     assert low_curated.route == "llm_compose"
 
+    # High route confidence (>= 0.75) with missing, bool, or low (< 0.75) transform confidence
+    # must fail closed and escalate to llm_compose.
+    bad_tx_answers: tuple[dict[str, object], ...] = (
+        {"type": "choice", "choice": "add_extensions"},
+        {"type": "choice", "choice": "add_extensions", "confidence": True},
+        {"type": "choice", "choice": "add_extensions", "confidence": 0.65},
+    )
+
+    def make_bad_tx_handler(tx_ans: dict[str, object]) -> httpx.MockTransport:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        "route": {
+                            "type": "choice",
+                            "choice": "deterministic_transform",
+                            "confidence": 0.90,
+                        },
+                        "transform": tx_ans,
+                    },
+                },
+            )
+
+        return httpx.MockTransport(handler)
+
+    for bad_tx_answer in bad_tx_answers:
+        async with httpx.AsyncClient(transport=make_bad_tx_handler(bad_tx_answer)) as client:
+            jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+            escalated = await jev.plan_chord_assist(
+                settings=LoopSettings(genre="lofi_neosoul", bars=4, chords=["Am", "F", "Dm", "E"]),
+                prompt="make the chords lusher",
+                spice="lush",
+                locked_bars=[],
+                existing_tracks=[],
+            )
+        assert escalated is not None
+        assert escalated.route == "llm_compose"
+        assert escalated.transform is None
+
 
 @pytest.mark.anyio
 async def test_jev_auto_genre_and_pick_chord_preset() -> None:

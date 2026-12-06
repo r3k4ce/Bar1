@@ -1300,6 +1300,7 @@ class OpenRouterClient:
                 f"Expected exactly {settings.bars} roman_numerals, got {len(roman_numerals)}."
             )
 
+        verified_locked: set[int] = set()
         for idx in sorted(locked_set):
             if idx < len(settings.chords) and settings.chords[idx].strip():
                 expected = settings.chords[idx].strip()
@@ -1309,8 +1310,12 @@ class OpenRouterClient:
                         f"Bar {idx + 1} is locked and must remain verbatim {expected!r}, "
                         f"got {actual!r}."
                     )
+                else:
+                    verified_locked.add(idx)
 
         for idx, bar_symbol in enumerate(chords):
+            if idx in verified_locked:
+                continue
             if not validate_chord_bar(bar_symbol):
                 violations.append(
                     f"Bar {idx + 1} chord {bar_symbol!r} is invalid; use a standard pychord "
@@ -1342,8 +1347,7 @@ class OpenRouterClient:
         loop_bars = settings.bars
         locked_set = {idx for idx in locked_bars if 0 <= idx < loop_bars}
         if len(locked_set) == loop_bars and all(
-            idx < len(settings.chords) and settings.chords[idx].strip()
-            for idx in range(loop_bars)
+            idx < len(settings.chords) and settings.chords[idx].strip() for idx in range(loop_bars)
         ):
             locked_chords = [settings.chords[idx].strip() for idx in range(loop_bars)]
             return (

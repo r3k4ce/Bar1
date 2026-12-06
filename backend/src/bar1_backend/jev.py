@@ -196,6 +196,12 @@ def _preset_criteria(candidate_presets: list[ChordProgressionPreset]) -> dict[st
     }
 
 
+def _coerce_confidence(raw: Any) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 0.0
+    return float(raw)
+
+
 def _extract_usage(payload: dict[str, Any]) -> tuple[int, float | None]:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
@@ -506,7 +512,7 @@ class JevClient:
             return None
 
         raw_route = str(route_answer.get("choice") or "llm_compose")
-        route_conf = float(route_answer.get("confidence") or 0.0)
+        route_conf = _coerce_confidence(route_answer.get("confidence"))
 
         chosen_genre: str | None = settings.genre if settings.genre in GENRES_BY_ID else None
         if settings.genre == "auto":
@@ -534,9 +540,7 @@ class JevClient:
         raw_tx_conf = (
             transform_answer.get("confidence") if isinstance(transform_answer, dict) else None
         )
-        transform_conf = (
-            float(raw_tx_conf) if isinstance(raw_tx_conf, (int, float)) else route_conf
-        )
+        transform_conf = _coerce_confidence(raw_tx_conf)
 
         route: Literal["pick_curated", "deterministic_transform", "llm_compose"] = "llm_compose"
         final_preset_id: str | None = None
@@ -615,7 +619,7 @@ class JevClient:
             return None, 0.0, tokens, cost
 
         choice = preset_answer.get("choice")
-        confidence = float(preset_answer.get("confidence") or 0.0)
+        confidence = _coerce_confidence(preset_answer.get("confidence"))
         valid_ids = {preset.id for preset in candidate_presets}
         if isinstance(choice, str) and choice in valid_ids:
             return choice, confidence, tokens, cost
