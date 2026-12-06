@@ -1,22 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  assistChords,
   composeTrack,
   createArrangement,
   deleteArrangement,
   deleteReferenceMidi,
+  detectChords,
   downloadLoopMidi,
   downloadTrackMidi,
   extendTrack,
   extractFilename,
+  fetchChordAlternatives,
+  fetchChordLibrary,
   fetchConfig,
   generateTrack,
   getArrangement,
   listArrangements,
   refineTrack,
   renameArrangement,
+  resyncTracks,
   suggestChords,
   suggestIdeas,
+  transformChords,
   updateArrangement,
   uploadReferenceMidi,
 } from "./client";
@@ -616,5 +622,296 @@ describe("api client", () => {
         variation: 0,
       }),
     ).rejects.toThrow("Request failed with status 500");
+  });
+
+  it("supports chord library, suggest, transform, alternatives, assist, detect, and resync endpoints", async () => {
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "lofi_neosoul",
+      swing: 0.35,
+      swing_grid: "16th" as const,
+      humanize: 0.018,
+      chords: ["Am9", "Fmaj7", "Dm9", "E7alt"],
+    };
+    const track = {
+      id: "t1",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      prompt: "chords",
+      musical_summary: "Am9",
+      role: "chords" as const,
+      notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 4, velocity: 80 }],
+      bars: 4 as const,
+      muted: false,
+      solo: false,
+      volume: 0.8,
+    };
+    const libraryPayload = {
+      genre_used: "lofi_neosoul",
+      genre_inferred: false,
+      progressions: [
+        {
+          id: "lofi-1",
+          genre_id: "lofi_neosoul",
+          title: "Midnight Rhodes",
+          feeling: "warm & dreamy",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Am9", "Fmaj7", "Dm9", "E7alt"],
+          roman_numerals: ["i9", "VImaj7", "iv9", "V7alt"],
+        },
+      ],
+    };
+    const suggestPayload = {
+      chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+      chord_tones: ["Am9 (A, C, E, G, B)"],
+      genre_used: "lofi_neosoul",
+      progression_id: "lofi-2",
+      title: "Velvet Walk",
+      feeling: "laid back",
+      roman_numerals: ["i9", "iv9", "VII13", "IIImaj9"],
+      spice: "lush",
+    };
+    const transformPayload = {
+      chords: ["Am", "F", "Dm", "E"],
+      chord_tones: ["Am (A, C, E)"],
+      genre_used: "lofi_neosoul",
+      transform_applied: "simplify_triads",
+    };
+    const alternativesPayload = {
+      bar_index: 1,
+      current_symbol: "Fmaj7",
+      alternatives: [{ symbol: "Dm9/F", category: "substitute", label: "Subdominant colour" }],
+    };
+    const usage = {
+      model: "google/gemini-3.1-flash-lite-preview",
+      prompt_tokens: 120,
+      completion_tokens: 0,
+      total_tokens: 120,
+      cost_usd: 0.0001,
+      routed_via: "jev_deterministic" as const,
+      jev_action: "pick_curated:lofi-1",
+    };
+    const assistPayload = {
+      chords: ["Am9", "Fmaj7", "Dm9", "E7b9"],
+      chord_tones: ["Am9 (A, C, E, G, B)"],
+      genre_used: "lofi_neosoul",
+      title: "Nocturne",
+      feeling: "moody",
+      roman_numerals: ["i9", "VImaj7", "iv9", "V7b9"],
+      progression_id: null,
+      usage,
+    };
+    const detectPayload = {
+      chords: ["Am", "Fmaj7", "Dm7", "E7"],
+      chord_tones: ["Am (A, C, E)"],
+      detected_count: 4,
+    };
+    const resyncPayload = {
+      tracks: [track],
+      synced_track_ids: ["t1"],
+      skipped_track_ids: [],
+      failed_track_ids: [],
+      warnings: [],
+      usage,
+    };
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(libraryPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(suggestPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(transformPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(alternativesPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(assistPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(detectPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(resyncPayload), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad library query" }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Invalid transform" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Invalid bar index" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Assist failed" }), { status: 502 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Detect failed" }), { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Resync failed" }), { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const libraryController = new AbortController();
+    const lib = await fetchChordLibrary(
+      { genre: "lofi_neosoul", key_root: "F#", key_mode: "minor", bars: 4, bpm: 92 },
+      libraryController.signal,
+    );
+    expect(lib).toEqual(libraryPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/chords/library?genre=lofi_neosoul&key_root=F%23&key_mode=minor&bars=4&bpm=92",
+      { signal: libraryController.signal },
+    );
+
+    const suggested = await suggestChords({
+      genre: "lofi_neosoul",
+      key_root: "A",
+      key_mode: "minor",
+      bars: 4,
+      bpm: 110,
+      variation: 1,
+      spice: "lush",
+      current_chords: ["Am9", "", "", ""],
+      locked_bars: [0],
+    });
+    expect(suggested).toEqual(suggestPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/chords/suggest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        genre: "lofi_neosoul",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        bpm: 110,
+        variation: 1,
+        spice: "lush",
+        current_chords: ["Am9", "", "", ""],
+        locked_bars: [0],
+      }),
+    });
+
+    const transformed = await transformChords({
+      genre: "lofi_neosoul",
+      key_root: "A",
+      key_mode: "minor",
+      bars: 4,
+      bpm: 110,
+      chords: settings.chords,
+      locked_bars: [0],
+      transform: "simplify_triads",
+    });
+    expect(transformed).toEqual(transformPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "/api/chords/transform", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        genre: "lofi_neosoul",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        bpm: 110,
+        chords: settings.chords,
+        locked_bars: [0],
+        transform: "simplify_triads",
+      }),
+    });
+
+    const altController = new AbortController();
+    const alternatives = await fetchChordAlternatives(
+      {
+        genre: "lofi_neosoul",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        bpm: 110,
+        spice: "lush",
+        chords: settings.chords,
+        bar_index: 1,
+      },
+      altController.signal,
+    );
+    expect(alternatives).toEqual(alternativesPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(4, "/api/chords/alternatives", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        genre: "lofi_neosoul",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        bpm: 110,
+        spice: "lush",
+        chords: settings.chords,
+        bar_index: 1,
+      }),
+      signal: altController.signal,
+    });
+
+    const assisted = await assistChords({
+      settings,
+      prompt: "dark neo soul turnaround",
+      spice: "adventurous",
+      locked_bars: [0],
+      existing_tracks: [track],
+      force_llm: false,
+    });
+    expect(assisted).toEqual(assistPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(5, "/api/chords/assist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        settings,
+        prompt: "dark neo soul turnaround",
+        spice: "adventurous",
+        locked_bars: [0],
+        existing_tracks: [track],
+        force_llm: false,
+      }),
+    });
+
+    const detected = await detectChords({
+      settings,
+      existing_tracks: [track],
+    });
+    expect(detected).toEqual(detectPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(6, "/api/chords/detect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings, existing_tracks: [track] }),
+    });
+
+    const resynced = await resyncTracks({
+      settings,
+      tracks: [track],
+      mode: "backing_only",
+    });
+    expect(resynced).toEqual(resyncPayload);
+    expect(fetchMock).toHaveBeenNthCalledWith(7, "/api/tracks/resync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings, tracks: [track], mode: "backing_only" }),
+    });
+
+    await expect(fetchChordLibrary({ key_root: "H" })).rejects.toThrow("Bad library query");
+    await expect(
+      transformChords({
+        genre: "auto",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        chords: settings.chords,
+      }),
+    ).rejects.toThrow("Invalid transform");
+    await expect(
+      fetchChordAlternatives({
+        genre: "auto",
+        key_root: "A",
+        key_mode: "minor",
+        bars: 4,
+        spice: "lush",
+        chords: settings.chords,
+        bar_index: 9,
+      }),
+    ).rejects.toThrow("Invalid bar index");
+    await expect(
+      assistChords({
+        settings,
+        prompt: "dreamy",
+        spice: "lush",
+        locked_bars: [],
+        existing_tracks: [],
+      }),
+    ).rejects.toThrow("Assist failed");
+    await expect(detectChords({ settings, existing_tracks: [] })).rejects.toThrow("Detect failed");
+    await expect(
+      resyncTracks({ settings, tracks: [track], mode: "all" }),
+    ).rejects.toThrow("Resync failed");
   });
 });

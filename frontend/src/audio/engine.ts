@@ -1,5 +1,5 @@
 import { Soundfont } from "smplr";
-import { buildChordPreviewNotes } from "../music/chords";
+import { buildChordPreviewSegments, parseChordToMidiVoicing } from "../music/chords";
 import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/music";
 import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
@@ -49,8 +49,27 @@ const LOOKAHEAD_SECONDS = 0.1;
 const PREVIEW_INSTRUMENT_ID = "electric_piano_1";
 const PREVIEW_ROLL_STEP_SECONDS = 0.015;
 const PREVIEW_NOTE_DURATION_BEATS = 3.85;
+const SINGLE_CHORD_PREVIEW_DURATION_SECONDS = 1.2;
 const PREVIEW_BASE_VELOCITY = 74;
 const PREVIEW_MAX_VELOCITY = 82;
+
+function scheduleRolledChordVoices(
+  sf: Soundfont,
+  midiNotes: readonly number[],
+  startTime: number,
+  durationSeconds: number,
+): void {
+  for (let voiceIndex = 0; voiceIndex < midiNotes.length; voiceIndex += 1) {
+    const midi = midiNotes[voiceIndex]!;
+    const velocity = Math.min(PREVIEW_MAX_VELOCITY, PREVIEW_BASE_VELOCITY + voiceIndex * 2);
+    sf.start({
+      note: midi,
+      velocity,
+      time: startTime + voiceIndex * PREVIEW_ROLL_STEP_SECONDS,
+      duration: durationSeconds,
+    });
+  }
+}
 
 function defaultSoundfontFactory(context: AudioContext, instrumentName: string): Soundfont {
   return Soundfont(context, {
@@ -240,63 +259,66 @@ export class LoopAudioEngine {
     }
   }
 
+  private async preparePreviewInstrument(
+    token: number,
+  ): Promise<{ context: AudioContext; sf: Soundfont } | null> {
+    const context = this.ensureContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    if (token !== this.previewToken) {
+      return null;
+    }
+
+    await this.preloadInstruments([PREVIEW_INSTRUMENT_ID]);
+    if (token !== this.previewToken) {
+      return null;
+    }
+
+    const sf = this.instruments.get(PREVIEW_INSTRUMENT_ID);
+    if (!sf || !this.readyFlags.has(PREVIEW_INSTRUMENT_ID)) {
+      return null;
+    }
+    return { context, sf };
+  }
+
   async previewChords(
     chords: readonly string[],
     options: ChordPreviewOptions,
   ): Promise<boolean> {
-    const entries = buildChordPreviewNotes(chords, options.bars);
-    if (!entries.some((entry) => entry.midiNotes.length > 0)) {
+    const segments = buildChordPreviewSegments(chords, options.bars);
+    if (segments.length === 0) {
       return false;
     }
 
     this.stop();
     const token = ++this.previewToken;
 
-    const context = this.ensureContext();
-    if (context.state === "suspended") {
-      await context.resume();
-    }
-    if (token !== this.previewToken) {
+    const prepared = await this.preparePreviewInstrument(token);
+    if (!prepared) {
       return false;
     }
-
-    await this.preloadInstruments([PREVIEW_INSTRUMENT_ID]);
-    if (token !== this.previewToken) {
-      return false;
-    }
-
-    const sf = this.instruments.get(PREVIEW_INSTRUMENT_ID);
-    if (!sf || !this.readyFlags.has(PREVIEW_INSTRUMENT_ID)) {
-      return false;
-    }
+    const { context, sf } = prepared;
 
     const bpm = options.bpm > 0 ? options.bpm : 110;
     const startTime = context.currentTime + 0.03;
-    const noteDurationSeconds = beatsToSeconds(PREVIEW_NOTE_DURATION_BEATS, bpm);
 
-    for (const entry of entries) {
-      const barOffsetSeconds = beatsToSeconds(entry.barIndex * BEATS_PER_BAR, bpm);
-      const barAudioTime = startTime + barOffsetSeconds;
+    for (const segment of segments) {
+      const segmentOffsetBeats = segment.barIndex * BEATS_PER_BAR + segment.startBeatInBar;
+      const segmentAudioTime = startTime + beatsToSeconds(segmentOffsetBeats, bpm);
+      const durationBeats =
+        (segment.durationBeats / BEATS_PER_BAR) * PREVIEW_NOTE_DURATION_BEATS;
+      const noteDurationSeconds = beatsToSeconds(durationBeats, bpm);
+      scheduleRolledChordVoices(sf, segment.midiNotes, segmentAudioTime, noteDurationSeconds);
+    }
 
-      for (let voiceIndex = 0; voiceIndex < entry.midiNotes.length; voiceIndex += 1) {
-        const midi = entry.midiNotes[voiceIndex]!;
-        const velocity = Math.min(
-          PREVIEW_MAX_VELOCITY,
-          PREVIEW_BASE_VELOCITY + voiceIndex * 2,
-        );
-        sf.start({
-          note: midi,
-          velocity,
-          time: barAudioTime + voiceIndex * PREVIEW_ROLL_STEP_SECONDS,
-          duration: noteDurationSeconds,
-        });
-      }
-
+    for (let barIndex = 0; barIndex < options.bars; barIndex += 1) {
+      const barOffsetSeconds = beatsToSeconds(barIndex * BEATS_PER_BAR, bpm);
       const barTimerId = window.setTimeout(() => {
         if (token !== this.previewToken) {
           return;
         }
-        options.onBarChange?.(entry.barIndex);
+        options.onBarChange?.(barIndex);
       }, Math.round(barOffsetSeconds * 1000));
       this.previewTimerIds.push(barTimerId);
     }
@@ -312,6 +334,29 @@ export class LoopAudioEngine {
     }, totalDurationMs);
     this.previewTimerIds.push(completeTimerId);
 
+    return true;
+  }
+
+  async previewSingleChord(symbol: string): Promise<boolean> {
+    const midiNotes = parseChordToMidiVoicing(symbol);
+    if (midiNotes.length === 0) {
+      return false;
+    }
+
+    this.stopPreview();
+    const token = ++this.previewToken;
+
+    const prepared = await this.preparePreviewInstrument(token);
+    if (!prepared) {
+      return false;
+    }
+
+    scheduleRolledChordVoices(
+      prepared.sf,
+      midiNotes,
+      prepared.context.currentTime + 0.02,
+      SINGLE_CHORD_PREVIEW_DURATION_SECONDS,
+    );
     return true;
   }
 

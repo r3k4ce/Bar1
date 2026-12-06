@@ -61,12 +61,28 @@ export interface NoteEvent {
   velocity: number;
 }
 
+export type MusicalRole = "chords" | "pad" | "bass" | "arp" | "melody" | "counter_melody";
+export type SymbolicRole = "chords" | "pad" | "bass" | "arp";
+
+export type ChordSpice = "classic" | "lush" | "adventurous";
+export type ModeMatch = "exact" | "family" | "other";
+export type ChordTransform =
+  | "simplify_triads"
+  | "add_extensions"
+  | "make_spicier"
+  | "add_turnaround"
+  | "darker_color"
+  | "brighter_color";
+export type ChordAlternativeCategory = "color" | "substitute" | "borrowed" | "leading";
+export type ResyncMode = "backing_only" | "all";
+
 export interface TrackData {
   id: string;
   name: string;
   instrument_id: string;
   prompt: string;
   musical_summary: string;
+  role?: MusicalRole | null;
   notes: NoteEvent[];
   bars: LoopBars;
   muted: boolean;
@@ -90,6 +106,81 @@ export interface SuggestChordsResponse {
   chords: string[];
   chord_tones: string[];
   genre_used: string;
+  progression_id?: string | null;
+  title?: string | null;
+  feeling?: string | null;
+  roman_numerals?: string[];
+  spice?: ChordSpice;
+}
+
+export interface ChordProgressionItem {
+  id: string;
+  genre_id: string;
+  title: string;
+  feeling: string;
+  mode: KeyMode;
+  spice: ChordSpice;
+  mode_match: ModeMatch;
+  chords: string[];
+  roman_numerals: string[];
+}
+
+export interface ChordLibraryResponse {
+  genre_used: string;
+  genre_inferred: boolean;
+  progressions: ChordProgressionItem[];
+}
+
+export interface TransformChordsResponse {
+  chords: string[];
+  chord_tones: string[];
+  genre_used: string;
+  transform_applied: string;
+}
+
+export interface ChordAlternative {
+  symbol: string;
+  category: ChordAlternativeCategory;
+  label: string;
+}
+
+export interface ChordAlternativesResponse {
+  bar_index: number;
+  current_symbol: string;
+  alternatives: ChordAlternative[];
+}
+
+export interface ChordAssistResponse {
+  chords: string[];
+  chord_tones: string[];
+  genre_used: string;
+  title: string;
+  feeling: string;
+  roman_numerals: string[];
+  progression_id: string | null;
+  usage: UsageStats;
+}
+
+export interface DetectChordsResponse {
+  chords: string[];
+  chord_tones: string[];
+  detected_count: number;
+}
+
+export interface ResyncTracksResponse {
+  tracks: TrackData[];
+  synced_track_ids: string[];
+  skipped_track_ids: string[];
+  failed_track_ids: string[];
+  warnings: string[];
+  usage: UsageStats;
+}
+
+export interface ActiveChordMeta {
+  title: string | null;
+  feeling: string | null;
+  progressionId: string | null;
+  romanNumerals: string[];
 }
 
 export interface QuickIdea {
@@ -103,8 +194,6 @@ export interface SuggestIdeasResponse {
   model_used: string | null;
   fallback_used: boolean;
 }
-
-export type SymbolicRole = "chords" | "pad" | "bass" | "arp";
 
 export interface UsageStats {
   model: string;

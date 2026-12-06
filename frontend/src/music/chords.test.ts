@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI } from "./pitch";
 import {
   buildChordPreviewNotes,
+  buildChordPreviewSegments,
   expandChordChart,
   parseChordToMidiVoicing,
 } from "./chords";
@@ -156,5 +157,57 @@ describe("buildChordPreviewNotes", () => {
     expect(result[5]!.midiNotes).toEqual(result[1]!.midiNotes);
     expect(result[2]!.midiNotes).toEqual([]);
     expect(result[6]!.midiNotes).toEqual([]);
+  });
+});
+
+describe("buildChordPreviewSegments", () => {
+  it("splits half-bar chords into two 2-beat segments and ignores blank or invalid bars", () => {
+    const segments = buildChordPreviewSegments(["Am9", "Bm7b5 | E7b9", "", "Xyz?"], 4);
+    expect(segments).toEqual([
+      {
+        barIndex: 0,
+        startBeatInBar: 0,
+        durationBeats: 4,
+        symbol: "Am9",
+        midiNotes: parseChordToMidiVoicing("Am9"),
+      },
+      {
+        barIndex: 1,
+        startBeatInBar: 0,
+        durationBeats: 2,
+        symbol: "Bm7b5",
+        midiNotes: parseChordToMidiVoicing("Bm7b5"),
+      },
+      {
+        barIndex: 1,
+        startBeatInBar: 2,
+        durationBeats: 2,
+        symbol: "E7b9",
+        midiNotes: parseChordToMidiVoicing("E7b9"),
+      },
+    ]);
+  });
+
+  it("mirrors bars 1-4 into 8-bar segments and skips invalid halves without throwing", () => {
+    const mirrored = buildChordPreviewSegments(["Am9", "Bm7b5 | E7b9", "", ""], 8);
+    expect(mirrored.map((seg) => [seg.barIndex, seg.startBeatInBar, seg.durationBeats, seg.symbol])).toEqual([
+      [0, 0, 4, "Am9"],
+      [1, 0, 2, "Bm7b5"],
+      [1, 2, 2, "E7b9"],
+      [4, 0, 4, "Am9"],
+      [5, 0, 2, "Bm7b5"],
+      [5, 2, 2, "E7b9"],
+    ]);
+
+    const partial = buildChordPreviewSegments(["Am9 | Xyz?", "   |   ", "", ""], 4);
+    expect(partial).toEqual([
+      {
+        barIndex: 0,
+        startBeatInBar: 0,
+        durationBeats: 2,
+        symbol: "Am9",
+        midiNotes: parseChordToMidiVoicing("Am9"),
+      },
+    ]);
   });
 });

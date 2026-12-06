@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Soundfont } from "smplr";
+import { parseChordToMidiVoicing } from "../music/chords";
 import type { TrackData } from "../types/music";
 import type { DrumEngineInterface } from "./drums/drumEngine";
 import { LoopAudioEngine } from "./engine";
@@ -576,6 +577,119 @@ describe("LoopAudioEngine", () => {
       time: mockContext.currentTime,
       duration: 0.2,
     });
+
+    engine.dispose();
+    engine2.dispose();
+  });
+
+  it("schedules half-bar 'A | B' chords at beat offsets 0 and 2 while firing onBarChange once per bar", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+    const barChanges: Array<number | null> = [];
+    const onComplete = vi.fn();
+
+    const started = await engine.previewChords(["Am9", "Dm7 | G7", "", "C"], {
+      bars: 4,
+      bpm: 120,
+      onBarChange: (barIndex) => barChanges.push(barIndex),
+      onComplete,
+    });
+
+    expect(started).toBe(true);
+    const dm7Notes = parseChordToMidiVoicing("Dm7");
+    const g7Notes = parseChordToMidiVoicing("G7");
+    const am9Notes = parseChordToMidiVoicing("Am9");
+    const cNotes = parseChordToMidiVoicing("C");
+
+    // Bar 0 (Am9) at beat 0 (+0s -> 10.03s)
+    const bar0Calls = sf.start.mock.calls.slice(0, am9Notes.length).map((c) => c[0]);
+    expect(bar0Calls[0].time).toBeCloseTo(10.03, 5);
+    expect(bar0Calls[0].duration).toBeCloseTo((3.85 * 60) / 120, 5);
+
+    // Bar 1 first half (Dm7) at beat 4 (+2.0s -> 12.03s), second half (G7) at beat 6 (+3.0s -> 13.03s)
+    const dm7Calls = sf.start.mock.calls
+      .slice(am9Notes.length, am9Notes.length + dm7Notes.length)
+      .map((c) => c[0]);
+    const g7Calls = sf.start.mock.calls
+      .slice(am9Notes.length + dm7Notes.length, am9Notes.length + dm7Notes.length + g7Notes.length)
+      .map((c) => c[0]);
+
+    expect(dm7Calls.map((c) => c.note)).toEqual(dm7Notes);
+    expect(dm7Calls[0].time).toBeCloseTo(12.03, 5);
+    expect(dm7Calls[0].duration).toBeLessThan(1.0);
+    expect(dm7Calls[0].duration).toBeGreaterThan(0.5);
+
+    expect(g7Calls.map((c) => c.note)).toEqual(g7Notes);
+    expect(g7Calls[0].time).toBeCloseTo(13.03, 5);
+    expect(g7Calls[0].duration).toBeLessThan(1.0);
+    expect(g7Calls[0].duration).toBeGreaterThan(0.5);
+
+    // Bar 3 (C) at beat 12 (+6.0s -> 16.03s); blank bar 2 emits no notes
+    const bar3Calls = sf.start.mock.calls.slice(-cNotes.length).map((c) => c[0]);
+    expect(bar3Calls.map((c) => c.note)).toEqual(cNotes);
+    expect(bar3Calls[0].time).toBeCloseTo(16.03, 5);
+
+    vi.advanceTimersByTime(0);
+    expect(barChanges).toEqual([0]);
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1]);
+    vi.advanceTimersByTime(1000);
+    expect(barChanges).toEqual([0, 1]); // Half-bar beat 6 does NOT re-trigger onBarChange(1)
+    vi.advanceTimersByTime(1000);
+    expect(barChanges).toEqual([0, 1, 2]);
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1, 2, 3]);
+    vi.advanceTimersByTime(2000);
+    expect(barChanges).toEqual([0, 1, 2, 3, null]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
+  });
+
+  it("auditions a single chord with rolled notes via previewSingleChord and returns false on invalid chords", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+
+    const invalidResult = await engine.previewSingleChord("Xyz?");
+    expect(invalidResult).toBe(false);
+    expect(mockContext.resume).not.toHaveBeenCalled();
+    expect(sf.start).not.toHaveBeenCalled();
+
+    const expectedNotes = parseChordToMidiVoicing("Am9");
+    const validResult = await engine.previewSingleChord("Am9");
+    expect(validResult).toBe(true);
+    expect(mockContext.resume).toHaveBeenCalledTimes(1);
+    expect(sf.start).toHaveBeenCalledTimes(expectedNotes.length);
+
+    const played = sf.start.mock.calls.map((c) => c[0]);
+    expect(played.map((c) => c.note)).toEqual(expectedNotes);
+    for (let i = 0; i < played.length; i += 1) {
+      expect(played[i].velocity).toBeGreaterThanOrEqual(74);
+      expect(played[i].velocity).toBeLessThanOrEqual(82);
+      expect(played[i].duration).toBeGreaterThan(0.5);
+      if (i > 0) {
+        expect(played[i].time).toBeCloseTo(played[i - 1].time + 0.015, 5);
+      }
+    }
+
+    // Cancels cleanly if stopPreview is called while loading
+    let resolveReady!: () => void;
+    const pendingSf = createMockSoundfont();
+    (pendingSf as unknown as { ready: Promise<void> }).ready = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+    const engine2 = new LoopAudioEngine({
+      createSoundfont: () => pendingSf,
+    });
+    const pending = engine2.previewSingleChord("Fmaj7");
+    engine2.stopPreview();
+    resolveReady();
+    expect(await pending).toBe(false);
+    expect(pendingSf.start).not.toHaveBeenCalled();
 
     engine.dispose();
     engine2.dispose();

@@ -537,4 +537,85 @@ describe("useLoopStore", () => {
     });
     expect(result.current.undoByTrackId).toEqual({});
   });
+
+  it("batch-replaces tracks with replaceTracksWithUndo, preserving mixer state and independent undo", () => {
+    const { result } = renderHook(() => useLoopStore());
+    const trackA: TrackData = {
+      ...makeTrack("a", "Rhodes"),
+      muted: true,
+      solo: false,
+      volume: 0.35,
+    };
+    const trackB: TrackData = {
+      ...makeTrack("b", "Bass"),
+      instrument_id: "electric_bass_finger",
+      notes: [{ midi: 45, pitch: "A2", start_beat: 0, duration_beats: 1, velocity: 90 }],
+      muted: false,
+      solo: true,
+      volume: 0.65,
+    };
+    const trackC = makeTrack("c", "Untouched");
+
+    act(() => {
+      result.current.addTrack(trackA);
+      result.current.addTrack(trackB);
+      result.current.addTrack(trackC);
+    });
+
+    const updatedA: TrackData = {
+      ...trackA,
+      musical_summary: "Dm9",
+      notes: [{ midi: 62, pitch: "D4", start_beat: 0, duration_beats: 2, velocity: 84 }],
+      muted: false,
+      solo: true,
+      volume: 0.8,
+    };
+    const updatedB: TrackData = {
+      ...trackB,
+      musical_summary: "Dm bass",
+      notes: [{ midi: 38, pitch: "D2", start_beat: 0, duration_beats: 1, velocity: 95 }],
+      muted: true,
+      solo: false,
+      volume: 0.8,
+    };
+    const ghostTrack = makeTrack("ghost", "Deleted");
+
+    act(() => {
+      result.current.replaceTracksWithUndo([updatedA, updatedB, ghostTrack]);
+    });
+
+    expect(result.current.tracks).toHaveLength(3);
+    expect(result.current.tracks[0]).toEqual({
+      ...updatedA,
+      muted: true,
+      solo: false,
+      volume: 0.35,
+    });
+    expect(result.current.tracks[1]).toEqual({
+      ...updatedB,
+      muted: false,
+      solo: true,
+      volume: 0.65,
+    });
+    expect(result.current.tracks[2]).toEqual(trackC);
+    expect(result.current.undoByTrackId.a?.notes[0]?.midi).toBe(57);
+    expect(result.current.undoByTrackId.b?.notes[0]?.midi).toBe(45);
+    expect(result.current.undoByTrackId.c).toBeUndefined();
+    expect(result.current.undoByTrackId.ghost).toBeUndefined();
+
+    // Independent per-track undo restores only the targeted track
+    act(() => {
+      result.current.undoTrack("a");
+    });
+    expect(result.current.tracks[0]).toEqual(trackA);
+    expect(result.current.tracks[1]?.notes[0]?.midi).toBe(38);
+    expect(result.current.undoByTrackId.a).toBeUndefined();
+    expect(result.current.undoByTrackId.b).toBeDefined();
+
+    act(() => {
+      result.current.undoTrack("b");
+    });
+    expect(result.current.tracks[1]).toEqual(trackB);
+    expect(result.current.undoByTrackId.b).toBeUndefined();
+  });
 });

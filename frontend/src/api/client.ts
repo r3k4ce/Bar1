@@ -1,11 +1,19 @@
 import type {
   AppConfig,
+  ChordAlternativesResponse,
+  ChordAssistResponse,
+  ChordLibraryResponse,
+  ChordSpice,
+  ChordTransform,
   ComposeTrackResponse,
+  DetectChordsResponse,
   DrumVariation,
   KeyMode,
   LoopBars,
   LoopSettings,
   ReferenceClip,
+  ResyncMode,
+  ResyncTracksResponse,
   SavedArrangement,
   SavedArrangementSummary,
   SuggestChordsResponse,
@@ -13,6 +21,7 @@ import type {
   SymbolicRole,
   TrackData,
   TrackGenerationResponse,
+  TransformChordsResponse,
 } from "../types/music";
 
 export class ApiError extends Error {
@@ -35,6 +44,19 @@ async function parseErrorDetail(response: Response): Promise<string> {
     // Fall through to status text.
   }
   return `Request failed with status ${response.status}`;
+}
+
+async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  });
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
+  return (await response.json()) as T;
 }
 
 export function extractFilename(header: string | null, fallback: string): string {
@@ -179,22 +201,115 @@ export async function downloadTrackMidi(
   triggerBlobDownload(blob, filename);
 }
 
-export async function suggestChords(params: {
+export async function fetchChordLibrary(
+  params: {
+    genre?: string;
+    key_root?: string;
+    key_mode?: KeyMode;
+    bars?: LoopBars;
+    bpm?: number;
+  },
+  signal?: AbortSignal,
+): Promise<ChordLibraryResponse> {
+  const search = new URLSearchParams();
+  if (params.genre !== undefined) {
+    search.set("genre", params.genre);
+  }
+  if (params.key_root !== undefined) {
+    search.set("key_root", params.key_root);
+  }
+  if (params.key_mode !== undefined) {
+    search.set("key_mode", params.key_mode);
+  }
+  if (params.bars !== undefined) {
+    search.set("bars", String(params.bars));
+  }
+  if (params.bpm !== undefined) {
+    search.set("bpm", String(params.bpm));
+  }
+  const query = search.toString();
+  const url = query ? `/api/chords/library?${query}` : "/api/chords/library";
+  const response = await fetch(url, signal ? { signal } : undefined);
+  if (!response.ok) {
+    throw new Error(await parseErrorDetail(response));
+  }
+  return (await response.json()) as ChordLibraryResponse;
+}
+
+export async function suggestChords(
+  params: {
+    genre: string;
+    key_root: string;
+    key_mode: KeyMode;
+    bars: LoopBars;
+    bpm?: number;
+    variation: number;
+    spice?: ChordSpice;
+    current_chords?: string[];
+    locked_bars?: number[];
+  },
+  signal?: AbortSignal,
+): Promise<SuggestChordsResponse> {
+  return postJson<SuggestChordsResponse>("/api/chords/suggest", params, signal);
+}
+
+export async function transformChords(params: {
   genre: string;
   key_root: string;
   key_mode: KeyMode;
   bars: LoopBars;
-  variation: number;
-}): Promise<SuggestChordsResponse> {
-  const response = await fetch("/api/chords/suggest", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  });
-  if (!response.ok) {
-    throw new Error(await parseErrorDetail(response));
-  }
-  return (await response.json()) as SuggestChordsResponse;
+  bpm?: number;
+  chords: string[];
+  locked_bars?: number[];
+  spice?: ChordSpice;
+  transform?: ChordTransform;
+}): Promise<TransformChordsResponse> {
+  return postJson<TransformChordsResponse>("/api/chords/transform", params);
+}
+
+export async function fetchChordAlternatives(
+  params: {
+    genre: string;
+    key_root: string;
+    key_mode: KeyMode;
+    bars: LoopBars;
+    bpm?: number;
+    spice: ChordSpice;
+    chords: string[];
+    bar_index: number;
+  },
+  signal?: AbortSignal,
+): Promise<ChordAlternativesResponse> {
+  return postJson<ChordAlternativesResponse>("/api/chords/alternatives", params, signal);
+}
+
+export async function assistChords(params: {
+  settings: LoopSettings;
+  prompt: string;
+  spice: ChordSpice;
+  locked_bars: number[];
+  existing_tracks: TrackData[];
+  model?: string | null;
+  force_llm?: boolean;
+}): Promise<ChordAssistResponse> {
+  return postJson<ChordAssistResponse>("/api/chords/assist", params);
+}
+
+export async function detectChords(params: {
+  settings: LoopSettings;
+  existing_tracks: TrackData[];
+}): Promise<DetectChordsResponse> {
+  return postJson<DetectChordsResponse>("/api/chords/detect", params);
+}
+
+export async function resyncTracks(params: {
+  settings: LoopSettings;
+  tracks: TrackData[];
+  mode: ResyncMode;
+  model?: string | null;
+  reference_id?: string | null;
+}): Promise<ResyncTracksResponse> {
+  return postJson<ResyncTracksResponse>("/api/tracks/resync", params);
 }
 
 export async function suggestIdeas(

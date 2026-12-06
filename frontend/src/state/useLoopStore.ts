@@ -222,6 +222,16 @@ function removeTrackUndo(
   return { undoStacks: nextStacks, undoByTrackId: nextUndoByTrackId };
 }
 
+function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData {
+  return {
+    ...incoming,
+    id: existing.id,
+    muted: existing.muted,
+    solo: existing.solo,
+    volume: existing.volume,
+  };
+}
+
 export function useLoopStore() {
   const [storeState, setStoreState] = useState<LoopStoreState>(() => {
     const persisted = loadInitialState();
@@ -410,13 +420,7 @@ export function useLoopStore() {
       if (!existing) {
         return prev;
       }
-      const replaced: TrackData = {
-        ...generatedTrack,
-        id: existing.id,
-        muted: existing.muted,
-        solo: existing.solo,
-        volume: existing.volume,
-      };
+      const replaced = mergeReplacedTrack(existing, generatedTrack);
       const undoUpdate = pushTrackUndo(
         prev.undoStacks,
         prev.persisted.undoByTrackId,
@@ -430,6 +434,50 @@ export function useLoopStore() {
           undoByTrackId: undoUpdate.undoByTrackId,
         },
         undoStacks: undoUpdate.undoStacks,
+      };
+    });
+  }, []);
+
+  const replaceTracksWithUndo = useCallback((updatedTracks: TrackData[]) => {
+    if (updatedTracks.length === 0) {
+      return;
+    }
+    setStoreState((prev) => {
+      const updatesById = new Map<string, TrackData>();
+      for (const track of updatedTracks) {
+        updatesById.set(track.id, track);
+      }
+      let nextUndoStacks = prev.undoStacks;
+      let nextUndoByTrackId = prev.persisted.undoByTrackId;
+      let changed = false;
+
+      const nextTracks = prev.persisted.tracks.map((existing) => {
+        const incoming = updatesById.get(existing.id);
+        if (!incoming) {
+          return existing;
+        }
+        changed = true;
+        const undoUpdate = pushTrackUndo(
+          nextUndoStacks,
+          nextUndoByTrackId,
+          existing.id,
+          existing,
+        );
+        nextUndoStacks = undoUpdate.undoStacks;
+        nextUndoByTrackId = undoUpdate.undoByTrackId;
+        return mergeReplacedTrack(existing, incoming);
+      });
+
+      if (!changed) {
+        return prev;
+      }
+      return {
+        persisted: {
+          ...prev.persisted,
+          tracks: nextTracks,
+          undoByTrackId: nextUndoByTrackId,
+        },
+        undoStacks: nextUndoStacks,
       };
     });
   }, []);
@@ -646,6 +694,7 @@ export function useLoopStore() {
     updateTrackNotesWithUndo,
     shiftTrackOctave,
     replaceTrackContentWithUndo,
+    replaceTracksWithUndo,
     undoTrack,
     deleteTrack,
     toggleMute,

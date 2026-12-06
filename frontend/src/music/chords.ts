@@ -7,6 +7,14 @@ export interface ChordPreviewNote {
   midiNotes: number[];
 }
 
+export interface ChordPreviewSegment {
+  barIndex: number;
+  startBeatInBar: number;
+  durationBeats: number;
+  symbol: string;
+  midiNotes: number[];
+}
+
 type BaseQuality = "plain" | "maj" | "delta" | "min" | "mmaj" | "dim" | "hdim" | "aug";
 
 const NOTE_BASE_PITCH_CLASS: Record<string, number> = {
@@ -273,4 +281,49 @@ export function buildChordPreviewNotes(
     symbol,
     midiNotes: parseChordToMidiVoicing(symbol),
   }));
+}
+
+const PREVIEW_BAR_BEATS = 4;
+
+/**
+ * Build playable chord preview segments for a 4-bar or 8-bar progression,
+ * splitting `"A | B"` half-bar entries into `[0, 2)` and `[2, 4)` and omitting blank/invalid segments.
+ */
+export function buildChordPreviewSegments(
+  chords: readonly string[],
+  bars: LoopBars,
+): ChordPreviewSegment[] {
+  const segments: ChordPreviewSegment[] = [];
+  const expanded = expandChordChart(chords, bars);
+
+  for (let barIndex = 0; barIndex < expanded.length; barIndex += 1) {
+    const barSymbol = expanded[barIndex]!;
+    const tokens = barSymbol
+      .split("|")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+      .slice(0, 2);
+
+    if (tokens.length === 0) {
+      continue;
+    }
+
+    const durationBeats = tokens.length === 1 ? PREVIEW_BAR_BEATS : PREVIEW_BAR_BEATS / 2;
+    for (let slotIndex = 0; slotIndex < tokens.length; slotIndex += 1) {
+      const symbol = tokens[slotIndex]!;
+      const midiNotes = parseChordToMidiVoicing(symbol);
+      if (midiNotes.length === 0) {
+        continue;
+      }
+      segments.push({
+        barIndex,
+        startBeatInBar: slotIndex * durationBeats,
+        durationBeats,
+        symbol,
+        midiNotes,
+      });
+    }
+  }
+
+  return segments;
 }
