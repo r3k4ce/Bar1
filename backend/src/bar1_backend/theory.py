@@ -543,6 +543,42 @@ def parse_octave_range(octave_range: str) -> tuple[int, int]:
     return low_midi, high_midi
 
 
+@dataclass(frozen=True)
+class BarChordSegment:
+    """Chord symbol active over a beat span within a single 4/4 bar."""
+
+    start_beat: float
+    end_beat: float
+    symbol: str
+
+
+def parse_bar_chords(bar_symbol: str) -> list[BarChordSegment]:
+    """Parse a single chord or 'A | B' half-bar split into beat segments within [0.0, 4.0)."""
+    tokens = [part.strip() for part in bar_symbol.split("|") if part.strip()][:2]
+    if not tokens:
+        return []
+    bar_beats = float(BEATS_PER_BAR)
+    if len(tokens) == 1:
+        return [BarChordSegment(0.0, bar_beats, tokens[0])]
+    half_beats = bar_beats / 2.0
+    return [
+        BarChordSegment(0.0, half_beats, tokens[0]),
+        BarChordSegment(half_beats, bar_beats, tokens[1]),
+    ]
+
+
+def chord_for_beat_in_bar(bar_symbol: str, beat_in_bar: float) -> str:
+    """Return the active chord symbol at `beat_in_bar` (mod 4.0), or '' if the bar is empty."""
+    segments = parse_bar_chords(bar_symbol)
+    if not segments:
+        return ""
+    wrapped = beat_in_bar % float(BEATS_PER_BAR)
+    for segment in segments:
+        if segment.start_beat <= wrapped < segment.end_beat:
+            return segment.symbol
+    return segments[-1].symbol
+
+
 def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, set[int]]:
     """Resolve a chord symbol to `(root_pc, slash_bass_pc, tone_pcs)` in pitch classes 0..11."""
     raw = symbol.strip()

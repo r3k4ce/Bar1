@@ -6,7 +6,9 @@ import pytest
 from bar1_backend.catalog import INSTRUMENTS, KEY_MODES, KEY_ROOTS
 from bar1_backend.schemas import NoteEvent, TrackData
 from bar1_backend.theory import (
+    BarChordSegment,
     apply_deterministic_transform,
+    chord_for_beat_in_bar,
     chord_pitch_classes,
     format_mido_key_signature,
     infer_chords_from_tracks,
@@ -14,6 +16,7 @@ from bar1_backend.theory import (
     normalize_extend_bars,
     normalize_llm_bars,
     notes_to_compact_bars,
+    parse_bar_chords,
     parse_octave_range,
     pitch_to_midi,
     scale_pitch_classes,
@@ -483,3 +486,33 @@ def test_infer_chords_from_tracks_spellings_bass_weight_and_truncation() -> None
         "",
         "",
     ]
+
+
+def test_parse_bar_chords_single_and_split() -> None:
+    single = parse_bar_chords("Cm9")
+    assert single == [BarChordSegment(0.0, 4.0, "Cm9")]
+
+    split = parse_bar_chords("Dm7 | G7")
+    assert split == [
+        BarChordSegment(0.0, 2.0, "Dm7"),
+        BarChordSegment(2.0, 4.0, "G7"),
+    ]
+    assert chord_for_beat_in_bar("Dm7 | G7", 0.0) == "Dm7"
+    assert chord_for_beat_in_bar("Dm7 | G7", 1.75) == "Dm7"
+    assert chord_for_beat_in_bar("Dm7 | G7", 2.0) == "G7"
+    assert chord_for_beat_in_bar("Dm7 | G7", 3.5) == "G7"
+    assert chord_for_beat_in_bar("Dm7 | G7", 4.0) == "Dm7"
+    assert chord_for_beat_in_bar("Dm7 | G7", 6.5) == "G7"
+    assert chord_for_beat_in_bar("Cm9", 3.25) == "Cm9"
+
+
+def test_parse_bar_chords_handles_malformed_pipes() -> None:
+    assert parse_bar_chords(" | G7") == [BarChordSegment(0.0, 4.0, "G7")]
+    assert parse_bar_chords("Cm9 | ") == [BarChordSegment(0.0, 4.0, "Cm9")]
+    assert parse_bar_chords("C | F | G") == [
+        BarChordSegment(0.0, 2.0, "C"),
+        BarChordSegment(2.0, 4.0, "F"),
+    ]
+    assert parse_bar_chords("   ") == []
+    assert parse_bar_chords(" | ") == []
+    assert chord_for_beat_in_bar("   ", 0.0) == ""

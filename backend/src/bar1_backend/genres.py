@@ -18,7 +18,7 @@ from bar1_backend.catalog import (
     infer_role_from_instrument,
 )
 from bar1_backend.genre_blueprints import GENRE_BLUEPRINTS, BarTuples
-from bar1_backend.theory import root_semitone, transpose_pitch_name
+from bar1_backend.theory import parse_bar_chords, root_semitone, transpose_pitch_name
 
 ChromaticTolerance = Literal["strict", "moderate", "chromatic"]
 
@@ -1123,19 +1123,25 @@ def suggest_chord_progression(
     return chords, resolved_genre_id
 
 
+def _describe_single_chord_tones(symbol: str) -> str:
+    try:
+        tones = [str(tone) for tone in Chord(symbol).components(visible=True)]
+        return f"{symbol} ({', '.join(tones)})"
+    except ValueError:
+        return symbol
+
+
 def describe_chord_tones(chords: list[str], bars: int = 8) -> list[str]:
-    """Resolve chord symbols into readable pitch-class lists using pychord."""
+    """Resolve chord symbols (including 'A | B' half-bar splits) into pitch-class lists."""
     descriptions: list[str] = []
     for raw in chords[:bars]:
-        symbol = raw.strip()
-        if not symbol:
+        segments = parse_bar_chords(raw)
+        if not segments:
             descriptions.append("")
             continue
-        try:
-            tones = [str(tone) for tone in Chord(symbol).components(visible=True)]
-            descriptions.append(f"{symbol} ({', '.join(tones)})")
-        except ValueError:
-            descriptions.append(symbol)
+        descriptions.append(
+            " | ".join(_describe_single_chord_tones(seg.symbol) for seg in segments)
+        )
     return descriptions
 
 

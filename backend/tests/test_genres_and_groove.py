@@ -469,3 +469,14 @@ def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
             checked += 1
 
     assert checked == 65
+
+
+def test_describe_chord_tones_supports_half_bar_splits() -> None:
+    tones = describe_chord_tones(["Dm7 | G7", "Cmaj7", "   ", " | Fmaj7"], bars=4)
+    assert "Dm7 (" in tones[0]
+    assert "G7 (" in tones[0]
+    assert " | " in tones[0]
+    assert tones[1].startswith("Cmaj7 (")
+    assert tones[2] == ""
+    assert tones[3].startswith("Fmaj7 (")
+    assert "|" not in tones[3]
