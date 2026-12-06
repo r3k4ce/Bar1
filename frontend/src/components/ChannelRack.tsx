@@ -1,6 +1,29 @@
-import { Play, Shuffle, Square, Trash2 } from "lucide-react";
-import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
+import {
+  ChevronDown,
+  Loader2,
+  Lock,
+  Play,
+  RefreshCw,
+  Search,
+  Shuffle,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  ActiveChordMeta,
+  ChordAlternative,
+  ChordProgressionItem,
+  ChordSpice,
+  InstrumentOption,
+  LoopBars,
+  MusicalRole,
+  ResyncMode,
+  TrackData,
+} from "../types/music";
 import { ChannelRow } from "./ChannelRow";
+import { ChordBarAlternatives } from "./ChordBarAlternatives";
+import { ChordDrawer } from "./ChordDrawer";
 
 export interface ChannelRackProps {
   displayBars: LoopBars;
@@ -33,13 +56,160 @@ export interface ChannelRackProps {
   onDownloadMidi(track: TrackData): void;
   onSelect(trackId: string): void;
   onEditNotes?(trackId: string): void;
+  chordDrawerOpen?: boolean;
+  chordGenreLabel?: string;
+  chordGenreInferred?: boolean;
+  chordKeyLabel?: string;
+  chordSpice?: ChordSpice;
+  activeChordMeta?: ActiveChordMeta | null;
+  lockedChordBars?: ReadonlySet<number>;
+  chordProgressions?: ChordProgressionItem[];
+  isLoadingChordLibrary?: boolean;
+  isTransformingChords?: boolean;
+  isAssistingChords?: boolean;
+  isDetectingChords?: boolean;
+  apiKeyConfigured?: boolean;
+  activeAlternativesBarIndex?: number | null;
+  barAlternatives?: ChordAlternative[];
+  isLoadingAlternatives?: boolean;
+  showResyncBanner?: boolean;
+  isResyncingTracks?: boolean;
+  onToggleChordDrawer?: () => void;
+  onDetectChords?: () => void;
+  onToggleChordLock?: (barIndex: number) => void;
+  onOpenBarAlternatives?: (barIndex: number) => void;
+  onCloseBarAlternatives?: () => void;
+  onPreviewSingleChord?: (symbol: string) => void;
+  onSelectAlternative?: (barIndex: number, symbol: string) => void;
+  onChangeChordSpice?: (spice: ChordSpice) => void;
+  onRespiceChords?: () => void;
+  onPreviewProgression?: (chords: string[]) => void;
+  onApplyProgression?: (item: ChordProgressionItem) => void;
+  onAssistChords?: (prompt: string, forceLlm: boolean) => void;
+  onResyncTracks?: (mode: ResyncMode) => void;
+  onDismissResyncBanner?: () => void;
 }
 
 const CAPTION_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#2a2a2a] px-1.5 py-0.5 text-[8.5px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
 
+const RESYNC_PRIMARY_BUTTON_CLASS =
+  "inline-flex items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
+
 const CHORD_CELL_CLASS =
-  "mc-mono h-[24px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[9px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+  "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+
+const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
+const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
+const EMPTY_PROGRESSIONS: ChordProgressionItem[] = [];
+
+const SYMBOLIC_ROLES: ReadonlySet<MusicalRole> = new Set([
+  "chords",
+  "pad",
+  "bass",
+  "arp",
+]);
+
+const COMPANION_CLAUSE_RE =
+  /(?<!-)\b(?:over(?!-|\s+the\s+top\b|\s+(?:the\s+loop\b|bars?\b|(?:\d+|two|four|eight)[- ]bars?\b))|under(?!-)|above(?!-|\s+[A-G][#b]?[0-9]\b)|below(?!-|\s+[A-G][#b]?[0-9]\b)|behind(?!-)|around(?!-|\s+(?:with\b|\d+\s*bpm\b|bar\s+\d))|against(?!-)|beneath(?!-)|underneath(?!-)|alongside(?!-)|supporting(?!-)|complementing(?!-)|(?:inter)?lock(?:ing|ed)?(?:\s+\w+)?\s+(?:with|to)\b|(?:(?:leaving|making|giving)\s+)?(?:space|room)\s+(?:for|to)\b)/i;
+const LEADING_ADJECTIVE_COMPANION_RE =
+  /^(?:supporting|complementing)\b(?!\s+(?:the|a|an|this|that|my|our|their|existing|other)\b)/i;
+const CLAUSE_SEPARATOR_RE = /[,:;]/;
+
+const ROLE_PROMPT_PATTERNS: ReadonlyArray<readonly [MusicalRole, RegExp]> = [
+  [
+    "arp",
+    /\b(?:arps?|arpeggios?|arpeggiat(?:e|ed|ing|ions?|ors?)|broken[- ]chords?|chord[- ]arps?|chord[- ]arpeggios?)\b/i,
+  ],
+  ["pad", /\b(?:pads?|chord[- ]beds?|chord[- ]pads?|swells?|drones?)\b/i],
+  [
+    "counter_melody",
+    /\b(?:counter[-_ ]?melod(?:y|ies)|countermelod(?:y|ies)|counter[-_ ]?lines?|harmony[-_ ]?lines?)\b/i,
+  ],
+  ["bass", /\b(?:sub[- ]?bass(?:es)?|bass(?:es|lines?)?|808s?|log[- ]?drums?)\b/i],
+  ["melody", /\b(?:melod(?:y|ies)|top[- ]?lines?|toplines?|lead[- ]?lines?|leads?|hooks?)\b/i],
+  ["chords", /\b(?:chords?|comping|voicings?|stabs?|skanks?|triads?)\b/i],
+];
+const MELODIC_ADJECTIVE_RE = /\bmelodic\b/i;
+
+function extractSubjectClause(cleanPrompt: string): string {
+  const firstWord = cleanPrompt.split(/\s+/, 1)[0] ?? "";
+  const searchStart = LEADING_ADJECTIVE_COMPANION_RE.test(cleanPrompt) ? firstWord.length : 0;
+  const tail = cleanPrompt.slice(searchStart);
+  const relMatch = COMPANION_CLAUSE_RE.exec(tail);
+  if (!relMatch) {
+    return cleanPrompt;
+  }
+  const matchIndex = searchStart + relMatch.index;
+  if (matchIndex === 0) {
+    const afterMatch = cleanPrompt.slice(relMatch[0].length);
+    const sepMatch = CLAUSE_SEPARATOR_RE.exec(afterMatch);
+    if (!sepMatch) {
+      return "";
+    }
+    const remainder = afterMatch.slice(sepMatch.index + sepMatch[0].length).trimStart();
+    const trailing = COMPANION_CLAUSE_RE.exec(remainder);
+    return trailing ? remainder.slice(0, trailing.index) : remainder;
+  }
+  return cleanPrompt.slice(0, matchIndex);
+}
+
+function matchRoleInClause(clause: string): MusicalRole | null {
+  let best: { index: number; priority: number; role: MusicalRole } | null = null;
+  for (let priority = 0; priority < ROLE_PROMPT_PATTERNS.length; priority += 1) {
+    const [role, pattern] = ROLE_PROMPT_PATTERNS[priority]!;
+    const match = pattern.exec(clause);
+    if (!match) {
+      continue;
+    }
+    if (
+      !best ||
+      match.index < best.index ||
+      (match.index === best.index && priority < best.priority)
+    ) {
+      best = { index: match.index, priority, role };
+    }
+  }
+  if (best) {
+    return best.role;
+  }
+  if (MELODIC_ADJECTIVE_RE.test(clause)) {
+    return "melody";
+  }
+  return null;
+}
+
+/** Mirror backend `resolve_musical_role` + `/api/tracks/resync` backing vs. AI split. */
+function isSymbolicBackingTrack(
+  track: TrackData,
+  instrument: InstrumentOption | undefined,
+): boolean {
+  if (track.role) {
+    return SYMBOLIC_ROLES.has(track.role);
+  }
+  const cleanPrompt = track.prompt.trim();
+  if (cleanPrompt) {
+    const subject = extractSubjectClause(cleanPrompt);
+    if (subject.trim()) {
+      const matched = matchRoleInClause(subject);
+      if (matched) {
+        return SYMBOLIC_ROLES.has(matched);
+      }
+    }
+  }
+  if (instrument) {
+    if (instrument.category === "Bass") {
+      return true;
+    }
+    if (instrument.id === "pad_2_warm") {
+      return true;
+    }
+    if (instrument.id === "lead_2_sawtooth") {
+      return false;
+    }
+  }
+  return false;
+}
 
 export function ChannelRack({
   displayBars,
@@ -72,17 +242,64 @@ export function ChannelRack({
   onDownloadMidi,
   onSelect,
   onEditNotes,
+  chordDrawerOpen = false,
+  chordGenreLabel = "Genre",
+  chordGenreInferred = false,
+  chordKeyLabel = "",
+  chordSpice = "lush",
+  activeChordMeta = null,
+  lockedChordBars = EMPTY_LOCKED_BARS,
+  chordProgressions = EMPTY_PROGRESSIONS,
+  isLoadingChordLibrary = false,
+  isTransformingChords = false,
+  isAssistingChords = false,
+  isDetectingChords = false,
+  apiKeyConfigured = false,
+  activeAlternativesBarIndex = null,
+  barAlternatives = EMPTY_ALTERNATIVES,
+  isLoadingAlternatives = false,
+  showResyncBanner = false,
+  isResyncingTracks = false,
+  onToggleChordDrawer,
+  onDetectChords,
+  onToggleChordLock,
+  onOpenBarAlternatives,
+  onCloseBarAlternatives,
+  onPreviewSingleChord,
+  onSelectAlternative,
+  onChangeChordSpice,
+  onRespiceChords,
+  onPreviewProgression,
+  onApplyProgression,
+  onAssistChords,
+  onResyncTracks,
+  onDismissResyncBanner,
 }: ChannelRackProps) {
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
+  const hasLockedBars = Array.from(lockedChordBars).some(
+    (idx) => idx >= 0 && idx < displayBars,
+  );
+
+  let symbolicCount = 0;
+  let aiCount = 0;
+  if (showResyncBanner && tracks.length > 0) {
+    for (const track of tracks) {
+      if (isSymbolicBackingTrack(track, instrumentById(track.instrument_id))) {
+        symbolicCount += 1;
+      } else {
+        aiCount += 1;
+      }
+    }
+  }
 
   return (
     <section
       aria-labelledby="channel-rack-heading"
-      className="overflow-hidden rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
+      className="rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
     >
       <div
-        className="flex flex-wrap items-center gap-2 border-b border-[#2c2c2c] px-2 py-1"
+        className="flex flex-wrap items-center gap-2 rounded-t-[3px] border-b border-[#2c2c2c] px-2 py-1"
         style={{
           backgroundImage:
             "linear-gradient(to right, var(--mc-caption-1), var(--mc-caption-2))",
@@ -96,6 +313,41 @@ export function ChannelRack({
           CHANNEL RACK — {displayBars} BARS
         </h2>
         <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="Chord drawer"
+            aria-expanded={chordDrawerOpen}
+            onClick={onToggleChordDrawer}
+            className={`${CAPTION_BUTTON_CLASS} ${
+              chordDrawerOpen
+                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
+                : ""
+            }`}
+          >
+            <ChevronDown
+              className={`h-2.5 w-2.5 transition-transform ${
+                chordDrawerOpen ? "rotate-180" : ""
+              }`}
+              aria-hidden="true"
+            />
+            Chords
+          </button>
+          {tracks.length > 0 && onDetectChords && (
+            <button
+              type="button"
+              disabled={isDetectingChords}
+              onClick={onDetectChords}
+              title="Infer chord progression from current rack tracks"
+              className={CAPTION_BUTTON_CLASS}
+            >
+              {isDetectingChords ? (
+                <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Search className="h-2.5 w-2.5" aria-hidden="true" />
+              )}
+              Detect
+            </button>
+          )}
           <button
             type="button"
             disabled={isSuggesting}
@@ -120,15 +372,25 @@ export function ChannelRack({
       </div>
 
       <div className="flex items-stretch gap-1 border-b border-[#2e2e2e] bg-[#2f2f2f] px-1.5 py-1">
-        <div className="flex w-[150px] shrink-0 items-center justify-between rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
-          <span>CHORDS</span>
+        <div className="flex w-[150px] shrink-0 items-center justify-between gap-1 rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
+          <div className="flex min-w-0 flex-1 flex-col justify-center">
+            <span className="leading-none">CHORDS</span>
+            {activeChordMeta?.title && (
+              <span
+                title={activeChordMeta.feeling ?? undefined}
+                className="mt-0.5 truncate text-[7.5px] font-medium normal-case tracking-normal text-[#e8c47a]"
+              >
+                {activeChordMeta.title}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             aria-label={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
             title={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
             disabled={!isPreviewingChords && !hasChords}
             onClick={onToggleChordPreview}
-            className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
               isPreviewingChords
                 ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
                 : "border-[#2a2a2a] bg-[#3b3b3b] text-[#d4d4d4] hover:border-[#6a6a6a] hover:text-white"
@@ -151,35 +413,185 @@ export function ChannelRack({
           {Array.from({ length: displayBars }, (_, idx) => {
             const value = chords[idx] ?? "";
             const isActivePreviewBar = previewChordBarIndex === idx;
+            const isLocked = lockedChordBars.has(idx);
+            const isAlternativesOpen = activeAlternativesBarIndex === idx;
             const mirroredPlaceholder =
               displayBars === 8 && idx >= 4 && !value.trim() && chords[idx - 4]?.trim()
                 ? chords[idx - 4]!.trim()
                 : "—";
             return (
-              <div key={idx} className="relative min-w-0">
+              <div key={idx} className="group/bar relative min-w-0">
                 <label
                   htmlFor={`chord-bar-${idx + 1}`}
-                  className="mc-mono pointer-events-none absolute left-1 top-[1px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
+                  className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
                 >
                   Bar {idx + 1}
                 </label>
+                <div className="absolute right-0.5 top-[1px] z-10 flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    aria-label={`Lock bar ${idx + 1}`}
+                    aria-pressed={isLocked}
+                    title={isLocked ? `Unlock bar ${idx + 1}` : `Lock bar ${idx + 1}`}
+                    onClick={() => onToggleChordLock?.(idx)}
+                    className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
+                      isLocked
+                        ? "bg-[var(--mc-orange)]/20 text-[var(--mc-orange)]"
+                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                    }`}
+                  >
+                    <Lock className="h-2 w-2" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Alternatives for bar ${idx + 1}`}
+                    aria-expanded={isAlternativesOpen}
+                    title={`Chord alternatives for Bar ${idx + 1}`}
+                    onClick={() => onOpenBarAlternatives?.(idx)}
+                    className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
+                      isAlternativesOpen
+                        ? "bg-[#3a3a40] text-[var(--mc-orange)]"
+                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                    }`}
+                  >
+                    <ChevronDown className="h-2.5 w-2.5" aria-hidden="true" />
+                  </button>
+                </div>
                 <input
                   id={`chord-bar-${idx + 1}`}
                   type="text"
                   value={value}
+                  data-locked={isLocked ? "true" : "false"}
                   onChange={(event) => onUpdateChordBar(idx, event.target.value)}
                   placeholder={mirroredPlaceholder}
                   className={`${CHORD_CELL_CLASS} ${
                     isActivePreviewBar
                       ? "border-[var(--mc-orange)] ring-1 ring-[var(--mc-orange)]/40"
-                      : "border-[var(--mc-seam-2)]"
+                      : isLocked
+                        ? "border-amber-500/60 bg-[#25211a]"
+                        : "border-[var(--mc-seam-2)]"
                   }`}
                 />
+                {isAlternativesOpen && (
+                  <div
+                    className={`absolute top-full z-30 mt-1 ${
+                      idx >= displayBars / 2 ? "right-0" : "left-0"
+                    }`}
+                  >
+                    <ChordBarAlternatives
+                      barIndex={idx}
+                      currentSymbol={value}
+                      nextSymbol={chords[(idx + 1) % displayBars] ?? null}
+                      alternatives={barAlternatives}
+                      isLoading={isLoadingAlternatives}
+                      onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
+                      onSelectAlternative={(symbol) => {
+                        if (onSelectAlternative) {
+                          onSelectAlternative(idx, symbol);
+                        } else {
+                          onUpdateChordBar(idx, symbol);
+                          onCloseBarAlternatives?.();
+                        }
+                      }}
+                      onClose={() => onCloseBarAlternatives?.()}
+                    />
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       </div>
+
+      {chordDrawerOpen && (
+        <ChordDrawer
+          genreLabel={chordGenreLabel}
+          genreInferred={chordGenreInferred}
+          keyLabel={chordKeyLabel}
+          spice={chordSpice}
+          hasChords={hasChords}
+          hasLockedBars={hasLockedBars}
+          progressions={chordProgressions}
+          activeProgressionId={activeChordMeta?.progressionId ?? null}
+          isLoadingLibrary={isLoadingChordLibrary}
+          isTransforming={isTransformingChords}
+          isAssisting={isAssistingChords}
+          apiKeyConfigured={apiKeyConfigured}
+          onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
+          onRespice={() => onRespiceChords?.()}
+          onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
+          onApplyProgression={(item) => onApplyProgression?.(item)}
+          onAssist={(prompt, forceLlm) => onAssistChords?.(prompt, forceLlm)}
+        />
+      )}
+
+      {showResyncBanner && tracks.length > 0 && (
+        <div
+          role="region"
+          aria-label="Track re-sync banner"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[#2a2319] px-2 py-1 text-[10px] text-[#f3dfb8]"
+        >
+          <span className="flex items-center gap-1.5">
+            {isResyncingTracks ? (
+              <Loader2 className="h-3 w-3 animate-spin text-[var(--mc-orange)]" aria-hidden="true" />
+            ) : (
+              <RefreshCw className="h-3 w-3 text-[var(--mc-orange)]" aria-hidden="true" />
+            )}
+            <span>Chords updated — re-sync existing tracks to match.</span>
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            {symbolicCount > 0 && aiCount === 0 && (
+              <button
+                type="button"
+                disabled={isResyncingTracks}
+                onClick={() => onResyncTracks?.("backing_only")}
+                className={RESYNC_PRIMARY_BUTTON_CLASS}
+              >
+                Re-sync Tracks ($0)
+              </button>
+            )}
+            {symbolicCount === 0 && aiCount > 0 && (
+              <button
+                type="button"
+                disabled={isResyncingTracks}
+                onClick={() => onResyncTracks?.("all")}
+                className={RESYNC_PRIMARY_BUTTON_CLASS}
+              >
+                Sync Melodies (AI)
+              </button>
+            )}
+            {symbolicCount > 0 && aiCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  disabled={isResyncingTracks}
+                  onClick={() => onResyncTracks?.("backing_only")}
+                  className={RESYNC_PRIMARY_BUTTON_CLASS}
+                >
+                  Sync Backing ($0)
+                </button>
+                <button
+                  type="button"
+                  disabled={isResyncingTracks}
+                  onClick={() => onResyncTracks?.("all")}
+                  className="inline-flex items-center gap-1 rounded-[2px] border border-[#52525b] bg-[#34343a] px-2 py-0.5 text-[9px] font-semibold text-[#f4f4f5] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Sync All (+ AI Melodies)
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss re-sync banner"
+              onClick={onDismissResyncBanner}
+              className="inline-flex items-center gap-0.5 rounded-[2px] border border-[#3e3e44] px-1.5 py-0.5 text-[9px] text-[#bdbdbd] transition hover:border-[#6a6a6a] hover:text-white"
+            >
+              <X className="h-2.5 w-2.5" aria-hidden="true" />
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {tracks.length === 0 ? (
         <div

@@ -1,6 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InstrumentOption, TrackData } from "../types/music";
+import type {
+  ChordAlternative,
+  ChordProgressionItem,
+  InstrumentOption,
+  TrackData,
+} from "../types/music";
 import { ChannelRack, type ChannelRackProps } from "./ChannelRack";
 
 afterEach(cleanup);
@@ -25,9 +30,31 @@ const BASS: InstrumentOption = {
   role_hint: "",
 };
 
+const WARM_PAD: InstrumentOption = {
+  id: "pad_2_warm",
+  label: "Warm Pad",
+  category: "Synth",
+  gm_program: 89,
+  soundfont_name: "GeneralUser",
+  octave_range: "2-6",
+  role_hint: "",
+};
+
+const SAW_LEAD: InstrumentOption = {
+  id: "lead_2_sawtooth",
+  label: "Sawtooth Lead",
+  category: "Synth",
+  gm_program: 81,
+  soundfont_name: "GeneralUser",
+  octave_range: "3-6",
+  role_hint: "",
+};
+
 const INSTRUMENTS: Record<string, InstrumentOption> = {
   electric_piano_1: KEYS,
   electric_bass_finger: BASS,
+  pad_2_warm: WARM_PAD,
+  lead_2_sawtooth: SAW_LEAD,
 };
 
 function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
@@ -268,5 +295,326 @@ describe("ChannelRack", () => {
 
     fireEvent.click(editA);
     expect(onEditNotes).toHaveBeenCalledWith(TRACK_A.id);
+  });
+
+  it("renders per-bar Lock toggle with locked styling and calls onToggleChordLock", () => {
+    const onToggleChordLock = vi.fn();
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Cm9", "Fm9", "Bbmaj9", "G7alt"],
+          lockedChordBars: new Set([0]),
+          onToggleChordLock,
+        })}
+      />,
+    );
+
+    const lockBar1 = screen.getByRole("button", { name: "Lock bar 1" });
+    const lockBar2 = screen.getByRole("button", { name: "Lock bar 2" });
+    expect(lockBar1).toHaveAttribute("aria-pressed", "true");
+    expect(lockBar2).toHaveAttribute("aria-pressed", "false");
+    expect(lockBar1.className).toContain("text-[var(--mc-orange)]");
+    expect(screen.getByLabelText("Bar 1").getAttribute("data-locked")).toBe("true");
+    expect(screen.getByLabelText("Bar 2").getAttribute("data-locked")).toBe("false");
+
+    fireEvent.click(lockBar1);
+    expect(onToggleChordLock).toHaveBeenCalledWith(0);
+  });
+
+  it("opens bar alternatives popover without outer overflow-hidden clipping and forwards actions", () => {
+    const onOpenBarAlternatives = vi.fn();
+    const onPreviewSingleChord = vi.fn();
+    const onSelectAlternative = vi.fn();
+    const onCloseBarAlternatives = vi.fn();
+    const alternatives: ChordAlternative[] = [
+      { symbol: "Cm11", category: "color", label: "Add 11th color" },
+      { symbol: "Ebmaj7", category: "substitute", label: "Relative major sub" },
+    ];
+
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Cm9", "Fm9", "Bbmaj9", "G7alt"],
+          activeAlternativesBarIndex: 0,
+          barAlternatives: alternatives,
+          onOpenBarAlternatives,
+          onPreviewSingleChord,
+          onSelectAlternative,
+          onCloseBarAlternatives,
+        })}
+      />,
+    );
+
+    const rackSection = screen.getByRole("region", { name: /channel rack/i });
+    expect(rackSection).not.toHaveClass("overflow-hidden");
+
+    fireEvent.click(screen.getByRole("button", { name: "Alternatives for bar 1" }));
+    expect(onOpenBarAlternatives).toHaveBeenCalledWith(0);
+
+    const dialog = screen.getByRole("dialog", { name: /chord alternatives for bar 1/i });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.parentElement).toHaveClass("left-0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Cm11" }));
+    expect(onPreviewSingleChord).toHaveBeenCalledWith("Cm11");
+
+    fireEvent.click(screen.getByText("Ebmaj7"));
+    expect(onSelectAlternative).toHaveBeenCalledWith(0, "Ebmaj7");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close alternatives" }));
+    expect(onCloseBarAlternatives).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Cm9", "Fm9", "Bbmaj9", "G7alt"],
+          activeAlternativesBarIndex: 3,
+          barAlternatives: alternatives,
+          onOpenBarAlternatives,
+          onPreviewSingleChord,
+          onSelectAlternative,
+          onCloseBarAlternatives,
+        })}
+      />,
+    );
+
+    const bar4Dialog = screen.getByRole("dialog", { name: /chord alternatives for bar 4/i });
+    expect(bar4Dialog.parentElement).toHaveClass("right-0");
+  });
+
+  it("renders Chords drawer toggle, Detect button when tracks exist, active title badge, and ChordDrawer", () => {
+    const onToggleChordDrawer = vi.fn();
+    const onDetectChords = vi.fn();
+    const onChangeChordSpice = vi.fn();
+    const onRespiceChords = vi.fn();
+    const onPreviewProgression = vi.fn();
+    const onApplyProgression = vi.fn();
+    const onAssistChords = vi.fn();
+    const progressions: ChordProgressionItem[] = [
+      {
+        id: "neo-soul-lush-1",
+        genre_id: "neo_soul",
+        title: "Velvet Turnaround",
+        feeling: "Warm late-night sway",
+        mode: "minor",
+        spice: "lush",
+        mode_match: "exact",
+        chords: ["Cm9", "Fm9", "Bbmaj9", "G7alt"],
+        roman_numerals: ["i9", "iv9", "bVIImaj9", "V7alt"],
+      },
+    ];
+
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [],
+          chordDrawerOpen: false,
+          activeChordMeta: {
+            title: "Velvet Turnaround",
+            feeling: "Warm late-night sway",
+            progressionId: "neo-soul-lush-1",
+            romanNumerals: ["i9", "iv9", "bVIImaj9", "V7alt"],
+          },
+          onToggleChordDrawer,
+          onDetectChords,
+        })}
+      />,
+    );
+
+    const drawerToggle = screen.getByRole("button", { name: "Chord drawer" });
+    expect(drawerToggle).toHaveTextContent("Chords");
+    expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /detect/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Chord progression drawer" })).not.toBeInTheDocument();
+
+    const titleBadge = screen.getByText("Velvet Turnaround");
+    expect(titleBadge).toHaveAttribute("title", "Warm late-night sway");
+
+    fireEvent.click(drawerToggle);
+    expect(onToggleChordDrawer).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [TRACK_A],
+          chords: ["Cm9", "Fm9", "Bbmaj9", "G7alt"],
+          chordDrawerOpen: true,
+          chordGenreLabel: "Neo-Soul",
+          chordKeyLabel: "C Minor",
+          chordSpice: "lush",
+          chordProgressions: progressions,
+          apiKeyConfigured: true,
+          activeChordMeta: {
+            title: "Velvet Turnaround",
+            feeling: "Warm late-night sway",
+            progressionId: "neo-soul-lush-1",
+            romanNumerals: ["i9", "iv9", "bVIImaj9", "V7alt"],
+          },
+          onToggleChordDrawer,
+          onDetectChords,
+          onChangeChordSpice,
+          onRespiceChords,
+          onPreviewProgression,
+          onApplyProgression,
+          onAssistChords,
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Chord drawer" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const detectBtn = screen.getByRole("button", { name: /detect/i });
+    expect(detectBtn).toBeEnabled();
+    fireEvent.click(detectBtn);
+    expect(onDetectChords).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("region", { name: "Chord progression drawer" })).toBeInTheDocument();
+    expect(screen.getByTestId("progression-card-neo-soul-lush-1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Adventurous" }));
+    expect(onChangeChordSpice).toHaveBeenCalledWith("adventurous");
+
+    fireEvent.click(screen.getByRole("button", { name: /re-spice/i }));
+    expect(onRespiceChords).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview Velvet Turnaround" }));
+    expect(onPreviewProgression).toHaveBeenCalledWith(["Cm9", "Fm9", "Bbmaj9", "G7alt"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply Velvet Turnaround" }));
+    expect(onApplyProgression).toHaveBeenCalledWith(progressions[0]);
+
+    fireEvent.change(screen.getByLabelText(/harmonic vibe/i), {
+      target: { value: "darker turnaround" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "AI Invent" }));
+    expect(onAssistChords).toHaveBeenCalledWith("darker turnaround", true);
+  });
+
+  it("renders adaptive Re-sync banner for backing-only, melody-only, and mixed tracks", () => {
+    const onResyncTracks = vi.fn();
+    const onDismissResyncBanner = vi.fn();
+
+    const backingChords = makeTrack({ id: "t-chords", role: "chords" });
+    const backingPadFallback = makeTrack({
+      id: "t-pad",
+      instrument_id: "pad_2_warm",
+      prompt: "warm nocturnal texture",
+      role: null,
+    });
+    const melodyExplicit = makeTrack({
+      id: "t-mel",
+      instrument_id: "lead_2_sawtooth",
+      prompt: "nocturnal phrase",
+      role: null,
+    });
+    const unclassifiedAiFallback = makeTrack({
+      id: "t-unclassified",
+      instrument_id: "electric_piano_1",
+      prompt: "gentle accompaniment",
+      role: null,
+    });
+
+    // 1. Backing-only tracks -> Re-sync Tracks ($0) only
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [backingChords, backingPadFallback],
+          showResyncBanner: true,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    const backingOnlyBtn = screen.getByRole("button", { name: "Re-sync Tracks ($0)" });
+    expect(backingOnlyBtn).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Melodies (AI)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Backing ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync All (+ AI Melodies)" })).not.toBeInTheDocument();
+    fireEvent.click(backingOnlyBtn);
+    expect(onResyncTracks).toHaveBeenCalledWith("backing_only");
+
+    // 2. Melody-only / AI-refined tracks -> Sync Melodies (AI) only
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [melodyExplicit, unclassifiedAiFallback],
+          showResyncBanner: true,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    const melodyOnlyBtn = screen.getByRole("button", { name: "Sync Melodies (AI)" });
+    expect(melodyOnlyBtn).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Backing ($0)" })).not.toBeInTheDocument();
+    fireEvent.click(melodyOnlyBtn);
+    expect(onResyncTracks).toHaveBeenCalledWith("all");
+
+    // 3. Mixed tracks -> Sync Backing ($0) + Sync All (+ AI Melodies) + Dismiss
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [backingChords, melodyExplicit],
+          showResyncBanner: true,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    const syncBackingBtn = screen.getByRole("button", { name: "Sync Backing ($0)" });
+    const syncAllBtn = screen.getByRole("button", { name: "Sync All (+ AI Melodies)" });
+    const dismissBtn = screen.getByRole("button", { name: /dismiss/i });
+    expect(syncBackingBtn).toBeInTheDocument();
+    expect(syncAllBtn).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Melodies (AI)" })).not.toBeInTheDocument();
+
+    fireEvent.click(syncBackingBtn);
+    expect(onResyncTracks).toHaveBeenCalledWith("backing_only");
+    fireEvent.click(syncAllBtn);
+    expect(onResyncTracks).toHaveBeenCalledWith("all");
+    fireEvent.click(dismissBtn);
+    expect(onDismissResyncBanner).toHaveBeenCalledTimes(1);
+
+    // 4. Companion-clause prompt parity + Bass category fallback + resyncing busy state
+    const companionBacking = makeTrack({
+      id: "t-comp-chords",
+      instrument_id: "electric_piano_1",
+      prompt: "Over the 808 bass, warm Rhodes chords",
+      role: null,
+    });
+    const companionAi = makeTrack({
+      id: "t-comp-ai",
+      instrument_id: "electric_piano_1",
+      prompt: "Warm Rhodes leaving room for the bass",
+      role: null,
+    });
+    const bassFallback = makeTrack({
+      id: "t-bass-fallback",
+      instrument_id: "electric_bass_finger",
+      prompt: "Deep pocket",
+      role: null,
+    });
+
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [companionBacking, companionAi, bassFallback],
+          showResyncBanner: true,
+          isResyncingTracks: true,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Sync Backing ($0)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sync All (+ AI Melodies)" })).toBeDisabled();
   });
 });
