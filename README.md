@@ -34,6 +34,16 @@ Describe a vibe in plain English, lock in your key, scale, BPM, and chord progre
 
 ---
 
+## Quick Setup with an AI Agent
+
+Want an AI coding agent (Claude Code, Codex, Cursor, Antigravity, etc.) to set everything up for you? Copy and paste this prompt:
+
+```text
+Set up and run Bar1 for me. If we aren't already inside the repo, clone https://github.com/r3k4ce/Bar1.git and cd into it. Follow the README to check prerequisites (Python 3.12+, uv, Node.js >= 22.13), install backend and frontend dependencies, and copy .env.example to .env (if .env doesn't exist yet). Do NOT ask me to paste an API key in chat — instead, tell me to open .env and add my OPENROUTER_API_KEY (or tell you to skip it for offline playback/export), wait for my go-ahead, then start the app and give me the local URL.
+```
+
+---
+
 ## What Bar1 Does
 
 Bar1 gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Composer Dock** in a single dark-studio workspace so you can sketch musical ideas fast without leaving the groove:
