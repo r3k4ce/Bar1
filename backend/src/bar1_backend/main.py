@@ -681,25 +681,33 @@ def detect_chords(request: DetectChordsRequest) -> DetectChordsResponse:
 
 @app.post("/api/suggestions", response_model=SuggestIdeasResponse)
 async def suggest_ideas(request: SuggestIdeasRequest) -> SuggestIdeasResponse:
-    """Suggest 4 complementary next-layer prompt chips, failing open to curated ideas."""
+    """Suggest 4 next-layer prompt chips, failing open to fallback then curated ideas."""
     or_config = OpenRouterConfig.from_env()
     llm_client = OpenRouterClient(config=or_config)
-    try:
-        ideas = await llm_client.suggest_next_ideas(
-            settings=request.settings,
-            existing_tracks=request.existing_tracks,
-            exclude_labels=request.exclude_labels,
-        )
-        if ideas:
-            return SuggestIdeasResponse(
-                ideas=ideas,
-                model_used=or_config.suggestions_model,
-                fallback_used=False,
+    candidate_models = [or_config.suggestions_model]
+    fallback_model = or_config.suggestions_fallback_model.strip()
+    if fallback_model and fallback_model not in candidate_models:
+        candidate_models.append(fallback_model)
+
+    for candidate_model in candidate_models:
+        try:
+            ideas = await llm_client.suggest_next_ideas(
+                settings=request.settings,
+                existing_tracks=request.existing_tracks,
+                exclude_labels=request.exclude_labels,
+                model=candidate_model,
             )
-    except MissingApiKeyError:
-        pass
-    except (OpenRouterRequestError, GenerationParseError) as exc:
-        logger.warning("Suggestions request failed open to curated fallback: %s", exc)
+            if ideas:
+                return SuggestIdeasResponse(
+                    ideas=ideas,
+                    model_used=candidate_model,
+                    fallback_used=False,
+                )
+            logger.warning("Suggestions model %s returned empty ideas.", candidate_model)
+        except MissingApiKeyError:
+            break
+        except (OpenRouterRequestError, GenerationParseError) as exc:
+            logger.warning("Suggestions request failed on %s: %s", candidate_model, exc)
 
     return SuggestIdeasResponse(
         ideas=_fallback_quick_ideas(request.exclude_labels),

@@ -197,47 +197,20 @@ INSTRUMENTS: tuple[InstrumentSpec, ...] = (
 
 INSTRUMENTS_BY_ID: dict[str, InstrumentSpec] = {inst.id: inst for inst in INSTRUMENTS}
 
-DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+DEFAULT_MODEL = "minimax/minimax-m3.1-flash"
 DEFAULT_SUGGESTIONS_MODEL = "openrouter/free"
+DEFAULT_SUGGESTIONS_FALLBACK_MODEL = "deepseek/deepseek-v4.1-flash"
 DEFAULT_JEV_MODEL = "typesafe/jev-latest"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
 
 MODEL_PRESETS: tuple[ModelPreset, ...] = (
     ModelPreset(
-        id="deepseek/deepseek-v4.1-flash",
-        label="DeepSeek V4.1 Flash",
-        provider="DeepSeek",
-        pricing_hint="~$0.05-0.15 / $0.20-0.57 per 1M",
-        notes="Default: strong harmonic creativity and pattern reasoning at ultra-low cost.",
-    ),
-    ModelPreset(
-        id="qwen/qwen3.8-flash",
-        label="Qwen 3.8 Flash",
-        provider="Qwen",
-        pricing_hint="~$0.15 / $0.47 per 1M",
-        notes="Fast, crisp JSON structure adherence and cheap cached-input layering.",
-    ),
-    ModelPreset(
-        id="z-ai/glm-5.3-flash",
-        label="GLM-5.3 Flash",
-        provider="Z.ai",
-        pricing_hint="~$0.07-0.15 / $0.21-0.50 per 1M",
-        notes="Strong multi-constraint alignment across existing tracks.",
-    ),
-    ModelPreset(
         id="minimax/minimax-m3.1-flash",
         label="MiniMax M3.1 Flash",
         provider="MiniMax",
         pricing_hint="~$0.15 / $0.60 per 1M",
-        notes="Expressive stylistic flair on mood and texture prompts.",
-    ),
-    ModelPreset(
-        id="mistralai/mistral-small-2603",
-        label="Mistral Small 4",
-        provider="Mistral",
-        pricing_hint="~$0.15 / $0.60 per 1M",
-        notes="Clean native JSON output with predictable latency.",
+        notes="Default composition model.",
     ),
 )
 

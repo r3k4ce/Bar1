@@ -618,6 +618,21 @@ async def test_suggest_next_ideas_errors_on_missing_key_or_zero_valid_ideas() ->
             await client.suggest_next_ideas(LoopSettings(), [], [])
 
 
+def test_openrouter_config_defaults_and_suggestions_fallback_env(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_DEFAULT_MODEL", raising=False)
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_MODEL", raising=False)
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", raising=False)
+
+    cfg = OpenRouterConfig.from_env()
+    assert cfg.default_model == "minimax/minimax-m3.1-flash"
+    assert cfg.suggestions_model == "openrouter/free"
+    assert cfg.suggestions_fallback_model == "deepseek/deepseek-v4.1-flash"
+
+    monkeypatch.setenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", "custom/fallback")
+    custom_cfg = OpenRouterConfig.from_env()
+    assert custom_cfg.suggestions_fallback_model == "custom/fallback"
+
+
 def _chat_completion_response(
     content: str | dict[str, Any],
     *,

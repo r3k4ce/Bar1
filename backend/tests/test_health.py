@@ -19,7 +19,9 @@ def test_config_endpoint(monkeypatch) -> None:
     assert res.status_code == 200
     data = res.json()
     assert len(data["instruments"]) == 14
-    assert len(data["models"]) == 5
+    assert len(data["models"]) == 1
+    assert DEFAULT_MODEL == "minimax/minimax-m3.1-flash"
+    assert data["models"][0]["id"] == "minimax/minimax-m3.1-flash"
     assert data["default_model"] == DEFAULT_MODEL
     assert data["jev_model"] == DEFAULT_JEV_MODEL
     assert data["jev_enabled"] is True

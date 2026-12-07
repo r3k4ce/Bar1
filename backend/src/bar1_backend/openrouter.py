@@ -19,6 +19,7 @@ from bar1_backend.arrangement import ArrangementContext, analyze_arrangement
 from bar1_backend.catalog import (
     DEFAULT_MODEL,
     DEFAULT_OPENROUTER_BASE_URL,
+    DEFAULT_SUGGESTIONS_FALLBACK_MODEL,
     DEFAULT_SUGGESTIONS_MODEL,
     INSTRUMENTS_BY_ID,
     InstrumentSpec,
@@ -125,6 +126,7 @@ class OpenRouterConfig:
     api_key: str
     default_model: str = DEFAULT_MODEL
     suggestions_model: str = DEFAULT_SUGGESTIONS_MODEL
+    suggestions_fallback_model: str = DEFAULT_SUGGESTIONS_FALLBACK_MODEL
     base_url: str = DEFAULT_OPENROUTER_BASE_URL
     timeout_seconds: float = 45.0
     melody_best_of_n: int = 3
@@ -150,6 +152,10 @@ class OpenRouterConfig:
             default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "").strip() or DEFAULT_MODEL,
             suggestions_model=(
                 os.getenv("OPENROUTER_SUGGESTIONS_MODEL", "").strip() or DEFAULT_SUGGESTIONS_MODEL
+            ),
+            suggestions_fallback_model=(
+                os.getenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", "").strip()
+                or DEFAULT_SUGGESTIONS_FALLBACK_MODEL
             ),
             base_url=os.getenv("OPENROUTER_BASE_URL", "").strip() or DEFAULT_OPENROUTER_BASE_URL,
             timeout_seconds=timeout,

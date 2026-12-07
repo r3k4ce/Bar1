@@ -560,6 +560,128 @@ def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch
     assert len(body_bad["ideas"]) == 4
 
 
+def test_suggestions_endpoint_falls_back_from_free_to_deepseek_v4_1_flash(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_MODEL", raising=False)
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", raising=False)
+
+    expected_ideas = [
+        QuickIdea(
+            label="Pocket bass",
+            instrument_id="electric_bass_finger",
+            prompt="Grooving fingerstyle bassline locking to chord roots",
+        ),
+        QuickIdea(
+            label="Silky counter-line",
+            instrument_id="string_ensemble_1",
+            prompt="Sustained upper-mid string harmonies",
+        ),
+        QuickIdea(
+            label="Offbeat guitar",
+            instrument_id="electric_guitar_clean",
+            prompt="Syncopated R&B chord stabs on beats 2 and 4",
+        ),
+        QuickIdea(
+            label="Bell sparkle",
+            instrument_id="vibraphone",
+            prompt="Gentle bell arpeggio filling bar 4 turnaround",
+        ),
+    ]
+
+    for failure_mode in ("request_error", "parse_error", "empty"):
+        called_models: list[str | None] = []
+
+        async def fake_suggest(
+            self,
+            settings,
+            existing_tracks,
+            exclude_labels=None,
+            model=None,
+            *,
+            _calls=called_models,
+            _mode=failure_mode,
+        ):
+            _calls.append(model)
+            if model == "openrouter/free":
+                if _mode == "request_error":
+                    raise OpenRouterRequestError("OpenRouter returned HTTP 429: rate limited")
+                if _mode == "parse_error":
+                    raise GenerationParseError("Malformed JSON from model")
+                return []
+            assert model == "deepseek/deepseek-v4.1-flash"
+            return expected_ideas
+
+        monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_suggest)
+        client = TestClient(app)
+        res = client.post(
+            "/api/suggestions",
+            json={
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
+                "existing_tracks": [_sample_track().model_dump()],
+                "exclude_labels": ["Neo-soul chords"],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["fallback_used"] is False
+        assert body["model_used"] == "deepseek/deepseek-v4.1-flash"
+        assert body["ideas"] == [idea.model_dump() for idea in expected_ideas]
+        assert called_models == ["openrouter/free", "deepseek/deepseek-v4.1-flash"]
+
+
+def test_suggestions_endpoint_skips_fallback_when_api_key_missing(monkeypatch) -> None:
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_MODEL", raising=False)
+    monkeypatch.delenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", raising=False)
+    called_models: list[str | None] = []
+
+    async def fake_missing_key(self, settings, existing_tracks, exclude_labels=None, model=None):
+        called_models.append(model)
+        raise MissingApiKeyError("OPENROUTER_API_KEY is missing")
+
+    monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_missing_key)
+    client = TestClient(app)
+    res = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "C", "key_mode": "major", "bpm": 110, "bars": 4},
+            "existing_tracks": [],
+            "exclude_labels": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fallback_used"] is True
+    assert body["model_used"] is None
+    assert len(body["ideas"]) == 4
+    assert called_models == ["openrouter/free"]
+
+
+def test_suggestions_endpoint_does_not_call_same_model_twice(monkeypatch) -> None:
+    monkeypatch.setenv("OPENROUTER_SUGGESTIONS_MODEL", "deepseek/deepseek-v4.1-flash")
+    monkeypatch.setenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", "deepseek/deepseek-v4.1-flash")
+    called_models: list[str | None] = []
+
+    async def fake_fail(self, settings, existing_tracks, exclude_labels=None, model=None):
+        called_models.append(model)
+        raise OpenRouterRequestError("OpenRouter returned HTTP 502")
+
+    monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_fail)
+    client = TestClient(app)
+    res = client.post(
+        "/api/suggestions",
+        json={
+            "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+            "existing_tracks": [],
+            "exclude_labels": [],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["fallback_used"] is True
+    assert body["model_used"] is None
+    assert len(body["ideas"]) == 4
+    assert called_models == ["deepseek/deepseek-v4.1-flash"]
+
+
 def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
     async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
         return JevPlanResult(

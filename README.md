@@ -104,7 +104,9 @@ cp .env.example .env
 
 ```dotenv
 OPENROUTER_API_KEY=sk-or-v1-...
-OPENROUTER_DEFAULT_MODEL=deepseek/deepseek-v4.1-flash
+OPENROUTER_DEFAULT_MODEL=minimax/minimax-m3.1-flash
+OPENROUTER_SUGGESTIONS_MODEL=openrouter/free
+OPENROUTER_SUGGESTIONS_FALLBACK_MODEL=deepseek/deepseek-v4.1-flash
 OPENROUTER_JEV_MODEL=typesafe/jev-latest
 OPENROUTER_JEV_ENABLED=true
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
@@ -112,7 +114,7 @@ OPENROUTER_DECISIONS_URL=https://openrouter.ai/api/alpha/decisions
 OPENROUTER_TIMEOUT_SECONDS=45
 ```
 
-> **Tip:** You can switch between preset OpenRouter models (*DeepSeek V4.1 Flash*, *Qwen 3.8 Flash*, *GLM-5.3 Flash*, *MiniMax M3.1 Flash*, *Mistral Small 4*) or enter any custom `provider/model-id` directly in the **Model** selector in the UI. When `OPENROUTER_JEV_ENABLED=true`, simple deterministic edits (like octave shifts) run instantaneously without an extra LLM call.
+> **Tip:** Model routing is configured on the backend via `.env` (`minimax/minimax-m3.1-flash` for composition, `openrouter/free` with `deepseek/deepseek-v4.1-flash` fallback for quick-idea suggestions, and `typesafe/jev-latest` for intent routing). When `OPENROUTER_JEV_ENABLED=true`, simple deterministic edits (like octave shifts) run instantaneously without an extra LLM call.
 
 ### 3. Run the App
 
