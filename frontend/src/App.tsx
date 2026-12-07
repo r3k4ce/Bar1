@@ -2,20 +2,26 @@ import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  assistChords,
   composeTrack,
   createArrangement,
   deleteArrangement,
+  detectChords,
   downloadLoopMidi,
   downloadTrackMidi,
   extendTrack,
+  fetchChordAlternatives,
+  fetchChordLibrary,
   fetchConfig,
   generateTrack,
   getArrangement,
   listArrangements,
   refineTrack,
   renameArrangement,
+  resyncTracks,
   suggestChords,
   suggestIdeas,
+  transformChords,
   updateArrangement,
   uploadReferenceMidi,
 } from "./api/client";
@@ -28,16 +34,41 @@ import { PianoRoll } from "./components/PianoRoll";
 import { Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
 import type {
+  ActiveChordMeta,
   AppConfig,
+  ChordAlternative,
+  ChordLibraryResponse,
+  ChordProgressionItem,
+  ChordSpice,
   InstrumentOption,
   KeyMode,
+  LoopBars,
   LoopSettings,
   QuickIdea,
+  ResyncMode,
   SavedArrangement,
   SavedArrangementSummary,
   SymbolicRole,
   TrackData,
 } from "./types/music";
+
+const EMPTY_PROGRESSIONS: ChordProgressionItem[] = [];
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) {
+    return true;
+  }
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "name" in err &&
+    (err as { name: unknown }).name === "AbortError"
+  );
+}
+
+function hasAnyVisibleChord(chords: readonly string[], bars: number): boolean {
+  return chords.slice(0, bars).some((chord) => chord.trim().length > 0);
+}
 
 const INITIAL_INSTANT_VARIATIONS: Record<SymbolicRole, number> = {
   chords: 0,
@@ -113,6 +144,22 @@ export default function App() {
     Record<SymbolicRole, number>
   >(INITIAL_INSTANT_VARIATIONS);
   const [isSuggestingChords, setIsSuggestingChords] = useState(false);
+  const [chordDrawerOpen, setChordDrawerOpen] = useState(false);
+  const [chordSpice, setChordSpice] = useState<ChordSpice>("lush");
+  const [lockedChordBars, setLockedChordBars] = useState<ReadonlySet<number>>(
+    () => new Set<number>(),
+  );
+  const [activeChordMeta, setActiveChordMeta] = useState<ActiveChordMeta | null>(null);
+  const [chordLibrary, setChordLibrary] = useState<ChordLibraryResponse | null>(null);
+  const [chordLibraryResolvedKey, setChordLibraryResolvedKey] = useState<string | null>(null);
+  const [isTransformingChords, setIsTransformingChords] = useState(false);
+  const [isAssistingChords, setIsAssistingChords] = useState(false);
+  const [isDetectingChords, setIsDetectingChords] = useState(false);
+  const [isResyncingTracks, setIsResyncingTracks] = useState(false);
+  const [chordsDirtyForSync, setChordsDirtyForSync] = useState(false);
+  const [alternativesBarIndex, setAlternativesBarIndex] = useState<number | null>(null);
+  const [barAlternatives, setBarAlternatives] = useState<ChordAlternative[]>([]);
+  const [isLoadingAlternatives, setIsLoadingAlternatives] = useState(false);
   const [quickIdeas, setQuickIdeas] = useState<QuickIdea[]>(QUICK_IDEAS);
   const [isSuggestingIdeas, setIsSuggestingIdeas] = useState(false);
   const [isUploadingRef, setIsUploadingRef] = useState(false);
@@ -150,6 +197,10 @@ export default function App() {
   const latestLoopRef = useRef({ settings: store.settings, tracks: store.tracks });
   const chordPreviewRequestIdRef = useRef(0);
   const isPreviewingChordsRef = useRef(false);
+  const chordLibraryRequestIdRef = useRef(0);
+  const chordLibraryAbortRef = useRef<AbortController | null>(null);
+  const alternativesRequestIdRef = useRef(0);
+  const alternativesAbortRef = useRef<AbortController | null>(null);
 
   const getEngine = useCallback((): LoopAudioEngine => {
     if (engineRef.current == null) {
@@ -301,6 +352,9 @@ export default function App() {
       suggestionRequestIdRef.current += 1;
       suggestionAbortRef.current?.abort();
       suggestionAbortRef.current = null;
+      alternativesRequestIdRef.current += 1;
+      alternativesAbortRef.current?.abort();
+      alternativesAbortRef.current = null;
     };
   }, []);
 
@@ -348,9 +402,164 @@ export default function App() {
     [store.tracks, store.settings.bars],
   );
   const hasVisibleChords = useMemo(
-    () => store.settings.chords.slice(0, masterBars).some((chord) => chord.trim().length > 0),
+    () => hasAnyVisibleChord(store.settings.chords, masterBars),
     [masterBars, store.settings.chords],
   );
+  const chordGenreLabel = useMemo(() => {
+    const genreId =
+      store.settings.genre === "auto"
+        ? (chordLibrary?.genre_used ?? null)
+        : store.settings.genre;
+    if (!genreId) {
+      return "Auto";
+    }
+    return config.genres.find((item) => item.id === genreId)?.label ?? genreId;
+  }, [chordLibrary?.genre_used, config.genres, store.settings.genre]);
+  const chordGenreInferred =
+    store.settings.genre === "auto" ? (chordLibrary?.genre_inferred ?? true) : false;
+  const chordKeyLabel = useMemo(() => {
+    const modeLabel = config.mode_labels[store.settings.key_mode] ?? store.settings.key_mode;
+    return `${store.settings.key_root} ${modeLabel}`;
+  }, [config.mode_labels, store.settings.key_mode, store.settings.key_root]);
+  const chordLibraryQueryKey = `${store.settings.genre}|${store.settings.key_root}|${store.settings.key_mode}|${masterBars}|${Math.round(store.settings.bpm)}`;
+  const isLoadingChordLibrary = chordDrawerOpen && chordLibraryResolvedKey !== chordLibraryQueryKey;
+
+  const visibleLockedChordBars = useMemo(() => {
+    if (lockedChordBars.size === 0) {
+      return lockedChordBars;
+    }
+    let needsPrune = false;
+    for (const idx of lockedChordBars) {
+      if (idx < 0 || idx >= masterBars) {
+        needsPrune = true;
+        break;
+      }
+    }
+    if (!needsPrune) {
+      return lockedChordBars;
+    }
+    const next = new Set<number>();
+    for (const idx of lockedChordBars) {
+      if (idx >= 0 && idx < masterBars) {
+        next.add(idx);
+      }
+    }
+    return next;
+  }, [lockedChordBars, masterBars]);
+
+  const visibleAlternativesBarIndex =
+    alternativesBarIndex !== null && alternativesBarIndex < masterBars
+      ? alternativesBarIndex
+      : null;
+
+  const handleCloseBarAlternatives = useCallback(() => {
+    alternativesRequestIdRef.current += 1;
+    alternativesAbortRef.current?.abort();
+    alternativesAbortRef.current = null;
+    setAlternativesBarIndex(null);
+    setBarAlternatives([]);
+    setIsLoadingAlternatives(false);
+  }, []);
+
+  const pruneChordBarStateForBars = useCallback(
+    (nextBars: LoopBars) => {
+      setLockedChordBars((prev) => {
+        let changed = false;
+        const next = new Set<number>();
+        for (const idx of prev) {
+          if (idx >= 0 && idx < nextBars) {
+            next.add(idx);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      if (alternativesBarIndex !== null && alternativesBarIndex >= nextBars) {
+        handleCloseBarAlternatives();
+      }
+    },
+    [alternativesBarIndex, handleCloseBarAlternatives],
+  );
+
+  const resetChordUiState = useCallback(
+    (options?: { resetSpice?: boolean }) => {
+      setLockedChordBars(new Set());
+      setActiveChordMeta(null);
+      setChordsDirtyForSync(false);
+      handleCloseBarAlternatives();
+      if (options?.resetSpice) {
+        setChordSpice("lush");
+        setChordVariation(0);
+      }
+    },
+    [handleCloseBarAlternatives],
+  );
+
+  const getActiveLockedBars = useCallback(
+    () => Array.from(visibleLockedChordBars).sort((a, b) => a - b),
+    [visibleLockedChordBars],
+  );
+
+  useEffect(() => {
+    if (!chordDrawerOpen) {
+      return;
+    }
+
+    chordLibraryAbortRef.current?.abort();
+    const controller = new AbortController();
+    chordLibraryAbortRef.current = controller;
+    const requestId = ++chordLibraryRequestIdRef.current;
+    const queryKey = chordLibraryQueryKey;
+
+    void fetchChordLibrary(
+      {
+        genre: store.settings.genre,
+        key_root: store.settings.key_root,
+        key_mode: store.settings.key_mode,
+        bars: masterBars,
+        bpm: Math.round(store.settings.bpm),
+      },
+      controller.signal,
+    )
+      .then((response) => {
+        if (chordLibraryRequestIdRef.current !== requestId) {
+          return;
+        }
+        setChordLibrary(response);
+        setChordLibraryResolvedKey(queryKey);
+      })
+      .catch((err: unknown) => {
+        if (chordLibraryRequestIdRef.current !== requestId || isAbortError(err, controller.signal)) {
+          return;
+        }
+        setChordLibraryResolvedKey(queryKey);
+        setErrorMessage(
+          err instanceof Error ? err.message : "Failed to load chord library.",
+        );
+      })
+      .finally(() => {
+        if (chordLibraryAbortRef.current === controller) {
+          chordLibraryAbortRef.current = null;
+        }
+      });
+
+    return () => {
+      chordLibraryRequestIdRef.current += 1;
+      controller.abort();
+      if (chordLibraryAbortRef.current === controller) {
+        chordLibraryAbortRef.current = null;
+      }
+    };
+  }, [
+    chordDrawerOpen,
+    chordLibraryQueryKey,
+    store.settings.genre,
+    store.settings.key_root,
+    store.settings.key_mode,
+    masterBars,
+    store.settings.bpm,
+  ]);
 
   const stopChordPreview = useCallback(() => {
     chordPreviewRequestIdRef.current += 1;
@@ -574,35 +783,224 @@ export default function App() {
     [getEngine],
   );
 
+  const applyChordChart = useCallback(
+    (
+      nextChords: string[],
+      options: {
+        meta: ActiveChordMeta | null;
+        markDirty: boolean;
+      },
+    ) => {
+      stopChordPreview();
+      handleCloseBarAlternatives();
+      store.setChords(nextChords);
+      setActiveChordMeta(options.meta);
+      if (options.markDirty) {
+        if (store.tracks.length > 0 && hasAnyVisibleChord(nextChords, masterBars)) {
+          setChordsDirtyForSync(true);
+        }
+      } else {
+        setChordsDirtyForSync(false);
+      }
+    },
+    [handleCloseBarAlternatives, masterBars, stopChordPreview, store],
+  );
+
   const handleClearChords = useCallback(() => {
     stopChordPreview();
     store.setChords([]);
-  }, [stopChordPreview, store]);
+    resetChordUiState();
+  }, [resetChordUiState, stopChordPreview, store]);
 
   const handleUpdateChordBar = useCallback(
     (barIndex: number, symbol: string) => {
-      const anyVisibleAfter = Array.from({ length: masterBars }, (_, idx) =>
+      const nextChords = Array.from({ length: masterBars }, (_, idx) =>
         idx === barIndex ? symbol : (store.settings.chords[idx] ?? ""),
-      ).some((chord) => chord.trim().length > 0);
-      if (!anyVisibleAfter) {
+      );
+      if (!hasAnyVisibleChord(nextChords, masterBars)) {
         stopChordPreview();
+        setChordsDirtyForSync(false);
+      } else if (store.tracks.length > 0) {
+        setChordsDirtyForSync(true);
       }
+      setActiveChordMeta(null);
       store.updateChordBar(barIndex, symbol);
     },
     [masterBars, stopChordPreview, store],
   );
 
+  const handleToggleChordLock = useCallback(
+    (barIndex: number) => {
+      if (barIndex < 0 || barIndex >= masterBars) {
+        return;
+      }
+      setLockedChordBars((prev) => {
+        const next = new Set(prev);
+        if (next.has(barIndex)) {
+          next.delete(barIndex);
+        } else {
+          next.add(barIndex);
+        }
+        return next;
+      });
+    },
+    [masterBars],
+  );
+
+  const handleOpenBarAlternatives = useCallback(
+    (barIndex: number) => {
+      if (barIndex < 0 || barIndex >= masterBars) {
+        return;
+      }
+      if (alternativesBarIndex === barIndex) {
+        handleCloseBarAlternatives();
+        return;
+      }
+      alternativesAbortRef.current?.abort();
+      const controller = new AbortController();
+      alternativesAbortRef.current = controller;
+      const requestId = ++alternativesRequestIdRef.current;
+      setAlternativesBarIndex(barIndex);
+      setBarAlternatives([]);
+      setIsLoadingAlternatives(true);
+
+      const paddedChords = Array.from(
+        { length: masterBars },
+        (_, idx) => store.settings.chords[idx] ?? "",
+      );
+
+      void fetchChordAlternatives(
+        {
+          genre: store.settings.genre,
+          key_root: store.settings.key_root,
+          key_mode: store.settings.key_mode,
+          bars: masterBars,
+          bpm: Math.round(store.settings.bpm),
+          spice: chordSpice,
+          chords: paddedChords,
+          bar_index: barIndex,
+        },
+        controller.signal,
+      )
+        .then((response) => {
+          if (alternativesRequestIdRef.current !== requestId) {
+            return;
+          }
+          setBarAlternatives(response.alternatives);
+        })
+        .catch((err: unknown) => {
+          if (
+            alternativesRequestIdRef.current !== requestId ||
+            isAbortError(err, controller.signal)
+          ) {
+            return;
+          }
+          setErrorMessage(
+            err instanceof Error ? err.message : "Failed to load chord alternatives.",
+          );
+        })
+        .finally(() => {
+          if (alternativesRequestIdRef.current !== requestId) {
+            return;
+          }
+          setIsLoadingAlternatives(false);
+          if (alternativesAbortRef.current === controller) {
+            alternativesAbortRef.current = null;
+          }
+        });
+    },
+    [
+      alternativesBarIndex,
+      chordSpice,
+      handleCloseBarAlternatives,
+      masterBars,
+      store.settings.bpm,
+      store.settings.chords,
+      store.settings.genre,
+      store.settings.key_mode,
+      store.settings.key_root,
+    ],
+  );
+
+  const handlePreviewSingleChord = useCallback(
+    (symbol: string) => {
+      stopChordPreview();
+      void getEngine()
+        .previewSingleChord(symbol)
+        .catch((err: unknown) => {
+          setErrorMessage(err instanceof Error ? err.message : "Chord preview failed.");
+        });
+    },
+    [getEngine, stopChordPreview],
+  );
+
+  const handleSelectAlternative = useCallback(
+    (barIndex: number, symbol: string) => {
+      handleCloseBarAlternatives();
+      stopChordPreview();
+      handleUpdateChordBar(barIndex, symbol);
+    },
+    [handleCloseBarAlternatives, handleUpdateChordBar, stopChordPreview],
+  );
+
+  const handlePreviewProgression = useCallback(
+    async (chords: string[]) => {
+      if (isPlaying) {
+        handleStop();
+      }
+      stopChordPreview();
+      const requestId = ++chordPreviewRequestIdRef.current;
+      setErrorMessage(null);
+      isPreviewingChordsRef.current = true;
+
+      try {
+        const started = await getEngine().previewChords(chords, {
+          bars: masterBars,
+          bpm: Math.round(store.settings.bpm),
+          onComplete: () => {
+            if (chordPreviewRequestIdRef.current !== requestId) {
+              return;
+            }
+            isPreviewingChordsRef.current = false;
+          },
+        });
+        if (chordPreviewRequestIdRef.current === requestId && !started) {
+          isPreviewingChordsRef.current = false;
+        }
+      } catch (err: unknown) {
+        if (chordPreviewRequestIdRef.current === requestId) {
+          isPreviewingChordsRef.current = false;
+          setErrorMessage(err instanceof Error ? err.message : "Chord preview failed.");
+        }
+      }
+    },
+    [getEngine, handleStop, isPlaying, masterBars, stopChordPreview, store.settings.bpm],
+  );
+
+  const handleToggleChordDrawer = useCallback(() => {
+    if (chordDrawerOpen) {
+      chordLibraryRequestIdRef.current += 1;
+      chordLibraryAbortRef.current?.abort();
+      chordLibraryAbortRef.current = null;
+      setChordDrawerOpen(false);
+    } else {
+      setChordLibraryResolvedKey(null);
+      setChordDrawerOpen(true);
+    }
+  }, [chordDrawerOpen]);
+
   const handleUpdateSettings = useCallback(
     (patch: Partial<LoopSettings>) => {
-      if (
-        patch.bars !== undefined &&
-        getMasterBars(store.tracks, patch.bars) !== masterBars
-      ) {
-        stopChordPreview();
+      if (patch.bars !== undefined) {
+        const nextBars = getMasterBars(store.tracks, patch.bars);
+        if (nextBars !== masterBars) {
+          stopChordPreview();
+          pruneChordBarStateForBars(nextBars);
+        }
       }
       store.updateSettings(patch);
     },
-    [masterBars, stopChordPreview, store],
+    [masterBars, pruneChordBarStateForBars, stopChordPreview, store],
   );
 
   const handleSuggestChords = async () => {
@@ -610,19 +1008,181 @@ export default function App() {
     setIsSuggestingChords(true);
     try {
       const result = await suggestChords({
-        genre: store.settings.genre === "auto" ? "lofi_neosoul" : store.settings.genre,
+        genre: store.settings.genre,
         key_root: store.settings.key_root,
         key_mode: store.settings.key_mode,
         bars: masterBars,
+        bpm: Math.round(store.settings.bpm),
         variation: chordVariation,
+        spice: chordSpice,
+        current_chords: store.settings.chords.slice(0, masterBars),
+        locked_bars: getActiveLockedBars(),
       });
-      stopChordPreview();
-      store.setChords(result.chords);
+      const hasMeta =
+        Boolean(result.title) ||
+        Boolean(result.progression_id) ||
+        Boolean(result.feeling) ||
+        Boolean(result.roman_numerals && result.roman_numerals.length > 0);
+      applyChordChart(result.chords, {
+        meta: hasMeta
+          ? {
+              title: result.title ?? null,
+              feeling: result.feeling ?? null,
+              progressionId: result.progression_id ?? null,
+              romanNumerals: result.roman_numerals ?? [],
+            }
+          : null,
+        markDirty: true,
+      });
       setChordVariation((prev) => prev + 1);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to suggest chords.");
     } finally {
       setIsSuggestingChords(false);
+    }
+  };
+
+  const handleApplyProgression = useCallback(
+    (item: ChordProgressionItem) => {
+      const activeLocks = new Set(getActiveLockedBars());
+      const nextChords = Array.from({ length: masterBars }, (_, idx) =>
+        activeLocks.has(idx) ? (store.settings.chords[idx] ?? "") : (item.chords[idx] ?? ""),
+      );
+      setChordSpice(item.spice);
+      applyChordChart(nextChords, {
+        meta: {
+          title: item.title,
+          feeling: item.feeling,
+          progressionId: item.id,
+          romanNumerals: item.roman_numerals,
+        },
+        markDirty: true,
+      });
+    },
+    [applyChordChart, getActiveLockedBars, masterBars, store.settings.chords],
+  );
+
+  const handleRespiceChords = async () => {
+    if (isTransformingChords || !hasVisibleChords) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsTransformingChords(true);
+    try {
+      const result = await transformChords({
+        genre: store.settings.genre,
+        key_root: store.settings.key_root,
+        key_mode: store.settings.key_mode,
+        bars: masterBars,
+        bpm: Math.round(store.settings.bpm),
+        chords: store.settings.chords.slice(0, masterBars),
+        locked_bars: getActiveLockedBars(),
+        spice: chordSpice,
+      });
+      applyChordChart(result.chords, { meta: null, markDirty: true });
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to re-spice chords.");
+    } finally {
+      setIsTransformingChords(false);
+    }
+  };
+
+  const handleAssistChords = async (prompt: string, forceLlm: boolean) => {
+    if (isAssistingChords) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsAssistingChords(true);
+    try {
+      const result = await assistChords({
+        settings: {
+          ...store.settings,
+          bars: masterBars,
+        },
+        prompt,
+        spice: chordSpice,
+        locked_bars: getActiveLockedBars(),
+        existing_tracks: store.tracks,
+        model: effectiveModel,
+        force_llm: forceLlm,
+      });
+      store.setLastUsage(result.usage);
+      applyChordChart(result.chords, {
+        meta: {
+          title: result.title || null,
+          feeling: result.feeling || null,
+          progressionId: result.progression_id,
+          romanNumerals: result.roman_numerals ?? [],
+        },
+        markDirty: true,
+      });
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to assist chords.");
+    } finally {
+      setIsAssistingChords(false);
+    }
+  };
+
+  const handleDetectChords = async () => {
+    if (isDetectingChords || store.tracks.length === 0) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsDetectingChords(true);
+    try {
+      const result = await detectChords({
+        settings: {
+          ...store.settings,
+          bars: masterBars,
+        },
+        existing_tracks: store.tracks,
+      });
+      applyChordChart(result.chords, { meta: null, markDirty: false });
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to detect chords.");
+    } finally {
+      setIsDetectingChords(false);
+    }
+  };
+
+  const handleResyncTracks = async (mode: ResyncMode) => {
+    if (isResyncingTracks || store.tracks.length === 0) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsResyncingTracks(true);
+    try {
+      const response = await resyncTracks({
+        settings: {
+          ...store.settings,
+          bars: masterBars,
+        },
+        tracks: store.tracks,
+        mode,
+        model: effectiveModel,
+        reference_id: store.selectedReferenceId,
+      });
+      const syncedSet = new Set(response.synced_track_ids);
+      const tracksToReplace =
+        syncedSet.size > 0
+          ? response.tracks.filter((track) => syncedSet.has(track.id))
+          : response.skipped_track_ids.length === 0 && response.failed_track_ids.length === 0
+            ? response.tracks
+            : [];
+      if (tracksToReplace.length > 0) {
+        store.replaceTracksWithUndo(tracksToReplace);
+      }
+      store.setLastUsage(response.usage);
+      if (response.warnings.length > 0) {
+        setErrorMessage(response.warnings.join(" "));
+      }
+      if (response.failed_track_ids.length === 0) {
+        setChordsDirtyForSync(false);
+      }
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to re-sync tracks.");
+    } finally {
+      setIsResyncingTracks(false);
     }
   };
 
@@ -824,22 +1384,29 @@ export default function App() {
       const remaining = store.tracks.map((item) =>
         item.id === trackId && store.undoByTrackId[trackId] ? store.undoByTrackId[trackId] : item,
       );
-      if (getMasterBars(remaining, store.settings.bars) !== masterBars) {
+      const nextBars = getMasterBars(remaining, store.settings.bars);
+      if (nextBars !== masterBars) {
         stopChordPreview();
+        pruneChordBarStateForBars(nextBars);
       }
       store.undoTrack(trackId);
     },
-    [masterBars, stopChordPreview, store],
+    [masterBars, pruneChordBarStateForBars, stopChordPreview, store],
   );
 
   const handleDeleteTrack = (trackId: string) => {
     const remaining = store.tracks.filter((item) => item.id !== trackId);
-    if (getMasterBars(remaining, store.settings.bars) !== masterBars) {
+    const nextBars = getMasterBars(remaining, store.settings.bars);
+    if (nextBars !== masterBars) {
       stopChordPreview();
+      pruneChordBarStateForBars(nextBars);
     }
     store.deleteTrack(trackId);
     setSelectedTrackId((current) => (current === trackId ? null : current));
     setEditingTrackId((current) => (current === trackId ? null : current));
+    if (remaining.length === 0) {
+      setChordsDirtyForSync(false);
+    }
     if (store.tracks.length === 1 && !store.drumsEnabled && isPlaying) {
       engineRef.current?.stop();
       setIsPlaying(false);
@@ -874,8 +1441,9 @@ export default function App() {
     setSelectedTrackId(null);
     setEditingTrackId(null);
     setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
+    resetChordUiState({ resetSpice: true });
     store.resetLoop();
-  }, [stopChordPreview, store]);
+  }, [resetChordUiState, stopChordPreview, store]);
 
   const computeDefaultArrangementName = useCallback((): string => {
     const modeLabel = config.mode_labels[store.settings.key_mode] ?? store.settings.key_mode;
@@ -983,6 +1551,7 @@ export default function App() {
       setEditingTrackId(null);
       setErrorMessage(null);
       setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
+      resetChordUiState({ resetSpice: true });
       store.loadArrangement(loaded);
       setDialogMode("closed");
       return true;
@@ -1130,6 +1699,38 @@ export default function App() {
             onDownloadMidi={(track) => void handleExportTrackMidi(track)}
             onSelect={handleSelectTrack}
             onEditNotes={handleOpenPianoRoll}
+            chordDrawerOpen={chordDrawerOpen}
+            chordGenreLabel={chordGenreLabel}
+            chordGenreInferred={chordGenreInferred}
+            chordKeyLabel={chordKeyLabel}
+            chordSpice={chordSpice}
+            activeChordMeta={activeChordMeta}
+            lockedChordBars={visibleLockedChordBars}
+            chordProgressions={chordLibrary?.progressions ?? EMPTY_PROGRESSIONS}
+            isLoadingChordLibrary={isLoadingChordLibrary}
+            isTransformingChords={isTransformingChords}
+            isAssistingChords={isAssistingChords}
+            isDetectingChords={isDetectingChords}
+            apiKeyConfigured={configLoaded && config.api_key_configured}
+            activeAlternativesBarIndex={visibleAlternativesBarIndex}
+            barAlternatives={barAlternatives}
+            isLoadingAlternatives={isLoadingAlternatives}
+            showResyncBanner={chordsDirtyForSync && store.tracks.length > 0}
+            isResyncingTracks={isResyncingTracks}
+            onToggleChordDrawer={handleToggleChordDrawer}
+            onDetectChords={() => void handleDetectChords()}
+            onToggleChordLock={handleToggleChordLock}
+            onOpenBarAlternatives={handleOpenBarAlternatives}
+            onCloseBarAlternatives={handleCloseBarAlternatives}
+            onPreviewSingleChord={handlePreviewSingleChord}
+            onSelectAlternative={handleSelectAlternative}
+            onChangeChordSpice={setChordSpice}
+            onRespiceChords={() => void handleRespiceChords()}
+            onPreviewProgression={(chords) => void handlePreviewProgression(chords)}
+            onApplyProgression={handleApplyProgression}
+            onAssistChords={(prompt, forceLlm) => void handleAssistChords(prompt, forceLlm)}
+            onResyncTracks={(mode) => void handleResyncTracks(mode)}
+            onDismissResyncBanner={() => setChordsDirtyForSync(false)}
           />
         );
 
