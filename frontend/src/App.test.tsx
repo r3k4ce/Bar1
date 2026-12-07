@@ -2214,10 +2214,11 @@ describe("App studio workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand piano roll" }));
     expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
 
-    // Close button returns to ChannelRack
+    // Close button returns to ChannelRack and deselects the track back to ADD LAYER
     fireEvent.click(screen.getByRole("button", { name: "Close piano roll" }));
     expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
 
     // Deleting the edited track in Split mode closes PianoRoll cleanly
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
@@ -3051,6 +3052,21 @@ describe("App studio workflow", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3" }));
       expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
+
+      // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("region", { name: "Piano Roll for Sub Rhodes" })).not.toBeInTheDocument();
+      expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+      fireEvent.click(rowFor("Sub Rhodes"));
+      expect(screen.getByText("AI — REFINE: Sub Rhodes")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("main"));
+      expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+      fireEvent.click(rowFor("Sub Rhodes"));
+      const refineInput = screen.getByLabelText("Refine Sub Rhodes");
+      fireEvent.keyDown(refineInput, { key: "Escape" });
+      expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
     } finally {
       HTMLDialogElement.prototype.showModal = originalShowModal;
       HTMLDialogElement.prototype.close = originalClose;

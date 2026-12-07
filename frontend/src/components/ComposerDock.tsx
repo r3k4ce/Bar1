@@ -1,4 +1,13 @@
-import { ChevronDown, Loader2, PlusCircle, RefreshCw, Sparkles, Upload, Zap } from "lucide-react";
+import {
+  ChevronDown,
+  Loader2,
+  PlusCircle,
+  RefreshCw,
+  Sparkles,
+  Upload,
+  X,
+  Zap,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type {
   GenreOption,
@@ -254,7 +263,7 @@ export function ComposerDock({
             "linear-gradient(to right, var(--mc-caption-1), var(--mc-caption-2))",
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-1 items-center gap-1.5">
           <span
             className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
             aria-hidden="true"
@@ -263,14 +272,26 @@ export function ComposerDock({
             {selectedTrack ? `AI — REFINE: ${selectedTrack.name}` : "AI — ADD LAYER"}
           </h2>
           {selectedTrack && (
-            <button
-              type="button"
-              aria-label="Back to add layer"
-              onClick={onClearSelection}
-              className="ml-1.5 rounded-[3px] border border-[#6a6a6a]/60 bg-[#2a2a2a]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#d4d4d4] transition hover:border-[#9a9a9a] hover:text-[#ffffff]"
-            >
-              ＋ back to ADD LAYER
-            </button>
+            <>
+              <button
+                type="button"
+                aria-label="Back to add layer"
+                onClick={onClearSelection}
+                className="ml-1.5 rounded-[3px] border border-[#6a6a6a]/60 bg-[#2a2a2a]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#d4d4d4] transition hover:border-[#9a9a9a] hover:text-[#ffffff]"
+              >
+                ＋ back to ADD LAYER
+              </button>
+              <button
+                type="button"
+                aria-label="Deselect track"
+                title="Deselect track (Esc)"
+                onClick={onClearSelection}
+                className="ml-auto inline-flex items-center gap-1 rounded-[3px] border border-[#5a5a64]/60 bg-[#26262b] px-1.5 py-0.5 text-[9px] font-semibold text-[#c4c4cc] transition hover:border-[var(--mc-orange)] hover:text-white"
+              >
+                <span className="mc-mono text-[8.5px] text-[#8e8e98]">Esc</span>
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -307,6 +328,13 @@ export function ComposerDock({
               aria-label={`Refine ${selectedTrack.name}`}
               placeholder={refinePlaceholder}
               onChange={(event) => setRefinePrompt(selectedTrack.id, event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onClearSelection();
+                }
+              }}
               className={PROMPT_CLASS}
             />
           </div>

@@ -237,6 +237,12 @@ describe("ComposerDock", () => {
     expect(screen.getByRole("button", { name: "Back to add layer" })).toHaveTextContent(
       "＋ back to ADD LAYER",
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "Deselect track" }));
+    expect(props.onClearSelection).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(refineInput, { key: "Escape" });
+    expect(props.onClearSelection).toHaveBeenCalledTimes(3);
   });
 
   it("refine mode: keeps a separate draft per target when retargeting", () => {

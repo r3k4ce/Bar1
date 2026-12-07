@@ -812,6 +812,7 @@ export default function App() {
 
   const handleClosePianoRoll = useCallback(() => {
     setEditingTrackId(null);
+    setSelectedTrackId(null);
   }, []);
 
   const handlePreviewNote = useCallback(
@@ -1927,7 +1928,18 @@ export default function App() {
         );
 
         if (!editingTrack) {
-          return <main className="min-h-0 flex-1 overflow-y-auto p-1.5">{channelRackNode}</main>;
+          return (
+            <main
+              onClick={(event) => {
+                if (event.target === event.currentTarget && selectedTrackId !== null) {
+                  handleClearSelection();
+                }
+              }}
+              className="min-h-0 flex-1 overflow-y-auto p-1.5"
+            >
+              {channelRackNode}
+            </main>
+          );
         }
 
         const isEditingExtending = extendingTrackIds.has(editingTrack.id);
