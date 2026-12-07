@@ -31,7 +31,6 @@ from bar1_backend.catalog import (
     MusicalRole,
     SymbolicRole,
     get_instrument,
-    infer_role_from_instrument,
 )
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS,
@@ -184,28 +183,6 @@ def _resolve_effective_genre_id(genre: str, bpm: int, key_mode: KeyMode) -> str:
     if clean in GENRES_BY_ID:
         return clean
     return "lofi_neosoul"
-
-
-def _resolve_refine_role(
-    refinement_prompt: str,
-    target_track: TrackData,
-    instrument: InstrumentSpec | None,
-    requested_instrument_id: str | None,
-) -> MusicalRole | None:
-    explicit = resolve_musical_role(None, refinement_prompt, None)
-    if explicit is not None:
-        return explicit
-    if (
-        requested_instrument_id is not None
-        and requested_instrument_id != target_track.instrument_id
-    ):
-        return infer_role_from_instrument(instrument) if instrument is not None else None
-    return target_track.role or resolve_refine_musical_role(
-        refinement_prompt,
-        target_track,
-        instrument,
-        requested_instrument_id=requested_instrument_id,
-    )
 
 
 def _compose_and_clamp_symbolic_track(
@@ -948,7 +925,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
 
     resolved_inst_id = request.instrument_id or request.target_track.instrument_id
     instrument = INSTRUMENTS_BY_ID.get(resolved_inst_id)
-    resolved_role = _resolve_refine_role(
+    resolved_role = resolve_refine_musical_role(
         request.refinement_prompt,
         request.target_track,
         instrument,

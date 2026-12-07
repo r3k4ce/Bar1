@@ -542,6 +542,7 @@ describe("ChannelRack", () => {
         {...makeProps({
           tracks: [melodyExplicit, unclassifiedAiFallback],
           showResyncBanner: true,
+          apiKeyConfigured: true,
           onResyncTracks,
           onDismissResyncBanner,
         })}
@@ -549,11 +550,46 @@ describe("ChannelRack", () => {
     );
 
     const melodyOnlyBtn = screen.getByRole("button", { name: "Sync Melodies (AI)" });
-    expect(melodyOnlyBtn).toBeInTheDocument();
+    expect(melodyOnlyBtn).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync Backing ($0)" })).not.toBeInTheDocument();
     fireEvent.click(melodyOnlyBtn);
     expect(onResyncTracks).toHaveBeenCalledWith("all");
+
+    // 2b. Missing API key disables Sync Melodies (AI) with tooltip
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [melodyExplicit, unclassifiedAiFallback],
+          showResyncBanner: true,
+          apiKeyConfigured: false,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    const disabledMelodyBtn = screen.getByRole("button", { name: "Sync Melodies (AI)" });
+    expect(disabledMelodyBtn).toBeDisabled();
+    expect(disabledMelodyBtn).toHaveAttribute(
+      "title",
+      "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync",
+    );
+    fireEvent.click(disabledMelodyBtn);
+    expect(onResyncTracks).toHaveBeenCalledTimes(2);
+
+    // 2c. Legacy callers omitting apiKeyConfigured keep Sync Melodies (AI) enabled by default
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [melodyExplicit],
+          showResyncBanner: true,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Sync Melodies (AI)" })).toBeEnabled();
 
     // 3. Mixed tracks -> Sync Backing ($0) + Sync All (+ AI Melodies) + Dismiss
     rerender(
@@ -561,6 +597,7 @@ describe("ChannelRack", () => {
         {...makeProps({
           tracks: [backingChords, melodyExplicit],
           showResyncBanner: true,
+          apiKeyConfigured: true,
           onResyncTracks,
           onDismissResyncBanner,
         })}
@@ -570,8 +607,8 @@ describe("ChannelRack", () => {
     const syncBackingBtn = screen.getByRole("button", { name: "Sync Backing ($0)" });
     const syncAllBtn = screen.getByRole("button", { name: "Sync All (+ AI Melodies)" });
     const dismissBtn = screen.getByRole("button", { name: /dismiss/i });
-    expect(syncBackingBtn).toBeInTheDocument();
-    expect(syncAllBtn).toBeInTheDocument();
+    expect(syncBackingBtn).toBeEnabled();
+    expect(syncAllBtn).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync Melodies (AI)" })).not.toBeInTheDocument();
 
@@ -581,6 +618,27 @@ describe("ChannelRack", () => {
     expect(onResyncTracks).toHaveBeenCalledWith("all");
     fireEvent.click(dismissBtn);
     expect(onDismissResyncBanner).toHaveBeenCalledTimes(1);
+
+    // 3b. Missing API key disables Sync All (+ AI Melodies) with tooltip while Sync Backing ($0) stays enabled
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [backingChords, melodyExplicit],
+          showResyncBanner: true,
+          apiKeyConfigured: false,
+          onResyncTracks,
+          onDismissResyncBanner,
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Sync Backing ($0)" })).toBeEnabled();
+    const disabledSyncAllBtn = screen.getByRole("button", { name: "Sync All (+ AI Melodies)" });
+    expect(disabledSyncAllBtn).toBeDisabled();
+    expect(disabledSyncAllBtn).toHaveAttribute(
+      "title",
+      "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync",
+    );
 
     // 4. Companion-clause prompt parity + Bass category fallback + resyncing busy state
     const companionBacking = makeTrack({

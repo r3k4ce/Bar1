@@ -131,13 +131,16 @@ def resolve_refine_musical_role(
         and requested_instrument_id != target_track.instrument_id
     ):
         return infer_role_from_instrument(instrument) if instrument is not None else None
+    if target_track.role is not None:
+        return target_track.role
     return resolve_musical_role(None, target_track.prompt, instrument)
 
 
 def _infer_track_role(track: TrackData) -> MusicalRole | None:
     instrument = INSTRUMENTS_BY_ID.get(track.instrument_id)
     return (
-        resolve_musical_role(None, track.prompt, None)
+        track.role
+        or resolve_musical_role(None, track.prompt, None)
         or resolve_musical_role(None, track.musical_summary, None)
         or resolve_musical_role(None, track.name, instrument)
     )
@@ -473,7 +476,7 @@ def build_extend_user_prompt(
         chords_inferred=chords_inferred,
     )
     active_role: MusicalRole | None = (
-        resolve_musical_role(None, target_track.prompt, instrument)
+        (target_track.role or resolve_musical_role(None, target_track.prompt, instrument))
         if isinstance(resolved_role, _UnsetType)
         else resolved_role
     )

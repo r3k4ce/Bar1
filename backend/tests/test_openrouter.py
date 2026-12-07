@@ -22,6 +22,7 @@ from bar1_backend.prompts import (
     build_generate_user_prompt,
     build_refine_user_prompt,
     build_symbolic_plan_hint,
+    resolve_refine_musical_role,
 )
 from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData, UsageStats
 
@@ -1664,6 +1665,195 @@ async def test_refine_track_companion_bass_clause_on_rhodes_does_not_clamp_chord
     assert usage.critic_repaired is False
     assert usage.critic_clamped == 0
     assert len(refined.notes) == 12
+
+
+@pytest.mark.anyio
+async def test_refine_and_extend_preserve_persisted_melody_role_on_pad_without_keywords() -> None:
+    melody_on_pad = TrackData(
+        id="t-mel-pad",
+        name="Floating Synth",
+        instrument_id="pad_2_warm",
+        prompt="floating nocturnal line",
+        musical_summary="Singing D minor top figure",
+        role="melody",
+        bars=4,
+        notes=[
+            NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=1.0, velocity=86),
+            NoteEvent(midi=65, pitch="F4", start_beat=1.0, duration_beats=1.0, velocity=84),
+            NoteEvent(midi=64, pitch="E4", start_beat=2.0, duration_beats=1.0, velocity=82),
+            NoteEvent(midi=62, pitch="D4", start_beat=3.0, duration_beats=1.0, velocity=80),
+        ],
+    )
+    counter_on_bass = TrackData(
+        id="t-cm-bass",
+        name="Nocturnal Bass",
+        instrument_id="electric_bass_finger",
+        prompt="warm nocturnal figure",
+        musical_summary="Lyrical counter line",
+        role="counter_melody",
+        bars=4,
+        notes=[
+            NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=1.0, velocity=84),
+            NoteEvent(midi=48, pitch="C3", start_beat=1.0, duration_beats=1.0, velocity=82),
+        ],
+    )
+    pad_inst = INSTRUMENTS_BY_ID["pad_2_warm"]
+    bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
+    rhodes_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
+    genre = get_genre("classic_trance")
+    settings = LoopSettings(
+        key_root="D",
+        key_mode="minor",
+        bpm=138,
+        bars=4,
+        genre="classic_trance",
+        chords=["Dm", "Bb", "F", "C"],
+    )
+
+    reharmonize_prompt = "Re-harmonize this part to fit the updated harmonic changes in D minor"
+
+    assert (
+        resolve_refine_musical_role(
+            reharmonize_prompt,
+            melody_on_pad,
+            pad_inst,
+            requested_instrument_id=None,
+        )
+        == "melody"
+    )
+    assert (
+        resolve_refine_musical_role(
+            reharmonize_prompt,
+            counter_on_bass,
+            bass_inst,
+            requested_instrument_id=None,
+        )
+        == "counter_melody"
+    )
+    assert (
+        resolve_refine_musical_role(
+            reharmonize_prompt,
+            melody_on_pad,
+            pad_inst,
+            requested_instrument_id="pad_2_warm",
+        )
+        == "melody"
+    )
+    assert (
+        resolve_refine_musical_role(
+            "softer Rhodes tone",
+            melody_on_pad,
+            rhodes_inst,
+            requested_instrument_id="electric_piano_1",
+        )
+        is None
+    )
+    assert (
+        resolve_refine_musical_role(
+            "turn into a warm pad bed",
+            melody_on_pad,
+            pad_inst,
+            requested_instrument_id=None,
+        )
+        == "pad"
+    )
+
+    direct_refine_prompt = build_refine_user_prompt(
+        settings=settings,
+        target_track=melody_on_pad,
+        refinement_prompt=reharmonize_prompt,
+        other_tracks=[],
+        instrument=pad_inst,
+        genre=genre,
+    )
+    assert "Role focus (melody):" in direct_refine_prompt
+    assert "Melody blueprint option (melody):" in direct_refine_prompt
+    assert '"symbolic"' not in direct_refine_prompt
+    assert "Role focus (pad):" not in direct_refine_prompt
+
+    direct_extend_prompt = build_extend_user_prompt(
+        settings=settings,
+        target_track=melody_on_pad,
+        other_tracks=[],
+        instrument=pad_inst,
+        genre=genre,
+    )
+    assert "Role focus (melody):" in direct_extend_prompt
+    assert "Role focus (pad):" not in direct_extend_prompt
+
+    refine_bodies: list[dict[str, Any]] = []
+    extend_bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        user_msg = body["messages"][-1]["content"]
+        if "Extend" in body["messages"][0]["content"] or "bars '5'..'8'" in user_msg:
+            extend_bodies.append(body)
+            return _chat_completion_response(
+                {
+                    "musical_summary": "A-A' singing D minor line",
+                    "bars": {
+                        "5": [["D4", 0.0, 0.75, 92], ["E4", 0.75, 0.5, 84], ["F4", 1.5, 1.0, 96]],
+                        "6": [["Bb3", 0.0, 0.75, 90], ["D4", 1.0, 0.5, 86], ["F4", 2.0, 1.25, 98]],
+                        "7": [["A3", 0.0, 0.5, 94], ["C4", 0.5, 0.5, 84], ["F4", 1.5, 1.0, 88]],
+                        "8": [["G3", 0.0, 1.0, 92], ["E4", 1.0, 0.5, 82], ["C4", 2.0, 1.5, 78]],
+                    },
+                }
+            )
+        refine_bodies.append(body)
+        return _chat_completion_response(
+            {
+                "name": "Floating Synth",
+                "instrument_id": "pad_2_warm",
+                "musical_summary": "Re-harmonized D minor melody",
+                "bars": {
+                    "1": [["D4", 0.0, 0.75, 92], ["E4", 0.75, 0.5, 84], ["F4", 1.5, 1.0, 96]],
+                    "2": [["Bb3", 0.0, 0.75, 90], ["D4", 1.0, 0.5, 86], ["F4", 2.0, 1.25, 98]],
+                    "3": [["A3", 0.0, 0.5, 94], ["C4", 0.5, 0.5, 84], ["F4", 1.5, 1.0, 88]],
+                    "4": [["G3", 0.0, 1.0, 92], ["E4", 1.0, 0.5, 82], ["C4", 2.0, 1.5, 78]],
+                },
+            }
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(
+            config=OpenRouterConfig(
+                api_key="sk-test",
+                melody_best_of_n=3,
+                melody_reasoning_effort="low",
+            ),
+            http_client=http_client,
+        )
+        _refined, refine_usage = await client.refine_track(
+            settings=settings,
+            target_track=melody_on_pad,
+            refinement_prompt=reharmonize_prompt,
+            other_tracks=[],
+            genre=genre,
+        )
+        _extended, extend_usage = await client.extend_track(
+            settings=settings,
+            target_track=melody_on_pad,
+            other_tracks=[],
+            genre=genre,
+        )
+
+    assert len(refine_bodies) == 1
+    refine_msg = refine_bodies[0]["messages"][-1]["content"]
+    assert "Role focus (melody):" in refine_msg
+    assert '"melody_blueprint"' in refine_msg
+    assert '"symbolic"' not in refine_msg
+    assert "Role focus (pad):" not in refine_msg
+    assert refine_bodies[0]["reasoning"]["effort"] == "low"
+    assert refine_usage.reasoning_effort == "low"
+
+    assert len(extend_bodies) == 3
+    extend_msg = extend_bodies[0]["messages"][-1]["content"]
+    assert "Role focus (melody):" in extend_msg
+    assert "Role focus (pad):" not in extend_msg
+    assert extend_bodies[0]["reasoning"]["effort"] == "low"
+    assert extend_usage.best_of_n == 3
+    assert extend_usage.reasoning_effort == "low"
 
 
 def test_build_generate_and_refine_prompts_include_symbolic_hint_only_for_symbolic_roles() -> None:

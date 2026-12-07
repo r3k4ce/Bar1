@@ -96,6 +96,9 @@ const CAPTION_BUTTON_CLASS =
 const RESYNC_PRIMARY_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
 
+const AI_RESYNC_DISABLED_TOOLTIP =
+  "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync";
+
 const CHORD_CELL_CLASS =
   "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
 
@@ -254,7 +257,7 @@ export function ChannelRack({
   isTransformingChords = false,
   isAssistingChords = false,
   isDetectingChords = false,
-  apiKeyConfigured = false,
+  apiKeyConfigured = true,
   activeAlternativesBarIndex = null,
   barAlternatives = EMPTY_ALTERNATIVES,
   isLoadingAlternatives = false,
@@ -292,6 +295,8 @@ export function ChannelRack({
       }
     }
   }
+  const aiResyncDisabled = isResyncingTracks || !apiKeyConfigured;
+  const aiResyncTitle = !apiKeyConfigured ? AI_RESYNC_DISABLED_TOOLTIP : undefined;
 
   return (
     <section
@@ -553,7 +558,8 @@ export function ChannelRack({
             {symbolicCount === 0 && aiCount > 0 && (
               <button
                 type="button"
-                disabled={isResyncingTracks}
+                disabled={aiResyncDisabled}
+                title={aiResyncTitle}
                 onClick={() => onResyncTracks?.("all")}
                 className={RESYNC_PRIMARY_BUTTON_CLASS}
               >
@@ -572,7 +578,8 @@ export function ChannelRack({
                 </button>
                 <button
                   type="button"
-                  disabled={isResyncingTracks}
+                  disabled={aiResyncDisabled}
+                  title={aiResyncTitle}
                   onClick={() => onResyncTracks?.("all")}
                   className="inline-flex items-center gap-1 rounded-[2px] border border-[#52525b] bg-[#34343a] px-2 py-0.5 text-[9px] font-semibold text-[#f4f4f5] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
                 >

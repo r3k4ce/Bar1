@@ -1149,7 +1149,9 @@ class OpenRouterClient:
         """Extend a 4-bar track to 8 bars by composing bars 5-8 and splicing onto bars 1-4."""
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(target_track.instrument_id)
-        resolved_role = resolve_musical_role(None, target_track.prompt, instrument)
+        resolved_role = target_track.role or resolve_musical_role(
+            None, target_track.prompt, instrument
+        )
         source_tracks = (
             other_tracks if any(track.notes for track in other_tracks) else [target_track]
         )
