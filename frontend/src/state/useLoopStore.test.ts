@@ -34,8 +34,6 @@ describe("useLoopStore", () => {
       result.current.setDrumsEnabled(true);
       result.current.setDrumVariation("B");
       result.current.setDrumVolume(0.6);
-      result.current.setSelectedModel("qwen/qwen3.8-flash");
-      result.current.setCustomModel("custom/model");
       result.current.addTrack(makeTrack("t1", "Rhodes"));
     });
 
@@ -98,11 +96,17 @@ describe("useLoopStore", () => {
       JSON.stringify({
         settings: { key_root: "D", key_mode: "minor", bpm: 120 },
         selectedModel: "qwen/qwen3.8-flash",
+        customModel: "foo/bar",
         metronomeEnabled: true,
       }),
     );
     const { result: hydrated } = renderHook(() => useLoopStore());
-    expect(hydrated.current.selectedModel).toBe("qwen/qwen3.8-flash");
+    expect(hydrated.current).not.toHaveProperty("selectedModel");
+    expect(hydrated.current).not.toHaveProperty("customModel");
+    expect(hydrated.current).not.toHaveProperty("setSelectedModel");
+    expect(hydrated.current).not.toHaveProperty("setCustomModel");
+    expect(hydrated.current).not.toHaveProperty("lastUsage");
+    expect(hydrated.current).not.toHaveProperty("setLastUsage");
     expect(hydrated.current.drumsEnabled).toBe(false);
     expect(hydrated.current.drumVariation).toBe("A");
     expect(hydrated.current.drumVolume).toBe(0.75);

@@ -261,7 +261,7 @@ export function ChordDrawer({
           disabled={!apiKeyConfigured || isAssisting || !trimmedPrompt}
           title={
             !apiKeyConfigured
-              ? "Add an OpenRouter API key to enable AI Invent"
+              ? "AI is not configured — AI Invent disabled"
               : "Compose a fresh progression with AI"
           }
           onClick={handleAiInvent}
@@ -276,7 +276,7 @@ export function ChordDrawer({
         </button>
         {!apiKeyConfigured && (
           <span className="text-[9px] text-[#8b8b8b]">
-            OpenRouter API key not configured — AI Invent disabled
+            AI is not configured — AI Invent disabled
           </span>
         )}
       </form>

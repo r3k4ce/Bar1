@@ -71,9 +71,13 @@ describe("api client", () => {
       prompt: "chords",
       instrument_id: null,
       existing_tracks: [],
-      model: "deepseek/deepseek-v4.1-flash",
     });
     expect(gen.track.id).toBe("t1");
+    const genBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(genBody).not.toHaveProperty("model");
 
     await expect(
       refineTrack({
@@ -92,9 +96,13 @@ describe("api client", () => {
         },
         refinement_prompt: "softer",
         other_tracks: [],
-        model: "deepseek/deepseek-v4.1-flash",
       }),
     ).rejects.toThrow("API key missing");
+    const refineBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(refineBody).not.toHaveProperty("model");
   });
 
   it("downloads full loop and single-track MIDI blobs", async () => {
@@ -323,12 +331,16 @@ describe("api client", () => {
       settings,
       target_track: track,
       other_tracks: [],
-      model: "deepseek/deepseek-v4.1-flash",
     });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/tracks/extend",
       expect.objectContaining({ method: "POST" }),
     );
+    const extendBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<
+      string,
+      unknown
+    >;
+    expect(extendBody).not.toHaveProperty("model");
     expect(res.track.bars).toBe(8);
 
     await expect(
@@ -336,7 +348,6 @@ describe("api client", () => {
         settings,
         target_track: { ...track, bars: 8 },
         other_tracks: [],
-        model: "deepseek/deepseek-v4.1-flash",
       }),
     ).rejects.toThrow("Track is already 8 bars.");
   });

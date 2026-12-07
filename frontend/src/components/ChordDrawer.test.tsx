@@ -142,8 +142,8 @@ describe("ChordDrawer", () => {
 
     const inventBtn = screen.getByRole("button", { name: /ai invent/i });
     expect(inventBtn).toBeDisabled();
-    expect(inventBtn.getAttribute("title")).toMatch(/api key/i);
-    expect(screen.getByText(/api key/i)).toBeInTheDocument();
+    expect(inventBtn).toHaveAttribute("title", "AI is not configured — AI Invent disabled");
+    expect(screen.getByText("AI is not configured — AI Invent disabled")).toBeInTheDocument();
 
     // Deterministic/Jev Apply still remains available
     const applyBtn = screen.getByRole("button", { name: /^apply$/i });

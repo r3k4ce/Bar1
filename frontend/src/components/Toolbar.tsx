@@ -29,7 +29,6 @@ export interface ToolbarProps {
   keyModes: KeyMode[];
   modeLabels: Record<KeyMode, string>;
   genres: GenreOption[];
-  jevEnabled: boolean;
   isPlaying: boolean;
   isLoadingAudio: boolean;
   currentBeat: number;
@@ -153,7 +152,6 @@ export function Toolbar({
   keyModes,
   modeLabels,
   genres,
-  jevEnabled,
   isPlaying,
   isLoadingAudio,
   currentBeat,
@@ -473,9 +471,7 @@ export function Toolbar({
           selectClassName="min-w-[138px] max-w-[195px] truncate"
           onChange={onSelectGenre}
         >
-          <option value="auto">
-            {jevEnabled ? "Auto (Jev detects)" : "Auto (from prompt)"}
-          </option>
+          <option value="auto">Auto (from prompt)</option>
           {genres.map((genre) => (
             <option key={genre.id} value={genre.id}>
               {genre.label}

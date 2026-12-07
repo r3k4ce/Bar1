@@ -91,7 +91,7 @@ export async function generateTrack(params: {
   prompt: string;
   instrument_id: string | null;
   existing_tracks: TrackData[];
-  model: string;
+  model?: string | null;
   reference_id?: string | null;
 }): Promise<TrackGenerationResponse> {
   const response = await fetch("/api/tracks/generate", {
@@ -111,7 +111,7 @@ export async function refineTrack(params: {
   refinement_prompt: string;
   other_tracks: TrackData[];
   instrument_id?: string | null;
-  model: string;
+  model?: string | null;
   reference_id?: string | null;
 }): Promise<TrackGenerationResponse> {
   const response = await fetch("/api/tracks/refine", {
@@ -129,7 +129,7 @@ export async function extendTrack(params: {
   settings: LoopSettings;
   target_track: TrackData;
   other_tracks: TrackData[];
-  model: string;
+  model?: string | null;
   reference_id?: string | null;
 }): Promise<TrackGenerationResponse> {
   const response = await fetch("/api/tracks/extend", {

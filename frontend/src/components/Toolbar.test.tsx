@@ -58,7 +58,6 @@ function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
     keyModes: ["major", "minor", "dorian"],
     modeLabels: MODE_LABELS,
     genres: GENRES,
-    jevEnabled: true,
     isPlaying: false,
     isLoadingAudio: false,
     currentBeat: 0,
@@ -156,8 +155,8 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.36 });
   });
 
-  it("keeps Key, Mode, Genre selects and Swing grid segmented toggle with labels, without Model picker", () => {
-    const { props } = renderToolbar();
+  it("keeps Key, Mode, Genre selects and Swing grid segmented toggle with labels, without Model picker or Jev mentions", () => {
+    const { props, container } = renderToolbar();
 
     const key = screen.getByLabelText("Key");
     expect(key).toHaveValue("C");
@@ -170,6 +169,8 @@ describe("Toolbar", () => {
     const genre = screen.getByLabelText("Genre");
     expect(genre).toHaveValue("auto");
     expect(genre).toHaveClass("appearance-none");
+    expect(screen.getByRole("option", { name: "Auto (from prompt)" })).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\bjev\b/i);
 
     const swingGridGroup = screen.getByRole("group", { name: "Swing grid" });
     expect(swingGridGroup).toBeInTheDocument();

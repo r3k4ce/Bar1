@@ -4,11 +4,9 @@ import type {
   GenreOption,
   InstrumentCategory,
   InstrumentOption,
-  ModelOption,
   QuickIdea,
   ReferenceClip,
   TrackData,
-  UsageStats,
 } from "../types/music";
 import { ComposerDock, QUICK_IDEAS, type ComposerDockProps } from "./ComposerDock";
 
@@ -81,40 +79,16 @@ const TRACK_B: TrackData = {
   musical_summary: "Root-fifth pocket",
 };
 
-const MODELS: ModelOption[] = [
-  {
-    id: "deepseek/deepseek-v4.1-flash",
-    label: "DeepSeek V4.1 Flash",
-    provider: "DeepSeek",
-    pricing_hint: "$0.05/$0.20",
-    notes: "Default",
-  },
-  {
-    id: "qwen/qwen3.8-flash",
-    label: "Qwen 3.8 Flash",
-    provider: "Qwen",
-    pricing_hint: "$0.15/$0.47",
-    notes: "Fast",
-  },
-];
-
 function makeProps(overrides: Partial<ComposerDockProps> = {}): ComposerDockProps {
   return {
     loopBars: 4,
     instruments: INSTRUMENTS,
     references: REFERENCES,
-    models: MODELS,
-    selectedModel: "deepseek/deepseek-v4.1-flash",
-    customModel: "",
-    lastUsage: null,
     selectedReferenceId: "auto",
-    jevEnabled: true,
     selectedTrack: null,
     isGenerating: false,
     isUploadingRef: false,
     isRefiningSelected: false,
-    onSelectModel: vi.fn(),
-    onCustomModelChange: vi.fn(),
     onSelectReferenceId: vi.fn(),
     onUploadReference: vi.fn(async () => {}),
     onGenerate: vi.fn(async () => {}),
@@ -137,7 +111,7 @@ describe("ComposerDock", () => {
 
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
     expect(
-      screen.getByRole("option", { name: "Auto (Jev picks from prompt)" }),
+      screen.getByRole("option", { name: "Auto (from prompt)" }),
     ).toBeInTheDocument();
     expect(generateButton()).toBeDisabled();
 
@@ -403,15 +377,14 @@ describe("ComposerDock", () => {
     );
   });
 
-  it("renders model select in both add and refine modes and notifies onSelectModel", () => {
-    const { props, rerender } = renderDock();
+  it("hides model selectors, custom model inputs, token/cost readouts, and Jev mentions in add and refine modes", () => {
+    const { props, rerender, container } = renderDock();
 
-    const model = screen.getByLabelText("Model");
-    expect(model).toHaveValue("deepseek/deepseek-v4.1-flash");
-    expect(model).toHaveClass("mc-select", "appearance-none");
-
-    fireEvent.change(model, { target: { value: "qwen/qwen3.8-flash" } });
-    expect(props.onSelectModel).toHaveBeenCalledWith("qwen/qwen3.8-flash");
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Custom OpenRouter model ID/i)).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\btok\b/i);
+    expect(container.textContent).not.toMatch(/\$0/);
+    expect(container.textContent).not.toMatch(/\bjev\b/i);
 
     rerender(
       <ComposerDock
@@ -421,88 +394,12 @@ describe("ComposerDock", () => {
       />,
     );
 
-    expect(screen.getByLabelText("Model")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Custom OpenRouter model ID/i)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to add layer" })).toBeInTheDocument();
-  });
-
-  it("renders custom model input only when custom option is selected", () => {
-    const { props, rerender } = renderDock({
-      selectedModel: "deepseek/deepseek-v4.1-flash",
-    });
-
-    expect(screen.queryByLabelText("Custom OpenRouter model ID")).not.toBeInTheDocument();
-
-    rerender(
-      <ComposerDock
-        {...props}
-        selectedModel="__custom__"
-        customModel="anthropic/claude-sonnet"
-      />,
-    );
-
-    const input = screen.getByLabelText("Custom OpenRouter model ID");
-    expect(input).toHaveValue("anthropic/claude-sonnet");
-
-    fireEvent.change(input, { target: { value: "openai/gpt-5" } });
-    expect(props.onCustomModelChange).toHaveBeenCalledWith("openai/gpt-5");
-  });
-
-  it("usage readout shows jev routing, tokens, and optional cost", () => {
-    const lastUsage: UsageStats = {
-      model: "typesafe/jev-latest",
-      prompt_tokens: 110,
-      completion_tokens: 0,
-      total_tokens: 1110,
-      cost_usd: 0.00025,
-      routed_via: "jev_deterministic",
-      jev_action: "transpose_up_octave",
-    };
-
-    const { rerender, props } = renderDock({ lastUsage });
-
-    const readout = screen
-      .getByText(/Jev Instant \(transpose_up_octave\)/)
-      .closest("[aria-live='polite']");
-    expect(readout).toHaveTextContent("1110 tok");
-    expect(readout).toHaveTextContent("$0.00025");
-
-    rerender(
-      <ComposerDock
-        {...props}
-        lastUsage={{
-          model: "deepseek/deepseek-v4.1-flash",
-          prompt_tokens: 400,
-          completion_tokens: 100,
-          total_tokens: 500,
-          cost_usd: null,
-          routed_via: "jev_assisted_llm",
-          jev_action: "chords",
-        }}
-      />,
-    );
-    const assistedReadout = screen
-      .getByText(/Jev \+ deepseek\/deepseek-v4\.1-flash \(chords\)/)
-      .closest("[aria-live='polite']");
-    expect(assistedReadout).toHaveTextContent("500 tok");
-    expect(assistedReadout).not.toHaveTextContent("$");
-
-    rerender(
-      <ComposerDock
-        {...props}
-        lastUsage={{
-          model: "qwen/qwen3.8-flash",
-          prompt_tokens: 300,
-          completion_tokens: 100,
-          total_tokens: 400,
-          cost_usd: null,
-          routed_via: "llm",
-          jev_action: null,
-        }}
-      />,
-    );
-    const llmReadout = screen.getByText(/qwen\/qwen3\.8-flash/).closest("[aria-live='polite']");
-    expect(llmReadout).toHaveTextContent("400 tok");
-    expect(llmReadout).not.toHaveTextContent("Jev");
+    expect(container.textContent).not.toMatch(/\btok\b/i);
+    expect(container.textContent).not.toMatch(/\$0/);
+    expect(container.textContent).not.toMatch(/\bjev\b/i);
   });
 
   it("add mode: renders custom ideas chips instead of QUICK_IDEAS and populates instrument_id and prompt", () => {
@@ -651,7 +548,7 @@ describe("ComposerDock", () => {
     ]);
   });
 
-  it("add mode: renders Instant ($0) strip, passes role and selected instrument, and disables while busy", async () => {
+  it("add mode: renders Instant strip without cost, passes role and selected instrument, and disables while busy", async () => {
     const onComposeInstant = vi.fn(async () => {});
     const instrumentsWithSynthBass = [
       ...INSTRUMENTS,
@@ -662,7 +559,7 @@ describe("ComposerDock", () => {
       instruments: instrumentsWithSynthBass,
     });
 
-    expect(screen.queryByText("Instant ($0)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Instant")).not.toBeInTheDocument();
 
     rerender(
       <ComposerDock
@@ -672,7 +569,8 @@ describe("ComposerDock", () => {
       />,
     );
 
-    expect(screen.getByText("Instant ($0)")).toBeInTheDocument();
+    expect(screen.getByText("Instant")).toBeInTheDocument();
+    expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
     const chordsBtn = screen.getByRole("button", { name: "Chords" });
     const padBtn = screen.getByRole("button", { name: "Pad" });
     const bassBtn = screen.getByRole("button", { name: "Bass" });
@@ -722,97 +620,5 @@ describe("ComposerDock", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
-  });
-
-  it("usage readout formats symbolic_engine and [symbolic: <role>] annotations", () => {
-    const { props, rerender } = renderDock({
-      lastUsage: {
-        model: "bar1-symbolic",
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        total_tokens: 0,
-        cost_usd: 0,
-        routed_via: "symbolic_engine",
-        jev_action: "arp",
-        symbolic_engine: "arp",
-      } as UsageStats,
-    });
-
-    const symbolicReadout = screen
-      .getByText(/Symbolic Instant \(arp\)/)
-      .closest("[aria-live='polite']");
-    expect(symbolicReadout).toHaveTextContent("0 tok");
-    expect(symbolicReadout).toHaveTextContent("$0.00000");
-
-    rerender(
-      <ComposerDock
-        {...props}
-        lastUsage={{
-          model: "deepseek/deepseek-v4.1-flash",
-          prompt_tokens: 400,
-          completion_tokens: 100,
-          total_tokens: 500,
-          cost_usd: 0.00012,
-          routed_via: "jev_assisted_llm",
-          jev_action: "electric_piano_1, chords",
-          symbolic_engine: "chords",
-        } as UsageStats}
-      />,
-    );
-
-    const assistedWithSymbolic = screen
-      .getByText(/\[symbolic: chords\]/)
-      .closest("[aria-live='polite']");
-    expect(assistedWithSymbolic).toHaveTextContent(
-      "Jev + deepseek/deepseek-v4.1-flash (electric_piano_1, chords) [symbolic: chords]",
-    );
-    expect(assistedWithSymbolic).toHaveTextContent("500 tok");
-    expect(assistedWithSymbolic).not.toHaveTextContent("best of");
-
-    rerender(
-      <ComposerDock
-        {...props}
-        lastUsage={{
-          model: "deepseek/deepseek-v4.1-flash",
-          prompt_tokens: 420,
-          completion_tokens: 130,
-          total_tokens: 550,
-          cost_usd: 0.00025,
-          routed_via: "jev_assisted_llm",
-          jev_action: "lead_2_sawtooth, melody",
-          best_of_n: 2,
-          reasoning_effort: "low",
-        }}
-      />,
-    );
-
-    const bestOfReadout = screen
-      .getByText(/best of 2/)
-      .closest("[aria-live='polite']");
-    expect(bestOfReadout).toHaveTextContent("Jev + deepseek/deepseek-v4.1-flash");
-    expect(bestOfReadout).toHaveTextContent("550 tok");
-    expect(bestOfReadout).toHaveTextContent("best of 2");
-
-    rerender(
-      <ComposerDock
-        {...props}
-        lastUsage={{
-          model: "bar1-symbolic",
-          prompt_tokens: 0,
-          completion_tokens: 0,
-          total_tokens: 0,
-          cost_usd: 0,
-          routed_via: "symbolic_engine",
-          jev_action: "chords",
-          symbolic_engine: "chords",
-          best_of_n: 2,
-        }}
-      />,
-    );
-
-    const instantReadout = screen
-      .getByText(/Symbolic Instant \(chords\)/)
-      .closest("[aria-live='polite']");
-    expect(instantReadout).not.toHaveTextContent("best of");
   });
 });

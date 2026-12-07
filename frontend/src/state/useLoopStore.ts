@@ -9,7 +9,6 @@ import type {
   NoteEvent,
   SavedArrangement,
   TrackData,
-  UsageStats,
 } from "../types/music";
 
 export const STORAGE_KEY = "bar1:loop:v1";
@@ -32,8 +31,6 @@ export interface PersistedLoopState {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
-  selectedModel: string;
-  customModel: string;
   selectedReferenceId: string;
   tracks: TrackData[];
   undoByTrackId: Record<string, TrackData>;
@@ -55,8 +52,6 @@ const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   drumsEnabled: false,
   drumVariation: "A",
   drumVolume: DEFAULT_DRUM_VOLUME,
-  selectedModel: "deepseek/deepseek-v4.1-flash",
-  customModel: "",
   selectedReferenceId: "auto",
   tracks: [],
   undoByTrackId: {},
@@ -135,11 +130,6 @@ function loadInitialState(): PersistedLoopState {
       drumsEnabled: Boolean(parsed.drumsEnabled),
       drumVariation: normalizeDrumVariation(parsed.drumVariation),
       drumVolume: clampDrumVolume(parsed.drumVolume),
-      selectedModel:
-        typeof parsed.selectedModel === "string" && parsed.selectedModel.trim()
-          ? parsed.selectedModel
-          : DEFAULT_PERSISTED_STATE.selectedModel,
-      customModel: typeof parsed.customModel === "string" ? parsed.customModel : "",
       selectedReferenceId:
         typeof parsed.selectedReferenceId === "string" && parsed.selectedReferenceId.trim()
           ? parsed.selectedReferenceId
@@ -240,7 +230,6 @@ export function useLoopStore() {
       undoStacks: seedUndoStacks(persisted.undoByTrackId),
     };
   });
-  const [lastUsage, setLastUsage] = useState<UsageStats | null>(null);
   const state = storeState.persisted;
 
   useEffect(() => {
@@ -313,20 +302,6 @@ export function useLoopStore() {
   const setDrumVolume = useCallback(
     (volume: number) => {
       updatePersisted((prev) => ({ ...prev, drumVolume: clampDrumVolume(volume) }));
-    },
-    [updatePersisted],
-  );
-
-  const setSelectedModel = useCallback(
-    (model: string) => {
-      updatePersisted((prev) => ({ ...prev, selectedModel: model }));
-    },
-    [updatePersisted],
-  );
-
-  const setCustomModel = useCallback(
-    (customModel: string) => {
-      updatePersisted((prev) => ({ ...prev, customModel }));
     },
     [updatePersisted],
   );
@@ -553,12 +528,9 @@ export function useLoopStore() {
   );
 
   const resetLoop = useCallback(() => {
-    setLastUsage(null);
     setStoreState((prev) => ({
       persisted: {
         ...DEFAULT_PERSISTED_STATE,
-        selectedModel: prev.persisted.selectedModel,
-        customModel: prev.persisted.customModel,
         selectedReferenceId: prev.persisted.selectedReferenceId,
       },
       undoStacks: {},
@@ -584,7 +556,6 @@ export function useLoopStore() {
   );
 
   const loadArrangement = useCallback((arrangement: SavedArrangement) => {
-    setLastUsage(null);
     setStoreState((prev) => {
       const normalizedSettings: LoopSettings = {
         ...DEFAULT_SETTINGS,
@@ -678,16 +649,12 @@ export function useLoopStore() {
   return {
     ...state,
     isDirty,
-    lastUsage,
-    setLastUsage,
     updateSettings,
     setChords,
     updateChordBar,
     setDrumsEnabled,
     setDrumVariation,
     setDrumVolume,
-    setSelectedModel,
-    setCustomModel,
     setSelectedReferenceId,
     addTrack,
     updateTrackWithUndo,

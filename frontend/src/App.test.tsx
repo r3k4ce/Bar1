@@ -55,21 +55,14 @@ const MOCK_CONFIG: AppConfig = {
   ],
   models: [
     {
-      id: "deepseek/deepseek-v4.1-flash",
-      label: "DeepSeek V4.1 Flash",
-      provider: "DeepSeek",
-      pricing_hint: "$0.05/$0.20",
-      notes: "Default",
-    },
-    {
-      id: "qwen/qwen3.8-flash",
-      label: "Qwen 3.8 Flash",
-      provider: "Qwen",
-      pricing_hint: "$0.15/$0.47",
-      notes: "Fast",
+      id: "minimax/minimax-m3.1-flash",
+      label: "MiniMax M3.1 Flash",
+      provider: "MiniMax",
+      pricing_hint: "~$0.15 / $0.60 per 1M",
+      notes: "Default composition model.",
     },
   ],
-  default_model: "deepseek/deepseek-v4.1-flash",
+  default_model: "minimax/minimax-m3.1-flash",
   jev_enabled: true,
   jev_model: "typesafe/jev-latest",
   key_roots: ["C", "D", "A"],
@@ -243,6 +236,7 @@ describe("App studio workflow", () => {
 
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(genSpy).toHaveBeenCalledTimes(1);
+    expect(genSpy.mock.calls[0]?.[0]).not.toHaveProperty("model");
 
     // Play/Stop is a single button that toggles between Play and Stop.
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
@@ -275,17 +269,21 @@ describe("App studio workflow", () => {
     expect(screen.getByText("2 notes")).toBeInTheDocument();
     expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
 
-    // Refine with Jev instant transform.
+    // Refine with instant transform without exposing Jev, tokens, or cost in the UI.
     fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
       target: { value: "move up an octave" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Refine$/i }));
 
-    expect(
-      await screen.findByText(/Jev Instant \(transpose_up_octave\)/i),
-    ).toBeInTheDocument();
-    expect(refineSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/transposed \+1 octave/i)).toBeInTheDocument();
+    await waitFor(() => expect(refineSpy).toHaveBeenCalledTimes(1));
+    expect(refineSpy.mock.calls[0]?.[0]).not.toHaveProperty("model");
+    expect(await screen.findByText(/transposed \+1 octave/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bjev\b/i);
+    expect(document.body.textContent).not.toMatch(/\btok\b/i);
+    expect(document.body.textContent).not.toMatch(/\$0/);
+    expect(document.body.textContent).not.toContain("typesafe/jev-latest");
+    expect(document.body.textContent).not.toContain("deepseek/deepseek-v4.1-flash");
+    expect(document.body.textContent).not.toContain("minimax/minimax-m3.1-flash");
 
     // Undo via the selected row's revealed control.
     fireEvent.click(screen.getByRole("button", { name: /Undo Warm Rhodes/i }));
@@ -336,13 +334,8 @@ describe("App studio workflow", () => {
     expect(screen.getByRole("button", { name: "B" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("slider", { name: "Drum volume" })).toHaveAttribute("aria-valuenow", "75");
     expect(screen.queryByRole("button", { name: /Metronome/i })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/^Model$/i), { target: { value: "__custom__" } });
-    fireEvent.change(screen.getByLabelText(/Custom OpenRouter model ID/i), {
-      target: { value: "qwen/qwen3.8-flash" },
-    });
-    expect(screen.getByLabelText(/Custom OpenRouter model ID/i)).toHaveValue(
-      "qwen/qwen3.8-flash",
-    );
+    expect(screen.queryByLabelText(/^Model$/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Custom OpenRouter model ID/i)).not.toBeInTheDocument();
 
     // Chord suggest, inline edit, and clear via the rack caption.
     const suggestSpy = vi.spyOn(client, "suggestChords").mockResolvedValueOnce({
@@ -1052,6 +1045,7 @@ describe("App studio workflow", () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/Refine Warm Rhodes/i)).toBeDisabled();
     expect(extendSpy).toHaveBeenCalledTimes(1);
+    expect(extendSpy.mock.calls[0]?.[0]).not.toHaveProperty("model");
     expect(extendSpy.mock.calls[0]?.[0]).toMatchObject({
       target_track: GENERATED_TRACK,
       other_tracks: [SECOND_TRACK],
@@ -1945,7 +1939,9 @@ describe("App studio workflow", () => {
         variation: 0,
       }),
     );
-    expect(screen.getByText(/Symbolic Instant \(chords\)/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Symbolic Instant/);
+    expect(document.body.textContent).not.toMatch(/\btok\b/i);
+    expect(document.body.textContent).not.toMatch(/\$0/);
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Am9");
     expect((screen.getByLabelText("Bar 4") as HTMLInputElement).value).toBe("E7alt");
 
@@ -2574,7 +2570,7 @@ describe("App studio workflow", () => {
     expect(screen.getByText("Midnight Walk")).toBeInTheDocument();
   });
 
-  it("handles AI Vibe assist, Re-spice transform, and updates lastUsage in Composer Dock", async () => {
+  it("handles AI Vibe assist and Re-spice transform without exposing models, Jev, or token usage", async () => {
     vi.spyOn(client, "fetchConfig").mockResolvedValue({
       ...MOCK_CONFIG,
       api_key_configured: true,
@@ -2622,6 +2618,7 @@ describe("App studio workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI Invent" }));
 
     await waitFor(() => expect(assistSpy).toHaveBeenCalledTimes(1));
+    expect(assistSpy.mock.calls[0]?.[0]).not.toHaveProperty("model");
     expect(assistSpy.mock.calls[0]?.[0]).toMatchObject({
       prompt: "darker neo-soul turnaround",
       spice: "lush",
@@ -2631,7 +2628,9 @@ describe("App studio workflow", () => {
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Am11");
     expect((screen.getByLabelText("Bar 4") as HTMLInputElement).value).toBe("E7#9");
     expect(screen.getByText("Dark Neo-Soul Turn")).toBeInTheDocument();
-    expect(screen.getByText(/Jev \+ deepseek\/deepseek-v4\.1-flash \(compose_chords\)/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\bjev\b/i);
+    expect(document.body.textContent).not.toMatch(/\btok\b/i);
+    expect(document.body.textContent).not.toContain("deepseek/deepseek-v4.1-flash");
 
     // Switch Spice to Classic and click Re-spice -> calls transformChords.
     fireEvent.click(screen.getByRole("button", { name: "Classic" }));
@@ -2724,8 +2723,9 @@ describe("App studio workflow", () => {
     expect(screen.getByRole("region", { name: "Track re-sync banner" })).toBeInTheDocument();
 
     // First resync returns partial failure warning -> banner stays, warning surfaces, track updated with Undo.
-    fireEvent.click(screen.getByRole("button", { name: "Re-sync Tracks ($0)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Re-sync Tracks" }));
     await waitFor(() => expect(resyncSpy).toHaveBeenCalledTimes(1));
+    expect(resyncSpy.mock.calls[0]?.[0]).not.toHaveProperty("model");
     expect(resyncSpy.mock.calls[0]?.[0]).toMatchObject({
       mode: "backing_only",
     });
@@ -2734,7 +2734,8 @@ describe("App studio workflow", () => {
     );
     expect(screen.getByText("Cm9 to Abmaj7 [synced]")).toBeInTheDocument();
     expect(screen.getByLabelText("4-bar piano roll preview with 1 notes")).toBeInTheDocument();
-    expect(screen.getByText(/Symbolic Instant \(chords\)/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Symbolic Instant/);
+    expect(document.body.textContent).not.toMatch(/\$0/);
     expect(screen.getByRole("region", { name: "Track re-sync banner" })).toBeInTheDocument();
 
     // Undo reverts the resynced track cleanly.
@@ -2743,7 +2744,7 @@ describe("App studio workflow", () => {
     expect(screen.getByLabelText("4-bar piano roll preview with 2 notes")).toBeInTheDocument();
 
     // Clean resync (failed_track_ids: []) clears the banner.
-    fireEvent.click(screen.getByRole("button", { name: "Re-sync Tracks ($0)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Re-sync Tracks" }));
     await waitFor(() =>
       expect(screen.queryByRole("region", { name: "Track re-sync banner" })).not.toBeInTheDocument(),
     );

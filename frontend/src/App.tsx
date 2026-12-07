@@ -29,7 +29,7 @@ import { LoopAudioEngine } from "./audio/engine";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog, type ArrangementsDialogMode } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
-import { ComposerDock, CUSTOM_MODEL_OPTION, QUICK_IDEAS } from "./components/ComposerDock";
+import { ComposerDock, QUICK_IDEAS } from "./components/ComposerDock";
 import { PianoRoll } from "./components/PianoRoll";
 import { Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
@@ -107,14 +107,14 @@ const FALLBACK_CONFIG: AppConfig = {
   instruments: [],
   models: [
     {
-      id: "deepseek/deepseek-v4.1-flash",
-      label: "DeepSeek V4.1 Flash",
-      provider: "DeepSeek",
-      pricing_hint: "~$0.05-0.15 / $0.20-0.57 per 1M",
-      notes: "Default model",
+      id: "minimax/minimax-m3.1-flash",
+      label: "MiniMax M3.1 Flash",
+      provider: "MiniMax",
+      pricing_hint: "~$0.15 / $0.60 per 1M",
+      notes: "Default composition model.",
     },
   ],
-  default_model: "deepseek/deepseek-v4.1-flash",
+  default_model: "minimax/minimax-m3.1-flash",
   jev_enabled: true,
   jev_model: "typesafe/jev-latest",
   key_roots: ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"],
@@ -588,13 +588,6 @@ export default function App() {
     [editingTrackId, store.tracks],
   );
   const editingTrack = editingTrackIndex >= 0 ? store.tracks[editingTrackIndex]! : null;
-
-  const effectiveModel = useMemo(() => {
-    if (store.selectedModel === CUSTOM_MODEL_OPTION) {
-      return store.customModel.trim() || config.default_model;
-    }
-    return store.selectedModel || config.default_model;
-  }, [store.selectedModel, store.customModel, config.default_model]);
 
   const handlePlay = useCallback(async () => {
     if (isPlaying || (store.tracks.length === 0 && !store.drumsEnabled)) {
@@ -1103,10 +1096,8 @@ export default function App() {
         spice: chordSpice,
         locked_bars: getActiveLockedBars(),
         existing_tracks: store.tracks,
-        model: effectiveModel,
         force_llm: forceLlm,
       });
-      store.setLastUsage(result.usage);
       applyChordChart(result.chords, {
         meta: {
           title: result.title || null,
@@ -1159,7 +1150,6 @@ export default function App() {
         },
         tracks: store.tracks,
         mode,
-        model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
       const syncedSet = new Set(response.synced_track_ids);
@@ -1172,7 +1162,6 @@ export default function App() {
       if (tracksToReplace.length > 0) {
         store.replaceTracksWithUndo(tracksToReplace);
       }
-      store.setLastUsage(response.usage);
       if (response.warnings.length > 0) {
         setErrorMessage(response.warnings.join(" "));
       }
@@ -1218,11 +1207,9 @@ export default function App() {
         prompt,
         instrument_id: instrumentId,
         existing_tracks: store.tracks,
-        model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
       store.addTrack(response.track);
-      store.setLastUsage(response.usage);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to generate part.");
     } finally {
@@ -1246,7 +1233,6 @@ export default function App() {
         variation,
       });
       store.addTrack(response.track);
-      store.setLastUsage(response.usage);
       if (response.chords_auto_generated) {
         stopChordPreview();
         store.setChords(response.chords_used);
@@ -1280,11 +1266,9 @@ export default function App() {
         refinement_prompt: refinementPrompt,
         other_tracks: otherTracks,
         instrument_id: track.instrument_id,
-        model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
       store.updateTrackWithUndo(response.track);
-      store.setLastUsage(response.usage);
       return true;
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to refine part.");
@@ -1320,14 +1304,12 @@ export default function App() {
         prompt,
         instrument_id: track.instrument_id,
         existing_tracks: otherTracks,
-        model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
       if (response.track.bars > masterBars) {
         stopChordPreview();
       }
       store.replaceTrackContentWithUndo(track.id, response.track);
-      store.setLastUsage(response.usage);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to regenerate part.");
     } finally {
@@ -1360,14 +1342,12 @@ export default function App() {
         settings: store.settings,
         target_track: track,
         other_tracks: otherTracks,
-        model: effectiveModel,
         reference_id: store.selectedReferenceId,
       });
       if (response.track.bars > masterBars) {
         stopChordPreview();
       }
       store.replaceTrackContentWithUndo(track.id, response.track);
-      store.setLastUsage(response.usage);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to extend part.");
     } finally {
@@ -1610,7 +1590,6 @@ export default function App() {
         keyModes={config.key_modes}
         modeLabels={config.mode_labels}
         genres={config.genres}
-        jevEnabled={config.jev_enabled}
         isPlaying={isPlaying}
         isLoadingAudio={isLoadingAudio}
         currentBeat={currentBeat}
@@ -1794,12 +1773,7 @@ export default function App() {
         instruments={config.instruments}
         references={config.references}
         genres={config.genres}
-        models={config.models}
-        selectedModel={store.selectedModel}
-        customModel={store.customModel}
-        lastUsage={store.lastUsage}
         selectedReferenceId={store.selectedReferenceId}
-        jevEnabled={config.jev_enabled}
         selectedTrack={selectedTrack}
         selectedInstrument={selectedInstrument}
         isGenerating={isGenerating}
@@ -1809,8 +1783,6 @@ export default function App() {
         ideas={quickIdeas}
         isSuggestingIdeas={isSuggestingIdeas}
         onRefreshIdeas={handleRefreshIdeas}
-        onSelectModel={store.setSelectedModel}
-        onCustomModelChange={store.setCustomModel}
         onSelectReferenceId={store.setSelectedReferenceId}
         onUploadReference={handleUploadReference}
         onGenerate={handleGenerateTrack}

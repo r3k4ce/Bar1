@@ -516,7 +516,7 @@ describe("ChannelRack", () => {
       role: null,
     });
 
-    // 1. Backing-only tracks -> Re-sync Tracks ($0) only
+    // 1. Backing-only tracks -> Re-sync Tracks only
     const { rerender } = render(
       <ChannelRack
         {...makeProps({
@@ -528,11 +528,12 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const backingOnlyBtn = screen.getByRole("button", { name: "Re-sync Tracks ($0)" });
+    const backingOnlyBtn = screen.getByRole("button", { name: "Re-sync Tracks" });
     expect(backingOnlyBtn).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync Melodies (AI)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sync Backing ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Backing" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync All (+ AI Melodies)" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$0/)).not.toBeInTheDocument();
     fireEvent.click(backingOnlyBtn);
     expect(onResyncTracks).toHaveBeenCalledWith("backing_only");
 
@@ -551,8 +552,8 @@ describe("ChannelRack", () => {
 
     const melodyOnlyBtn = screen.getByRole("button", { name: "Sync Melodies (AI)" });
     expect(melodyOnlyBtn).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sync Backing ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-sync Tracks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync Backing" })).not.toBeInTheDocument();
     fireEvent.click(melodyOnlyBtn);
     expect(onResyncTracks).toHaveBeenCalledWith("all");
 
@@ -573,7 +574,7 @@ describe("ChannelRack", () => {
     expect(disabledMelodyBtn).toBeDisabled();
     expect(disabledMelodyBtn).toHaveAttribute(
       "title",
-      "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync",
+      "AI is not configured — melody re-sync unavailable",
     );
     fireEvent.click(disabledMelodyBtn);
     expect(onResyncTracks).toHaveBeenCalledTimes(2);
@@ -591,7 +592,7 @@ describe("ChannelRack", () => {
     );
     expect(screen.getByRole("button", { name: "Sync Melodies (AI)" })).toBeEnabled();
 
-    // 3. Mixed tracks -> Sync Backing ($0) + Sync All (+ AI Melodies) + Dismiss
+    // 3. Mixed tracks -> Sync Backing + Sync All (+ AI Melodies) + Dismiss
     rerender(
       <ChannelRack
         {...makeProps({
@@ -604,12 +605,12 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const syncBackingBtn = screen.getByRole("button", { name: "Sync Backing ($0)" });
+    const syncBackingBtn = screen.getByRole("button", { name: "Sync Backing" });
     const syncAllBtn = screen.getByRole("button", { name: "Sync All (+ AI Melodies)" });
     const dismissBtn = screen.getByRole("button", { name: /dismiss/i });
     expect(syncBackingBtn).toBeEnabled();
     expect(syncAllBtn).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Re-sync Tracks ($0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-sync Tracks" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sync Melodies (AI)" })).not.toBeInTheDocument();
 
     fireEvent.click(syncBackingBtn);
@@ -619,7 +620,7 @@ describe("ChannelRack", () => {
     fireEvent.click(dismissBtn);
     expect(onDismissResyncBanner).toHaveBeenCalledTimes(1);
 
-    // 3b. Missing API key disables Sync All (+ AI Melodies) with tooltip while Sync Backing ($0) stays enabled
+    // 3b. Missing API key disables Sync All (+ AI Melodies) with tooltip while Sync Backing stays enabled
     rerender(
       <ChannelRack
         {...makeProps({
@@ -632,12 +633,12 @@ describe("ChannelRack", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Sync Backing ($0)" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sync Backing" })).toBeEnabled();
     const disabledSyncAllBtn = screen.getByRole("button", { name: "Sync All (+ AI Melodies)" });
     expect(disabledSyncAllBtn).toBeDisabled();
     expect(disabledSyncAllBtn).toHaveAttribute(
       "title",
-      "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync",
+      "AI is not configured — melody re-sync unavailable",
     );
 
     // 4. Companion-clause prompt parity + Bass category fallback + resyncing busy state
@@ -672,7 +673,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Sync Backing ($0)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sync Backing" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sync All (+ AI Melodies)" })).toBeDisabled();
   });
 });

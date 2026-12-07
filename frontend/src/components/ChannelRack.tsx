@@ -97,7 +97,7 @@ const RESYNC_PRIMARY_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
 
 const AI_RESYNC_DISABLED_TOOLTIP =
-  "Set OPENROUTER_API_KEY in .env to enable AI melody re-sync";
+  "AI is not configured — melody re-sync unavailable";
 
 const CHORD_CELL_CLASS =
   "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
@@ -552,7 +552,7 @@ export function ChannelRack({
                 onClick={() => onResyncTracks?.("backing_only")}
                 className={RESYNC_PRIMARY_BUTTON_CLASS}
               >
-                Re-sync Tracks ($0)
+                Re-sync Tracks
               </button>
             )}
             {symbolicCount === 0 && aiCount > 0 && (
@@ -574,7 +574,7 @@ export function ChannelRack({
                   onClick={() => onResyncTracks?.("backing_only")}
                   className={RESYNC_PRIMARY_BUTTON_CLASS}
                 >
-                  Sync Backing ($0)
+                  Sync Backing
                 </button>
                 <button
                   type="button"

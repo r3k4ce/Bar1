@@ -5,15 +5,11 @@ import type {
   InstrumentCategory,
   InstrumentOption,
   LoopBars,
-  ModelOption,
   QuickIdea,
   ReferenceClip,
   SymbolicRole,
   TrackData,
-  UsageStats,
 } from "../types/music";
-
-export const CUSTOM_MODEL_OPTION = "__custom__";
 
 const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
   "builtin-lofi": "builtin-lofi-chords",
@@ -83,12 +79,7 @@ export interface ComposerDockProps {
   instruments: InstrumentOption[];
   references: ReferenceClip[];
   genres?: GenreOption[];
-  models: ModelOption[];
-  selectedModel: string;
-  customModel: string;
-  lastUsage: UsageStats | null;
   selectedReferenceId: string;
-  jevEnabled: boolean;
   selectedTrack: TrackData | null;
   selectedInstrument?: InstrumentOption;
   isGenerating: boolean;
@@ -98,8 +89,6 @@ export interface ComposerDockProps {
   ideas?: QuickIdea[];
   isSuggestingIdeas?: boolean;
   onRefreshIdeas?: () => void;
-  onSelectModel(model: string): void;
-  onCustomModelChange(model: string): void;
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
   onGenerate(instrumentId: string | null, prompt: string): Promise<void>;
@@ -161,12 +150,7 @@ export function ComposerDock({
   instruments,
   references,
   genres = [],
-  models,
-  selectedModel,
-  customModel,
-  lastUsage,
   selectedReferenceId,
-  jevEnabled,
   selectedTrack,
   selectedInstrument,
   isGenerating,
@@ -176,8 +160,6 @@ export function ComposerDock({
   ideas,
   isSuggestingIdeas = false,
   onRefreshIdeas,
-  onSelectModel,
-  onCustomModelChange,
   onSelectReferenceId,
   onUploadReference,
   onGenerate,
@@ -257,14 +239,6 @@ export function ComposerDock({
   );
   const displayReferenceId = resolveDisplayReferenceId(selectedReferenceId, references);
 
-  const activeModelOption = models.find((model) => model.id === selectedModel);
-  const selectedModelTitle =
-    selectedModel === CUSTOM_MODEL_OPTION
-      ? customModel || "Custom OpenRouter Model"
-      : activeModelOption
-        ? `${activeModelOption.label} (${activeModelOption.pricing_hint})`
-        : selectedModel;
-
   return (
     <section
       aria-label="AI composer"
@@ -294,100 +268,6 @@ export function ComposerDock({
             >
               ＋ back to ADD LAYER
             </button>
-          )}
-        </div>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5">
-            <label
-              htmlFor="model-select"
-              className="text-[10px] font-semibold tracking-[0.03em] text-[#d4d4d8]"
-            >
-              Model
-            </label>
-            <div className="inline-flex h-[24px] items-center rounded-[5px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
-              <span className="relative inline-flex h-full items-center">
-                <span
-                  className="pointer-events-none absolute left-2 z-10 flex items-center"
-                  aria-hidden="true"
-                >
-                  <Sparkles className="h-3 w-3 text-[var(--mc-orange)]" />
-                </span>
-                <select
-                  id="model-select"
-                  name="model"
-                  aria-label="Model"
-                  value={selectedModel}
-                  title={selectedModelTitle}
-                  onChange={(event) => onSelectModel(event.target.value)}
-                  className="mc-select h-full min-w-[165px] max-w-[225px] cursor-pointer appearance-none truncate bg-transparent py-0 pl-6 pr-6 text-[11px] font-medium leading-none text-[#e4e4e7] outline-none"
-                >
-                  {models.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {model.label} ({model.pricing_hint})
-                    </option>
-                  ))}
-                  <option value={CUSTOM_MODEL_OPTION}>Custom OpenRouter Model...</option>
-                </select>
-                <ChevronDown
-                  className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
-                  aria-hidden="true"
-                />
-              </span>
-            </div>
-          </div>
-
-          {selectedModel === CUSTOM_MODEL_OPTION && (
-            <>
-              <label htmlFor="custom-model-input" className="sr-only">
-                Custom OpenRouter model ID
-              </label>
-              <input
-                id="custom-model-input"
-                type="text"
-                value={customModel}
-                onChange={(event) => onCustomModelChange(event.target.value)}
-                placeholder="provider/model-id"
-                className="h-[24px] w-44 rounded-[5px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11px] text-[#e4e4e7] placeholder:text-[#6a6a72] outline-none transition focus-visible:border-[var(--mc-orange)]"
-              />
-            </>
-          )}
-
-          {lastUsage && (
-            <div
-              aria-live="polite"
-              className="mc-mono inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border border-[#28282d] bg-[var(--mc-header-control)] px-2.5 text-[10px] leading-none text-[#b4b4bc]"
-            >
-              {lastUsage.routed_via === "jev_deterministic" ||
-              lastUsage.routed_via === "symbolic_engine" ? (
-                <>
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]"
-                    aria-hidden="true"
-                  />
-                  <span className="font-semibold text-[var(--mc-green)]">
-                    {lastUsage.routed_via === "symbolic_engine"
-                      ? `Symbolic Instant (${lastUsage.symbolic_engine ?? lastUsage.jev_action})`
-                      : `Jev Instant (${lastUsage.jev_action})`}
-                  </span>
-                </>
-              ) : (
-                <span>
-                  {lastUsage.routed_via === "jev_assisted_llm" ? "Jev + " : ""}
-                  {lastUsage.model}
-                  {lastUsage.jev_action ? ` (${lastUsage.jev_action})` : ""}
-                  {lastUsage.symbolic_engine ? ` [symbolic: ${lastUsage.symbolic_engine}]` : ""}
-                </span>
-              )}
-              {" · "}
-              {lastUsage.total_tokens} tok
-              {lastUsage.cost_usd !== null && ` · $${lastUsage.cost_usd.toFixed(5)}`}
-              {lastUsage.routed_via !== "jev_deterministic" &&
-                lastUsage.routed_via !== "symbolic_engine" &&
-                lastUsage.best_of_n !== undefined &&
-                lastUsage.best_of_n > 1 &&
-                ` · best of ${lastUsage.best_of_n}`}
-            </div>
           )}
         </div>
       </div>
@@ -458,9 +338,7 @@ export function ComposerDock({
                   onChange={(event) => setInstrumentId(event.target.value)}
                   className={SELECT_CLASS}
                 >
-                  <option value="auto">
-                    {jevEnabled ? "Auto (Jev picks from prompt)" : "Auto (from prompt)"}
-                  </option>
+                  <option value="auto">Auto (from prompt)</option>
                   {CATEGORIES.map((category) => {
                     const items = instruments.filter((item) => item.category === category);
                     if (items.length === 0) {
@@ -613,7 +491,7 @@ export function ComposerDock({
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--mc-seam)] px-2.5 py-1.5">
               <span className={`inline-flex items-center gap-1 ${LABEL_CLASS}`}>
                 <Zap className="h-2.5 w-2.5 text-[var(--mc-green)]" aria-hidden="true" />
-                Instant ($0)
+                Instant
               </span>
               {INSTANT_ROLES.map(({ role, label }) => (
                 <button
