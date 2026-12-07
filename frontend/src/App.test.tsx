@@ -2334,10 +2334,20 @@ describe("App studio workflow", () => {
     const secondLibPromise = new Promise<ChordLibraryResponse>((resolve) => {
       resolveSecondLib = resolve;
     });
+    let resolveThirdLib!: (value: ChordLibraryResponse) => void;
+    const thirdLibPromise = new Promise<ChordLibraryResponse>((resolve) => {
+      resolveThirdLib = resolve;
+    });
+    let resolveFourthLib!: (value: ChordLibraryResponse) => void;
+    const fourthLibPromise = new Promise<ChordLibraryResponse>((resolve) => {
+      resolveFourthLib = resolve;
+    });
     const librarySpy = vi
       .spyOn(client, "fetchChordLibrary")
       .mockReturnValueOnce(firstLibPromise)
-      .mockReturnValueOnce(secondLibPromise);
+      .mockReturnValueOnce(secondLibPromise)
+      .mockReturnValueOnce(thirdLibPromise)
+      .mockReturnValueOnce(fourthLibPromise);
 
     let resolveFirstAlt!: (value: ChordAlternativesResponse) => void;
     const firstAltPromise = new Promise<ChordAlternativesResponse>((resolve) => {
@@ -2411,6 +2421,68 @@ describe("App studio workflow", () => {
     });
     expect(screen.getByText("Fresh Jazz II-V")).toBeInTheDocument();
     expect(screen.queryByText("Stale Lo-Fi Card")).not.toBeInTheDocument();
+
+    // Rapid key_root and key_mode changes while drawer is open also abort earlier requests and ignore stale responses.
+    fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "C" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(3));
+    const thirdLibSignal = librarySpy.mock.calls[2]?.[1];
+    expect(thirdLibSignal?.aborted).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "dorian" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(4));
+    expect(thirdLibSignal?.aborted).toBe(true);
+    expect(librarySpy.mock.calls[3]?.[0]).toEqual({
+      genre: "jazz_swing",
+      key_root: "C",
+      key_mode: "dorian",
+      bars: 4,
+      bpm: 110,
+    });
+
+    await act(async () => {
+      resolveFourthLib({
+        genre_used: "jazz_swing",
+        genre_inferred: false,
+        progressions: [
+          {
+            id: "jazz-c-dorian",
+            genre_id: "jazz_swing",
+            title: "C Dorian Modal",
+            feeling: "Modern modal jazz vamp",
+            mode: "dorian",
+            spice: "lush",
+            mode_match: "exact",
+            chords: ["Cm9", "F13", "Cm9", "Bb13"],
+            roman_numerals: ["i9", "IV13", "i9", "bVII13"],
+          },
+        ],
+      });
+      await fourthLibPromise;
+    });
+    expect(await screen.findByText("C Dorian Modal")).toBeInTheDocument();
+
+    await act(async () => {
+      resolveThirdLib({
+        genre_used: "jazz_swing",
+        genre_inferred: false,
+        progressions: [
+          {
+            id: "stale-c-minor",
+            genre_id: "jazz_swing",
+            title: "Stale C Minor Card",
+            feeling: "Should be discarded",
+            mode: "minor",
+            spice: "classic",
+            mode_match: "exact",
+            chords: ["Cm7", "Fm7", "G7", "Cm7"],
+            roman_numerals: [],
+          },
+        ],
+      });
+      await thirdLibPromise;
+    });
+    expect(screen.getByText("C Dorian Modal")).toBeInTheDocument();
+    expect(screen.queryByText("Stale C Minor Card")).not.toBeInTheDocument();
 
     // Per-bar alternatives stale response guard + single-chord preview + selection.
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
