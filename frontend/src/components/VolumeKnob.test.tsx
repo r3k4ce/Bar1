@@ -70,4 +70,20 @@ describe("VolumeKnob", () => {
     fireEvent.wheel(slider, { deltaY: 100 });
     expect(slider).toHaveAttribute("aria-valuenow", "99");
   });
+
+  it("shows percent tooltip and resets to defaultVolume on double-click", () => {
+    const { rerender } = render(<Harness initialVolume={0.45} />);
+    const slider = screen.getByRole("slider", { name: LABEL });
+
+    expect(slider).toHaveAttribute("title", `${LABEL}: 45% (double-click to reset)`);
+    fireEvent.doubleClick(slider);
+    expect(slider).toHaveAttribute("aria-valuenow", "80");
+
+    rerender(<VolumeKnob volume={0.3} label="Drum volume" defaultVolume={0.75} onVolumeChange={(v) => {
+      expect(v).toBe(0.75);
+    }} />);
+    const drumSlider = screen.getByRole("slider", { name: "Drum volume" });
+    expect(drumSlider).toHaveAttribute("title", "Drum volume: 30% (double-click to reset)");
+    fireEvent.doubleClick(drumSlider);
+  });
 });

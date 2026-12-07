@@ -21,6 +21,8 @@ import type {
   ResyncMode,
   TrackData,
 } from "../types/music";
+import { isTrackAudible } from "../audio/scheduler";
+import { isValidChordBar } from "../music/chords";
 import { ChannelRow } from "./ChannelRow";
 import { ChordBarAlternatives } from "./ChordBarAlternatives";
 import { ChordDrawer } from "./ChordDrawer";
@@ -40,6 +42,8 @@ export interface ChannelRackProps {
   extendingTrackIds?: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat: number;
+  instruments?: InstrumentOption[];
+  previewingProgressionKey?: string | null;
   instrumentById(id: string): InstrumentOption | undefined;
   onUpdateChordBar(barIndex: number, symbol: string): void;
   onSuggestChords(): void;
@@ -56,6 +60,9 @@ export interface ChannelRackProps {
   onDownloadMidi(track: TrackData): void;
   onSelect(trackId: string): void;
   onEditNotes?(trackId: string): void;
+  onChangeInstrument?(trackId: string, instrumentId: string): void;
+  onRenameTrack?(trackId: string, name: string): void;
+  onDuplicateTrack?(trackId: string): void;
   chordDrawerOpen?: boolean;
   chordGenreLabel?: string;
   chordGenreInferred?: boolean;
@@ -229,6 +236,8 @@ export function ChannelRack({
   extendingTrackIds,
   isPlaying,
   currentBeat,
+  instruments,
+  previewingProgressionKey = null,
   instrumentById,
   onUpdateChordBar,
   onSuggestChords,
@@ -245,6 +254,9 @@ export function ChannelRack({
   onDownloadMidi,
   onSelect,
   onEditNotes,
+  onChangeInstrument,
+  onRenameTrack,
+  onDuplicateTrack,
   chordDrawerOpen = false,
   chordGenreLabel = "Genre",
   chordGenreInferred = false,
@@ -420,18 +432,20 @@ export function ChannelRack({
             const isActivePreviewBar = previewChordBarIndex === idx;
             const isLocked = lockedChordBars.has(idx);
             const isAlternativesOpen = activeAlternativesBarIndex === idx;
+            const roman = activeChordMeta?.romanNumerals[idx]?.trim() ?? "";
+            const isInvalidChord = value.trim().length > 0 && !isValidChordBar(value);
             const mirroredPlaceholder =
               displayBars === 8 && idx >= 4 && !value.trim() && chords[idx - 4]?.trim()
                 ? chords[idx - 4]!.trim()
                 : "—";
             return (
               <div key={idx} className="group/bar relative min-w-0">
-                <label
-                  htmlFor={`chord-bar-${idx + 1}`}
-                  className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]"
-                >
-                  Bar {idx + 1}
-                </label>
+                <div className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 flex items-center gap-1 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]">
+                  <label htmlFor={`chord-bar-${idx + 1}`}>Bar {idx + 1}</label>
+                  {roman && (
+                    <span className="normal-case tracking-normal text-[#b59c6a]">{roman}</span>
+                  )}
+                </div>
                 <div className="absolute right-0.5 top-[1px] z-10 flex items-center gap-0.5">
                   <button
                     type="button"
@@ -467,14 +481,20 @@ export function ChannelRack({
                   type="text"
                   value={value}
                   data-locked={isLocked ? "true" : "false"}
+                  aria-invalid={isInvalidChord ? "true" : undefined}
+                  title={
+                    isInvalidChord ? `Unrecognized chord symbol: "${value.trim()}"` : undefined
+                  }
                   onChange={(event) => onUpdateChordBar(idx, event.target.value)}
                   placeholder={mirroredPlaceholder}
                   className={`${CHORD_CELL_CLASS} ${
                     isActivePreviewBar
                       ? "border-[var(--mc-orange)] ring-1 ring-[var(--mc-orange)]/40"
-                      : isLocked
-                        ? "border-amber-500/60 bg-[#25211a]"
-                        : "border-[var(--mc-seam-2)]"
+                      : isInvalidChord
+                        ? "border-rose-500/75 text-rose-200"
+                        : isLocked
+                          ? "border-amber-500/60 bg-[#25211a]"
+                          : "border-[var(--mc-seam-2)]"
                   }`}
                 />
                 {isAlternativesOpen && (
@@ -522,6 +542,7 @@ export function ChannelRack({
           isTransforming={isTransformingChords}
           isAssisting={isAssistingChords}
           apiKeyConfigured={apiKeyConfigured}
+          previewingProgressionKey={previewingProgressionKey}
           onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
           onRespice={() => onRespiceChords?.()}
           onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
@@ -620,6 +641,8 @@ export function ChannelRack({
               displayBars={displayBars}
               index={index}
               instrument={instrumentById(track.instrument_id)}
+              instruments={instruments}
+              isAudible={isTrackAudible(track, tracks)}
               canUndo={Boolean(undoByTrackId[track.id])}
               isBusy={isBusy}
               busyMode={busyMode}
@@ -638,6 +661,9 @@ export function ChannelRack({
               onDownloadMidi={onDownloadMidi}
               onSelect={onSelect}
               onEditNotes={onEditNotes}
+              onChangeInstrument={onChangeInstrument}
+              onRename={onRenameTrack}
+              onDuplicate={onDuplicateTrack}
             />
           );
         })

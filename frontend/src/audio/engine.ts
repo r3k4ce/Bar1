@@ -207,7 +207,7 @@ export class LoopAudioEngine {
     }
   }
 
-  async start(): Promise<void> {
+  async start(startBeat = 0): Promise<void> {
     this.stopPreview();
     const context = this.ensureContext();
     if (context.state === "suspended") {
@@ -227,12 +227,30 @@ export class LoopAudioEngine {
       return;
     }
 
+    const initialBeat = wrapBeat(Math.max(0, startBeat), this.getMasterBeats());
     this.isPlaying = true;
     this.anchorTime = context.currentTime + 0.03;
-    this.anchorBeat = 0;
-    this.scheduledUntilBeat = 0;
+    this.anchorBeat = initialBeat;
+    this.scheduledUntilBeat = initialBeat;
     this.tick();
     this.timerId = window.setInterval(() => this.tick(), SCHEDULER_INTERVAL_MS);
+  }
+
+  seekToBeat(beat: number): void {
+    const target = wrapBeat(Math.max(0, beat), this.getMasterBeats());
+    if (!this.isPlaying || !this.context) {
+      this.anchorBeat = target;
+      this.scheduledUntilBeat = target;
+      return;
+    }
+    for (const sf of this.instruments.values()) {
+      sf.stop();
+    }
+    this.drumEngine?.stopAll();
+    this.anchorTime = this.context.currentTime + 0.02;
+    this.anchorBeat = target;
+    this.scheduledUntilBeat = target;
+    this.tick();
   }
 
   stop(): void {

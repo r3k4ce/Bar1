@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  Layers,
   Loader2,
   Magnet,
   Maximize2,
@@ -11,17 +12,20 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { barsToBeats, wrapBeat } from "../audio/scheduler";
+import { expandChordChart } from "../music/chords";
 import {
   TRACK_ACCENT_PALETTE,
   addNoteAt,
   computePitchRange,
   deleteSelectedNotes,
+  duplicateSelectedNotes,
   finalizeEditedNotes,
   findNotesInMarquee,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
   resizeSelectedNotes,
+  setSelectedNotesVelocity,
   transposeSelectedNotes,
 } from "../music/pianoRollOps";
 import { midiToPitch } from "../music/pitch";
@@ -43,6 +47,7 @@ export interface PianoRollProps {
   instrumentById(id: string): InstrumentOption | undefined;
   keyRoot: string;
   keyMode: KeyMode;
+  chords?: readonly string[];
   canUndo: boolean;
   isBusy: boolean;
   busyMode?: "refine" | "regenerate" | "extend";
@@ -54,6 +59,7 @@ export interface PianoRollProps {
   onUndo(trackId: string): void;
   onPreviewNote(instrumentId: string, midi: number, velocity?: number): void;
   onSelectEditTrack(trackId: string): void;
+  onSeekToBeat?(beat: number): void;
   onToggleExpanded(): void;
   onClose(): void;
 }
@@ -132,6 +138,7 @@ export function PianoRoll({
   instrumentById,
   keyRoot,
   keyMode,
+  chords,
   canUndo,
   isBusy,
   busyMode,
@@ -143,12 +150,14 @@ export function PianoRoll({
   onUndo,
   onPreviewNote,
   onSelectEditTrack,
+  onSeekToBeat,
   onToggleExpanded,
   onClose,
 }: PianoRollProps) {
   const [grid, setGrid] = useState<QuantizeGrid>("1/16");
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [scaleHighlight, setScaleHighlight] = useState(true);
+  const [showGhostNotes, setShowGhostNotes] = useState(true);
   const [selectionState, setSelectionState] = useState<{
     trackId: string;
     indices: Set<number>;
@@ -162,6 +171,8 @@ export function PianoRoll({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const velDraggingRef = useRef(false);
+  const velLatestNotesRef = useRef<NoteEvent[] | null>(null);
 
   const selectedIndices = useMemo(
     () => (selectionState.trackId === track.id ? selectionState.indices : new Set<number>()),
@@ -249,6 +260,26 @@ export function PianoRoll({
     }
   }, [activeNotes, isBusy, onCommitNotes, selectedIndices, setSelectedIndices, track.id]);
 
+  const handleDuplicateSelected = useCallback(() => {
+    if (isBusy || selectedIndices.size === 0) {
+      return;
+    }
+    const result = duplicateSelectedNotes(activeNotes, selectedIndices, trackBeats, stepBeats);
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(result.duplicatedIndices);
+    }
+  }, [
+    activeNotes,
+    isBusy,
+    onCommitNotes,
+    selectedIndices,
+    setSelectedIndices,
+    stepBeats,
+    track.id,
+    trackBeats,
+  ]);
+
   // Global keyboard shortcuts while Piano Roll is open (never intercept Space).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -262,6 +293,12 @@ export function PianoRoll({
       if (mod && keyLower === "a") {
         event.preventDefault();
         setSelectedIndices(new Set(activeNotes.map((_, idx) => idx)));
+        return;
+      }
+
+      if (mod && keyLower === "d") {
+        event.preventDefault();
+        handleDuplicateSelected();
         return;
       }
 
@@ -358,6 +395,7 @@ export function PianoRoll({
     activeNotes,
     canUndo,
     handleDeleteSelected,
+    handleDuplicateSelected,
     handleQuantize,
     isBusy,
     isDialogOpen,
@@ -652,6 +690,54 @@ export function PianoRoll({
     }
   };
 
+  const expandedChords = useMemo(
+    () => expandChordChart(chords ?? [], track.bars),
+    [chords, track.bars],
+  );
+
+  const ghostNotes = useMemo(() => {
+    if (!showGhostNotes || tracks.length <= 1) {
+      return [];
+    }
+    const items: Array<{ note: NoteEvent; startBeat: number; color: string }> = [];
+    for (let i = 0; i < tracks.length; i += 1) {
+      const other = tracks[i]!;
+      if (other.id === track.id || other.muted) {
+        continue;
+      }
+      const color = TRACK_ACCENT_PALETTE[i % TRACK_ACCENT_PALETTE.length] ?? "#9a9aa3";
+      const otherBeats = barsToBeats(other.bars);
+      for (const note of other.notes) {
+        if (note.start_beat >= otherBeats) {
+          continue;
+        }
+        if (note.midi >= pitchRange.minMidi && note.midi <= pitchRange.maxMidi) {
+          items.push({ note, startBeat: note.start_beat, color });
+          if (other.bars === 4 && track.bars === 8) {
+            items.push({ note, startBeat: note.start_beat + otherBeats, color });
+          }
+        }
+      }
+    }
+    return items;
+  }, [pitchRange.maxMidi, pitchRange.minMidi, showGhostNotes, track.bars, track.id, tracks]);
+
+  const selectedAvgVelocity = useMemo(() => {
+    if (selectedIndices.size === 0) {
+      return null;
+    }
+    let total = 0;
+    let count = 0;
+    for (const idx of selectedIndices) {
+      const n = activeNotes[idx];
+      if (n) {
+        total += n.velocity;
+        count += 1;
+      }
+    }
+    return count > 0 ? Math.round(total / count) : null;
+  }, [activeNotes, selectedIndices]);
+
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
   const totalHeight = midiRows.length * ROW_HEIGHT;
   const playheadPercent = (wrapBeat(currentBeat, trackBeats) / trackBeats) * 100;
@@ -790,6 +876,79 @@ export function PianoRoll({
             Scale
           </button>
 
+          {tracks.length > 1 && (
+            <button
+              type="button"
+              aria-pressed={showGhostNotes}
+              aria-label="Ghost notes"
+              title="Toggle ghost notes from other tracks"
+              onClick={() => setShowGhostNotes((prev) => !prev)}
+              className={`${TOOL_BUTTON_BASE} ${
+                showGhostNotes
+                  ? "border-[#4c5564] bg-[#232832] text-[#a5c8ff]"
+                  : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+              }`}
+            >
+              <Layers className="h-3 w-3" aria-hidden="true" />
+              Ghost
+            </button>
+          )}
+
+          {selectedAvgVelocity !== null && (
+            <div className="inline-flex h-[22px] items-center gap-1.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
+              <label
+                htmlFor="piano-roll-velocity"
+                className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[#9e9ea6]"
+              >
+                Vel
+              </label>
+              <input
+                id="piano-roll-velocity"
+                type="range"
+                min={1}
+                max={127}
+                aria-label="Selected note velocity"
+                disabled={isBusy}
+                value={selectedAvgVelocity}
+                onPointerDown={() => {
+                  velDraggingRef.current = true;
+                  velLatestNotesRef.current = null;
+                }}
+                onChange={(event) => {
+                  const nextVel = Number(event.target.value);
+                  const result = setSelectedNotesVelocity(activeNotes, selectedIndices, nextVel);
+                  if (!result.changed) {
+                    return;
+                  }
+                  if (velDraggingRef.current) {
+                    velLatestNotesRef.current = result.notes;
+                    setDraftState({ trackId: track.id, baseNotes: track.notes, notes: result.notes });
+                  } else {
+                    onCommitNotes(track.id, result.notes);
+                  }
+                }}
+                onPointerUp={() => {
+                  velDraggingRef.current = false;
+                  const pending = velLatestNotesRef.current;
+                  velLatestNotesRef.current = null;
+                  setDraftState(null);
+                  if (pending && !notesEqual(track.notes, pending)) {
+                    onCommitNotes(track.id, pending);
+                  }
+                }}
+                onPointerCancel={() => {
+                  velDraggingRef.current = false;
+                  velLatestNotesRef.current = null;
+                  setDraftState(null);
+                }}
+                className="h-1 w-16 cursor-pointer accent-[var(--mc-orange)]"
+              />
+              <span className="mc-mono w-6 text-right text-[9.5px] font-semibold text-[#e8c47a]">
+                {selectedAvgVelocity}
+              </span>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={!canUndo || isBusy}
@@ -852,17 +1011,37 @@ export function PianoRoll({
               {Array.from({ length: trackBeats }, (_, beat) => {
                 const leftPct = (beat / trackBeats) * 100;
                 const isBar = beat % 4 === 0;
+                if (isBar) {
+                  const barIndex = beat / 4;
+                  const barChord = expandedChords[barIndex] ?? "";
+                  return (
+                    <button
+                      key={beat}
+                      type="button"
+                      aria-label={`Play from Bar ${barIndex + 1}`}
+                      title={
+                        barChord
+                          ? `Play from Bar ${barIndex + 1} (${barChord})`
+                          : `Play from Bar ${barIndex + 1}`
+                      }
+                      onClick={() => onSeekToBeat?.(beat)}
+                      style={{ left: `${leftPct}%` }}
+                      className="mc-mono absolute top-0 bottom-0 flex items-center gap-1.5 border-l border-[#44444d] pl-1 pr-2 text-left text-[9px] font-bold leading-[22px] text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
+                    >
+                      <span>Bar {barIndex + 1}</span>
+                      {barChord && (
+                        <span className="font-semibold text-[#e8c47a]">{barChord}</span>
+                      )}
+                    </button>
+                  );
+                }
                 return (
                   <div
                     key={beat}
                     style={{ left: `${leftPct}%` }}
-                    className={`absolute top-0 bottom-0 border-l pl-1 text-[9px] leading-[22px] ${
-                      isBar
-                        ? "mc-mono border-[#44444d] font-bold text-[#d4d4d8]"
-                        : "mc-mono border-[#2b2b31] text-[#6d6d76]"
-                    }`}
+                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[22px] text-[#6d6d76]"
                   >
-                    {isBar ? `Bar ${beat / 4 + 1}` : `${(beat % 4) + 1}`}
+                    {(beat % 4) + 1}
                   </div>
                 );
               })}
@@ -956,6 +1135,31 @@ export function PianoRoll({
                 );
               })}
 
+              {/* Ghost Notes from other unmuted tracks */}
+              {ghostNotes.map(({ note, startBeat, color }, idx) => {
+                const rowIdx = pitchRange.maxMidi - note.midi;
+                const topPx = rowIdx * ROW_HEIGHT + 2;
+                const leftPct = (startBeat / trackBeats) * 100;
+                const clippedDur = Math.min(note.duration_beats, trackBeats - startBeat);
+                const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
+                return (
+                  <div
+                    key={`ghost-${idx}`}
+                    data-testid="piano-roll-ghost-note"
+                    aria-hidden="true"
+                    style={{
+                      top: `${topPx}px`,
+                      height: `${ROW_HEIGHT - 4}px`,
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                      backgroundColor: color,
+                      opacity: 0.18,
+                    }}
+                    className="pointer-events-none absolute rounded-[2px] border border-white/25"
+                  />
+                );
+              })}
+
               {/* Notes */}
               {activeNotes.map((note, idx) => {
                 const isSelected = selectedIndices.has(idx);
@@ -973,6 +1177,7 @@ export function PianoRoll({
                     data-midi={note.midi}
                     data-start-beat={note.start_beat}
                     data-selected={isSelected ? "true" : "false"}
+                    title={`${note.pitch} · vel ${note.velocity}`}
                     onPointerDown={(event) => handleNotePointerDown(event, idx)}
                     onContextMenu={(event) => handleNoteContextMenu(event, idx)}
                     style={{

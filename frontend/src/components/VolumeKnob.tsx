@@ -3,6 +3,7 @@ import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
 export interface VolumeKnobProps {
   volume: number; // 0..1
   label: string; // e.g. "Volume for Warm Rhodes"
+  defaultVolume?: number; // 0..1, defaults to 0.8
   onVolumeChange: (volume: number) => void; // receives 0..1
 }
 
@@ -20,7 +21,12 @@ interface DragState {
   startY: number;
 }
 
-export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
+export function VolumeKnob({
+  volume,
+  label,
+  defaultVolume = 0.8,
+  onVolumeChange,
+}: VolumeKnobProps) {
   const dragRef = useRef<DragState | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const percent = Math.round(volume * 100);
@@ -96,10 +102,15 @@ export function VolumeKnob({ volume, label, onVolumeChange }: VolumeKnobProps) {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
+      title={`${label}: ${percent}% (double-click to reset)`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        commitPercent(Math.round(defaultVolume * 100));
+      }}
       onKeyDown={handleKeyDown}
       className="relative h-[14px] w-[14px] shrink-0 cursor-ns-resize touch-none select-none rounded-full border border-[#232323] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
       style={{

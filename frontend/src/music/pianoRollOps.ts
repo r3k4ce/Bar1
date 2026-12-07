@@ -328,3 +328,92 @@ export function findNotesInMarquee(
 export function finalizeEditedNotes(notes: readonly NoteEvent[]): NoteEvent[] {
   return deduplicateAndSortNotes(notes);
 }
+
+/** Update velocity (1..127) for all selected notes while preserving array order. */
+export function setSelectedNotesVelocity(
+  notes: readonly NoteEvent[],
+  selectedIndices: ReadonlySet<number>,
+  velocity: number,
+): { notes: NoteEvent[]; changed: boolean } {
+  if (selectedIndices.size === 0) {
+    return { notes: notes.map((n) => ({ ...n })), changed: false };
+  }
+  const clamped = Math.max(1, Math.min(127, Math.round(velocity)));
+  const updated = notes.map((note, idx) =>
+    selectedIndices.has(idx) ? { ...note, velocity: clamped } : { ...note },
+  );
+  return { notes: updated, changed: !notesEqual(notes, updated) };
+}
+
+/** Duplicate selected notes immediately after their selection span (or by one grid step near loop end). */
+export function duplicateSelectedNotes(
+  notes: readonly NoteEvent[],
+  selectedIndices: ReadonlySet<number>,
+  trackBeats: number,
+  stepBeats: number,
+): { notes: NoteEvent[]; duplicatedIndices: Set<number>; changed: boolean } {
+  const selected = notes.filter((_, idx) => selectedIndices.has(idx));
+  if (selected.length === 0) {
+    return {
+      notes: notes.map((n) => ({ ...n })),
+      duplicatedIndices: new Set(),
+      changed: false,
+    };
+  }
+
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  for (const note of selected) {
+    minStart = Math.min(minStart, note.start_beat);
+    maxEnd = Math.max(maxEnd, note.start_beat + note.duration_beats);
+  }
+  const primaryOffset = Math.max(stepBeats, roundBeat(maxEnd - minStart));
+  const maxStartBeat = roundBeat(trackBeats - MIN_DURATION_BEATS);
+
+  const buildClones = (offset: number): NoteEvent[] => {
+    const clones: NoteEvent[] = [];
+    for (const note of selected) {
+      const startBeat = roundBeat(note.start_beat + offset);
+      if (startBeat >= maxStartBeat) {
+        continue;
+      }
+      clones.push({
+        ...note,
+        start_beat: startBeat,
+        duration_beats: clampNoteDuration(startBeat, note.duration_beats, trackBeats),
+      });
+    }
+    return clones;
+  };
+
+  let clones = buildClones(primaryOffset);
+  if (clones.length === 0 && stepBeats < primaryOffset) {
+    clones = buildClones(stepBeats);
+  }
+  if (clones.length === 0) {
+    return {
+      notes: notes.map((n) => ({ ...n })),
+      duplicatedIndices: new Set(),
+      changed: false,
+    };
+  }
+
+  const finalized = deduplicateAndSortNotes([...notes, ...clones]);
+  const duplicatedIndices = new Set<number>();
+  for (const clone of clones) {
+    const matchIdx = finalized.findIndex(
+      (candidate, idx) =>
+        !duplicatedIndices.has(idx) &&
+        candidate.midi === clone.midi &&
+        Math.abs(candidate.start_beat - clone.start_beat) < 1e-4,
+    );
+    if (matchIdx >= 0) {
+      duplicatedIndices.add(matchIdx);
+    }
+  }
+  return {
+    notes: finalized,
+    duplicatedIndices,
+    changed: !notesEqual(notes, finalized),
+  };
+}

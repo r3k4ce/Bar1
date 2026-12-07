@@ -676,4 +676,40 @@ describe("ChannelRack", () => {
     expect(screen.getByRole("button", { name: "Sync Backing" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sync All (+ AI Melodies)" })).toBeDisabled();
   });
+
+  it("renders Roman numerals in bar cells, flags invalid chord symbols, and dims non-soloed tracks", () => {
+    const soloedTrack = { ...TRACK_A, solo: true };
+    const silencedTrack = { ...TRACK_B, solo: false };
+
+    render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [soloedTrack, silencedTrack],
+          chords: ["Am9", "Hmaj7", "Dm7 | G7", ""],
+          activeChordMeta: {
+            title: "Late Night",
+            feeling: "Lush",
+            progressionId: "p1",
+            romanNumerals: ["i9", "VI7", "iv7", "V7"],
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText("i9")).toBeInTheDocument();
+    expect(screen.getByText("V7")).toBeInTheDocument();
+
+    const bar1 = screen.getByLabelText(/Bar 1/);
+    const bar2 = screen.getByLabelText(/Bar 2/);
+    const bar3 = screen.getByLabelText(/Bar 3/);
+    const bar4 = screen.getByLabelText(/Bar 4/);
+    expect(bar1).not.toHaveAttribute("aria-invalid");
+    expect(bar2).toHaveAttribute("aria-invalid", "true");
+    expect(bar2).toHaveAttribute("title", 'Unrecognized chord symbol: "Hmaj7"');
+    expect(bar3).not.toHaveAttribute("aria-invalid");
+    expect(bar4).not.toHaveAttribute("aria-invalid");
+
+    // Non-soloed track B should be dimmed
+    expect(screen.getByLabelText("Mute Finger Bass")).toHaveAttribute("data-solo-dimmed", "true");
+  });
 });

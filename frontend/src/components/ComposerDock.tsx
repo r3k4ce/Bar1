@@ -91,7 +91,7 @@ export interface ComposerDockProps {
   onRefreshIdeas?: () => void;
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
-  onGenerate(instrumentId: string | null, prompt: string): Promise<void>;
+  onGenerate(instrumentId: string | null, prompt: string): Promise<boolean | void>;
   onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void>;
   onRefine(track: TrackData, prompt: string): Promise<boolean>;
   onClearSelection(): void;
@@ -190,8 +190,11 @@ export function ComposerDock({
     if (!clean || isAddBusy) {
       return;
     }
-    await onGenerate(instrumentId === "auto" ? null : instrumentId, clean);
-    setAddPrompt("");
+    const succeeded = await onGenerate(instrumentId === "auto" ? null : instrumentId, clean);
+    if (succeeded !== false) {
+      setAddPrompt("");
+      setInstrumentId("auto");
+    }
   };
 
   const handleRefineSubmit = async (event: FormEvent<HTMLFormElement>) => {

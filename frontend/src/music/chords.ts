@@ -327,3 +327,21 @@ export function buildChordPreviewSegments(
 
   return segments;
 }
+
+/**
+ * Validate a single bar entry from the chord chart (blank, single chord, or `A | B` split).
+ */
+export function isValidChordBar(symbol: string): boolean {
+  const trimmed = symbol.trim();
+  if (!trimmed) {
+    return true;
+  }
+  const parts = trimmed.split("|");
+  if (parts.length > 2) {
+    return false;
+  }
+  return parts.every((part) => {
+    const clean = part.trim();
+    return clean.length > 0 && parseChordToMidiVoicing(clean).length > 0;
+  });
+}

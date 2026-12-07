@@ -309,4 +309,81 @@ describe("ChannelRow", () => {
     fireEvent.doubleClick(strip);
     expect(onEditNotes).toHaveBeenCalledTimes(2);
   });
+
+  it("dims LED and note strip when silenced by another soloed track (isAudible=false)", () => {
+    const props = makeProps({ isAudible: false });
+    render(<ChannelRow {...props} />);
+
+    const led = screen.getByLabelText("Mute Warm Rhodes");
+    expect(led).toHaveAttribute("data-solo-dimmed", "true");
+    expect(led).toHaveAttribute("title", "Muted by solo on another track");
+
+    const stripWrapper = screen
+      .getByLabelText("4-bar piano roll preview with 2 notes")
+      .parentElement?.parentElement;
+    expect(stripWrapper).toHaveClass("opacity-50");
+  });
+
+  it("supports inline track rename on double-click with Enter commit and Escape cancel", () => {
+    const onRename = vi.fn();
+    const props = makeProps({ onRename });
+    render(<ChannelRow {...props} />);
+
+    const nameEl = screen.getByText("Warm Rhodes");
+    fireEvent.doubleClick(nameEl);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const input = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(input, { target: { value: "  Midnight Rhodes  " } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onRename).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
+    const inputAgain = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(inputAgain, { target: { value: "   " } });
+    fireEvent.blur(inputAgain);
+    expect(onRename).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
+    const inputThird = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(inputThird, { target: { value: "  Midnight Rhodes  " } });
+    fireEvent.keyDown(inputThird, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("track-1", "Midnight Rhodes");
+  });
+
+  it("renders inline instrument swap select and duplicate track button without selecting row", () => {
+    const padInstrument: InstrumentOption = {
+      id: "pad_2_warm",
+      label: "Warm Pad",
+      category: "Synth",
+      gm_program: 89,
+      soundfont_name: "GeneralUser",
+      octave_range: "2-6",
+      role_hint: "",
+    };
+    const onChangeInstrument = vi.fn();
+    const onDuplicate = vi.fn();
+    const props = makeProps({
+      instruments: [INSTRUMENT, padInstrument],
+      onChangeInstrument,
+      onDuplicate,
+    });
+    const { rerender } = render(<ChannelRow {...props} />);
+
+    const instSelect = screen.getByLabelText("Instrument for Warm Rhodes");
+    expect(instSelect).toHaveValue("electric_piano_1");
+    fireEvent.click(instSelect);
+    fireEvent.change(instSelect, { target: { value: "pad_2_warm" } });
+    expect(onChangeInstrument).toHaveBeenCalledWith("track-1", "pad_2_warm");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const dupBtn = screen.getByRole("button", { name: "Duplicate Warm Rhodes" });
+    fireEvent.click(dupBtn);
+    expect(onDuplicate).toHaveBeenCalledWith("track-1");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    rerender(<ChannelRow {...props} isBusy={true} />);
+    expect(screen.getByLabelText("Instrument for Warm Rhodes")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Duplicate Warm Rhodes" })).toBeDisabled();
+  });
 });

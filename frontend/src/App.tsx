@@ -29,8 +29,11 @@ import { LoopAudioEngine } from "./audio/engine";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog, type ArrangementsDialogMode } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
+import { getProgressionPreviewKey } from "./components/ChordDrawer";
 import { ComposerDock, QUICK_IDEAS } from "./components/ComposerDock";
 import { PianoRoll } from "./components/PianoRoll";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
+import { ToastBar, type ToastMessage } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
 import { useLoopStore } from "./state/useLoopStore";
 import type {
@@ -182,6 +185,9 @@ export default function App() {
   const [currentBeat, setCurrentBeat] = useState(0);
   const [isPreviewingChords, setIsPreviewingChords] = useState(false);
   const [previewChordBarIndex, setPreviewChordBarIndex] = useState<number | null>(null);
+  const [previewingProgressionKey, setPreviewingProgressionKey] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [arrangements, setArrangements] = useState<SavedArrangementSummary[]>([]);
   const [dialogMode, setDialogMode] = useState<ArrangementsDialogMode>("closed");
   const [saveDefaultName, setSaveDefaultName] = useState("");
@@ -191,6 +197,8 @@ export default function App() {
 
   const engineRef = useRef<LoopAudioEngine | null>(null);
   const spaceHandledRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
   const suggestionRequestIdRef = useRef(0);
   const suggestionAbortRef = useRef<AbortController | null>(null);
   const prevTrackSignatureRef = useRef("");
@@ -349,6 +357,10 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       suggestionRequestIdRef.current += 1;
       suggestionAbortRef.current?.abort();
       suggestionAbortRef.current = null;
@@ -357,6 +369,60 @@ export default function App() {
       alternativesAbortRef.current = null;
     };
   }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (
+      text: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      const id = ++toastIdRef.current;
+      setToast({
+        id,
+        text,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      const duration = options?.durationMs ?? 3000;
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast((current) => (current?.id === id ? null : current));
+      }, duration);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!store.activeArrangementName && store.tracks.length === 0 && !isPlaying) {
+      document.title = "Bar1 — MIDI Idea Studio";
+      return;
+    }
+    const prefix = isPlaying ? "▶ " : "";
+    const modeLabel = config.mode_labels[store.settings.key_mode] ?? store.settings.key_mode;
+    const label = store.activeArrangementName
+      ? `${store.activeArrangementName}${store.isDirty ? "*" : ""}`
+      : `${store.settings.key_root} ${modeLabel} · ${store.settings.bpm} BPM`;
+    document.title = `${prefix}${label} — Bar1`;
+  }, [
+    config.mode_labels,
+    isPlaying,
+    store.activeArrangementName,
+    store.isDirty,
+    store.settings.bpm,
+    store.settings.key_mode,
+    store.settings.key_root,
+    store.tracks.length,
+  ]);
 
   useEffect(() => {
     if (!trackSignature) {
@@ -569,6 +635,7 @@ export default function App() {
     }
     setIsPreviewingChords(false);
     setPreviewChordBarIndex(null);
+    setPreviewingProgressionKey(null);
   }, []);
 
   const selectedTrack = useMemo(
@@ -684,53 +751,31 @@ export default function App() {
     }
   }, [handlePlay, handleStop, isPlaying]);
 
-  useEffect(() => {
-    const isSpace = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isSpace(event)) {
+  const handleSeekToBeat = useCallback(
+    (beat: number) => {
+      if (store.tracks.length === 0 && !store.drumsEnabled) {
         return;
       }
-      if (dialogMode !== "closed") {
+      if (isPlaying) {
+        getEngine().seekToBeat(beat);
+        setCurrentBeat(beat);
         return;
       }
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName ?? "";
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        target?.isContentEditable ||
-        (typeof target?.closest === "function" && target.closest("dialog"))
-      ) {
-        return;
-      }
-      if (store.tracks.length === 0 && !store.drumsEnabled && !isPlaying) {
-        return;
-      }
-      spaceHandledRef.current = true;
-      event.preventDefault();
-      handleTogglePlay();
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (!isSpace(event) || !spaceHandledRef.current) {
-        return;
-      }
-      spaceHandledRef.current = false;
-      const target = event.target as HTMLElement | null;
-      if (target?.tagName === "BUTTON") {
-        event.preventDefault();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("keyup", handleKeyUp);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("keyup", handleKeyUp);
-    };
-  }, [dialogMode, handleTogglePlay, isPlaying, store.drumsEnabled, store.tracks.length]);
+      stopChordPreview();
+      setErrorMessage(null);
+      void getEngine()
+        .start(beat)
+        .then(() => {
+          setIsPlaying(true);
+          setCurrentBeat(beat);
+        })
+        .catch((err: unknown) => {
+          setErrorMessage(err instanceof Error ? err.message : "Audio playback failed.");
+          setIsPlaying(false);
+        });
+    },
+    [getEngine, isPlaying, stopChordPreview, store.drumsEnabled, store.tracks.length],
+  );
 
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
@@ -938,6 +983,11 @@ export default function App() {
 
   const handlePreviewProgression = useCallback(
     async (chords: string[]) => {
+      const key = getProgressionPreviewKey(chords);
+      if (previewingProgressionKey === key) {
+        stopChordPreview();
+        return;
+      }
       if (isPlaying) {
         handleStop();
       }
@@ -945,6 +995,7 @@ export default function App() {
       const requestId = ++chordPreviewRequestIdRef.current;
       setErrorMessage(null);
       isPreviewingChordsRef.current = true;
+      setPreviewingProgressionKey(key);
 
       try {
         const started = await getEngine().previewChords(chords, {
@@ -955,19 +1006,30 @@ export default function App() {
               return;
             }
             isPreviewingChordsRef.current = false;
+            setPreviewingProgressionKey(null);
           },
         });
         if (chordPreviewRequestIdRef.current === requestId && !started) {
           isPreviewingChordsRef.current = false;
+          setPreviewingProgressionKey(null);
         }
       } catch (err: unknown) {
         if (chordPreviewRequestIdRef.current === requestId) {
           isPreviewingChordsRef.current = false;
+          setPreviewingProgressionKey(null);
           setErrorMessage(err instanceof Error ? err.message : "Chord preview failed.");
         }
       }
     },
-    [getEngine, handleStop, isPlaying, masterBars, stopChordPreview, store.settings.bpm],
+    [
+      getEngine,
+      handleStop,
+      isPlaying,
+      masterBars,
+      previewingProgressionKey,
+      stopChordPreview,
+      store.settings.bpm,
+    ],
   );
 
   const handleToggleChordDrawer = useCallback(() => {
@@ -1161,6 +1223,9 @@ export default function App() {
             : [];
       if (tracksToReplace.length > 0) {
         store.replaceTracksWithUndo(tracksToReplace);
+        showToast(
+          `Re-synced ${tracksToReplace.length} ${tracksToReplace.length === 1 ? "track" : "tracks"}`,
+        );
       }
       if (response.warnings.length > 0) {
         setErrorMessage(response.warnings.join(" "));
@@ -1195,9 +1260,12 @@ export default function App() {
     }
   };
 
-  const handleGenerateTrack = async (instrumentId: string | null, prompt: string) => {
+  const handleGenerateTrack = async (
+    instrumentId: string | null,
+    prompt: string,
+  ): Promise<boolean> => {
     if (isGenerating || isComposingInstant) {
-      return;
+      return false;
     }
     setErrorMessage(null);
     setIsGenerating(true);
@@ -1210,8 +1278,10 @@ export default function App() {
         reference_id: store.selectedReferenceId,
       });
       store.addTrack(response.track);
+      return true;
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to generate part.");
+      return false;
     } finally {
       setIsGenerating(false);
     }
@@ -1374,7 +1444,19 @@ export default function App() {
     [masterBars, pruneChordBarStateForBars, stopChordPreview, store],
   );
 
+  const handleDuplicateTrack = useCallback(
+    (trackId: string) => {
+      const copy = store.duplicateTrack(trackId);
+      if (copy) {
+        showToast(`Duplicated ${copy.name}`);
+      }
+    },
+    [showToast, store],
+  );
+
   const handleDeleteTrack = (trackId: string) => {
+    const deletedIndex = store.tracks.findIndex((item) => item.id === trackId);
+    const deletedTrack = deletedIndex >= 0 ? store.tracks[deletedIndex]! : null;
     const remaining = store.tracks.filter((item) => item.id !== trackId);
     const nextBars = getMasterBars(remaining, store.settings.bars);
     if (nextBars !== masterBars) {
@@ -1392,12 +1474,20 @@ export default function App() {
       setIsPlaying(false);
       setCurrentBeat(0);
     }
+    if (deletedTrack) {
+      showToast(`Removed ${deletedTrack.name}`, {
+        actionLabel: "Undo",
+        durationMs: 5000,
+        onAction: () => store.restoreTrack(deletedTrack, deletedIndex),
+      });
+    }
   };
 
   const handleExportFullMidi = async () => {
     setErrorMessage(null);
     try {
       await downloadLoopMidi(store.settings, store.tracks);
+      showToast("Exported full loop MIDI");
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to export MIDI.");
     }
@@ -1407,6 +1497,7 @@ export default function App() {
     setErrorMessage(null);
     try {
       await downloadTrackMidi(store.settings, track);
+      showToast(`Exported ${track.name} MIDI`);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to export track MIDI.");
     }
@@ -1463,6 +1554,7 @@ export default function App() {
       });
       upsertArrangementSummary(toArrangementSummary(updated));
       store.markArrangementSaved(updated.id, updated.name);
+      showToast(`Saved "${updated.name}"`);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 404) {
         store.detachArrangementIfActive(activeId);
@@ -1506,6 +1598,7 @@ export default function App() {
       upsertArrangementSummary(toArrangementSummary(saved));
       store.markArrangementSaved(saved.id, saved.name);
       setDialogMode("closed");
+      showToast(`Saved "${saved.name}"`);
       return true;
     } catch (err: unknown) {
       setDialogError(err instanceof Error ? err.message : "Failed to save arrangement.");
@@ -1581,6 +1674,120 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const isSpace = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const mod = event.ctrlKey || event.metaKey;
+      const keyLower = event.key.toLowerCase();
+
+      if (mod && keyLower === "s") {
+        event.preventDefault();
+        if (
+          dialogMode === "closed" &&
+          !shortcutsOpen &&
+          store.tracks.length > 0 &&
+          !isSavingArrangement
+        ) {
+          void handleToolbarSave();
+        }
+        return;
+      }
+
+      if (dialogMode !== "closed" || shortcutsOpen) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable ||
+        (typeof target?.closest === "function" && target.closest("dialog"))
+      ) {
+        return;
+      }
+
+      if (isSpace(event)) {
+        if (store.tracks.length === 0 && !store.drumsEnabled && !isPlaying) {
+          return;
+        }
+        spaceHandledRef.current = true;
+        event.preventDefault();
+        handleTogglePlay();
+        return;
+      }
+
+      if (event.key === "?" && !mod && !event.altKey) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (editingTrackId || alternativesBarIndex !== null) {
+          return;
+        }
+        if (chordDrawerOpen) {
+          handleToggleChordDrawer();
+        } else if (selectedTrackId !== null) {
+          handleClearSelection();
+        }
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey) {
+        if (keyLower === "d") {
+          event.preventDefault();
+          store.setDrumsEnabled(!store.drumsEnabled);
+          return;
+        }
+        if (keyLower === "m" && selectedTrackId && !editingTrackId) {
+          event.preventDefault();
+          store.toggleMute(selectedTrackId);
+          return;
+        }
+        if (keyLower === "s" && selectedTrackId && !editingTrackId) {
+          event.preventDefault();
+          store.toggleSolo(selectedTrackId);
+          return;
+        }
+      }
+
+      if (
+        mod &&
+        !event.shiftKey &&
+        keyLower === "z" &&
+        !editingTrackId &&
+        selectedTrackId &&
+        store.undoByTrackId[selectedTrackId]
+      ) {
+        event.preventDefault();
+        handleUndoTrack(selectedTrackId);
+      }
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (!isSpace(event) || !spaceHandledRef.current) {
+        return;
+      }
+      spaceHandledRef.current = false;
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName === "BUTTON") {
+        event.preventDefault();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keyup", handleKeyUp);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keyup", handleKeyUp);
+    };
+  });
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
       <Toolbar
@@ -1611,6 +1818,7 @@ export default function App() {
         onOpenLibrary={handleOpenLibrary}
         onExportFullMidi={() => void handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {configLoaded && !config.api_key_configured && (
@@ -1662,6 +1870,8 @@ export default function App() {
             extendingTrackIds={extendingTrackIds}
             isPlaying={isPlaying}
             currentBeat={currentBeat}
+            instruments={config.instruments}
+            previewingProgressionKey={previewingProgressionKey}
             instrumentById={(id) => instrumentMap.get(id)}
             onUpdateChordBar={handleUpdateChordBar}
             onSuggestChords={() => void handleSuggestChords()}
@@ -1678,6 +1888,9 @@ export default function App() {
             onDownloadMidi={(track) => void handleExportTrackMidi(track)}
             onSelect={handleSelectTrack}
             onEditNotes={handleOpenPianoRoll}
+            onChangeInstrument={store.setTrackInstrument}
+            onRenameTrack={store.renameTrack}
+            onDuplicateTrack={handleDuplicateTrack}
             chordDrawerOpen={chordDrawerOpen}
             chordGenreLabel={chordGenreLabel}
             chordGenreInferred={chordGenreInferred}
@@ -1736,17 +1949,19 @@ export default function App() {
             instrumentById={(id) => instrumentMap.get(id)}
             keyRoot={store.settings.key_root}
             keyMode={store.settings.key_mode}
+            chords={store.settings.chords}
             canUndo={Boolean(store.undoByTrackId[editingTrack.id])}
             isBusy={isEditingBusy}
             busyMode={editingBusyMode}
             isPlaying={isPlaying}
             currentBeat={currentBeat}
             isExpanded={pianoRollExpanded}
-            isDialogOpen={dialogMode !== "closed"}
+            isDialogOpen={dialogMode !== "closed" || shortcutsOpen}
             onCommitNotes={store.updateTrackNotesWithUndo}
             onUndo={handleUndoTrack}
             onPreviewNote={handlePreviewNote}
             onSelectEditTrack={handleOpenPianoRoll}
+            onSeekToBeat={handleSeekToBeat}
             onToggleExpanded={() => setPianoRollExpanded((prev) => !prev)}
             onClose={handleClosePianoRoll}
           />
@@ -1810,6 +2025,9 @@ export default function App() {
         onRename={handleRenameArrangement}
         onDelete={handleDeleteArrangement}
       />
+
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ToastBar toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

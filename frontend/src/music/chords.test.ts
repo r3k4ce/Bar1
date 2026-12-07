@@ -4,6 +4,7 @@ import {
   buildChordPreviewNotes,
   buildChordPreviewSegments,
   expandChordChart,
+  isValidChordBar,
   parseChordToMidiVoicing,
 } from "./chords";
 
@@ -209,5 +210,22 @@ describe("buildChordPreviewSegments", () => {
         midiNotes: parseChordToMidiVoicing("Am9"),
       },
     ]);
+  });
+});
+
+describe("isValidChordBar", () => {
+  it("validates blank, single, and split half-bar chord entries", () => {
+    expect(isValidChordBar("")).toBe(true);
+    expect(isValidChordBar("   ")).toBe(true);
+    expect(isValidChordBar("Am9")).toBe(true);
+    expect(isValidChordBar("Fmaj7/A")).toBe(true);
+    expect(isValidChordBar("Dm7 | G7")).toBe(true);
+
+    expect(isValidChordBar("Hmaj7")).toBe(false);
+    expect(isValidChordBar("???")).toBe(false);
+    expect(isValidChordBar("Dm7 | ")).toBe(false);
+    expect(isValidChordBar(" | G7")).toBe(false);
+    expect(isValidChordBar("Am | H7")).toBe(false);
+    expect(isValidChordBar("A | B | C")).toBe(false);
   });
 });

@@ -222,6 +222,27 @@ function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData
   };
 }
 
+function buildDuplicatedTrack(source: TrackData, existingTracks: readonly TrackData[]): TrackData {
+  const existingNames = new Set(existingTracks.map((t) => t.name));
+  let candidate = `${source.name} (Copy)`;
+  let counter = 2;
+  while (existingNames.has(candidate)) {
+    candidate = `${source.name} (Copy ${counter})`;
+    counter += 1;
+  }
+  const suffix =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().slice(0, 8)
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    ...source,
+    id: `track-${suffix}`,
+    name: candidate,
+    solo: false,
+    notes: source.notes.map((n) => ({ ...n })),
+  };
+}
+
 export function useLoopStore() {
   const [storeState, setStoreState] = useState<LoopStoreState>(() => {
     const persisted = loadInitialState();
@@ -527,6 +548,70 @@ export function useLoopStore() {
     [updatePersisted],
   );
 
+  const setTrackInstrument = useCallback(
+    (trackId: string, instrumentId: string) => {
+      updatePersisted((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((item) =>
+          item.id === trackId ? { ...item, instrument_id: instrumentId } : item,
+        ),
+      }));
+    },
+    [updatePersisted],
+  );
+
+  const renameTrack = useCallback(
+    (trackId: string, name: string) => {
+      const clean = name.trim();
+      if (!clean) {
+        return;
+      }
+      updatePersisted((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((item) =>
+          item.id === trackId ? { ...item, name: clean } : item,
+        ),
+      }));
+    },
+    [updatePersisted],
+  );
+
+  const duplicateTrack = useCallback(
+    (trackId: string): TrackData | null => {
+      const sourceIndex = state.tracks.findIndex((item) => item.id === trackId);
+      if (sourceIndex < 0) {
+        return null;
+      }
+      const copy = buildDuplicatedTrack(state.tracks[sourceIndex]!, state.tracks);
+      updatePersisted((prev) => {
+        const idx = prev.tracks.findIndex((item) => item.id === trackId);
+        if (idx < 0) {
+          return prev;
+        }
+        const nextTracks = [...prev.tracks];
+        nextTracks.splice(idx + 1, 0, copy);
+        return { ...prev, tracks: nextTracks };
+      });
+      return copy;
+    },
+    [state.tracks, updatePersisted],
+  );
+
+  const restoreTrack = useCallback(
+    (track: TrackData, index: number) => {
+      updatePersisted((prev) => {
+        if (prev.tracks.some((item) => item.id === track.id)) {
+          return prev;
+        }
+        const insertAt = Math.max(0, Math.min(index, prev.tracks.length));
+        const nextTracks = [...prev.tracks];
+        nextTracks.splice(insertAt, 0, track);
+        return { ...prev, tracks: nextTracks };
+      });
+    },
+    [updatePersisted],
+  );
+
   const resetLoop = useCallback(() => {
     setStoreState((prev) => ({
       persisted: {
@@ -667,6 +752,10 @@ export function useLoopStore() {
     toggleMute,
     toggleSolo,
     setVolume,
+    setTrackInstrument,
+    renameTrack,
+    duplicateTrack,
+    restoreTrack,
     resetLoop,
     markArrangementSaved,
     loadArrangement,

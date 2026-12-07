@@ -694,4 +694,56 @@ describe("LoopAudioEngine", () => {
     engine.dispose();
     engine2.dispose();
   });
+
+  it("supports starting at a seek beat and seeking mid-playback", async () => {
+    const sf = createMockSoundfont();
+    const drumEngine = createMockDrumEngine();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => drumEngine,
+    });
+    const trackWithLateNote: TrackData = {
+      ...sampleTrack,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 100 },
+        { midi: 67, pitch: "G4", start_beat: 8, duration_beats: 1, velocity: 100 },
+      ],
+    };
+
+    engine.updateState({
+      tracks: [trackWithLateNote],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Seeking while stopped updates beat offset cleanly without throwing
+    engine.seekToBeat(4);
+
+    // Start directly at beat 8 (Bar 3)
+    await engine.start(8);
+    expect(engine.getCurrentBeat()).toBeCloseTo(8, 1);
+    const notesAtStart = sf.start.mock.calls.map((c) => (c[0] as { note: number }).note);
+    expect(notesAtStart).toContain(67);
+    expect(notesAtStart).not.toContain(60);
+
+    // Seek mid-playback back to beat 0 (Bar 1)
+    sf.start.mockClear();
+    sf.stop.mockClear();
+    drumEngine.stopAll.mockClear();
+    engine.seekToBeat(0);
+
+    expect(sf.stop).toHaveBeenCalled();
+    expect(drumEngine.stopAll).toHaveBeenCalled();
+    expect(engine.getCurrentBeat()).toBeCloseTo(0, 1);
+    const notesAfterSeek = sf.start.mock.calls.map((c) => (c[0] as { note: number }).note);
+    expect(notesAfterSeek).toContain(60);
+
+    engine.dispose();
+  });
 });

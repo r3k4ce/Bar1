@@ -622,4 +622,61 @@ describe("useLoopStore", () => {
     expect(result.current.tracks[1]).toEqual(trackB);
     expect(result.current.undoByTrackId.b).toBeUndefined();
   });
+
+  it("supports setTrackInstrument, renameTrack, duplicateTrack, and restoreTrack", () => {
+    const { result } = renderHook(() => useLoopStore());
+    const source: TrackData = {
+      ...makeTrack("t1", "Warm Rhodes"),
+      solo: true,
+    };
+    const second = makeTrack("t2", "Finger Bass");
+
+    act(() => {
+      result.current.addTrack(source);
+      result.current.addTrack(second);
+    });
+
+    act(() => {
+      result.current.setTrackInstrument("t1", "acoustic_grand_piano");
+      result.current.renameTrack("t1", "  Grand Piano  ");
+      result.current.renameTrack("t1", "   ");
+    });
+    expect(result.current.tracks[0]?.instrument_id).toBe("acoustic_grand_piano");
+    expect(result.current.tracks[0]?.name).toBe("Grand Piano");
+
+    let copy1: TrackData | null = null;
+    let copy2: TrackData | null = null;
+    act(() => {
+      copy1 = result.current.duplicateTrack("t1");
+    });
+    expect(copy1).not.toBeNull();
+    expect(copy1!.name).toBe("Grand Piano (Copy)");
+    expect(copy1!.id).not.toBe("t1");
+    expect(copy1!.solo).toBe(false);
+    expect(result.current.tracks.map((t) => t.name)).toEqual([
+      "Grand Piano",
+      "Grand Piano (Copy)",
+      "Finger Bass",
+    ]);
+
+    act(() => {
+      copy2 = result.current.duplicateTrack("t1");
+    });
+    expect(copy2!.name).toBe("Grand Piano (Copy 2)");
+    expect(result.current.duplicateTrack("missing")).toBeNull();
+
+    // Delete and restore at original index; duplicate restore is ignored
+    const snapshot = result.current.tracks[0]!;
+    act(() => {
+      result.current.deleteTrack("t1");
+    });
+    expect(result.current.tracks.some((t) => t.id === "t1")).toBe(false);
+
+    act(() => {
+      result.current.restoreTrack(snapshot, 0);
+      result.current.restoreTrack(snapshot, 0);
+    });
+    expect(result.current.tracks[0]?.id).toBe("t1");
+    expect(result.current.tracks.filter((t) => t.id === "t1")).toHaveLength(1);
+  });
 });

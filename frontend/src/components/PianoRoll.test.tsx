@@ -386,4 +386,91 @@ describe("PianoRoll", () => {
     fireEvent.keyDown(window, { key: "q" });
     expect(onCommitNotes).not.toHaveBeenCalled();
   });
+
+  it("shows bar chord symbols in ruler, seeks on ruler bar click, and renders toggleable ghost notes", () => {
+    const track1 = makeTrack({
+      id: "t1",
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 }],
+    });
+    const track2 = makeTrack({
+      id: "t2",
+      name: "Deep Bass",
+      instrument_id: "electric_bass_finger",
+      notes: [{ midi: 36, pitch: "C2", start_beat: 0, duration_beats: 1, velocity: 100 }],
+      muted: false,
+    });
+    const track3Muted = makeTrack({
+      id: "t3",
+      name: "Muted Pad",
+      notes: [{ midi: 67, pitch: "G4", start_beat: 2, duration_beats: 1, velocity: 70 }],
+      muted: true,
+    });
+    const onSeekToBeat = vi.fn();
+
+    render(
+      <PianoRoll
+        {...makeProps({
+          track: track1,
+          tracks: [track1, track2, track3Muted],
+          chords: ["Am9", "Fmaj7", "Dm9", "E7"],
+          onSeekToBeat,
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Am9")).toBeInTheDocument();
+    expect(screen.getByText("Fmaj7")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    expect(onSeekToBeat).toHaveBeenCalledWith(4);
+
+    // Only track2's unmuted note should render as ghost note; active notes remain 1
+    expect(screen.getAllByTestId("piano-roll-note")).toHaveLength(1);
+    expect(screen.getAllByTestId("piano-roll-ghost-note")).toHaveLength(1);
+
+    const ghostBtn = screen.getByRole("button", { name: "Ghost notes" });
+    expect(ghostBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(ghostBtn);
+    expect(ghostBtn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("piano-roll-ghost-note")).not.toBeInTheDocument();
+  });
+
+  it("shows velocity tooltip, updates velocity via selection slider, and duplicates with Ctrl+D", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 }],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes })} />);
+
+    const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+    expect(noteEl).toHaveAttribute("title", "C4 · vel 90");
+    expect(screen.queryByLabelText("Selected note velocity")).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+
+    const velSlider = screen.getByLabelText("Selected note velocity");
+    expect(velSlider).toHaveValue("90");
+    fireEvent.change(velSlider, { target: { value: "115" } });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 115 }),
+    ]);
+
+    // Pointer-drag on velocity slider previews live and commits once on pointerUp
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(velSlider);
+    fireEvent.change(velSlider, { target: { value: "105" } });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(velSlider);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 105 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0 }),
+      expect.objectContaining({ midi: 60, start_beat: 1 }),
+    ]);
+  });
 });

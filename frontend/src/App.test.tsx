@@ -20,6 +20,7 @@ const engineMocks = vi.hoisted(() => ({
   dispose: vi.fn(),
   updateState: vi.fn(),
   getCurrentBeat: vi.fn().mockReturnValue(2.0),
+  seekToBeat: vi.fn(),
   previewChords: vi.fn().mockResolvedValue(true),
   previewSingleChord: vi.fn().mockResolvedValue(true),
   previewNote: vi.fn().mockResolvedValue(undefined),
@@ -2870,5 +2871,189 @@ describe("App studio workflow", () => {
       "aria-pressed",
       "false",
     );
+  });
+
+  it("preserves Add Layer prompt on error, supports undoable track delete toast, inline rename/instrument/duplicate, shortcuts, dynamic title, seek, and progression preview toggle", async () => {
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    const originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    });
+
+    try {
+      vi.spyOn(client, "generateTrack")
+        .mockRejectedValueOnce(new Error("Temporary generation error"))
+        .mockResolvedValueOnce(makeResponse(GENERATED_TRACK));
+      const createSpy = vi.spyOn(client, "createArrangement").mockResolvedValue({
+        id: "arr-qol",
+        name: "My QoL Loop",
+        created_at: "2026-12-07T12:00:00Z",
+        updated_at: "2026-12-07T12:00:00Z",
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: [],
+        },
+        tracks: [GENERATED_TRACK],
+        drums_enabled: false,
+        drum_variation: "A",
+        drum_volume: 0.75,
+      });
+      const updateSpy = vi.spyOn(client, "updateArrangement").mockResolvedValue({
+        id: "arr-qol",
+        name: "My QoL Loop",
+        created_at: "2026-12-07T12:00:00Z",
+        updated_at: "2026-12-07T12:00:00Z",
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: [],
+        },
+        tracks: [GENERATED_TRACK],
+        drums_enabled: true,
+        drum_variation: "A",
+        drum_volume: 0.75,
+      });
+      const chordLib: ChordLibraryResponse = {
+        genre_used: "lofi_neosoul",
+        genre_inferred: true,
+        progressions: [
+          {
+            id: "prog-qol-1",
+            genre_id: "lofi_neosoul",
+            title: "Midnight Sway",
+            feeling: "Lush",
+            mode: "minor",
+            spice: "lush",
+            mode_match: "exact",
+            chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+            roman_numerals: ["i9", "iv9", "VII13", "IIImaj9"],
+          },
+        ],
+      };
+      vi.spyOn(client, "fetchChordLibrary").mockResolvedValue(chordLib);
+
+      render(<App />);
+      await screen.findByRole("button", { name: /Generate Part/i });
+      expect(document.title).toBe("Bar1 — MIDI Idea Studio");
+
+      // 1. Failed generate preserves Part Prompt
+      const partPrompt = screen.getByLabelText(/Part Prompt/i);
+      fireEvent.change(partPrompt, { target: { value: "keep this on fail" } });
+      fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+      expect(await screen.findByText("Temporary generation error")).toBeInTheDocument();
+      expect(partPrompt).toHaveValue("keep this on fail");
+
+      // Succeeding clears Part Prompt and updates document.title
+      fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+      expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+      expect(partPrompt).toHaveValue("");
+      expect(document.title).toBe("A Minor · 110 BPM — Bar1");
+
+      // 2. Inline instrument swap, inline rename, and duplicate track
+      const instSelect = screen.getByLabelText("Instrument for Warm Rhodes");
+      fireEvent.change(instSelect, { target: { value: "electric_bass_finger" } });
+      expect(instSelect).toHaveValue("electric_bass_finger");
+
+      fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
+      const renameInput = screen.getByLabelText("Rename Warm Rhodes");
+      fireEvent.change(renameInput, { target: { value: "Sub Rhodes" } });
+      fireEvent.keyDown(renameInput, { key: "Enter" });
+      expect(screen.getByText("Sub Rhodes")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Duplicate Sub Rhodes" }));
+      expect(screen.getByText("Sub Rhodes (Copy)")).toBeInTheDocument();
+      expect(screen.getByText("Duplicated Sub Rhodes (Copy)")).toBeInTheDocument();
+
+      // 3. Delete track shows 5s Undo toast and restores track when clicked
+      fireEvent.click(screen.getByRole("button", { name: "Delete Sub Rhodes (Copy)" }));
+      expect(screen.queryByText("Sub Rhodes (Copy)")).not.toBeInTheDocument();
+      expect(screen.getByText("Removed Sub Rhodes (Copy)")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(screen.getByText("Sub Rhodes (Copy)")).toBeInTheDocument();
+
+      // Remove duplicate so we work cleanly with Sub Rhodes
+      fireEvent.click(screen.getByRole("button", { name: "Delete Sub Rhodes (Copy)" }));
+
+      // 4. Global shortcuts: D toggles drums, M/S mute & solo selected track, Ctrl+S saves, ? opens ShortcutsDialog, Esc closes Chord Drawer / selection
+      fireEvent.keyDown(document, { key: "d" });
+      expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
+
+      fireEvent.click(rowFor("Sub Rhodes"));
+      expect(screen.getByText("AI — REFINE: Sub Rhodes")).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "m" });
+      expect(screen.getByLabelText("Mute Sub Rhodes")).toHaveAttribute("aria-pressed", "true");
+      fireEvent.keyDown(document, { key: "s" });
+      expect(screen.getByRole("button", { name: "Solo Sub Rhodes" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      // Esc clears selection (exits Refine mode)
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+      // Ctrl+S opens Save dialog for unsaved arrangement, then saves and updates title; second Ctrl+S updates in place
+      fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+      const saveInput = await screen.findByLabelText("Arrangement name");
+      fireEvent.change(saveInput, { target: { value: "My QoL Loop" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save Arrangement" }));
+      await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(document.title).toBe("My QoL Loop — Bar1"));
+
+      // Dirty change adds "*" to title, Ctrl+S saves directly
+      fireEvent.keyDown(document, { key: "d" });
+      await waitFor(() => expect(document.title).toBe("My QoL Loop* — Bar1"));
+      fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(document.title).toBe("My QoL Loop — Bar1"));
+
+      // ? opens ShortcutsDialog
+      fireEvent.keyDown(document, { key: "?" });
+      expect(screen.getByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
+
+      // 5. Chord Drawer preview Play/Stop toggle + Esc closes Chord Drawer
+      fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+      const previewCardBtn = await screen.findByRole("button", { name: "Preview Midnight Sway" });
+      fireEvent.click(previewCardBtn);
+      const stopCardBtn = await screen.findByRole("button", {
+        name: "Stop previewing Midnight Sway",
+      });
+      expect(stopCardBtn).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(stopCardBtn);
+      expect(engineMocks.stopPreview).toHaveBeenCalled();
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("region", { name: "Chord progression drawer" })).not.toBeInTheDocument();
+
+      // 6. PianoRoll bar ruler click-to-seek when stopped and while playing
+      fireEvent.click(screen.getByRole("button", { name: "Edit notes for Sub Rhodes" }));
+      fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+      await waitFor(() => expect(engineMocks.start).toHaveBeenCalledWith(4));
+      await waitFor(() => expect(document.title).toMatch(/^▶ /));
+
+      fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3" }));
+      expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
+    } finally {
+      HTMLDialogElement.prototype.showModal = originalShowModal;
+      HTMLDialogElement.prototype.close = originalClose;
+    }
   });
 });

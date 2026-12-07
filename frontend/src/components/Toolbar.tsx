@@ -3,6 +3,7 @@ import {
   Download,
   Drum,
   FolderOpen,
+  HelpCircle,
   Play,
   RotateCcw,
   Save,
@@ -50,6 +51,7 @@ export interface ToolbarProps {
   onOpenLibrary?(): void;
   onExportFullMidi(): void;
   onConfirmResetLoop(): void;
+  onOpenShortcuts?(): void;
 }
 
 interface SelectTriggerProps {
@@ -173,6 +175,7 @@ export function Toolbar({
   onOpenLibrary,
   onExportFullMidi,
   onConfirmResetLoop,
+  onOpenShortcuts,
 }: ToolbarProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -344,6 +347,7 @@ export function Toolbar({
 
             <VolumeKnob
               volume={drumVolume}
+              defaultVolume={0.75}
               label="Drum volume"
               onVolumeChange={onChangeDrumVolume}
             />
@@ -390,6 +394,17 @@ export function Toolbar({
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
             New Loop
           </button>
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              aria-label="Keyboard shortcuts"
+              title="Keyboard shortcuts (?)"
+              onClick={onOpenShortcuts}
+              className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-[6px] border border-[#2d2d32] bg-transparent text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

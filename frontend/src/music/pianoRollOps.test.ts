@@ -7,12 +7,14 @@ import {
   addNoteAt,
   computePitchRange,
   deleteSelectedNotes,
+  duplicateSelectedNotes,
   finalizeEditedNotes,
   findNotesInMarquee,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
   resizeSelectedNotes,
+  setSelectedNotesVelocity,
   transposeSelectedNotes,
 } from "./pianoRollOps";
 
@@ -207,5 +209,52 @@ describe("pianoRollOps", () => {
     expect(finalized.map((n) => n.midi)).toEqual([60, 64]);
     expect(notesEqual(a, a)).toBe(true);
     expect(notesEqual(a, finalized)).toBe(false);
+  });
+
+  it("updates velocity for selected notes with 1..127 clamping", () => {
+    const notes = [makeNote(60, 0, 0.5, 90), makeNote(64, 1, 0.5, 80)];
+
+    expect(setSelectedNotesVelocity(notes, new Set(), 110).changed).toBe(false);
+    expect(setSelectedNotesVelocity(notes, new Set([0]), 90).changed).toBe(false);
+
+    const boosted = setSelectedNotesVelocity(notes, new Set([0]), 200);
+    expect(boosted.changed).toBe(true);
+    expect(boosted.notes[0]?.velocity).toBe(127);
+    expect(boosted.notes[1]?.velocity).toBe(80);
+
+    const floored = setSelectedNotesVelocity(notes, new Set([1]), 0);
+    expect(floored.changed).toBe(true);
+    expect(floored.notes[1]?.velocity).toBe(1);
+  });
+
+  it("duplicates selected notes after selection span, falls back to step offset, and stops at loop end", () => {
+    const notes = [
+      { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+      { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.5, velocity: 95 },
+    ];
+
+    expect(duplicateSelectedNotes(notes, new Set(), 16, 0.25).changed).toBe(false);
+
+    const dup = duplicateSelectedNotes(notes, new Set([0, 1]), 16, 0.25);
+    expect(dup.changed).toBe(true);
+    expect(dup.notes).toHaveLength(4);
+    expect(dup.notes[2]).toMatchObject({ midi: 60, start_beat: 1.0 });
+    expect(dup.notes[3]).toMatchObject({ midi: 64, start_beat: 1.5 });
+    expect(Array.from(dup.duplicatedIndices)).toEqual([2, 3]);
+
+    // Near loop end: primaryOffset (2.0) goes past 16, falls back to stepBeats (0.25)
+    const nearEnd = [
+      { midi: 60, pitch: "C4", start_beat: 14.0, duration_beats: 2.0, velocity: 90 },
+    ];
+    const dupFallback = duplicateSelectedNotes(nearEnd, new Set([0]), 16, 0.25);
+    expect(dupFallback.changed).toBe(true);
+    expect(dupFallback.notes[1]?.start_beat).toBe(14.25);
+    expect(dupFallback.notes[1]?.duration_beats).toBe(1.75);
+
+    // At the very end: neither primaryOffset nor stepBeats fits
+    const atEnd = [
+      { midi: 60, pitch: "C4", start_beat: 15.875, duration_beats: 0.125, velocity: 90 },
+    ];
+    expect(duplicateSelectedNotes(atEnd, new Set([0]), 16, 0.25).changed).toBe(false);
   });
 });

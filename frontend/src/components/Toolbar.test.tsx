@@ -287,4 +287,14 @@ describe("Toolbar", () => {
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("BAR1");
   });
+
+  it("renders keyboard shortcuts button when onOpenShortcuts is provided", () => {
+    const onOpenShortcuts = vi.fn();
+    renderToolbar({ onOpenShortcuts });
+
+    const btn = screen.getByRole("button", { name: "Keyboard shortcuts" });
+    expect(btn).toHaveAttribute("title", "Keyboard shortcuts (?)");
+    fireEvent.click(btn);
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChordProgressionItem } from "../types/music";
-import { ChordDrawer, type ChordDrawerProps } from "./ChordDrawer";
+import { ChordDrawer, getProgressionPreviewKey, type ChordDrawerProps } from "./ChordDrawer";
 
 afterEach(cleanup);
 
@@ -167,5 +167,24 @@ describe("ChordDrawer", () => {
     expect(screen.getByLabelText(/vibe|reharmonize/i)).toBeDisabled();
     expect(screen.getByRole("button", { name: /^apply$/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /ai invent/i })).toBeDisabled();
+  });
+
+  it("shows active Stop state on the currently previewing progression card", () => {
+    const props = makeProps({
+      previewingProgressionKey: getProgressionPreviewKey(SAMPLE_PROGRESSIONS[0]!.chords),
+    });
+    render(<ChordDrawer {...props} />);
+
+    const card1 = screen.getByTestId("progression-card-neo-soul-lush-1");
+    const stopBtn = screen.getByRole("button", { name: "Stop previewing Velvet Turnaround" });
+    expect(stopBtn).toHaveAttribute("aria-pressed", "true");
+    expect(card1).toContainElement(stopBtn);
+
+    fireEvent.click(stopBtn);
+    expect(props.onPreviewProgression).toHaveBeenCalledWith(SAMPLE_PROGRESSIONS[0]!.chords);
+
+    const card2 = screen.getByTestId("progression-card-neo-soul-classic-1");
+    const previewBtn2 = within(card2).getByRole("button", { name: "Preview Sunday Rhodes" });
+    expect(previewBtn2).toHaveAttribute("aria-pressed", "false");
   });
 });

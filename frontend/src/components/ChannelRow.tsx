@@ -1,8 +1,13 @@
-import { Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { Copy, Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
 import { TRACK_ACCENT_PALETTE } from "../music/pianoRollOps";
-import type { InstrumentOption, LoopBars, TrackData } from "../types/music";
+import type {
+  InstrumentCategory,
+  InstrumentOption,
+  LoopBars,
+  TrackData,
+} from "../types/music";
 import { NoteStrip } from "./NoteStrip";
 import { VolumeKnob } from "./VolumeKnob";
 
@@ -11,6 +16,8 @@ export interface ChannelRowProps {
   displayBars: LoopBars;
   index: number;
   instrument?: InstrumentOption;
+  instruments?: InstrumentOption[];
+  isAudible?: boolean;
   canUndo: boolean;
   isBusy: boolean;
   busyMode?: "refine" | "regenerate" | "extend";
@@ -29,7 +36,18 @@ export interface ChannelRowProps {
   onDownloadMidi(track: TrackData): void;
   onSelect(trackId: string): void;
   onEditNotes?(trackId: string): void;
+  onChangeInstrument?(trackId: string, instrumentId: string): void;
+  onRename?(trackId: string, name: string): void;
+  onDuplicate?(trackId: string): void;
 }
+
+const CATEGORIES: readonly InstrumentCategory[] = [
+  "Keys",
+  "Bass",
+  "Guitar",
+  "Orchestral",
+  "Synth",
+];
 
 const ACTION_BUTTON_CLASS =
   "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
@@ -42,6 +60,8 @@ export function ChannelRow({
   displayBars,
   index,
   instrument,
+  instruments,
+  isAudible,
   canUndo,
   isBusy,
   busyMode = "refine",
@@ -60,12 +80,34 @@ export function ChannelRow({
   onDownloadMidi,
   onSelect,
   onEditNotes,
+  onChangeInstrument,
+  onRename,
+  onDuplicate,
 }: ChannelRowProps) {
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const cancelRenameRef = useRef(false);
+
   const accentColor = TRACK_ACCENT_PALETTE[index % TRACK_ACCENT_PALETTE.length] ?? "#4fc76a";
   const instrumentLabel = instrument?.label ?? track.instrument_id;
   const pitchRange = formatPitchRange(track.notes);
   const canShiftDown = canShiftOctave(track.notes, -1);
   const canShiftUp = canShiftOctave(track.notes, 1);
+  const isSilenced = !(isAudible ?? !track.muted);
+  const isSoloDimmed = !track.muted && isSilenced;
+
+  const commitRename = () => {
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      setIsRenaming(false);
+      return;
+    }
+    const clean = nameDraft.trim();
+    setIsRenaming(false);
+    if (clean && clean !== track.name) {
+      onRename?.(track.id, clean);
+    }
+  };
 
   const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && event.target === event.currentTarget) {
@@ -92,7 +134,14 @@ export function ChannelRow({
         tabIndex={0}
         aria-pressed={track.muted}
         aria-label={`Mute ${track.name}`}
-        title={track.muted ? `Unmute ${track.name}` : `Mute ${track.name}`}
+        data-solo-dimmed={isSoloDimmed ? "true" : undefined}
+        title={
+          track.muted
+            ? `Unmute ${track.name}`
+            : isSoloDimmed
+              ? "Muted by solo on another track"
+              : `Mute ${track.name}`
+        }
         onClick={(event) => {
           event.stopPropagation();
           onToggleMute(track.id);
@@ -105,12 +154,18 @@ export function ChannelRow({
           }
         }}
         className={`h-[9px] w-[9px] shrink-0 cursor-pointer rounded-[2px] border outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[#9a9a9a] ${
-          track.muted ? "border-[#5c2f36]" : "border-[#3f6d24]"
+          track.muted
+            ? "border-[#5c2f36]"
+            : isSoloDimmed
+              ? "border-[#3a4236]"
+              : "border-[#3f6d24]"
         }`}
         style={
           track.muted
             ? { backgroundColor: "#46252a" }
-            : { backgroundColor: "#57b447", boxShadow: "0 0 4px rgba(87, 180, 71, 0.6)" }
+            : isSoloDimmed
+              ? { backgroundColor: "#30362d" }
+              : { backgroundColor: "#57b447", boxShadow: "0 0 4px rgba(87, 180, 71, 0.6)" }
         }
       />
 
@@ -141,11 +196,88 @@ export function ChannelRow({
       </span>
 
       <div
-        className="w-[150px] min-w-0 shrink-0 truncate text-[10px] leading-tight text-[#e2e2e2]"
+        className="flex w-[156px] min-w-0 shrink-0 items-center gap-1 text-[10px] leading-tight text-[#e2e2e2]"
         title={track.musical_summary || undefined}
       >
-        <b className="font-semibold">{track.name}</b>
-        <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+        {isRenaming ? (
+          <input
+            type="text"
+            aria-label={`Rename ${track.name}`}
+            value={nameDraft}
+            autoFocus
+            maxLength={80}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => setNameDraft(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={commitRename}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                commitRename();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelRenameRef.current = true;
+                setIsRenaming(false);
+              }
+            }}
+            className="h-[18px] min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 text-[10px] font-semibold text-[#f4f4f5] outline-none"
+          />
+        ) : (
+          <div className="min-w-0 flex-1 truncate">
+            <b
+              onDoubleClick={(event) => {
+                if (!onRename || isBusy) {
+                  return;
+                }
+                event.stopPropagation();
+                cancelRenameRef.current = false;
+                setNameDraft(track.name);
+                setIsRenaming(true);
+              }}
+              title={onRename ? "Double-click to rename" : undefined}
+              className="font-semibold"
+            >
+              {track.name}
+            </b>
+            {instruments && instruments.length > 0 && onChangeInstrument ? (
+              <span className="text-[#8a8a8a]">
+                {" · "}
+                <select
+                  aria-label={`Instrument for ${track.name}`}
+                  value={track.instrument_id}
+                  disabled={isBusy}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => onChangeInstrument(track.id, event.target.value)}
+                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {CATEGORIES.map((category) => {
+                    const items = instruments.filter((item) => item.category === category);
+                    if (items.length === 0) {
+                      return null;
+                    }
+                    return (
+                      <optgroup key={category} label={category} className="bg-[#18181c] text-[#a1a1aa]">
+                        {items.map((item) => (
+                          <option
+                            key={item.id}
+                            value={item.id}
+                            className="bg-[#18181c] text-[#e4e4e7]"
+                          >
+                            {item.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </select>
+              </span>
+            ) : (
+              <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -155,7 +287,7 @@ export function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`relative min-w-0 flex-1 ${track.muted ? "opacity-50" : ""}`}
+        className={`relative min-w-0 flex-1 ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackBars={track.bars}
@@ -163,7 +295,7 @@ export function ChannelRow({
           notes={track.notes}
           currentBeat={currentBeat}
           isPlaying={isPlaying}
-          muted={track.muted}
+          muted={isSilenced}
           accentColor={accentColor}
         />
         {isBusy && (
@@ -296,6 +428,21 @@ export function ChannelRow({
         >
           <Download className="h-3 w-3" aria-hidden="true" />
         </button>
+        {onDuplicate && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={(event) => {
+              event.stopPropagation();
+              onDuplicate(track.id);
+            }}
+            title="Duplicate track"
+            aria-label={`Duplicate ${track.name}`}
+            className={ACTION_BUTTON_CLASS}
+          >
+            <Copy className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           disabled={isBusy}

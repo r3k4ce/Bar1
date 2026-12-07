@@ -1,4 +1,4 @@
-import { Loader2, Lock, Play, Sparkles, Wand2 } from "lucide-react";
+import { Loader2, Lock, Play, Sparkles, Square, Wand2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import type { ChordProgressionItem, ChordSpice } from "../types/music";
 
@@ -15,11 +15,17 @@ export interface ChordDrawerProps {
   isTransforming: boolean;
   isAssisting: boolean;
   apiKeyConfigured: boolean;
+  previewingProgressionKey?: string | null;
   onChangeSpice(spice: ChordSpice): void;
   onRespice(): void;
   onPreviewProgression(chords: string[]): void;
   onApplyProgression(item: ChordProgressionItem): void;
   onAssist(prompt: string, forceLlm: boolean): void;
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- Helper shared with App and tests.
+export function getProgressionPreviewKey(chords: readonly string[]): string {
+  return chords.join("||");
 }
 
 const SPICE_OPTIONS: readonly { value: ChordSpice; label: string }[] = [
@@ -41,6 +47,7 @@ export function ChordDrawer({
   isTransforming,
   isAssisting,
   apiKeyConfigured,
+  previewingProgressionKey = null,
   onChangeSpice,
   onRespice,
   onPreviewProgression,
@@ -159,6 +166,10 @@ export function ChordDrawer({
         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
           {progressions.map((item) => {
             const isActive = activeProgressionId === item.id;
+            const isPreviewingThis = Boolean(
+              previewingProgressionKey &&
+                previewingProgressionKey === getProgressionPreviewKey(item.chords),
+            );
             return (
               <article
                 key={item.id}
@@ -181,12 +192,29 @@ export function ChordDrawer({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      aria-label={`Preview ${item.title}`}
-                      title={`Preview ${item.title}`}
+                      aria-pressed={isPreviewingThis}
+                      aria-label={
+                        isPreviewingThis
+                          ? `Stop previewing ${item.title}`
+                          : `Preview ${item.title}`
+                      }
+                      title={
+                        isPreviewingThis
+                          ? `Stop previewing ${item.title}`
+                          : `Preview ${item.title}`
+                      }
                       onClick={() => onPreviewProgression(item.chords)}
-                      className="inline-flex h-[20px] w-[20px] items-center justify-center rounded-[2px] border border-[#3a3a40] bg-[#303036] text-[#d4d4d8] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                      className={`inline-flex h-[20px] w-[20px] items-center justify-center rounded-[2px] border transition ${
+                        isPreviewingThis
+                          ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
+                          : "border-[#3a3a40] bg-[#303036] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                      }`}
                     >
-                      <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                      {isPreviewingThis ? (
+                        <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                      )}
                     </button>
                     <button
                       type="button"

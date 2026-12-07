@@ -132,6 +132,26 @@ describe("ComposerDock", () => {
       ),
     );
     expect(screen.getByLabelText("Part Prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Instrument")).toHaveValue("auto");
+  });
+
+  it("add mode: preserves Part Prompt and Instrument when generation fails", async () => {
+    const onGenerate = vi.fn(async () => false);
+    renderDock({ onGenerate });
+
+    fireEvent.click(screen.getByRole("button", { name: "Pocket bass" }));
+    const promptInput = screen.getByLabelText("Part Prompt");
+    fireEvent.change(promptInput, { target: { value: "keep this prompt on failure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate Part" }));
+
+    await waitFor(() =>
+      expect(onGenerate).toHaveBeenCalledWith(
+        "electric_bass_finger",
+        "keep this prompt on failure",
+      ),
+    );
+    expect(promptInput).toHaveValue("keep this prompt on failure");
+    expect(screen.getByLabelText("Instrument")).toHaveValue("electric_bass_finger");
   });
 
   it("add mode: chips populate instrument and prompt", () => {
