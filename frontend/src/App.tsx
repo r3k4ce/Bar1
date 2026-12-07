@@ -1,5 +1,5 @@
 import { AlertCircle, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   assistChords,
@@ -197,6 +197,7 @@ export default function App() {
 
   const engineRef = useRef<LoopAudioEngine | null>(null);
   const spaceHandledRef = useRef(false);
+  const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
   const suggestionRequestIdRef = useRef(0);
@@ -1675,10 +1676,10 @@ export default function App() {
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const isSpace = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
 
-    const handleKeyDown = (event: KeyboardEvent) => {
+    keyDownHandlerRef.current = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
       const keyLower = event.key.toLowerCase();
 
@@ -1769,6 +1770,14 @@ export default function App() {
         handleUndoTrack(selectedTrackId);
       }
     };
+  });
+
+  useEffect(() => {
+    const isSpace = (event: KeyboardEvent) => event.code === "Space" || event.key === " ";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      keyDownHandlerRef.current(event);
+    };
 
     const handleKeyUp = (event: KeyboardEvent) => {
       if (!isSpace(event) || !spaceHandledRef.current) {
@@ -1787,7 +1796,7 @@ export default function App() {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("keyup", handleKeyUp);
     };
-  });
+  }, []);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
