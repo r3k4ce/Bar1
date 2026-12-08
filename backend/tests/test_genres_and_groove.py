@@ -3,6 +3,7 @@ import statistics
 
 import mido
 import pytest
+from pydantic import ValidationError
 
 from bar1_backend.catalog import (
     GENRE_IDS,
@@ -22,6 +23,7 @@ from bar1_backend.critic import (
 from bar1_backend.genres import (
     GENRES,
     GenreMetricsProfile,
+    GenrePack,
     RoleRecipe,
     describe_chord_tones,
     format_chord_chart_for_prompt,
@@ -41,10 +43,27 @@ from bar1_backend.theory import parse_octave_range, pitch_to_midi
 
 
 def test_all_13_genre_packs_and_transposition() -> None:
+    expected_default_bpms = {
+        "lofi_neosoul": 84,
+        "deep_house": 122,
+        "synthwave": 108,
+        "jazz_swing": 130,
+        "funk": 108,
+        "bossa_nova": 124,
+        "trap_dark_rnb": 140,
+        "uk_garage": 130,
+        "reggae_dub": 80,
+        "afrobeat": 112,
+        "cinematic_ambient": 80,
+        "techno_acid": 135,
+        "classic_trance": 138,
+    }
     assert len(GENRES) == 13
     assert tuple(genre.id for genre in GENRES) == GENRE_IDS
     for genre in GENRES:
         pack = get_genre(genre.id)
+        assert pack.bpm_range[0] <= pack.default_bpm <= pack.bpm_range[1]
+        assert pack.default_bpm == expected_default_bpms[pack.id]
         assert len(pack.chord_templates) >= 2
         chords_4, used = suggest_chord_progression(pack.id, "D", "dorian", variation=0)
         assert used == pack.id
@@ -69,10 +88,19 @@ def test_all_13_genre_packs_and_transposition() -> None:
         get_genre("polka_wave")
 
 
+def test_genre_pack_validates_default_bpm_within_bpm_range() -> None:
+    base = get_genre("lofi_neosoul").model_dump()
+    with pytest.raises(ValidationError, match="default_bpm"):
+        GenrePack(**{**base, "default_bpm": 140})
+    with pytest.raises(ValidationError, match="default_bpm"):
+        GenrePack(**{**base, "default_bpm": 60})
+
+
 def test_classic_trance_genre_pack_and_prompt() -> None:
     pack = get_genre("classic_trance")
     assert pack.label == "Classic Trance (Dutch)"
     assert pack.bpm_range == (134, 140)
+    assert pack.default_bpm == 138
     assert pack.recommended_modes == ("minor", "dorian", "phrygian", "harmonic_minor")
     assert pack.default_swing == 0.0
     assert pack.default_swing_grid == "16th"

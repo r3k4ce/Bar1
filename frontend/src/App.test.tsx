@@ -84,6 +84,7 @@ const MOCK_CONFIG: AppConfig = {
       label: "Lo-Fi / Neo-Soul",
       description: "Warm 9ths",
       bpm_range: [72, 96],
+      default_bpm: 84,
       recommended_modes: ["minor", "dorian"],
       default_swing: 0.35,
       default_swing_grid: "16th",
@@ -94,6 +95,7 @@ const MOCK_CONFIG: AppConfig = {
       label: "Jazz / Swing",
       description: "Swing comping",
       bpm_range: [105, 165],
+      default_bpm: 130,
       recommended_modes: ["major", "dorian"],
       default_swing: 0.85,
       default_swing_grid: "8th",
@@ -323,9 +325,9 @@ describe("App studio workflow", () => {
     expect(screen.getByRole("slider", { name: "Swing" })).toHaveTextContent("86%");
     fireEvent.click(screen.getByRole("button", { name: "16th" }));
     expect(screen.getByRole("button", { name: "16th" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("130.0");
     fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
-    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("111.0");
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("131.0");
     fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute(
       "aria-pressed",
@@ -377,6 +379,7 @@ describe("App studio workflow", () => {
     expect((screen.getByLabelText(/Reference \.mid/i) as HTMLSelectElement).value).toBe("up-99");
     fireEvent.change(screen.getByLabelText(/Reference \.mid/i), { target: { value: "auto" } });
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "auto" } });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("131.0");
 
     // Export full MIDI, then export the selected channel's .mid.
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
@@ -1844,6 +1847,7 @@ describe("App studio workflow", () => {
           label: "Classic Trance (Dutch)",
           description: "Euphoric 138 BPM trance",
           bpm_range: [134, 142],
+          default_bpm: 138,
           recommended_modes: ["minor"],
           default_swing: 0,
           default_swing_grid: "16th",
@@ -2434,7 +2438,7 @@ describe("App studio workflow", () => {
       key_root: "C",
       key_mode: "dorian",
       bars: 4,
-      bpm: 110,
+      bpm: 130,
     });
 
     await act(async () => {
@@ -3155,5 +3159,24 @@ describe("App studio workflow", () => {
     // Unlock All clears all locks
     fireEvent.click(screen.getByRole("button", { name: "Unlock all layer bars" }));
     expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+  });
+
+  it("updates BPM to genre default_bpm when switching curated genres and preserves BPM on auto", async () => {
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "lofi_neosoul" } });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("84.0");
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("130.0");
+
+    fireEvent.keyDown(screen.getByRole("slider", { name: "BPM" }), { key: "ArrowUp" });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("131.0");
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "auto" } });
+    expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("131.0");
   });
 });

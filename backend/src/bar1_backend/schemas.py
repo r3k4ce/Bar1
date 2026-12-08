@@ -221,6 +221,7 @@ class GenreSummary(BaseModel):
     label: str
     description: str
     bpm_range: tuple[int, int]
+    default_bpm: int
     recommended_modes: list[KeyMode]
     default_swing: float
     default_swing_grid: SwingGrid

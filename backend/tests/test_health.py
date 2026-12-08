@@ -29,8 +29,14 @@ def test_config_endpoint(monkeypatch) -> None:
     assert len(data["key_modes"]) == 8
     assert "dorian" in data["key_modes"]
     assert len(data["genres"]) == 13
+    for genre in data["genres"]:
+        assert isinstance(genre["default_bpm"], int)
+        lo, hi = genre["bpm_range"]
+        assert lo <= genre["default_bpm"] <= hi
     assert any(
-        genre["id"] == "classic_trance" and genre["label"] == "Classic Trance (Dutch)"
+        genre["id"] == "classic_trance"
+        and genre["label"] == "Classic Trance (Dutch)"
+        and genre["default_bpm"] == 138
         for genre in data["genres"]
     )
     assert len(data["references"]) >= 52

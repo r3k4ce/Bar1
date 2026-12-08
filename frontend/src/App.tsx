@@ -789,6 +789,7 @@ export default function App() {
     }
     store.updateSettings({
       genre: genreId,
+      bpm: match.default_bpm,
       swing: match.default_swing,
       swing_grid: match.default_swing_grid,
       humanize: match.default_humanize,

@@ -7,7 +7,7 @@ import re
 from typing import Literal
 
 from pychord import Chord
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from bar1_backend.catalog import (
     MUSICAL_ROLES,
@@ -56,6 +56,7 @@ class GenrePack(BaseModel):
     label: str
     description: str
     bpm_range: tuple[int, int]
+    default_bpm: int
     recommended_modes: tuple[KeyMode, ...]
     default_swing: float
     default_swing_grid: SwingGrid
@@ -72,6 +73,15 @@ class GenrePack(BaseModel):
     chord_templates: tuple[tuple[str, ...], ...]
     few_shot_c_bars: dict[str, BarTuples]
 
+    @model_validator(mode="after")
+    def _validate_default_bpm_in_range(self) -> GenrePack:
+        lo, hi = self.bpm_range
+        if not (lo <= self.default_bpm <= hi):
+            raise ValueError(
+                f"default_bpm ({self.default_bpm}) must be within bpm_range ({lo}, {hi})"
+            )
+        return self
+
 
 _BASE_GENRES: tuple[GenrePack, ...] = (
     GenrePack(
@@ -79,6 +89,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Lo-Fi / Neo-Soul",
         description="Warm 9th/11th voicings, lazy behind-the-beat pocket, chromatic approaches.",
         bpm_range=(72, 96),
+        default_bpm=84,
         recommended_modes=("minor", "dorian", "major"),
         default_swing=0.35,
         default_swing_grid="16th",
@@ -151,6 +162,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Deep House",
         description="Dorian minor 7th/9th off-beat stabs, hypnotic sub pulse, club swing.",
         bpm_range=(118, 126),
+        default_bpm=122,
         recommended_modes=("dorian", "minor"),
         default_swing=0.45,
         default_swing_grid="16th",
@@ -215,6 +227,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Synthwave / Retrowave",
         description="Driving straight 8th/16th octave bass, wide add9/sus4 pads, neon hooks.",
         bpm_range=(96, 122),
+        default_bpm=108,
         recommended_modes=("minor", "major", "dorian"),
         default_swing=0.0,
         default_swing_grid="16th",
@@ -281,6 +294,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Jazz / Swing",
         description="8th-note triplet swing, rootless shell/9th/13th comping, walking bass.",
         bpm_range=(105, 165),
+        default_bpm=130,
         recommended_modes=("major", "dorian", "mixolydian", "minor"),
         default_swing=0.85,
         default_swing_grid="8th",
@@ -348,6 +362,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Funk",
         description="Tight staccato 9th/13th chops, syncopated slap/finger 16th bass pocket.",
         bpm_range=(95, 120),
+        default_bpm=108,
         recommended_modes=("dorian", "mixolydian", "pentatonic_minor"),
         default_swing=0.38,
         default_swing_grid="16th",
@@ -418,6 +433,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Bossa Nova",
         description="Straight 2-bar clave syncopations, maj7/m9 jazz guitar/piano, root-5th bass.",
         bpm_range=(110, 138),
+        default_bpm=124,
         recommended_modes=("major", "minor", "dorian"),
         default_swing=0.0,
         default_swing_grid="16th",
@@ -487,6 +503,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Trap / Dark R&B",
         description="Phrygian/Harmonic Minor b2 tension, hypnotic plucks, sustained sub.",
         bpm_range=(115, 155),
+        default_bpm=140,
         recommended_modes=("phrygian", "harmonic_minor", "minor"),
         default_swing=0.12,
         default_swing_grid="16th",
@@ -543,6 +560,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="UK Garage / 2-Step",
         description="Heavy 16th-note shuffle, skipped beat-2 organ/EP stabs, rubbery sub bass.",
         bpm_range=(126, 136),
+        default_bpm=130,
         recommended_modes=("minor", "dorian"),
         default_swing=0.62,
         default_swing_grid="16th",
@@ -601,6 +619,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Reggae / Dub",
         description="Crisp off-beat skank chops on the 'ands', deep spacious one-drop bass.",
         bpm_range=(68, 92),
+        default_bpm=80,
         recommended_modes=("minor", "major", "dorian"),
         default_swing=0.25,
         default_swing_grid="8th",
@@ -660,6 +679,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Afrobeat / Amapiano",
         description="3-3-2 interlocking syncopated marimba/EP grooves, bouncing log-drum bass.",
         bpm_range=(100, 118),
+        default_bpm=112,
         recommended_modes=("minor", "dorian", "pentatonic_minor"),
         default_swing=0.30,
         default_swing_grid="16th",
@@ -717,6 +737,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Cinematic / Ambient",
         description="Lydian/Aeolian sustained swells, open fifths, spacious emotional motifs.",
         bpm_range=(64, 96),
+        default_bpm=80,
         recommended_modes=("lydian", "minor", "major"),
         default_swing=0.0,
         default_swing_grid="16th",
@@ -755,6 +776,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         label="Techno / Acid",
         description="Hypnotic 16th Phrygian/minor ostinatos, accent stabs, relentless pulse.",
         bpm_range=(126, 145),
+        default_bpm=135,
         recommended_modes=("phrygian", "minor", "pentatonic_minor"),
         default_swing=0.0,
         default_swing_grid="16th",
@@ -811,6 +833,7 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Magik/Tranceport-era 136-140 BPM minor/sus4 swells, rolling 16th bass, soaring arps."
         ),
         bpm_range=(134, 140),
+        default_bpm=138,
         recommended_modes=("minor", "dorian", "phrygian", "harmonic_minor"),
         default_swing=0.0,
         default_swing_grid="16th",

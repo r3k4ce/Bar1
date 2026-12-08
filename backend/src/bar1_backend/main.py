@@ -389,6 +389,7 @@ def get_config() -> AppConfigResponse:
                 label=genre.label,
                 description=genre.description,
                 bpm_range=genre.bpm_range,
+                default_bpm=genre.default_bpm,
                 recommended_modes=list(genre.recommended_modes),
                 default_swing=genre.default_swing,
                 default_swing_grid=genre.default_swing_grid,

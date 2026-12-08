@@ -36,6 +36,7 @@ export interface GenreOption {
   label: string;
   description: string;
   bpm_range: [number, number];
+  default_bpm: number;
   recommended_modes: KeyMode[];
   default_swing: number;
   default_swing_grid: SwingGrid;
