@@ -88,6 +88,7 @@ export interface TrackData {
   muted: boolean;
   solo: boolean;
   volume: number;
+  locked_bars?: number[];
 }
 
 export interface LoopSettings {
@@ -170,6 +171,15 @@ export interface DetectChordsResponse {
 export interface ResyncTracksResponse {
   tracks: TrackData[];
   synced_track_ids: string[];
+  skipped_track_ids: string[];
+  failed_track_ids: string[];
+  warnings: string[];
+  usage: UsageStats;
+}
+
+export interface RegenerateUnlockedResponse {
+  tracks: TrackData[];
+  regenerated_track_ids: string[];
   skipped_track_ids: string[];
   failed_track_ids: string[];
   warnings: string[];

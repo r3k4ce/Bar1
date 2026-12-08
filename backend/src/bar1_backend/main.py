@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, cast
 
@@ -94,6 +95,8 @@ from bar1_backend.schemas import (
     LoopSettings,
     QuickIdea,
     RefineTrackRequest,
+    RegenerateUnlockedRequest,
+    RegenerateUnlockedResponse,
     RenameArrangementRequest,
     ResyncTracksRequest,
     ResyncTracksResponse,
@@ -111,7 +114,11 @@ from bar1_backend.schemas import (
     UsageStats,
 )
 from bar1_backend.symbolic import compose_symbolic_track, resolve_effective_bars_chords
-from bar1_backend.theory import apply_deterministic_transform, infer_chords_from_tracks
+from bar1_backend.theory import (
+    apply_deterministic_transform,
+    infer_chords_from_tracks,
+    splice_locked_bars,
+)
 
 # Load repo-root .env when uvicorn starts from backend/ or project root.
 _REPO_ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
@@ -278,13 +285,14 @@ def _preserve_resynced_track_metadata(
             "solo": orig.solo,
             "volume": orig.volume,
             "role": role,
+            "locked_bars": list(orig.locked_bars),
         }
     )
 
 
 def _aggregate_resync_usage(
     ai_usages: list[UsageStats],
-    mode: str,
+    jev_action: str,
     total_clamped: int,
 ) -> UsageStats:
     if not ai_usages:
@@ -295,7 +303,7 @@ def _aggregate_resync_usage(
             total_tokens=0,
             cost_usd=0.0,
             routed_via="symbolic_engine",
-            jev_action=f"resync:{mode}",
+            jev_action=jev_action,
             critic_repaired=False,
             critic_clamped=total_clamped,
             blueprint_mode="symbolic",
@@ -314,7 +322,7 @@ def _aggregate_resync_usage(
             if any(item.routed_via == "jev_assisted_llm" for item in ai_usages)
             else "llm"
         ),
-        jev_action=f"resync:{mode}",
+        jev_action=jev_action,
         critic_repaired=any(item.critic_repaired for item in ai_usages),
         critic_clamped=total_clamped,
         best_of_n=max(item.best_of_n for item in ai_usages),
@@ -925,6 +933,12 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
 @app.post("/api/tracks/refine", response_model=TrackGenerationResponse)
 async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
     """Refine a single track; applies instant Jev deterministic edits when confident."""
+    if len(request.target_track.locked_bars) >= request.target_track.bars:
+        raise HTTPException(
+            status_code=400,
+            detail="All bars on this track are locked. Unlock at least one bar to refine.",
+        )
+
     if request.instrument_id is not None:
         try:
             get_instrument(request.instrument_id)
@@ -959,7 +973,21 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             transform=jev_decision.transform,
             refinement_prompt=request.refinement_prompt,
             loop_bars=request.target_track.bars,
-        ).model_copy(update={"role": resolved_role})
+        )
+        if request.target_track.locked_bars:
+            spliced_notes = splice_locked_bars(
+                request.target_track.notes,
+                updated_track.notes,
+                request.target_track.locked_bars,
+                loop_bars=request.target_track.bars,
+            )
+            updated_track = updated_track.model_copy(
+                update={
+                    "notes": spliced_notes,
+                    "locked_bars": list(request.target_track.locked_bars),
+                }
+            )
+        updated_track = updated_track.model_copy(update={"role": resolved_role})
         return TrackGenerationResponse(
             track=updated_track,
             usage=UsageStats(
@@ -1020,7 +1048,12 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
         usage = llm_usage
 
     final_role = resolved_role or llm_usage.symbolic_engine
-    updated_track = updated_track.model_copy(update={"role": final_role})
+    updated_track = updated_track.model_copy(
+        update={
+            "role": final_role,
+            "locked_bars": list(request.target_track.locked_bars),
+        }
+    )
     return TrackGenerationResponse(track=updated_track, usage=usage)
 
 
@@ -1062,7 +1095,12 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
     except OpenRouterRequestError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    extended_track = extended_track.model_copy(update={"role": resolved_role})
+    extended_track = extended_track.model_copy(
+        update={
+            "role": resolved_role,
+            "locked_bars": list(request.target_track.locked_bars),
+        }
+    )
     return TrackGenerationResponse(track=extended_track, usage=usage)
 
 
@@ -1171,88 +1209,50 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
     )
 
 
-@app.post("/api/tracks/resync", response_model=ResyncTracksResponse)
-async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
-    """Safely re-sync existing tracks to updated chords while preserving rack metadata and Undo."""
-    if not request.tracks:
-        return ResyncTracksResponse(
-            tracks=[],
-            usage=UsageStats(
-                model="bar1-symbolic",
-                cost_usd=0.0,
-                routed_via="symbolic_engine",
-                jev_action=f"resync:{request.mode}",
-                blueprint_mode="symbolic",
+def _ensure_openrouter_configured() -> None:
+    or_config = OpenRouterConfig.from_env()
+    if not (or_config.api_key or os.getenv("OPENROUTER_API_KEY", "").strip()):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "OPENROUTER_API_KEY is not configured. Copy .env.example to .env and add your key."
             ),
         )
 
-    roles: list[MusicalRole | None] = []
-    symbolic_indices: list[int] = []
-    ai_indices: list[int] = []
-    for idx, track in enumerate(request.tracks):
-        instrument = INSTRUMENTS_BY_ID.get(track.instrument_id)
-        resolved_role = track.role or resolve_musical_role(None, track.prompt, instrument)
-        roles.append(resolved_role)
-        if resolved_role in _SYMBOLIC_ROLE_SET:
-            if instrument is None:
-                raise HTTPException(
-                    status_code=400, detail=f"Unknown instrument_id: {track.instrument_id!r}"
-                )
-            symbolic_indices.append(idx)
-        else:
-            if request.mode == "all" and instrument is None:
-                raise HTTPException(
-                    status_code=400, detail=f"Unknown instrument_id: {track.instrument_id!r}"
-                )
-            ai_indices.append(idx)
 
-    if request.mode == "all" and ai_indices:
-        or_config = OpenRouterConfig.from_env()
-        if not (or_config.api_key or os.getenv("OPENROUTER_API_KEY", "").strip()):
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "OPENROUTER_API_KEY is not configured. "
-                    "Copy .env.example to .env and add your key."
-                ),
-            )
-
-    resolved_genre_id = _resolve_effective_genre_id(
-        request.settings.genre,
-        request.settings.bpm,
-        request.settings.key_mode,
-    )
-    genre_pack = get_genre(resolved_genre_id)
-    has_explicit_chords = any(symbol.strip() for symbol in request.settings.chords)
-
-    working_tracks = list(request.tracks)
-    synced_set: set[int] = set()
-    skipped_set: set[int] = set()
-    failed_set: set[int] = set()
-    warnings: list[str] = []
+def _run_symbolic_tracks_batch(
+    *,
+    symbolic_indices: list[int],
+    roles: list[MusicalRole | None],
+    working_tracks: list[TrackData],
+    synced_symbolic_context: list[TrackData],
+    settings: LoopSettings,
+    genre_pack: GenrePack,
+    has_explicit_chords: bool,
+    base_variation: int = 0,
+) -> tuple[set[int], int]:
+    """Re-compose symbolic tracks in dependency order, splicing any locked bars verbatim."""
+    updated_set: set[int] = set()
     total_clamped = 0
-
-    # Re-compose symbolic backing layers in dependency order: chords/pad -> bass -> arp.
     ordered_symbolic = sorted(
         symbolic_indices,
         key=lambda idx: (_SYMBOLIC_RESYNC_PRIORITY[cast(SymbolicRole, roles[idx])], idx),
     )
-    synced_symbolic_context: list[TrackData] = []
     role_variation_counts: dict[SymbolicRole, int] = {}
 
     for idx in ordered_symbolic:
         orig_track = working_tracks[idx]
         sym_role = cast(SymbolicRole, roles[idx])
-        variation = role_variation_counts.get(sym_role, 0)
-        role_variation_counts[sym_role] = variation + 1
+        variation = base_variation + role_variation_counts.get(sym_role, 0)
+        role_variation_counts[sym_role] = role_variation_counts.get(sym_role, 0) + 1
         instrument = INSTRUMENTS_BY_ID[orig_track.instrument_id]
-        track_settings = request.settings.model_copy(update={"bars": orig_track.bars})
+        track_settings = settings.model_copy(update={"bars": orig_track.bars})
 
         if has_explicit_chords:
             effective_chords = resolve_effective_bars_chords(
-                list(request.settings.chords),
-                request.settings.key_root,
-                request.settings.key_mode,
+                list(settings.chords),
+                settings.key_root,
+                settings.key_mode,
                 orig_track.bars,
             )
         else:
@@ -1271,14 +1271,137 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
             existing_tracks=synced_symbolic_context,
             variation=variation,
         )
+        if orig_track.locked_bars:
+            spliced_notes = splice_locked_bars(
+                orig_track.notes,
+                composed.notes,
+                orig_track.locked_bars,
+                loop_bars=orig_track.bars,
+            )
+            composed = composed.model_copy(update={"notes": spliced_notes})
         updated_track = _preserve_resynced_track_metadata(
             composed, orig_track, sym_role, fallback_prompt=True
         )
         working_tracks[idx] = updated_track
         synced_symbolic_context.append(updated_track)
-        synced_set.add(idx)
+        updated_set.add(idx)
         total_clamped += clamped_count
 
+    return updated_set, total_clamped
+
+
+async def _gather_ai_track_batch(
+    *,
+    ai_indices: list[int],
+    roles: list[MusicalRole | None],
+    working_tracks: list[TrackData],
+    updated_set: set[int],
+    worker: Callable[[int], Awaitable[tuple[TrackData, UsageStats]]],
+    failure_verb: str,
+) -> tuple[set[int], list[str], list[UsageStats], int]:
+    """Run AI per-track tasks concurrently, recording partial warnings or raising if all fail."""
+    failed_set: set[int] = set()
+    warnings: list[str] = []
+    ai_usages: list[UsageStats] = []
+    total_clamped = 0
+
+    results = await asyncio.gather(
+        *[worker(idx) for idx in ai_indices],
+        return_exceptions=True,
+    )
+    failures: list[BaseException] = []
+    for idx, outcome in zip(ai_indices, results, strict=True):
+        orig_track = working_tracks[idx]
+        if isinstance(outcome, BaseException):
+            if not isinstance(outcome, Exception):
+                raise outcome
+            failed_set.add(idx)
+            failures.append(outcome)
+            warnings.append(f"Could not {failure_verb} '{orig_track.name}': {outcome}")
+            continue
+        new_track, track_usage = outcome
+        working_tracks[idx] = _preserve_resynced_track_metadata(new_track, orig_track, roles[idx])
+        updated_set.add(idx)
+        ai_usages.append(track_usage)
+        total_clamped += track_usage.critic_clamped
+
+    if not updated_set and failures:
+        first_err = failures[0]
+        if any(isinstance(err, MissingApiKeyError) for err in failures):
+            raise HTTPException(status_code=503, detail=str(first_err))
+        if all(isinstance(err, GenerationParseError) for err in failures):
+            raise HTTPException(status_code=422, detail=str(first_err))
+        raise HTTPException(status_code=502, detail=str(first_err))
+
+    return failed_set, warnings, ai_usages, total_clamped
+
+
+@app.post("/api/tracks/resync", response_model=ResyncTracksResponse)
+async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
+    """Safely re-sync existing tracks to updated chords while preserving rack metadata and Undo."""
+    if not request.tracks:
+        return ResyncTracksResponse(
+            tracks=[],
+            usage=UsageStats(
+                model="bar1-symbolic",
+                cost_usd=0.0,
+                routed_via="symbolic_engine",
+                jev_action=f"resync:{request.mode}",
+                blueprint_mode="symbolic",
+            ),
+        )
+
+    roles: list[MusicalRole | None] = []
+    symbolic_indices: list[int] = []
+    ai_indices: list[int] = []
+    skipped_set: set[int] = set()
+    synced_symbolic_context: list[TrackData] = []
+    for idx, track in enumerate(request.tracks):
+        instrument = INSTRUMENTS_BY_ID.get(track.instrument_id)
+        resolved_role = track.role or resolve_musical_role(None, track.prompt, instrument)
+        roles.append(resolved_role)
+        if len(track.locked_bars) >= track.bars:
+            skipped_set.add(idx)
+            if resolved_role in _SYMBOLIC_ROLE_SET:
+                synced_symbolic_context.append(track)
+            continue
+        if resolved_role in _SYMBOLIC_ROLE_SET:
+            if instrument is None:
+                raise HTTPException(
+                    status_code=400, detail=f"Unknown instrument_id: {track.instrument_id!r}"
+                )
+            symbolic_indices.append(idx)
+        else:
+            if request.mode == "all" and instrument is None:
+                raise HTTPException(
+                    status_code=400, detail=f"Unknown instrument_id: {track.instrument_id!r}"
+                )
+            ai_indices.append(idx)
+
+    if request.mode == "all" and ai_indices:
+        _ensure_openrouter_configured()
+
+    resolved_genre_id = _resolve_effective_genre_id(
+        request.settings.genre,
+        request.settings.bpm,
+        request.settings.key_mode,
+    )
+    genre_pack = get_genre(resolved_genre_id)
+    has_explicit_chords = any(symbol.strip() for symbol in request.settings.chords)
+
+    working_tracks = list(request.tracks)
+    synced_set, total_clamped = _run_symbolic_tracks_batch(
+        symbolic_indices=symbolic_indices,
+        roles=roles,
+        working_tracks=working_tracks,
+        synced_symbolic_context=synced_symbolic_context,
+        settings=request.settings,
+        genre_pack=genre_pack,
+        has_explicit_chords=has_explicit_chords,
+    )
+
+    failed_set: set[int] = set()
+    warnings: list[str] = []
     ai_usages: list[UsageStats] = []
     if request.mode == "backing_only":
         skipped_set.update(ai_indices)
@@ -1323,42 +1446,178 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
                 reference_bars_json=ref_bars_json,
             )
 
-        results = await asyncio.gather(
-            *[_refine_one(idx) for idx in ai_indices],
-            return_exceptions=True,
+        failed_set, warnings, ai_usages, ai_clamped = await _gather_ai_track_batch(
+            ai_indices=ai_indices,
+            roles=roles,
+            working_tracks=working_tracks,
+            updated_set=synced_set,
+            worker=_refine_one,
+            failure_verb="re-sync",
         )
-        failures: list[BaseException] = []
-        for idx, outcome in zip(ai_indices, results, strict=True):
-            orig_track = working_tracks[idx]
-            if isinstance(outcome, BaseException):
-                if not isinstance(outcome, Exception):
-                    raise outcome
-                failed_set.add(idx)
-                failures.append(outcome)
-                warnings.append(f"Could not re-sync '{orig_track.name}': {outcome}")
-                continue
-            refined_track, track_usage = outcome
-            working_tracks[idx] = _preserve_resynced_track_metadata(
-                refined_track, orig_track, roles[idx]
-            )
-            synced_set.add(idx)
-            ai_usages.append(track_usage)
-            total_clamped += track_usage.critic_clamped
+        total_clamped += ai_clamped
 
-        if not synced_set and failures:
-            first_err = failures[0]
-            if any(isinstance(err, MissingApiKeyError) for err in failures):
-                raise HTTPException(status_code=503, detail=str(first_err))
-            if all(isinstance(err, GenerationParseError) for err in failures):
-                raise HTTPException(status_code=422, detail=str(first_err))
-            raise HTTPException(status_code=502, detail=str(first_err))
-
-    usage = _aggregate_resync_usage(ai_usages, request.mode, total_clamped)
+    usage = _aggregate_resync_usage(ai_usages, f"resync:{request.mode}", total_clamped)
 
     return ResyncTracksResponse(
         tracks=working_tracks,
         synced_track_ids=[
             request.tracks[i].id for i in range(len(request.tracks)) if i in synced_set
+        ],
+        skipped_track_ids=[
+            request.tracks[i].id for i in range(len(request.tracks)) if i in skipped_set
+        ],
+        failed_track_ids=[
+            request.tracks[i].id for i in range(len(request.tracks)) if i in failed_set
+        ],
+        warnings=warnings,
+        usage=usage,
+    )
+
+
+@app.post("/api/tracks/regenerate-unlocked", response_model=RegenerateUnlockedResponse)
+async def regenerate_unlocked_tracks(
+    request: RegenerateUnlockedRequest,
+) -> RegenerateUnlockedResponse:
+    """Regenerate unlocked bars across target tracks while preserving locked bars verbatim."""
+    if not request.tracks:
+        return RegenerateUnlockedResponse(
+            tracks=[],
+            usage=UsageStats(
+                model="bar1-symbolic",
+                cost_usd=0.0,
+                routed_via="symbolic_engine",
+                jev_action="regenerate_unlocked",
+                blueprint_mode="symbolic",
+            ),
+        )
+
+    target_set = (
+        set(request.target_track_ids)
+        if request.target_track_ids is not None
+        else {track.id for track in request.tracks}
+    )
+
+    roles: list[MusicalRole | None] = []
+    symbolic_indices: list[int] = []
+    ai_indices: list[int] = []
+    skipped_set: set[int] = set()
+    synced_symbolic_context: list[TrackData] = []
+
+    for idx, track in enumerate(request.tracks):
+        instrument = INSTRUMENTS_BY_ID.get(track.instrument_id)
+        resolved_role = track.role or resolve_musical_role(None, track.prompt, instrument)
+        roles.append(resolved_role)
+
+        if track.id not in target_set:
+            if resolved_role in _SYMBOLIC_ROLE_SET:
+                synced_symbolic_context.append(track)
+            continue
+
+        if len(track.locked_bars) >= track.bars:
+            skipped_set.add(idx)
+            if resolved_role in _SYMBOLIC_ROLE_SET:
+                synced_symbolic_context.append(track)
+            continue
+
+        if instrument is None:
+            raise HTTPException(
+                status_code=400, detail=f"Unknown instrument_id: {track.instrument_id!r}"
+            )
+        if resolved_role in _SYMBOLIC_ROLE_SET:
+            symbolic_indices.append(idx)
+        else:
+            ai_indices.append(idx)
+
+    if ai_indices:
+        _ensure_openrouter_configured()
+
+    resolved_genre_id = _resolve_effective_genre_id(
+        request.settings.genre,
+        request.settings.bpm,
+        request.settings.key_mode,
+    )
+    genre_pack = get_genre(resolved_genre_id)
+    has_explicit_chords = any(symbol.strip() for symbol in request.settings.chords)
+
+    working_tracks = list(request.tracks)
+    regenerated_set, total_clamped = _run_symbolic_tracks_batch(
+        symbolic_indices=symbolic_indices,
+        roles=roles,
+        working_tracks=working_tracks,
+        synced_symbolic_context=synced_symbolic_context,
+        settings=request.settings,
+        genre_pack=genre_pack,
+        has_explicit_chords=has_explicit_chords,
+        base_variation=request.variation,
+    )
+
+    failed_set: set[int] = set()
+    warnings: list[str] = []
+    ai_usages: list[UsageStats] = []
+    if ai_indices:
+        llm_client = OpenRouterClient()
+
+        async def _regen_one(idx: int) -> tuple[TrackData, UsageStats]:
+            orig_track = working_tracks[idx]
+            track_role = roles[idx]
+            other_tracks = [t for j, t in enumerate(working_tracks) if j != idx]
+            prompt = (
+                orig_track.prompt.strip() or orig_track.musical_summary.strip() or orig_track.name
+            )
+            track_settings = request.settings.model_copy(update={"bars": orig_track.bars})
+            ref_genre, ref_name, ref_bars_json = _resolve_genre_and_reference(
+                request.settings,
+                request.reference_id,
+                role=track_role,
+                genre_id_override=resolved_genre_id,
+                prompt=prompt,
+            )
+            effective_genre = ref_genre or genre_pack
+            if orig_track.locked_bars:
+                refinement_prompt = (
+                    f"Freshly regenerate ONLY the unlocked bars with a new musical idea for "
+                    f"{prompt!r} while keeping all locked bars identical and seamlessly matching "
+                    "their feel, groove, and register."
+                )
+                return await llm_client.refine_track(
+                    settings=track_settings,
+                    target_track=orig_track,
+                    refinement_prompt=refinement_prompt,
+                    other_tracks=other_tracks,
+                    instrument_id=None,
+                    model=request.model,
+                    genre=effective_genre,
+                    reference_name=ref_name,
+                    reference_bars_json=ref_bars_json,
+                )
+            return await llm_client.generate_track(
+                settings=track_settings,
+                prompt=prompt,
+                instrument_id=orig_track.instrument_id,
+                existing_tracks=other_tracks,
+                model=request.model,
+                jev_role=track_role,
+                genre=effective_genre,
+                reference_name=ref_name,
+                reference_bars_json=ref_bars_json,
+            )
+
+        failed_set, warnings, ai_usages, ai_clamped = await _gather_ai_track_batch(
+            ai_indices=ai_indices,
+            roles=roles,
+            working_tracks=working_tracks,
+            updated_set=regenerated_set,
+            worker=_regen_one,
+            failure_verb="regenerate",
+        )
+        total_clamped += ai_clamped
+
+    usage = _aggregate_resync_usage(ai_usages, "regenerate_unlocked", total_clamped)
+
+    return RegenerateUnlockedResponse(
+        tracks=working_tracks,
+        regenerated_track_ids=[
+            request.tracks[i].id for i in range(len(request.tracks)) if i in regenerated_set
         ],
         skipped_track_ids=[
             request.tracks[i].id for i in range(len(request.tracks)) if i in skipped_set

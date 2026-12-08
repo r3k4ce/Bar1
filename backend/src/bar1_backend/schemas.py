@@ -65,6 +65,17 @@ class TrackData(BaseModel):
     muted: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=1.0)
+    locked_bars: list[int] = Field(default_factory=list)
+
+    @field_validator("locked_bars", mode="before")
+    @classmethod
+    def coerce_locked_bars(cls, value: Any) -> Any:
+        return [] if value is None else value
+
+    @model_validator(mode="after")
+    def normalize_locked_bars(self) -> TrackData:
+        self.locked_bars = sorted({b for b in self.locked_bars if 0 <= b < self.bars})
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -414,6 +425,28 @@ class ResyncTracksResponse(BaseModel):
 
     tracks: list[TrackData]
     synced_track_ids: list[str] = Field(default_factory=list)
+    skipped_track_ids: list[str] = Field(default_factory=list)
+    failed_track_ids: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    usage: UsageStats
+
+
+class RegenerateUnlockedRequest(BaseModel):
+    """Request to regenerate unlocked bars across target tracks while keeping locked bars."""
+
+    settings: LoopSettings
+    tracks: list[TrackData] = Field(default_factory=list)
+    target_track_ids: list[str] | None = None
+    variation: int = Field(default=1, ge=0)
+    model: str | None = None
+    reference_id: str | None = None
+
+
+class RegenerateUnlockedResponse(BaseModel):
+    """Regenerated tracks paired with per-track outcome IDs, warnings, and usage telemetry."""
+
+    tracks: list[TrackData]
+    regenerated_track_ids: list[str] = Field(default_factory=list)
     skipped_track_ids: list[str] = Field(default_factory=list)
     failed_track_ids: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

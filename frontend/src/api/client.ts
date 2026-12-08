@@ -12,6 +12,7 @@ import type {
   LoopBars,
   LoopSettings,
   ReferenceClip,
+  RegenerateUnlockedResponse,
   ResyncMode,
   ResyncTracksResponse,
   SavedArrangement,
@@ -310,6 +311,17 @@ export async function resyncTracks(params: {
   reference_id?: string | null;
 }): Promise<ResyncTracksResponse> {
   return postJson<ResyncTracksResponse>("/api/tracks/resync", params);
+}
+
+export async function regenerateUnlockedTracks(params: {
+  settings: LoopSettings;
+  tracks: TrackData[];
+  target_track_ids?: string[] | null;
+  variation?: number;
+  model?: string | null;
+  reference_id?: string | null;
+}): Promise<RegenerateUnlockedResponse> {
+  return postJson<RegenerateUnlockedResponse>("/api/tracks/regenerate-unlocked", params);
 }
 
 export async function suggestIdeas(

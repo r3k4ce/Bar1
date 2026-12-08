@@ -2,6 +2,7 @@ import {
   ChevronDown,
   Layers,
   Loader2,
+  Lock,
   Magnet,
   Maximize2,
   Minimize2,
@@ -60,6 +61,7 @@ export interface PianoRollProps {
   onPreviewNote(instrumentId: string, midi: number, velocity?: number): void;
   onSelectEditTrack(trackId: string): void;
   onSeekToBeat?(beat: number): void;
+  onToggleBarLock?: (trackId: string, barIndex: number) => void;
   onToggleExpanded(): void;
   onClose(): void;
 }
@@ -151,6 +153,7 @@ export function PianoRoll({
   onPreviewNote,
   onSelectEditTrack,
   onSeekToBeat,
+  onToggleBarLock,
   onToggleExpanded,
   onClose,
 }: PianoRollProps) {
@@ -741,6 +744,9 @@ export function PianoRoll({
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
   const totalHeight = midiRows.length * ROW_HEIGHT;
   const playheadPercent = (wrapBeat(currentBeat, trackBeats) / trackBeats) * 100;
+  const lockedBarSet = new Set(
+    (track.locked_bars ?? []).filter((b) => Number.isInteger(b) && b >= 0 && b < track.bars),
+  );
   const quantizeLabel =
     selectedIndices.size > 0 ? `Quantize (${selectedIndices.size})` : "Quantize";
   const busyStatusLabel =
@@ -1014,25 +1020,55 @@ export function PianoRoll({
                 if (isBar) {
                   const barIndex = beat / 4;
                   const barChord = expandedChords[barIndex] ?? "";
+                  const isLocked = lockedBarSet.has(barIndex);
                   return (
-                    <button
+                    <div
                       key={beat}
-                      type="button"
-                      aria-label={`Play from Bar ${barIndex + 1}`}
-                      title={
-                        barChord
-                          ? `Play from Bar ${barIndex + 1} (${barChord})`
-                          : `Play from Bar ${barIndex + 1}`
-                      }
-                      onClick={() => onSeekToBeat?.(beat)}
-                      style={{ left: `${leftPct}%` }}
-                      className="mc-mono absolute top-0 bottom-0 flex items-center gap-1.5 border-l border-[#44444d] pl-1 pr-2 text-left text-[9px] font-bold leading-[22px] text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
+                      style={{ left: `${leftPct}%`, width: `${(4 / trackBeats) * 100}%` }}
+                      className={`mc-mono absolute top-0 bottom-0 flex items-center justify-between border-l border-[#44444d] pr-1 text-[9px] leading-[22px] ${
+                        isLocked ? "bg-[#2f2618]" : ""
+                      }`}
                     >
-                      <span>Bar {barIndex + 1}</span>
-                      {barChord && (
-                        <span className="font-semibold text-[#e8c47a]">{barChord}</span>
+                      <button
+                        type="button"
+                        aria-label={`Play from Bar ${barIndex + 1}`}
+                        title={
+                          barChord
+                            ? `Play from Bar ${barIndex + 1} (${barChord})`
+                            : `Play from Bar ${barIndex + 1}`
+                        }
+                        onClick={() => onSeekToBeat?.(beat)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
+                      >
+                        <span>Bar {barIndex + 1}</span>
+                        {barChord && (
+                          <span className="font-semibold text-[#e8c47a]">{barChord}</span>
+                        )}
+                      </button>
+                      {onToggleBarLock && (
+                        <button
+                          type="button"
+                          aria-pressed={isLocked}
+                          aria-label={`${isLocked ? "Unlock" : "Lock"} Bar ${barIndex + 1} of ${track.name}`}
+                          title={
+                            isLocked
+                              ? `Unlock Bar ${barIndex + 1} (locked for AI regeneration)`
+                              : `Lock Bar ${barIndex + 1} for AI regeneration`
+                          }
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onToggleBarLock(track.id, barIndex);
+                          }}
+                          className={`inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border transition ${
+                            isLocked
+                              ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
+                              : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] hover:border-[#6a6a75] hover:text-[#e4e4e7]"
+                          }`}
+                        >
+                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   );
                 }
                 return (
@@ -1113,6 +1149,22 @@ export function PianoRoll({
                   />
                 );
               })}
+
+              {/* Locked Bar Column Tints */}
+              {Array.from(lockedBarSet)
+                .sort((a, b) => a - b)
+                .map((barIndex) => (
+                  <div
+                    key={`locked-col-${barIndex}`}
+                    data-testid={`piano-roll-locked-bar-${barIndex}`}
+                    aria-hidden="true"
+                    style={{
+                      left: `${((barIndex * 4) / trackBeats) * 100}%`,
+                      width: `${(4 / trackBeats) * 100}%`,
+                    }}
+                    className="pointer-events-none absolute top-0 bottom-0 bg-amber-500/[0.06]"
+                  />
+                ))}
 
               {/* Vertical Grid Lines */}
               {Array.from({ length: subdivisionCount }, (_, idx) => {

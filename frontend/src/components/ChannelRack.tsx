@@ -95,6 +95,11 @@ export interface ChannelRackProps {
   onAssistChords?: (prompt: string, forceLlm: boolean) => void;
   onResyncTracks?: (mode: ResyncMode) => void;
   onDismissResyncBanner?: () => void;
+  isRegeneratingUnlocked?: boolean;
+  onToggleTrackBarLock?: (trackId: string, barIndex: number) => void;
+  onToggleAllTracksBarLock?: (barIndex: number) => void;
+  onClearAllTrackBarLocks?: () => void;
+  onRegenerateUnlocked?: () => void;
 }
 
 const CAPTION_BUTTON_CLASS =
@@ -289,6 +294,11 @@ export function ChannelRack({
   onAssistChords,
   onResyncTracks,
   onDismissResyncBanner,
+  isRegeneratingUnlocked = false,
+  onToggleTrackBarLock,
+  onToggleAllTracksBarLock,
+  onClearAllTrackBarLocks,
+  onRegenerateUnlocked,
 }: ChannelRackProps) {
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
@@ -298,17 +308,51 @@ export function ChannelRack({
 
   let symbolicCount = 0;
   let aiCount = 0;
-  if (showResyncBanner && tracks.length > 0) {
+  let totalLockedSlots = 0;
+  let totalUnlockedSlots = 0;
+  let unlockedAiCount = 0;
+  if (tracks.length > 0) {
     for (const track of tracks) {
-      if (isSymbolicBackingTrack(track, instrumentById(track.instrument_id))) {
-        symbolicCount += 1;
-      } else {
-        aiCount += 1;
+      const isSym = isSymbolicBackingTrack(track, instrumentById(track.instrument_id));
+      if (showResyncBanner) {
+        if (isSym) {
+          symbolicCount += 1;
+        } else {
+          aiCount += 1;
+        }
+      }
+      const trackLockedCount = (track.locked_bars ?? []).filter(
+        (b) => b >= 0 && b < track.bars,
+      ).length;
+      totalLockedSlots += trackLockedCount;
+      const trackUnlockedCount = Math.max(0, track.bars - trackLockedCount);
+      totalUnlockedSlots += trackUnlockedCount;
+      if (trackUnlockedCount > 0 && !isSym) {
+        unlockedAiCount += 1;
       }
     }
   }
   const aiResyncDisabled = isResyncingTracks || !apiKeyConfigured;
   const aiResyncTitle = !apiKeyConfigured ? AI_RESYNC_DISABLED_TOOLTIP : undefined;
+  const hasAnyLockedLayerBar = totalLockedSlots > 0;
+  const hasAnyUnlockedLayerBar = totalUnlockedSlots > 0;
+  const needsApiKeyForRegenUnlocked = unlockedAiCount > 0 && !apiKeyConfigured;
+  const regenUnlockedDisabled =
+    !hasAnyLockedLayerBar ||
+    !hasAnyUnlockedLayerBar ||
+    isRegeneratingUnlocked ||
+    isResyncingTracks ||
+    needsApiKeyForRegenUnlocked;
+  const regenUnlockedTitle = needsApiKeyForRegenUnlocked
+    ? "AI is not configured — cannot regenerate AI layers"
+    : !hasAnyLockedLayerBar
+      ? "Lock at least one bar to regenerate unlocked bars"
+      : !hasAnyUnlockedLayerBar
+        ? "All bars are locked — unlock a bar to regenerate"
+        : "Regenerate all unlocked bars across layers while keeping locked bars";
+  const showLayerBarControls =
+    tracks.length > 0 &&
+    Boolean(onToggleAllTracksBarLock || onRegenerateUnlocked || onClearAllTrackBarLocks);
 
   return (
     <section
@@ -629,44 +673,157 @@ export function ChannelRack({
           Rack is empty — describe your first part in the composer below
         </div>
       ) : (
-        tracks.map((track, index) => {
-          const isExtending = extendingTrackIds?.has(track.id) ?? false;
-          const isRegenerating = regeneratingTrackIds?.has(track.id) ?? false;
-          const isBusy = refiningTrackIds.has(track.id) || isRegenerating || isExtending;
-          const busyMode = isExtending ? "extend" : isRegenerating ? "regenerate" : "refine";
-          return (
-            <ChannelRow
-              key={track.id}
-              track={track}
-              displayBars={displayBars}
-              index={index}
-              instrument={instrumentById(track.instrument_id)}
-              instruments={instruments}
-              isAudible={isTrackAudible(track, tracks)}
-              canUndo={Boolean(undoByTrackId[track.id])}
-              isBusy={isBusy}
-              busyMode={busyMode}
-              isSelected={selectedTrackId === track.id}
-              isEditingNotes={editingTrackId === track.id}
-              isPlaying={isPlaying}
-              currentBeat={currentBeat}
-              onToggleMute={onToggleMute}
-              onToggleSolo={onToggleSolo}
-              onVolumeChange={onVolumeChange}
-              onShiftOctave={onShiftOctave}
-              onExtend={onExtend}
-              onRegenerate={onRegenerate}
-              onUndo={onUndo}
-              onDelete={onDelete}
-              onDownloadMidi={onDownloadMidi}
-              onSelect={onSelect}
-              onEditNotes={onEditNotes}
-              onChangeInstrument={onChangeInstrument}
-              onRename={onRenameTrack}
-              onDuplicate={onDuplicateTrack}
-            />
-          );
-        })
+        <>
+          {showLayerBarControls && (
+            <div
+              role="region"
+              aria-label="Layer bar locks"
+              className="flex items-center gap-1.5 border-b border-[#242424] bg-[#232326] px-1.5 py-1"
+            >
+              <div className="flex w-[212px] shrink-0 items-center justify-between gap-1">
+                <span className="text-[8.5px] font-bold uppercase tracking-[0.08em] text-[#8b8b8b]">
+                  LAYER BARS
+                </span>
+                {hasAnyLockedLayerBar && (
+                  <span className="mc-mono rounded-[2px] border border-amber-500/40 bg-[#3a2d18] px-1 py-px text-[8px] font-semibold text-[#f5c163]">
+                    {totalLockedSlots} locked
+                  </span>
+                )}
+              </div>
+
+              <div
+                className={`grid min-w-0 flex-1 gap-0.5 ${
+                  displayBars === 8 ? "grid-cols-8" : "grid-cols-4"
+                }`}
+              >
+                {Array.from({ length: displayBars }, (_, barIndex) => {
+                  const eligibleTracks = tracks.filter((t) => barIndex < t.bars);
+                  const lockedCount = eligibleTracks.filter((t) =>
+                    (t.locked_bars ?? []).includes(barIndex),
+                  ).length;
+                  const state =
+                    eligibleTracks.length === 0 || lockedCount === 0
+                      ? "none"
+                      : lockedCount === eligibleTracks.length
+                        ? "all"
+                        : "mixed";
+                  const ariaPressed: boolean | "mixed" =
+                    state === "all" ? true : state === "mixed" ? "mixed" : false;
+                  const ariaLabel =
+                    state === "all"
+                      ? `Unlock Bar ${barIndex + 1} on all layers`
+                      : `Lock Bar ${barIndex + 1} on all layers`;
+                  const title =
+                    state === "all"
+                      ? `Bar ${barIndex + 1} locked on all layers — click to unlock`
+                      : state === "mixed"
+                        ? `Bar ${barIndex + 1} locked on ${lockedCount}/${eligibleTracks.length} layers — click to lock all`
+                        : `Lock Bar ${barIndex + 1} on all layers`;
+
+                  return (
+                    <button
+                      key={barIndex}
+                      type="button"
+                      disabled={eligibleTracks.length === 0 || isRegeneratingUnlocked}
+                      aria-pressed={ariaPressed}
+                      aria-label={ariaLabel}
+                      title={title}
+                      onClick={() => onToggleAllTracksBarLock?.(barIndex)}
+                      className={`mc-mono relative inline-flex h-[18px] items-center justify-center gap-1 rounded-[2px] border text-[8.5px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                        state === "all"
+                          ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
+                          : state === "mixed"
+                            ? "border-dashed border-amber-500/60 bg-[#2d261a] text-[#e8be72] hover:border-amber-400"
+                            : "border-[#2f2f34] bg-[#1e1e22] text-[#8a8a93] hover:border-[#4b4b54] hover:text-[#e2e2e2]"
+                      }`}
+                    >
+                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                      <span>{barIndex + 1}</span>
+                      {state === "mixed" && (
+                        <span
+                          className="h-1 w-1 rounded-full bg-amber-400"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex w-[242px] shrink-0 items-center justify-end gap-1">
+                <button
+                  type="button"
+                  disabled={regenUnlockedDisabled}
+                  aria-label="Regenerate unlocked bars"
+                  title={regenUnlockedTitle}
+                  onClick={() => onRegenerateUnlocked?.()}
+                  className={
+                    regenUnlockedDisabled
+                      ? "inline-flex h-[18px] items-center gap-1 rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[8.5px] font-semibold text-[#76767e] disabled:cursor-not-allowed disabled:opacity-50"
+                      : RESYNC_PRIMARY_BUTTON_CLASS
+                  }
+                >
+                  {isRegeneratingUnlocked ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+                  )}
+                  Regen Unlocked
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasAnyLockedLayerBar || isRegeneratingUnlocked}
+                  aria-label="Unlock all layer bars"
+                  title="Clear all layer bar locks"
+                  onClick={() => onClearAllTrackBarLocks?.()}
+                  className={CAPTION_BUTTON_CLASS}
+                >
+                  Unlock All
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tracks.map((track, index) => {
+            const isExtending = extendingTrackIds?.has(track.id) ?? false;
+            const isRegenerating = regeneratingTrackIds?.has(track.id) ?? false;
+            const isBusy = refiningTrackIds.has(track.id) || isRegenerating || isExtending;
+            const busyMode = isExtending ? "extend" : isRegenerating ? "regenerate" : "refine";
+            return (
+              <ChannelRow
+                key={track.id}
+                track={track}
+                displayBars={displayBars}
+                index={index}
+                instrument={instrumentById(track.instrument_id)}
+                instruments={instruments}
+                isAudible={isTrackAudible(track, tracks)}
+                canUndo={Boolean(undoByTrackId[track.id])}
+                isBusy={isBusy}
+                busyMode={busyMode}
+                isSelected={selectedTrackId === track.id}
+                isEditingNotes={editingTrackId === track.id}
+                isPlaying={isPlaying}
+                currentBeat={currentBeat}
+                onToggleMute={onToggleMute}
+                onToggleSolo={onToggleSolo}
+                onVolumeChange={onVolumeChange}
+                onShiftOctave={onShiftOctave}
+                onExtend={onExtend}
+                onRegenerate={onRegenerate}
+                onUndo={onUndo}
+                onDelete={onDelete}
+                onDownloadMidi={onDownloadMidi}
+                onSelect={onSelect}
+                onEditNotes={onEditNotes}
+                onChangeInstrument={onChangeInstrument}
+                onRename={onRenameTrack}
+                onDuplicate={onDuplicateTrack}
+                onToggleBarLock={onToggleTrackBarLock}
+              />
+            );
+          })}
+        </>
       )}
     </section>
   );

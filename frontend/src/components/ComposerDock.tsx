@@ -193,6 +193,12 @@ export function ComposerDock({
     setRefineDrafts((current) => ({ ...current, [trackId]: value }));
   };
 
+  const selectedLockedBars = selectedTrack
+    ? (selectedTrack.locked_bars ?? []).filter((b) => Number.isInteger(b) && b >= 0 && b < selectedTrack.bars)
+    : [];
+  const allSelectedBarsLocked =
+    selectedTrack !== null && selectedLockedBars.length >= selectedTrack.bars;
+
   const handleGenerateSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = addPrompt.trim();
@@ -208,7 +214,7 @@ export function ComposerDock({
 
   const handleRefineSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedTrack) {
+    if (!selectedTrack || allSelectedBarsLocked) {
       return;
     }
     const target = selectedTrack;
@@ -307,6 +313,17 @@ export function ComposerDock({
             {selectedTrack.bars} bars
           </span>
           <span className="mc-mono text-[#b8b8b8]">{selectedTrack.notes.length} notes</span>
+          {selectedLockedBars.length > 0 && (
+            <span className="mc-mono rounded-[2px] border border-amber-500/45 bg-[#3a2d18] px-1.5 py-px text-[9px] text-[#f5c163]">
+              {allSelectedBarsLocked
+                ? "All bars locked — unlock a bar to refine"
+                : `Keeping locked bars ${selectedLockedBars
+                    .slice()
+                    .sort((a, b) => a - b)
+                    .map((b) => b + 1)
+                    .join(", ")}`}
+            </span>
+          )}
           {selectedTrack.musical_summary && (
             <span className="min-w-0 flex-1 truncate text-[#b8b8b8]">
               {selectedTrack.musical_summary}
@@ -324,7 +341,7 @@ export function ComposerDock({
             <input
               type="text"
               value={refinePrompt}
-              disabled={isRefiningSelected}
+              disabled={isRefiningSelected || allSelectedBarsLocked}
               aria-label={`Refine ${selectedTrack.name}`}
               placeholder={refinePlaceholder}
               onChange={(event) => setRefinePrompt(selectedTrack.id, event.target.value)}
@@ -340,7 +357,7 @@ export function ComposerDock({
           </div>
           <button
             type="submit"
-            disabled={isRefiningSelected || !refinePrompt.trim()}
+            disabled={isRefiningSelected || allSelectedBarsLocked || !refinePrompt.trim()}
             className={PRIMARY_BUTTON_CLASS}
           >
             {isRefiningSelected ? (

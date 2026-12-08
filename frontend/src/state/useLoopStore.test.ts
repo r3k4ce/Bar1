@@ -679,4 +679,71 @@ describe("useLoopStore", () => {
     expect(result.current.tracks[0]?.id).toBe("t1");
     expect(result.current.tracks.filter((t) => t.id === "t1")).toHaveLength(1);
   });
+
+  it("toggles, normalizes, preserves, duplicates, and clears per-track and all-track bar locks", () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        settings: { key_root: "A", key_mode: "minor", bpm: 110, bars: 8 },
+        tracks: [
+          { ...makeTrack("t4", "Four Bar"), bars: 4, locked_bars: [3, 1, 3, -1, 5] },
+          { ...makeTrack("t8", "Eight Bar"), bars: 8, locked_bars: [6, 1, 9] },
+        ],
+      }),
+    );
+
+    const { result } = renderHook(() => useLoopStore());
+    expect(result.current.tracks[0]?.locked_bars).toEqual([1, 3]);
+    expect(result.current.tracks[1]?.locked_bars).toEqual([1, 6]);
+
+    // Toggle individual bar locks & ignore out-of-bounds index on 4-bar track
+    act(() => {
+      result.current.toggleTrackBarLock("t4", 0);
+      result.current.toggleTrackBarLock("t4", 5);
+    });
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0, 1, 3]);
+
+    // Toggle all layers on Bar 1 (both already locked -> unlocks both)
+    act(() => {
+      result.current.toggleAllTracksBarLock(1);
+    });
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0, 3]);
+    expect(result.current.tracks[1]?.locked_bars).toEqual([6]);
+
+    // Toggle all layers on Bar 0 (t4 locked, t8 unlocked -> locks all eligible)
+    act(() => {
+      result.current.toggleAllTracksBarLock(0);
+    });
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0, 3]);
+    expect(result.current.tracks[1]?.locked_bars).toEqual([0, 6]);
+
+    // Toggle all layers on Bar 5 (>= 4 -> only affects 8-bar track)
+    act(() => {
+      result.current.toggleAllTracksBarLock(5);
+    });
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0, 3]);
+    expect(result.current.tracks[1]?.locked_bars).toEqual([0, 5, 6]);
+
+    // Preserved across replaceTrackContentWithUndo and replaceTracksWithUndo, cloned on duplicate
+    act(() => {
+      result.current.replaceTrackContentWithUndo("t4", {
+        ...makeTrack("fresh", "Four Bar Regenerated"),
+        locked_bars: [],
+      });
+    });
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0, 3]);
+
+    let duplicated: TrackData | null = null;
+    act(() => {
+      duplicated = result.current.duplicateTrack("t4");
+    });
+    expect(duplicated).not.toBeNull();
+    expect(duplicated!.locked_bars).toEqual([0, 3]);
+
+    // Clear all locks across tracks
+    act(() => {
+      result.current.clearAllTrackBarLocks();
+    });
+    expect(result.current.tracks.every((t) => (t.locked_bars ?? []).length === 0)).toBe(true);
+  });
 });

@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -784,3 +784,44 @@ def infer_chords_from_tracks(
         scale_pitch_classes(key_root, key_mode) if key_mode == "pentatonic_minor" else None
     )
     return [_infer_bar_chord(bar_notes, candidates, pentatonic_pcs) for bar_notes in bars_notes]
+
+
+def splice_locked_bars(
+    original_notes: Sequence[NoteEvent],
+    generated_notes: Sequence[NoteEvent],
+    locked_bars: Sequence[int],
+    loop_bars: int = LOOP_BARS,
+) -> list[NoteEvent]:
+    """Combine verbatim locked notes from `original_notes` with unlocked `generated_notes`.
+
+    Unlocked notes whose duration sustains into an immediately following locked bar are
+    clamped at that locked-bar boundary (and dropped if shorter than MIN_DURATION_BEATS).
+    """
+    valid_locked = {b for b in locked_bars if 0 <= b < loop_bars}
+    if not valid_locked:
+        return [note.model_copy() for note in generated_notes]
+
+    kept_original = [
+        note.model_copy()
+        for note in original_notes
+        if int(note.start_beat // BEATS_PER_BAR) in valid_locked
+    ]
+    kept_generated: list[NoteEvent] = []
+    for note in generated_notes:
+        bar_idx = int(note.start_beat // BEATS_PER_BAR)
+        if bar_idx in valid_locked or bar_idx < 0 or bar_idx >= loop_bars:
+            continue
+        next_locked = min((b for b in valid_locked if b > bar_idx), default=None)
+        updated_note = note
+        if next_locked is not None:
+            boundary = float(next_locked * BEATS_PER_BAR)
+            if note.start_beat + note.duration_beats > boundary:
+                clamped = round(boundary - note.start_beat, 4)
+                if clamped < MIN_DURATION_BEATS:
+                    continue
+                updated_note = note.model_copy(update={"duration_beats": clamped})
+        kept_generated.append(updated_note.model_copy())
+
+    combined = kept_original + kept_generated
+    combined.sort(key=lambda n: (n.start_beat, n.midi, -n.duration_beats))
+    return combined

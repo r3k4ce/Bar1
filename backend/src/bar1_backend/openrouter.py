@@ -70,6 +70,7 @@ from bar1_backend.theory import (
     normalize_extend_bars,
     normalize_llm_bars,
     splice_extended_notes,
+    splice_locked_bars,
 )
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
@@ -1122,7 +1123,7 @@ class OpenRouterClient:
             resolved_role=resolved_role,
             arrangement=arrangement,
         )
-        return await self._complete_with_repair(
+        updated_track, usage = await self._complete_with_repair(
             model=chosen_model,
             user_prompt=user_prompt,
             requested_instrument=instrument,
@@ -1141,6 +1142,20 @@ class OpenRouterClient:
             arrangement=arrangement,
             critic_prompt=f"{target_track.prompt} {refinement_prompt}".strip(),
         )
+        if target_track.locked_bars:
+            spliced_notes = splice_locked_bars(
+                target_track.notes,
+                updated_track.notes,
+                target_track.locked_bars,
+                loop_bars=target_track.bars,
+            )
+            updated_track = updated_track.model_copy(
+                update={
+                    "notes": spliced_notes,
+                    "locked_bars": list(target_track.locked_bars),
+                }
+            )
+        return updated_track, usage
 
     async def extend_track(
         self,

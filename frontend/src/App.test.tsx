@@ -3072,4 +3072,88 @@ describe("App studio workflow", () => {
       HTMLDialogElement.prototype.close = originalClose;
     }
   });
+
+  it("locks individual and all-layer bars, routes partial single-track regenerate, and triggers rack Regen Unlocked", async () => {
+    vi.spyOn(client, "generateTrack")
+      .mockResolvedValueOnce(makeResponse(GENERATED_TRACK))
+      .mockResolvedValueOnce(makeResponse(SECOND_TRACK));
+
+    const regenUnlockedSpy = vi
+      .spyOn(client, "regenerateUnlockedTracks")
+      .mockResolvedValueOnce({
+        tracks: [
+          {
+            ...GENERATED_TRACK,
+            locked_bars: [0],
+            notes: [
+              ...GENERATED_TRACK.notes,
+              { midi: 64, pitch: "E4", start_beat: 4, duration_beats: 1, velocity: 90 },
+            ],
+          },
+          SECOND_TRACK,
+        ],
+        regenerated_track_ids: [GENERATED_TRACK.id],
+        skipped_track_ids: [],
+        failed_track_ids: [],
+        warnings: [],
+        usage: DEFAULT_USAGE,
+      })
+      .mockResolvedValueOnce({
+        tracks: [
+          {
+            ...GENERATED_TRACK,
+            locked_bars: [0, 1],
+            notes: [{ midi: 67, pitch: "G4", start_beat: 8, duration_beats: 1, velocity: 92 }],
+          },
+          {
+            ...SECOND_TRACK,
+            locked_bars: [1],
+            notes: [{ midi: 43, pitch: "G2", start_beat: 8, duration_beats: 1, velocity: 95 }],
+          },
+        ],
+        regenerated_track_ids: [GENERATED_TRACK.id, SECOND_TRACK.id],
+        skipped_track_ids: [],
+        failed_track_ids: [],
+        warnings: [],
+        usage: DEFAULT_USAGE,
+      });
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Lock Bar 1 on Warm Rhodes and click single-track Regenerate -> calls regenerateUnlockedTracks
+    fireEvent.click(screen.getByRole("button", { name: "Lock Bar 1 of Warm Rhodes" }));
+    expect(
+      screen.getByRole("button", { name: "Unlock Bar 1 of Warm Rhodes" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate Warm Rhodes" }));
+    await waitFor(() => expect(regenUnlockedSpy).toHaveBeenCalledTimes(1));
+    expect(regenUnlockedSpy.mock.calls[0]?.[0]).toMatchObject({
+      target_track_ids: [GENERATED_TRACK.id],
+    });
+    await waitFor(() => expect(screen.getByText("A3–E4")).toBeInTheDocument());
+
+    // Lock Bar 2 on all layers via LAYER BARS strip -> click Regen Unlocked
+    fireEvent.click(screen.getByRole("button", { name: "Lock Bar 2 on all layers" }));
+    expect(screen.getByRole("region", { name: "Layer bar locks" })).toHaveTextContent("3 locked");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate unlocked bars" }));
+    await waitFor(() => expect(regenUnlockedSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Regenerated unlocked bars (2 layers)")).toBeInTheDocument();
+    expect(screen.getByText("G4")).toBeInTheDocument();
+    expect(screen.getByText("G2")).toBeInTheDocument();
+
+    // Unlock All clears all locks
+    fireEvent.click(screen.getByRole("button", { name: "Unlock all layer bars" }));
+    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+  });
 });

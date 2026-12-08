@@ -39,6 +39,7 @@ export interface ChannelRowProps {
   onChangeInstrument?(trackId: string, instrumentId: string): void;
   onRename?(trackId: string, name: string): void;
   onDuplicate?(trackId: string): void;
+  onToggleBarLock?: (trackId: string, barIndex: number) => void;
 }
 
 const CATEGORIES: readonly InstrumentCategory[] = [
@@ -83,6 +84,7 @@ export function ChannelRow({
   onChangeInstrument,
   onRename,
   onDuplicate,
+  onToggleBarLock,
 }: ChannelRowProps) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -95,6 +97,9 @@ export function ChannelRow({
   const canShiftUp = canShiftOctave(track.notes, 1);
   const isSilenced = !(isAudible ?? !track.muted);
   const isSoloDimmed = !track.muted && isSilenced;
+  const lockedBars = track.locked_bars ?? [];
+  const hasLockedBars = lockedBars.length > 0;
+  const allBarsLocked = lockedBars.length >= track.bars;
 
   const commitRename = () => {
     if (cancelRenameRef.current) {
@@ -129,6 +134,7 @@ export function ChannelRow({
           : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
       }`}
     >
+      <div className="flex w-[212px] shrink-0 items-center gap-1.5">
       <div
         role="button"
         tabIndex={0}
@@ -196,7 +202,7 @@ export function ChannelRow({
       </span>
 
       <div
-        className="flex w-[156px] min-w-0 shrink-0 items-center gap-1 text-[10px] leading-tight text-[#e2e2e2]"
+        className="min-w-0 flex-1 flex items-center gap-1 text-[10px] leading-tight text-[#e2e2e2]"
         title={track.musical_summary || undefined}
       >
         {isRenaming ? (
@@ -279,6 +285,7 @@ export function ChannelRow({
           </div>
         )}
       </div>
+      </div>
 
       <div
         onDoubleClick={(event) => {
@@ -290,13 +297,19 @@ export function ChannelRow({
         className={`relative min-w-0 flex-1 ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
+          trackName={track.name}
           trackBars={track.bars}
           displayBars={displayBars}
           notes={track.notes}
+          lockedBars={lockedBars}
+          isBusy={isBusy}
           currentBeat={currentBeat}
           isPlaying={isPlaying}
           muted={isSilenced}
           accentColor={accentColor}
+          onToggleBarLock={
+            onToggleBarLock ? (barIndex) => onToggleBarLock(track.id, barIndex) : undefined
+          }
         />
         {isBusy && (
           <span
@@ -315,6 +328,7 @@ export function ChannelRow({
         )}
       </div>
 
+      <div className="flex w-[242px] shrink-0 items-center justify-end gap-1.5">
       <div
         onClick={(event) => event.stopPropagation()}
         className="flex w-[28px] shrink-0 items-center justify-center"
@@ -343,7 +357,7 @@ export function ChannelRow({
 
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex shrink-0 items-center rounded-[2px] border border-[#242424] bg-[#222222]"
+        className="flex w-[84px] shrink-0 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
       >
         <button
           type="button"
@@ -357,7 +371,7 @@ export function ChannelRow({
         </button>
         <span
           title={`Pitch range: ${pitchRange}`}
-          className="mc-mono min-w-[46px] px-1 text-center text-[9px] leading-none text-[#a8a8a8]"
+          className="mc-mono min-w-0 flex-1 truncate px-1 text-center text-[9px] leading-none text-[#a8a8a8]"
         >
           {pitchRange}
         </span>
@@ -373,7 +387,7 @@ export function ChannelRow({
         </button>
       </div>
 
-      <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
           disabled={isBusy}
@@ -392,12 +406,18 @@ export function ChannelRow({
         </button>
         <button
           type="button"
-          disabled={isBusy}
+          disabled={isBusy || allBarsLocked}
           onClick={(event) => {
             event.stopPropagation();
             onRegenerate(track);
           }}
-          title="Regenerate part from original prompt"
+          title={
+            allBarsLocked
+              ? "All bars are locked — unlock a bar to regenerate"
+              : hasLockedBars
+                ? "Regenerate unlocked bars"
+                : "Regenerate part from original prompt"
+          }
           aria-label={`Regenerate ${track.name}`}
           className={ACTION_BUTTON_CLASS}
         >
@@ -456,6 +476,7 @@ export function ChannelRow({
         >
           <Trash2 className="h-3 w-3" aria-hidden="true" />
         </button>
+      </div>
       </div>
     </div>
   );

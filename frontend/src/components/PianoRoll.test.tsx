@@ -473,4 +473,37 @@ describe("PianoRoll", () => {
       expect.objectContaining({ midi: 60, start_beat: 1 }),
     ]);
   });
+
+  it("renders sibling bar lock toggles and locked column overlay in bar ruler without nested buttons", () => {
+    const onSeekToBeat = vi.fn();
+    const onToggleBarLock = vi.fn();
+    const track = makeTrack({
+      bars: 4,
+      locked_bars: [0, 2],
+    });
+    render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onSeekToBeat,
+          onToggleBarLock,
+        })}
+      />,
+    );
+
+    const lockBar1 = screen.getByRole("button", { name: "Unlock Bar 1 of Warm Rhodes" });
+    const lockBar2 = screen.getByRole("button", { name: "Lock Bar 2 of Warm Rhodes" });
+    expect(lockBar1).toHaveAttribute("aria-pressed", "true");
+    expect(lockBar2).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("piano-roll-locked-bar-0")).toBeInTheDocument();
+    expect(screen.getByTestId("piano-roll-locked-bar-2")).toBeInTheDocument();
+    expect(screen.queryByTestId("piano-roll-locked-bar-1")).not.toBeInTheDocument();
+
+    // Ensure lock button is not nested inside seek button
+    expect(lockBar1.closest("button[aria-label^='Play from']")).toBeNull();
+
+    fireEvent.click(lockBar2);
+    expect(onToggleBarLock).toHaveBeenCalledWith("t1", 1);
+    expect(onSeekToBeat).not.toHaveBeenCalled();
+  });
 });

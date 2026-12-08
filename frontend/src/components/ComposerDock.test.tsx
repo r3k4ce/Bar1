@@ -647,4 +647,29 @@ describe("ComposerDock", () => {
     );
     expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
   });
+
+  it("refine mode: shows kept locked bars and disables refine when all bars are locked", () => {
+    const onRefine = vi.fn(async () => true);
+    const { props, rerender } = renderDock({
+      selectedTrack: { ...TRACK, bars: 4, locked_bars: [0, 2] },
+      selectedInstrument: INSTRUMENTS[0],
+      onRefine,
+    });
+
+    expect(screen.getByText("Keeping locked bars 1, 3")).toBeInTheDocument();
+    const input = screen.getByLabelText("Refine Warm Rhodes");
+    expect(input).toBeEnabled();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        selectedTrack={{ ...TRACK, bars: 4, locked_bars: [0, 1, 2, 3] }}
+        selectedInstrument={INSTRUMENTS[0]}
+      />,
+    );
+
+    expect(screen.getByText("All bars locked — unlock a bar to refine")).toBeInTheDocument();
+    expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
+  });
 });

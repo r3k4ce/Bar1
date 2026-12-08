@@ -1,14 +1,19 @@
+import { Lock } from "lucide-react";
 import { barsToBeats } from "../audio/scheduler";
 import type { LoopBars, NoteEvent } from "../types/music";
 
 interface NoteStripProps {
+  trackName?: string;
   trackBars: LoopBars;
   displayBars: LoopBars;
   notes: NoteEvent[];
+  lockedBars?: readonly number[];
+  isBusy?: boolean;
   currentBeat: number;
   isPlaying: boolean;
   muted: boolean;
   accentColor: string;
+  onToggleBarLock?: (barIndex: number) => void;
 }
 
 const VIEW_WIDTH = 960;
@@ -16,17 +21,25 @@ const VIEW_HEIGHT = 40;
 const PAD_Y = 4;
 
 export function NoteStrip({
+  trackName,
   trackBars,
   displayBars,
   notes,
+  lockedBars,
+  isBusy = false,
   currentBeat,
   isPlaying,
   muted,
   accentColor,
+  onToggleBarLock,
 }: NoteStripProps) {
   const trackBeats = barsToBeats(trackBars);
   const displayBeats = barsToBeats(displayBars);
   const isLoopedPreview = trackBars === 4 && displayBars === 8;
+  const lockedBarSet = new Set(
+    (lockedBars ?? []).filter((bar) => Number.isInteger(bar) && bar >= 0 && bar < trackBars),
+  );
+  const lockedBarIndices = Array.from(lockedBarSet).sort((a, b) => a - b);
   const visibleNotes = notes.filter((n) => n.start_beat < trackBeats);
   const minMidi = visibleNotes.length > 0 ? Math.min(...visibleNotes.map((n) => n.midi)) : 48;
   const maxMidi = visibleNotes.length > 0 ? Math.max(...visibleNotes.map((n) => n.midi)) : 72;
@@ -88,6 +101,33 @@ export function NoteStrip({
             fillOpacity={0.55}
           />
         )}
+
+        {/* Locked Bar Amber Wash */}
+        {lockedBarIndices.map((barIdx) => {
+          const x = (barIdx / displayBars) * VIEW_WIDTH;
+          const barWidth = VIEW_WIDTH / displayBars;
+          return (
+            <g key={`lock-${barIdx}`}>
+              <rect
+                data-testid={`locked-bar-tint-${barIdx}`}
+                x={x}
+                y={0}
+                width={barWidth}
+                height={VIEW_HEIGHT}
+                fill="#e8a938"
+                fillOpacity={0.09}
+              />
+              <rect
+                x={x}
+                y={0}
+                width={barWidth}
+                height={2}
+                fill="#e8a938"
+                fillOpacity={0.75}
+              />
+            </g>
+          );
+        })}
 
         {/* Beat & Bar Grid */}
         {Array.from({ length: displayBeats }, (_, beat) => {
@@ -156,6 +196,49 @@ export function NoteStrip({
           />
         )}
       </svg>
+
+      {onToggleBarLock && (
+        <div
+          className={`pointer-events-none absolute inset-0 grid ${
+            displayBars === 8 ? "grid-cols-8" : "grid-cols-4"
+          }`}
+        >
+          {Array.from({ length: displayBars }, (_, idx) => {
+            if (idx >= trackBars) {
+              return <div key={idx} />;
+            }
+            const isLocked = lockedBarSet.has(idx);
+            const labelPrefix = isLocked ? "Unlock" : "Lock";
+            return (
+              <div key={idx} className="relative">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  aria-pressed={isLocked}
+                  aria-label={`${labelPrefix} Bar ${idx + 1} of ${trackName ?? "track"}`}
+                  title={
+                    isLocked
+                      ? `Unlock Bar ${idx + 1} (locked for AI regeneration)`
+                      : `Lock Bar ${idx + 1} for AI regeneration`
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleBarLock(idx);
+                  }}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  className={`pointer-events-auto absolute right-0.5 top-0.5 inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isLocked
+                      ? "border-amber-500/60 bg-[#3a2d18]/90 text-[#f5c163] hover:border-amber-400 hover:text-[#ffd98a]"
+                      : "border-[#3a3a3a]/80 bg-[#1e1e22]/85 text-[#8a8a8a] opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:!opacity-100 hover:border-[#6a6a6a] hover:text-[#e2e2e2]"
+                  }`}
+                >
+                  <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

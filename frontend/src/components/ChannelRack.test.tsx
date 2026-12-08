@@ -712,4 +712,143 @@ describe("ChannelRack", () => {
     // Non-soloed track B should be dimmed
     expect(screen.getByLabelText("Mute Finger Bass")).toHaveAttribute("data-solo-dimmed", "true");
   });
+
+  it("supports per-track bar locks, aligned LAYER BARS 3-state toggles, Unlock All, and Regen Unlocked gating", () => {
+    const onSelect = vi.fn();
+    const onEditNotes = vi.fn();
+    const onToggleTrackBarLock = vi.fn();
+    const onToggleAllTracksBarLock = vi.fn();
+    const onClearAllTrackBarLocks = vi.fn();
+    const onRegenerateUnlocked = vi.fn();
+
+    const trackPartial: TrackData = {
+      ...TRACK_A,
+      id: "t-rhodes",
+      name: "Warm Rhodes",
+      role: "chords",
+      bars: 4,
+      locked_bars: [0],
+    };
+    const trackAi: TrackData = {
+      ...TRACK_B,
+      id: "t-lead",
+      name: "Top Lead",
+      instrument_id: "lead_2_sawtooth",
+      role: "melody",
+      bars: 8,
+      locked_bars: [0, 1],
+    };
+
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          displayBars: 8,
+          tracks: [trackPartial, trackAi],
+          onSelect,
+          onEditNotes,
+          onToggleTrackBarLock,
+          onToggleAllTracksBarLock,
+          onClearAllTrackBarLocks,
+          onRegenerateUnlocked,
+          apiKeyConfigured: true,
+        })}
+      />,
+    );
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip).toHaveTextContent("3 locked");
+
+    // 4-bar track in 8-bar rack renders locks only for real bars 1-4
+    expect(screen.getByRole("button", { name: "Unlock Bar 1 of Warm Rhodes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Lock Bar 4 of Warm Rhodes" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Lock Bar 5 of Warm Rhodes" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("locked-bar-tint-0")).toHaveLength(2);
+
+    // Clicking or double-clicking a bar lock does not select row or open Piano Roll
+    const lockBar2 = screen.getByRole("button", { name: "Lock Bar 2 of Warm Rhodes" });
+    fireEvent.click(lockBar2);
+    fireEvent.doubleClick(lockBar2);
+    expect(onToggleTrackBarLock).toHaveBeenCalledWith("t-rhodes", 1);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onEditNotes).not.toHaveBeenCalled();
+
+    // Aligned all-layer bar toggles show all ("true"), mixed ("mixed"), and none ("false")
+    const allBar1 = screen.getByRole("button", { name: "Unlock Bar 1 on all layers" });
+    const mixedBar2 = screen.getByRole("button", { name: "Lock Bar 2 on all layers" });
+    const noneBar3 = screen.getByRole("button", { name: "Lock Bar 3 on all layers" });
+    expect(allBar1).toHaveAttribute("aria-pressed", "true");
+    expect(mixedBar2).toHaveAttribute("aria-pressed", "mixed");
+    expect(noneBar3).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(mixedBar2);
+    expect(onToggleAllTracksBarLock).toHaveBeenCalledWith(1);
+
+    // Partial locks + unlocked bars -> Regen Unlocked & Unlock All enabled
+    const regenBtn = screen.getByRole("button", { name: "Regenerate unlocked bars" });
+    const unlockAllBtn = screen.getByRole("button", { name: "Unlock all layer bars" });
+    expect(regenBtn).toBeEnabled();
+    expect(unlockAllBtn).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toHaveAttribute(
+      "title",
+      "Regenerate unlocked bars",
+    );
+
+    fireEvent.click(regenBtn);
+    expect(onRegenerateUnlocked).toHaveBeenCalledTimes(1);
+    fireEvent.click(unlockAllBtn);
+    expect(onClearAllTrackBarLocks).toHaveBeenCalledTimes(1);
+
+    // 0 locked bars disables Regen Unlocked & Unlock All
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          displayBars: 4,
+          tracks: [{ ...trackPartial, locked_bars: [] }],
+          onToggleTrackBarLock,
+          onToggleAllTracksBarLock,
+          onClearAllTrackBarLocks,
+          onRegenerateUnlocked,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Unlock all layer bars" })).toBeDisabled();
+
+    // All bars locked disables both Regen Unlocked and single-track Regenerate
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          displayBars: 4,
+          tracks: [{ ...trackPartial, locked_bars: [0, 1, 2, 3] }],
+          onToggleTrackBarLock,
+          onToggleAllTracksBarLock,
+          onClearAllTrackBarLocks,
+          onRegenerateUnlocked,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toBeDisabled();
+
+    // Missing API key disables Regen Unlocked when unlocked AI tracks exist, stays enabled for symbolic-only unlocked
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          displayBars: 8,
+          tracks: [trackPartial, trackAi],
+          apiKeyConfigured: false,
+          onToggleTrackBarLock,
+          onToggleAllTracksBarLock,
+          onClearAllTrackBarLocks,
+          onRegenerateUnlocked,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+  });
 });

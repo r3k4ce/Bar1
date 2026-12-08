@@ -433,6 +433,19 @@ def build_refine_user_prompt(
     symbolic_section = build_symbolic_plan_hint(active_role, mode="refine")
     melody_blueprint_section = build_melody_blueprint_hint(active_role, mode="refine")
     others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
+    valid_locked = sorted({b for b in target_track.locked_bars if 0 <= b < target_bars_count})
+    locked_section = ""
+    if valid_locked:
+        unlocked_bars = [b for b in range(target_bars_count) if b not in valid_locked]
+        locked_str = ", ".join(str(b + 1) for b in valid_locked)
+        unlocked_str = ", ".join(str(b + 1) for b in unlocked_bars) or "none"
+        locked_section = (
+            f"\nLOCKED BARS (DO NOT MODIFY): bars {locked_str}. "
+            "Keep every note in these locked bars identical to the current target track.\n"
+            f"UNLOCKED BARS (EDIT FREELY): bars {unlocked_str}. "
+            "Compose updated notes in the unlocked bars that flow naturally into and out of "
+            "the locked bars in groove, register, and phrasing.\n"
+        )
 
     return (
         f"Loop settings: Key = {settings.key_root} {mode_label}, "
@@ -443,7 +456,8 @@ def build_refine_user_prompt(
         f"\nOther tracks to stay locked with:\n{others_json}\n\n"
         f"Current target track '{target_track.name}' "
         f"(summary: {target_track.musical_summary}):\n{target_bars}\n"
-        f"{symbolic_section}{melody_blueprint_section}\n"
+        f"{symbolic_section}{melody_blueprint_section}"
+        f"{locked_section}\n"
         f"Refinement instruction: {refinement_prompt.strip()}\n"
         f"Return the complete updated {target_bars_count}-bar JSON "
         f"(bars '1'..'{target_bars_count}') for this target track."

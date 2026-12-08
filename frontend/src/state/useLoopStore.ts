@@ -81,14 +81,42 @@ function computeArrangementSignature(
   return JSON.stringify({ settings, tracks, drumsEnabled, drumVariation, drumVolume });
 }
 
+function normalizeLockedBars(lockedBars: unknown, bars: LoopBars): number[] {
+  if (!Array.isArray(lockedBars)) {
+    return [];
+  }
+  const unique = new Set<number>();
+  for (const item of lockedBars) {
+    if (typeof item === "number" && Number.isInteger(item) && item >= 0 && item < bars) {
+      unique.add(item);
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+function withLockedBars(track: TrackData, lockedBars: number[]): TrackData {
+  if (lockedBars.length === 0) {
+    if (!("locked_bars" in track)) {
+      return track;
+    }
+    const { locked_bars: _omitted, ...rest } = track;
+    void _omitted;
+    return rest;
+  }
+  return { ...track, locked_bars: lockedBars };
+}
+
 function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData {
   const rawBars = (track as Partial<TrackData>).bars;
+  let resolvedBars: LoopBars;
   if (rawBars === 4 || rawBars === 8) {
-    return track;
+    resolvedBars = rawBars;
+  } else {
+    const hasLateNotes = Array.isArray(track.notes) && track.notes.some((n) => n.start_beat >= 16);
+    resolvedBars = hasLateNotes ? 8 : fallbackBars;
   }
-  const hasLateNotes = Array.isArray(track.notes) && track.notes.some((n) => n.start_beat >= 16);
-  const inferred: LoopBars = hasLateNotes ? 8 : fallbackBars;
-  return { ...track, bars: inferred };
+  const withBars = track.bars === resolvedBars ? track : { ...track, bars: resolvedBars };
+  return withLockedBars(withBars, normalizeLockedBars(withBars.locked_bars, resolvedBars));
 }
 
 function loadInitialState(): PersistedLoopState {
@@ -213,13 +241,17 @@ function removeTrackUndo(
 }
 
 function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData {
-  return {
-    ...incoming,
-    id: existing.id,
-    muted: existing.muted,
-    solo: existing.solo,
-    volume: existing.volume,
-  };
+  const normalizedLocks = normalizeLockedBars(existing.locked_bars, incoming.bars);
+  return withLockedBars(
+    {
+      ...incoming,
+      id: existing.id,
+      muted: existing.muted,
+      solo: existing.solo,
+      volume: existing.volume,
+    },
+    normalizedLocks,
+  );
 }
 
 function buildDuplicatedTrack(source: TrackData, existingTracks: readonly TrackData[]): TrackData {
@@ -234,13 +266,17 @@ function buildDuplicatedTrack(source: TrackData, existingTracks: readonly TrackD
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID().slice(0, 8)
       : `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  return {
-    ...source,
-    id: `track-${suffix}`,
-    name: candidate,
-    solo: false,
-    notes: source.notes.map((n) => ({ ...n })),
-  };
+  const normalizedLocks = normalizeLockedBars(source.locked_bars, source.bars);
+  return withLockedBars(
+    {
+      ...source,
+      id: `track-${suffix}`,
+      name: candidate,
+      solo: false,
+      notes: source.notes.map((n) => ({ ...n })),
+    },
+    normalizedLocks,
+  );
 }
 
 export function useLoopStore() {
@@ -576,6 +612,67 @@ export function useLoopStore() {
     [updatePersisted],
   );
 
+  const toggleTrackBarLock = useCallback(
+    (trackId: string, barIndex: number) => {
+      updatePersisted((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((item) => {
+          if (item.id !== trackId || !Number.isInteger(barIndex) || barIndex < 0 || barIndex >= item.bars) {
+            return item;
+          }
+          const current = new Set(normalizeLockedBars(item.locked_bars, item.bars));
+          if (current.has(barIndex)) {
+            current.delete(barIndex);
+          } else {
+            current.add(barIndex);
+          }
+          return withLockedBars(item, Array.from(current).sort((a, b) => a - b));
+        }),
+      }));
+    },
+    [updatePersisted],
+  );
+
+  const toggleAllTracksBarLock = useCallback(
+    (barIndex: number) => {
+      if (!Number.isInteger(barIndex) || barIndex < 0) {
+        return;
+      }
+      updatePersisted((prev) => {
+        const eligible = prev.tracks.filter((item) => barIndex < item.bars);
+        if (eligible.length === 0) {
+          return prev;
+        }
+        const allLocked = eligible.every((item) =>
+          normalizeLockedBars(item.locked_bars, item.bars).includes(barIndex),
+        );
+        return {
+          ...prev,
+          tracks: prev.tracks.map((item) => {
+            if (barIndex >= item.bars) {
+              return item;
+            }
+            const current = new Set(normalizeLockedBars(item.locked_bars, item.bars));
+            if (allLocked) {
+              current.delete(barIndex);
+            } else {
+              current.add(barIndex);
+            }
+            return withLockedBars(item, Array.from(current).sort((a, b) => a - b));
+          }),
+        };
+      });
+    },
+    [updatePersisted],
+  );
+
+  const clearAllTrackBarLocks = useCallback(() => {
+    updatePersisted((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((item) => withLockedBars(item, [])),
+    }));
+  }, [updatePersisted]);
+
   const duplicateTrack = useCallback(
     (trackId: string): TrackData | null => {
       const sourceIndex = state.tracks.findIndex((item) => item.id === trackId);
@@ -754,6 +851,9 @@ export function useLoopStore() {
     setVolume,
     setTrackInstrument,
     renameTrack,
+    toggleTrackBarLock,
+    toggleAllTracksBarLock,
+    clearAllTrackBarLocks,
     duplicateTrack,
     restoreTrack,
     resetLoop,

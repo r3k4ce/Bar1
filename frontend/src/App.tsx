@@ -17,6 +17,7 @@ import {
   getArrangement,
   listArrangements,
   refineTrack,
+  regenerateUnlockedTracks,
   renameArrangement,
   resyncTracks,
   suggestChords,
@@ -159,6 +160,7 @@ export default function App() {
   const [isAssistingChords, setIsAssistingChords] = useState(false);
   const [isDetectingChords, setIsDetectingChords] = useState(false);
   const [isResyncingTracks, setIsResyncingTracks] = useState(false);
+  const [isRegeneratingUnlocked, setIsRegeneratingUnlocked] = useState(false);
   const [chordsDirtyForSync, setChordsDirtyForSync] = useState(false);
   const [alternativesBarIndex, setAlternativesBarIndex] = useState<number | null>(null);
   const [barAlternatives, setBarAlternatives] = useState<ChordAlternative[]>([]);
@@ -210,6 +212,7 @@ export default function App() {
   const chordLibraryAbortRef = useRef<AbortController | null>(null);
   const alternativesRequestIdRef = useRef(0);
   const alternativesAbortRef = useRef<AbortController | null>(null);
+  const regenVariationRef = useRef(1);
 
   const getEngine = useCallback((): LoopAudioEngine => {
     if (engineRef.current == null) {
@@ -1355,7 +1358,11 @@ export default function App() {
   };
 
   const handleRegenerateTrack = async (track: TrackData): Promise<void> => {
+    const lockedCount = (track.locked_bars ?? []).filter(
+      (bar) => bar >= 0 && bar < track.bars,
+    ).length;
     if (
+      lockedCount >= track.bars ||
       refiningTrackIds.has(track.id) ||
       regeneratingTrackIds.has(track.id) ||
       extendingTrackIds.has(track.id)
@@ -1371,23 +1378,96 @@ export default function App() {
     try {
       const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
       const otherTracks = store.tracks.filter((item) => item.id !== track.id);
-      const response = await generateTrack({
-        settings: { ...store.settings, bars: track.bars },
-        prompt,
-        instrument_id: track.instrument_id,
-        existing_tracks: otherTracks,
-        reference_id: store.selectedReferenceId,
-      });
-      if (response.track.bars > masterBars) {
-        stopChordPreview();
+      if (lockedCount > 0) {
+        const response = await regenerateUnlockedTracks({
+          settings: { ...store.settings, bars: track.bars },
+          tracks: store.tracks,
+          target_track_ids: [track.id],
+          variation: regenVariationRef.current++,
+          reference_id: store.selectedReferenceId,
+        });
+        const updatedTrack = response.tracks.find((item) => item.id === track.id);
+        if (updatedTrack) {
+          store.replaceTrackContentWithUndo(track.id, updatedTrack);
+        }
+        if (response.warnings.length > 0) {
+          setErrorMessage(response.warnings.join(" "));
+        }
+      } else {
+        const response = await generateTrack({
+          settings: { ...store.settings, bars: track.bars },
+          prompt,
+          instrument_id: track.instrument_id,
+          existing_tracks: otherTracks,
+          reference_id: store.selectedReferenceId,
+        });
+        if (response.track.bars > masterBars) {
+          stopChordPreview();
+        }
+        store.replaceTrackContentWithUndo(track.id, response.track);
       }
-      store.replaceTrackContentWithUndo(track.id, response.track);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to regenerate part.");
     } finally {
       setRegeneratingTrackIds((current) => {
         const next = new Set(current);
         next.delete(track.id);
+        return next;
+      });
+    }
+  };
+
+  const handleRegenerateUnlocked = async (): Promise<void> => {
+    if (isRegeneratingUnlocked || isResyncingTracks || store.tracks.length === 0) {
+      return;
+    }
+    const targetIds = store.tracks
+      .filter(
+        (t) =>
+          (t.locked_bars ?? []).filter((bar) => bar >= 0 && bar < t.bars).length < t.bars,
+      )
+      .map((t) => t.id);
+    if (targetIds.length === 0) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsRegeneratingUnlocked(true);
+    setRegeneratingTrackIds((current) => {
+      const next = new Set(current);
+      for (const id of targetIds) {
+        next.add(id);
+      }
+      return next;
+    });
+    try {
+      const response = await regenerateUnlockedTracks({
+        settings: { ...store.settings, bars: masterBars },
+        tracks: store.tracks,
+        variation: regenVariationRef.current++,
+        reference_id: store.selectedReferenceId,
+      });
+      const regenSet = new Set(response.regenerated_track_ids);
+      const tracksToReplace = response.tracks.filter((item) => regenSet.has(item.id));
+      if (tracksToReplace.length > 0) {
+        store.replaceTracksWithUndo(tracksToReplace);
+        showToast(
+          `Regenerated unlocked bars (${tracksToReplace.length} ${tracksToReplace.length === 1 ? "layer" : "layers"})`,
+        );
+      }
+      if (response.warnings.length > 0) {
+        setErrorMessage(response.warnings.join(" "));
+      }
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to regenerate unlocked bars.",
+      );
+    } finally {
+      setIsRegeneratingUnlocked(false);
+      setRegeneratingTrackIds((current) => {
+        const next = new Set(current);
+        for (const id of targetIds) {
+          next.delete(id);
+        }
         return next;
       });
     }
@@ -1933,6 +2013,11 @@ export default function App() {
             onAssistChords={(prompt, forceLlm) => void handleAssistChords(prompt, forceLlm)}
             onResyncTracks={(mode) => void handleResyncTracks(mode)}
             onDismissResyncBanner={() => setChordsDirtyForSync(false)}
+            isRegeneratingUnlocked={isRegeneratingUnlocked}
+            onToggleTrackBarLock={store.toggleTrackBarLock}
+            onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
+            onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
+            onRegenerateUnlocked={() => void handleRegenerateUnlocked()}
           />
         );
 
@@ -1983,6 +2068,7 @@ export default function App() {
             onPreviewNote={handlePreviewNote}
             onSelectEditTrack={handleOpenPianoRoll}
             onSeekToBeat={handleSeekToBeat}
+            onToggleBarLock={store.toggleTrackBarLock}
             onToggleExpanded={() => setPianoRollExpanded((prev) => !prev)}
             onClose={handleClosePianoRoll}
           />
