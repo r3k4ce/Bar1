@@ -4,10 +4,15 @@ export interface Bar1LogoMarkProps {
   "data-testid"?: string;
 }
 
-const RING_PATH =
-  "M 45.48 11.69 A 26.50 26.50 0 1 1 30.20 8.06 L 30.20 3.50 L 40.50 11.15 L 30.20 18.80 L 30.20 14.38 A 20.20 20.20 0 1 0 39.83 15.88 Z";
-const ONE_PATH =
-  "M 30.2 23.5 H 36.2 V 45.5 H 30.2 V 29.9 L 26.1 33.2 L 23.1 29.4 Z";
+// 4-quadrant clockwise loop mark centered at (32, 33.5), R_outer=26.5, R_inner=19.6, 2.6-unit gaps for crisp 16-20px legibility.
+const TOP_LEFT_ARROW_PATH =
+  "M 5.53 32.20 A 26.50 26.50 0 0 1 30.40 7.05 L 30.40 2.90 L 39.50 10.45 L 30.40 18.00 L 30.40 13.97 A 19.60 19.60 0 0 0 12.44 32.20 Z";
+const TOP_RIGHT_ACTIVE_PATH =
+  "M 44.17 9.96 A 26.50 26.50 0 0 1 58.47 32.20 L 51.56 32.20 A 19.60 19.60 0 0 0 38.20 14.91 Z";
+const BOTTOM_RIGHT_ARC_PATH =
+  "M 58.47 34.80 A 26.50 26.50 0 0 1 33.30 59.97 L 33.30 53.06 A 19.60 19.60 0 0 0 51.56 34.80 Z";
+const BOTTOM_LEFT_ARC_PATH =
+  "M 30.70 59.97 A 26.50 26.50 0 0 1 5.53 34.80 L 12.44 34.80 A 19.60 19.60 0 0 0 30.70 53.06 Z";
 
 export function Bar1LogoMark({
   className,
@@ -27,8 +32,10 @@ export function Bar1LogoMark({
       data-testid={testId}
       {...accessibilityProps}
     >
-      <path d={RING_PATH} fill="#f0f0f2" />
-      <path d={ONE_PATH} fill="var(--mc-orange, #ff9e2c)" />
+      <path d={TOP_LEFT_ARROW_PATH} fill="#f0f0f2" />
+      <path d={TOP_RIGHT_ACTIVE_PATH} fill="var(--mc-orange, #ff9e2c)" />
+      <path d={BOTTOM_RIGHT_ARC_PATH} fill="#f0f0f2" />
+      <path d={BOTTOM_LEFT_ARC_PATH} fill="#f0f0f2" />
     </svg>
   );
 }

@@ -5,7 +5,7 @@ import { Bar1LogoMark } from "./Bar1LogoMark";
 afterEach(cleanup);
 
 describe("Bar1LogoMark", () => {
-  it("renders a decorative 64x64 SVG mark with ring and accent 1 paths by default", () => {
+  it("renders a decorative 64x64 SVG mark with 4 quadrant paths by default", () => {
     render(<Bar1LogoMark data-testid="logo-mark" className="h-5 w-5" />);
 
     const svg = screen.getByTestId("logo-mark");
@@ -16,9 +16,11 @@ describe("Bar1LogoMark", () => {
     expect(svg).toHaveClass("h-5", "w-5");
 
     const paths = svg.querySelectorAll("path");
-    expect(paths).toHaveLength(2);
+    expect(paths).toHaveLength(4);
     expect(paths[0]).toHaveAttribute("fill", "#f0f0f2");
     expect(paths[1]).toHaveAttribute("fill", "var(--mc-orange, #ff9e2c)");
+    expect(paths[2]).toHaveAttribute("fill", "#f0f0f2");
+    expect(paths[3]).toHaveAttribute("fill", "#f0f0f2");
   });
 
   it("exposes img role and aria-label when label is provided", () => {
