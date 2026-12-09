@@ -14,6 +14,7 @@ import {
   fetchChordAlternatives,
   fetchChordLibrary,
   fetchConfig,
+  generateStarterGroove,
   generateTrack,
   getArrangement,
   listArrangements,
@@ -924,5 +925,71 @@ describe("api client", () => {
     await expect(
       resyncTracks({ settings, tracks: [track], mode: "all" }),
     ).rejects.toThrow("Resync failed");
+  });
+
+  it("posts generateStarterGroove to /api/starter-groove with AbortSignal", async () => {
+    const starterPayload = {
+      genre_id: "lofi_neosoul",
+      chords: ["Am9", "Fmaj9", "Dm9", "E7alt"],
+      chord_title: "Velvet Sway",
+      chord_feeling: "Warm",
+      progression_id: "lofi-1",
+      roman_numerals: ["i9", "VI9", "iv9", "V7"],
+      tracks: [
+        {
+          id: "starter-1",
+          name: "Lo-Fi / Neo-Soul Chords",
+          instrument_id: "electric_piano_1",
+          prompt: "chords",
+          musical_summary: "Chords",
+          role: "chords",
+          notes: [],
+          bars: 4,
+          muted: false,
+          solo: false,
+          volume: 0.8,
+          is_starter: true,
+        },
+      ],
+      drum_variation: "B" as const,
+      starter_label: "Lo-Fi / Neo-Soul: Velvet Sway",
+      usage: {
+        model: "bar1-symbolic",
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+        routed_via: "symbolic_engine" as const,
+        jev_action: null,
+      },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(starterPayload), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const controller = new AbortController();
+    const settings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 84,
+      bars: 4 as const,
+      genre: "lofi_neosoul",
+      swing: 0.35,
+      swing_grid: "16th" as const,
+      humanize: 0.018,
+      chords: [],
+    };
+    const res = await generateStarterGroove(
+      { settings, variation: 1, keep_existing_chords: false },
+      controller.signal,
+    );
+    expect(res).toEqual(starterPayload);
+    expect(fetchMock).toHaveBeenCalledWith("/api/starter-groove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings, variation: 1, keep_existing_chords: false }),
+      signal: controller.signal,
+    });
   });
 });

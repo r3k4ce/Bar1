@@ -13,6 +13,7 @@ import {
   fetchChordAlternatives,
   fetchChordLibrary,
   fetchConfig,
+  generateStarterGroove,
   generateTrack,
   getArrangement,
   listArrangements,
@@ -36,6 +37,7 @@ import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar, type ToastMessage } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
+import { pickRandomGenreKey } from "./music/scales";
 import { useLoopStore } from "./state/useLoopStore";
 import type {
   ActiveChordMeta,
@@ -143,6 +145,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isGeneratingStarter, setIsGeneratingStarter] = useState(false);
   const [isComposingInstant, setIsComposingInstant] = useState(false);
   const [instantVariationByRole, setInstantVariationByRole] = useState<
     Record<SymbolicRole, number>
@@ -212,6 +215,9 @@ export default function App() {
   const chordLibraryAbortRef = useRef<AbortController | null>(null);
   const alternativesRequestIdRef = useRef(0);
   const alternativesAbortRef = useRef<AbortController | null>(null);
+  const starterRequestIdRef = useRef(0);
+  const starterAbortRef = useRef<AbortController | null>(null);
+  const starterVariationByGenreRef = useRef<Record<string, number>>({});
   const regenVariationRef = useRef(1);
 
   const getEngine = useCallback((): LoopAudioEngine => {
@@ -371,6 +377,9 @@ export default function App() {
       alternativesRequestIdRef.current += 1;
       alternativesAbortRef.current?.abort();
       alternativesAbortRef.current = null;
+      starterRequestIdRef.current += 1;
+      starterAbortRef.current?.abort();
+      starterAbortRef.current = null;
     };
   }, []);
 
@@ -781,20 +790,152 @@ export default function App() {
     [getEngine, isPlaying, stopChordPreview, store.drumsEnabled, store.tracks.length],
   );
 
+  const runStarterGroove = useCallback(
+    async (
+      targetSettings: LoopSettings,
+      mode: "genre_switch" | "regenerate",
+      genreLabel?: string,
+    ) => {
+      if (targetSettings.genre === "auto") {
+        return;
+      }
+
+      const currentTracks = latestLoopRef.current.tracks;
+      const hasUserTracks = currentTracks.some((track) => !track.is_starter);
+      if (mode === "genre_switch" && hasUserTracks) {
+        starterRequestIdRef.current += 1;
+        starterAbortRef.current?.abort();
+        starterAbortRef.current = null;
+        setIsGeneratingStarter(false);
+        const label = genreLabel ?? targetSettings.genre;
+        showToast(`Kept your custom tracks — click ↻ to load ${label} starter`);
+        return;
+      }
+
+      const keepExistingChords =
+        mode === "regenerate" &&
+        hasUserTracks &&
+        hasAnyVisibleChord(targetSettings.chords, targetSettings.bars);
+
+      const currentVar =
+        mode === "genre_switch"
+          ? 0
+          : (starterVariationByGenreRef.current[targetSettings.genre] ??
+            (currentTracks.some((track) => track.is_starter) ? 1 : 0));
+      starterVariationByGenreRef.current[targetSettings.genre] = currentVar + 1;
+
+      starterAbortRef.current?.abort();
+      const controller = new AbortController();
+      starterAbortRef.current = controller;
+      const requestId = ++starterRequestIdRef.current;
+      setIsGeneratingStarter(true);
+      setErrorMessage(null);
+
+      try {
+        const response = await generateStarterGroove(
+          {
+            settings: targetSettings,
+            variation: currentVar,
+            keep_existing_chords: keepExistingChords,
+          },
+          controller.signal,
+        );
+        if (starterRequestIdRef.current !== requestId) {
+          return;
+        }
+        const replacedStarterIds = new Set(
+          latestLoopRef.current.tracks.filter((t) => t.is_starter).map((t) => t.id),
+        );
+        if (replacedStarterIds.size > 0) {
+          setSelectedTrackId((current) => (current && replacedStarterIds.has(current) ? null : current));
+          setEditingTrackId((current) => (current && replacedStarterIds.has(current) ? null : current));
+        }
+        stopChordPreview();
+        store.applyStarterGroove({
+          tracks: response.tracks,
+          chords: keepExistingChords ? undefined : response.chords,
+          drumVariation: response.drum_variation,
+          enableDrums: true,
+        });
+        if (!keepExistingChords) {
+          setActiveChordMeta({
+            title: response.chord_title ?? null,
+            feeling: response.chord_feeling ?? null,
+            progressionId: response.progression_id ?? null,
+            romanNumerals: response.roman_numerals ?? [],
+          });
+          setChordsDirtyForSync(false);
+        }
+      } catch (err: unknown) {
+        if (starterRequestIdRef.current !== requestId || isAbortError(err, controller.signal)) {
+          return;
+        }
+        setErrorMessage(
+          err instanceof Error ? err.message : "Failed to generate genre starter groove.",
+        );
+      } finally {
+        if (starterRequestIdRef.current === requestId) {
+          setIsGeneratingStarter(false);
+          if (starterAbortRef.current === controller) {
+            starterAbortRef.current = null;
+          }
+        }
+      }
+    },
+    [showToast, stopChordPreview, store],
+  );
+
   const handleSelectGenre = (genreId: string) => {
     const match = config.genres.find((item) => item.id === genreId);
     if (!match) {
+      starterRequestIdRef.current += 1;
+      starterAbortRef.current?.abort();
+      starterAbortRef.current = null;
+      setIsGeneratingStarter(false);
       store.updateSettings({ genre: genreId });
       return;
     }
-    store.updateSettings({
+    const hasUserTracks = latestLoopRef.current.tracks.some((track) => !track.is_starter);
+    const shouldRandomizeKey = store.autoGrooveEnabled && !store.keyLocked && !hasUserTracks;
+    const pickedKey = shouldRandomizeKey
+      ? pickRandomGenreKey(
+          config.key_roots,
+          match.recommended_modes,
+          store.settings.key_root,
+          store.settings.key_mode,
+        )
+      : {};
+    const patch: Partial<LoopSettings> = {
       genre: genreId,
       bpm: match.default_bpm,
       swing: match.default_swing,
       swing_grid: match.default_swing_grid,
       humanize: match.default_humanize,
-    });
+      ...pickedKey,
+    };
+    store.updateSettings(patch);
+    if (store.autoGrooveEnabled) {
+      const nextSettings: LoopSettings = { ...store.settings, ...patch };
+      void runStarterGroove(nextSettings, "genre_switch", match.label);
+    }
   };
+
+  const handleRegenerateStarter = useCallback(() => {
+    const match = config.genres.find((item) => item.id === store.settings.genre);
+    const hasUserTracks = latestLoopRef.current.tracks.some((track) => !track.is_starter);
+    let targetSettings = store.settings;
+    if (match && !store.keyLocked && !hasUserTracks) {
+      const pickedKey = pickRandomGenreKey(
+        config.key_roots,
+        match.recommended_modes,
+        store.settings.key_root,
+        store.settings.key_mode,
+      );
+      store.updateSettings(pickedKey);
+      targetSettings = { ...store.settings, ...pickedKey };
+    }
+    void runStarterGroove(targetSettings, "regenerate", match?.label);
+  }, [config.genres, config.key_roots, runStarterGroove, store]);
 
   const handleSelectTrack = useCallback((trackId: string) => {
     setSelectedTrackId((current) => (current === trackId ? null : trackId));
@@ -1058,6 +1199,9 @@ export default function App() {
           stopChordPreview();
           pruneChordBarStateForBars(nextBars);
         }
+      }
+      if (patch.key_root !== undefined || patch.key_mode !== undefined) {
+        store.setKeyLocked(true);
       }
       store.updateSettings(patch);
     },
@@ -1587,6 +1731,11 @@ export default function App() {
   };
 
   const handleResetLoop = useCallback(() => {
+    starterRequestIdRef.current += 1;
+    starterAbortRef.current?.abort();
+    starterAbortRef.current = null;
+    setIsGeneratingStarter(false);
+    starterVariationByGenreRef.current = {};
     stopChordPreview();
     engineRef.current?.stop();
     setIsPlaying(false);
@@ -1699,6 +1848,10 @@ export default function App() {
     setArrangementBusy(true);
     try {
       const loaded = await getArrangement(id);
+      starterRequestIdRef.current += 1;
+      starterAbortRef.current?.abort();
+      starterAbortRef.current = null;
+      setIsGeneratingStarter(false);
       stopChordPreview();
       engineRef.current?.stop();
       setIsPlaying(false);
@@ -1894,6 +2047,9 @@ export default function App() {
         drumsEnabled={store.drumsEnabled}
         drumVariation={store.drumVariation}
         drumVolume={store.drumVolume}
+        autoGrooveEnabled={store.autoGrooveEnabled}
+        keyLocked={store.keyLocked}
+        isGeneratingStarter={isGeneratingStarter}
         hasTracks={store.tracks.length > 0}
         activeArrangementName={store.activeArrangementName}
         isDirty={store.isDirty}
@@ -1905,6 +2061,9 @@ export default function App() {
         onToggleDrums={() => store.setDrumsEnabled(!store.drumsEnabled)}
         onChangeDrumVariation={store.setDrumVariation}
         onChangeDrumVolume={store.setDrumVolume}
+        onToggleAutoGroove={() => store.setAutoGrooveEnabled(!store.autoGrooveEnabled)}
+        onToggleKeyLock={() => store.setKeyLocked(!store.keyLocked)}
+        onRegenerateStarter={handleRegenerateStarter}
         onSave={() => void handleToolbarSave()}
         onOpenLibrary={handleOpenLibrary}
         onExportFullMidi={() => void handleExportFullMidi()}

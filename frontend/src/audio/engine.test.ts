@@ -129,6 +129,7 @@ describe("LoopAudioEngine", () => {
       }),
     );
     expect(drumEngine.triggerHit).toHaveBeenCalled();
+    expect(drumEngine.triggerHit.mock.calls[0]?.[5]).toBe("classic_trance");
     expect(mockContext.createOscillator).not.toHaveBeenCalled();
     expect(loadingStates).toContain(1);
     expect(loadingStates.at(-1)).toBe(0);
@@ -217,6 +218,7 @@ describe("LoopAudioEngine", () => {
       (c) => c[2].voice === "snare" && c[3] > 12.5,
     );
     expect(laterSnare?.[3]).toBeCloseTo(12.544, 3);
+    expect(laterSnare?.[5]).toBe("lofi_neosoul");
 
     engine.dispose();
   });

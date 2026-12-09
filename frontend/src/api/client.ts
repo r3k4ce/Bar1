@@ -17,6 +17,7 @@ import type {
   ResyncTracksResponse,
   SavedArrangement,
   SavedArrangementSummary,
+  StarterGrooveResponse,
   SuggestChordsResponse,
   SuggestIdeasResponse,
   SymbolicRole,
@@ -160,6 +161,17 @@ export async function composeTrack(params: {
     throw new Error(await parseErrorDetail(response));
   }
   return (await response.json()) as ComposeTrackResponse;
+}
+
+export async function generateStarterGroove(
+  params: {
+    settings: LoopSettings;
+    variation: number;
+    keep_existing_chords?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<StarterGrooveResponse> {
+  return postJson<StarterGrooveResponse>("/api/starter-groove", params, signal);
 }
 
 export async function downloadLoopMidi(

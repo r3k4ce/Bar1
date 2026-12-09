@@ -3,6 +3,7 @@ import {
   getScalePitchClasses,
   isBlackKey,
   isPitchInScale,
+  pickRandomGenreKey,
   rootToPitchClass,
 } from "./scales";
 
@@ -65,5 +66,27 @@ describe("scales", () => {
     expect(isBlackKey(68)).toBe(true); // G#4
     expect(isBlackKey(70)).toBe(true); // A#4
     expect(isBlackKey(71)).toBe(false); // B4
+  });
+
+  it("picks a random root and genre-recommended mode without repeating the current pair", () => {
+    const roots = ["C", "D", "A"];
+    const modes = ["minor", "dorian"] as const;
+
+    for (const rngValue of [0, 0.25, 0.5, 0.75, 0.999]) {
+      const picked = pickRandomGenreKey(roots, modes, "C", "minor", () => rngValue);
+      expect(roots).toContain(picked.key_root);
+      expect(modes).toContain(picked.key_mode);
+      expect(`${picked.key_root}|${picked.key_mode}`).not.toBe("C|minor");
+    }
+
+    // Single-option and empty-mode edge cases degrade gracefully
+    expect(pickRandomGenreKey(["A"], ["minor"], "A", "minor", () => 0)).toEqual({
+      key_root: "A",
+      key_mode: "minor",
+    });
+    expect(pickRandomGenreKey(["D", "F"], [], "D", "dorian", () => 0)).toEqual({
+      key_root: "F",
+      key_mode: "dorian",
+    });
   });
 });

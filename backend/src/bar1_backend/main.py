@@ -103,6 +103,8 @@ from bar1_backend.schemas import (
     SaveArrangementRequest,
     SavedArrangement,
     SavedArrangementSummary,
+    StarterGrooveRequest,
+    StarterGrooveResponse,
     SuggestChordsRequest,
     SuggestChordsResponse,
     SuggestIdeasRequest,
@@ -113,6 +115,7 @@ from bar1_backend.schemas import (
     TransformChordsResponse,
     UsageStats,
 )
+from bar1_backend.starter import compose_starter_groove
 from bar1_backend.symbolic import compose_symbolic_track, resolve_effective_bars_chords
 from bar1_backend.theory import (
     apply_deterministic_transform,
@@ -1208,6 +1211,19 @@ def compose_track(request: ComposeTrackRequest) -> ComposeTrackResponse:
         chords_used=effective_chords,
         chords_auto_generated=chords_auto_generated,
     )
+
+
+@app.post("/api/starter-groove", response_model=StarterGrooveResponse)
+def starter_groove(request: StarterGrooveRequest) -> StarterGrooveResponse:
+    """Deterministically compose a curated song-starter groove for the selected genre."""
+    try:
+        return compose_starter_groove(
+            request.settings,
+            variation=request.variation,
+            keep_existing_chords=request.keep_existing_chords,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _ensure_openrouter_configured() -> None:

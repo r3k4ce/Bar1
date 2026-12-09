@@ -4,10 +4,13 @@ import {
   Drum,
   FolderOpen,
   HelpCircle,
+  Lock,
   Play,
+  RefreshCw,
   RotateCcw,
   Save,
   Square,
+  Unlock,
 } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { barsToBeats, formatBarBeat } from "../audio/scheduler";
@@ -36,6 +39,9 @@ export interface ToolbarProps {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  autoGrooveEnabled?: boolean;
+  keyLocked?: boolean;
+  isGeneratingStarter?: boolean;
   hasTracks: boolean;
   activeArrangementName?: string | null;
   isDirty?: boolean;
@@ -47,6 +53,9 @@ export interface ToolbarProps {
   onToggleDrums(): void;
   onChangeDrumVariation(variation: DrumVariation): void;
   onChangeDrumVolume(volume: number): void;
+  onToggleAutoGroove?(): void;
+  onToggleKeyLock?(): void;
+  onRegenerateStarter?(): void;
   onSave?(): void;
   onOpenLibrary?(): void;
   onExportFullMidi(): void;
@@ -160,6 +169,9 @@ export function Toolbar({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  autoGrooveEnabled = true,
+  keyLocked = false,
+  isGeneratingStarter = false,
   hasTracks,
   activeArrangementName = null,
   isDirty = false,
@@ -171,6 +183,9 @@ export function Toolbar({
   onToggleDrums,
   onChangeDrumVariation,
   onChangeDrumVolume,
+  onToggleAutoGroove,
+  onToggleKeyLock,
+  onRegenerateStarter,
   onSave,
   onOpenLibrary,
   onExportFullMidi,
@@ -473,6 +488,33 @@ export function Toolbar({
                 </option>
               ))}
             </SelectTrigger>
+            {onToggleKeyLock && (
+              <>
+                <span className="h-4 w-px bg-[#28282e]" aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-pressed={keyLocked}
+                  aria-label={keyLocked ? "Unlock key" : "Lock key"}
+                  title={
+                    keyLocked
+                      ? "Key locked — click to allow random keys on song starter"
+                      : "Key unlocked — song starter picks a random key; click to lock"
+                  }
+                  onClick={onToggleKeyLock}
+                  className={`inline-flex h-full w-[26px] items-center justify-center rounded-r-[5px] transition ${
+                    keyLocked
+                      ? "text-[var(--mc-orange)] hover:bg-[#232329]"
+                      : "text-[#8a8a94] hover:bg-[#232329] hover:text-[#e4e4e7]"
+                  }`}
+                >
+                  {keyLocked ? (
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Unlock className="h-3 w-3" aria-hidden="true" />
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -493,6 +535,51 @@ export function Toolbar({
             </option>
           ))}
         </ToolbarSelect>
+
+        {(onToggleAutoGroove || onRegenerateStarter) && (
+          <div className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1">
+            {onToggleAutoGroove && (
+              <button
+                type="button"
+                aria-pressed={autoGrooveEnabled}
+                title="Automatically populate a starter groove when selecting a genre"
+                onClick={onToggleAutoGroove}
+                className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                  autoGrooveEnabled
+                    ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
+                    : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    autoGrooveEnabled ? "bg-[var(--mc-green)]" : "bg-[#4a4a52]"
+                  }`}
+                  aria-hidden="true"
+                />
+                Auto-Groove
+              </button>
+            )}
+            {onRegenerateStarter && (
+              <button
+                type="button"
+                aria-label="Regenerate starter groove"
+                title={
+                  settings.genre === "auto"
+                    ? "Select a genre to regenerate a starter groove"
+                    : "Regenerate genre starter groove"
+                }
+                disabled={settings.genre === "auto" || isGeneratingStarter}
+                onClick={onRegenerateStarter}
+                className="inline-flex h-[22px] w-[24px] items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${isGeneratingStarter ? "animate-spin text-[var(--mc-orange)]" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+          </div>
+        )}
 
         <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
 

@@ -299,4 +299,69 @@ describe("Toolbar", () => {
     fireEvent.click(btn);
     expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
   });
+
+  it("renders Auto-Groove toggle and Regenerate starter button with proper disabled/active states", () => {
+    const onToggleAutoGroove = vi.fn();
+    const onRegenerateStarter = vi.fn();
+    const { props, rerender } = renderToolbar({
+      settings: { ...SETTINGS, genre: "auto" },
+      autoGrooveEnabled: true,
+      isGeneratingStarter: false,
+      onToggleAutoGroove,
+      onRegenerateStarter,
+    });
+
+    const toggle = screen.getByRole("button", { name: /Auto-Groove/i });
+    const regen = screen.getByRole("button", { name: "Regenerate starter groove" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(regen).toBeDisabled();
+
+    fireEvent.click(toggle);
+    expect(onToggleAutoGroove).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        settings={{ ...SETTINGS, genre: "lofi_neosoul" }}
+        autoGrooveEnabled={false}
+        isGeneratingStarter={false}
+        onToggleAutoGroove={onToggleAutoGroove}
+        onRegenerateStarter={onRegenerateStarter}
+      />,
+    );
+
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(regen).toBeEnabled();
+    fireEvent.click(regen);
+    expect(onRegenerateStarter).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        settings={{ ...SETTINGS, genre: "lofi_neosoul" }}
+        autoGrooveEnabled={true}
+        isGeneratingStarter={true}
+        onToggleAutoGroove={onToggleAutoGroove}
+        onRegenerateStarter={onRegenerateStarter}
+      />,
+    );
+    expect(regen).toBeDisabled();
+  });
+
+  it("renders Key Lock button with accessible state and toggles on click", () => {
+    const onToggleKeyLock = vi.fn();
+    const { props, rerender } = renderToolbar({
+      keyLocked: false,
+      onToggleKeyLock,
+    });
+
+    const lockBtn = screen.getByRole("button", { name: "Lock key" });
+    expect(lockBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(lockBtn);
+    expect(onToggleKeyLock).toHaveBeenCalledTimes(1);
+
+    rerender(<Toolbar {...props} keyLocked={true} onToggleKeyLock={onToggleKeyLock} />);
+    const unlockBtn = screen.getByRole("button", { name: "Unlock key" });
+    expect(unlockBtn).toHaveAttribute("aria-pressed", "true");
+  });
 });

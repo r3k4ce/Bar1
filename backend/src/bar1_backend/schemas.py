@@ -66,6 +66,7 @@ class TrackData(BaseModel):
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=1.0)
     locked_bars: list[int] = Field(default_factory=list)
+    is_starter: bool = False
 
     @field_validator("locked_bars", mode="before")
     @classmethod
@@ -197,6 +198,29 @@ class ComposeTrackResponse(TrackGenerationResponse):
 
     chords_used: list[str]
     chords_auto_generated: bool = False
+
+
+class StarterGrooveRequest(BaseModel):
+    """Request to deterministically compose a genre song-starter groove."""
+
+    settings: LoopSettings
+    variation: int = Field(default=0, ge=0)
+    keep_existing_chords: bool = False
+
+
+class StarterGrooveResponse(BaseModel):
+    """Auto-populated chord chart, starter tracks, and drum variation for a genre."""
+
+    genre_id: str
+    chords: list[str]
+    chord_title: str | None = None
+    chord_feeling: str | None = None
+    progression_id: str | None = None
+    roman_numerals: list[str] = Field(default_factory=list)
+    tracks: list[TrackData]
+    drum_variation: Literal["A", "B"]
+    starter_label: str
+    usage: UsageStats
 
 
 class ExportMidiRequest(BaseModel):

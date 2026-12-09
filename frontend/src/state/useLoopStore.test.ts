@@ -746,4 +746,87 @@ describe("useLoopStore", () => {
     });
     expect(result.current.tracks.every((t) => (t.locked_bars ?? []).length === 0)).toBe(true);
   });
+
+  it("persists autoGrooveEnabled (default true), tracks ownership on creative edits, and applies starter grooves atomically", () => {
+    const { result } = renderHook(() => useLoopStore());
+    expect(result.current.autoGrooveEnabled).toBe(true);
+
+    act(() => {
+      result.current.setAutoGrooveEnabled(false);
+    });
+    expect(result.current.autoGrooveEnabled).toBe(false);
+
+    // Survives resetLoop and rehydration
+    act(() => {
+      result.current.resetLoop();
+    });
+    expect(result.current.autoGrooveEnabled).toBe(false);
+
+    const { result: rehydrated } = renderHook(() => useLoopStore());
+    expect(rehydrated.current.autoGrooveEnabled).toBe(false);
+
+    const starterA: TrackData = { ...makeTrack("s1", "Starter Keys"), is_starter: true };
+    const starterB: TrackData = { ...makeTrack("s2", "Starter Bass"), is_starter: true };
+
+    act(() => {
+      result.current.applyStarterGroove({
+        tracks: [starterA, starterB],
+        chords: ["Am9", "Fmaj9", "Dm9", "E7alt"],
+        drumVariation: "B",
+        enableDrums: true,
+      });
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["s1", "s2"]);
+    expect(result.current.tracks.every((t) => t.is_starter === true)).toBe(true);
+    expect(result.current.settings.chords).toEqual(["Am9", "Fmaj9", "Dm9", "E7alt"]);
+    expect(result.current.drumVariation).toBe("B");
+    expect(result.current.drumsEnabled).toBe(true);
+
+    // Mute/solo/volume do NOT strip is_starter
+    act(() => {
+      result.current.toggleMute("s1");
+      result.current.toggleSolo("s1");
+      result.current.setVolume("s1", 0.5);
+    });
+    expect(result.current.tracks[0]?.is_starter).toBe(true);
+
+    // Creative edits (notes, rename, instrument, bar lock, duplicate) DO promote to user-owned
+    act(() => {
+      result.current.renameTrack("s1", "My Custom Keys");
+    });
+    expect(result.current.tracks[0]?.is_starter).toBeFalsy();
+
+    // Also test note edit promotion on s2, then revert or test applyStarterGroove preserves s1
+    const userTrack = makeTrack("u1", "User Lead");
+    act(() => {
+      result.current.addTrack(userTrack);
+      result.current.applyStarterGroove({
+        tracks: [{ ...makeTrack("s3", "New Starter Pad"), is_starter: true }],
+        drumVariation: "A",
+        enableDrums: true,
+      });
+    });
+    // s2 (still is_starter) was replaced; s1 (promoted) and u1 (user) were preserved; chords preserved when omitted
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["s3", "s1", "u1"]);
+    expect(result.current.settings.chords).toEqual(["Am9", "Fmaj9", "Dm9", "E7alt"]);
+    expect(result.current.drumVariation).toBe("A");
+  });
+
+  it("persists keyLocked (default false) and resets it back to false on resetLoop", () => {
+    const { result } = renderHook(() => useLoopStore());
+    expect(result.current.keyLocked).toBe(false);
+
+    act(() => {
+      result.current.setKeyLocked(true);
+    });
+    expect(result.current.keyLocked).toBe(true);
+
+    const { result: rehydrated } = renderHook(() => useLoopStore());
+    expect(rehydrated.current.keyLocked).toBe(true);
+
+    act(() => {
+      result.current.resetLoop();
+    });
+    expect(result.current.keyLocked).toBe(false);
+  });
 });

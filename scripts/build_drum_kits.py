@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import random
 import shutil
 import struct
 import subprocess
@@ -27,9 +26,29 @@ SAMPLE_RATE = 44100
 VIRTUOSITY_RAW = "https://raw.githubusercontent.com/sfzinstruments/virtuosity_drums/master/"
 VCSL_RAW = "https://raw.githubusercontent.com/sgossner/VCSL/master/"
 ORAMICS_RAW = "https://raw.githubusercontent.com/oramics/sampled/master/"
+TR808_FISCHER_RAW = "https://raw.githubusercontent.com/tidalcycles/sounds-tr808-fischer/master/"
+SWIRLY_RAW = "https://raw.githubusercontent.com/sfzinstruments/karoryfer.swirly-drums/master/"
 
 # (kit_id, voice) -> (source_repo, remote_path, duration_s, peak_db, extra_filters)
 DOWNLOAD_MAP: dict[tuple[str, str], tuple[str, str, float, float, str]] = {
+    # Roland TR-909 Detroit (Public Domain / Open Web Sample Collection via oramics/sampled)
+    ("tr909", "kick"): ("oramics", "DM/TR-909/Detroit/samples/kick.wav", 0.55, -1.5, ""),
+    ("tr909", "snare"): ("oramics", "DM/TR-909/Detroit/samples/snare.wav", 0.45, -1.5, "highpass=f=85"),
+    ("tr909", "clap"): ("oramics", "DM/TR-909/Detroit/samples/clap-1.wav", 0.45, -1.8, "highpass=f=180"),
+    ("tr909", "closed_hat"): ("oramics", "DM/TR-909/Detroit/samples/hihat-closed.wav", 0.24, -3.0, "highpass=f=300"),
+    ("tr909", "open_hat"): ("oramics", "DM/TR-909/Detroit/samples/hihat-open-1.wav", 0.95, -3.2, "highpass=f=280"),
+    ("tr909", "ride"): ("oramics", "DM/TR-909/Detroit/samples/ride.wav", 1.20, -3.5, "highpass=f=250"),
+    ("tr909", "crash"): ("oramics", "DM/TR-909/Detroit/samples/cymbal.wav", 1.40, -3.5, "highpass=f=220"),
+    ("tr909", "rim"): ("oramics", "DM/TR-909/Detroit/samples/rim.wav", 0.22, -2.5, "highpass=f=180"),
+    # Roland TR-808 (CC0 1.0 Michael Fischer set via tidalcycles/sounds-tr808-fischer)
+    ("tr808", "kick"): ("tr808_fischer", "bd8/BD2575.WAV", 0.85, -1.5, ""),
+    ("tr808", "snare"): ("tr808_fischer", "sd8/SD2550.WAV", 0.38, -1.5, "highpass=f=80"),
+    ("tr808", "clap"): ("tr808_fischer", "cp8/CP.WAV", 0.42, -1.8, "highpass=f=180"),
+    ("tr808", "closed_hat"): ("tr808_fischer", "ch8/CH.WAV", 0.22, -3.0, "highpass=f=350"),
+    ("tr808", "open_hat"): ("tr808_fischer", "oh8/OH50.WAV", 0.90, -3.2, "highpass=f=300"),
+    ("tr808", "rim"): ("tr808_fischer", "rs8/RS.WAV", 0.20, -2.5, "highpass=f=200"),
+    ("tr808", "cowbell"): ("tr808_fischer", "cb8/CB.WAV", 0.36, -2.5, "highpass=f=220"),
+    ("tr808", "perc"): ("tr808_fischer", "mc8/MC25.WAV", 0.40, -2.0, "highpass=f=80"),
     # LinnDrum LM-2 (Public Domain via oramics/sampled)
     ("linndrum", "kick"): ("oramics", "DM/LM-2/samples/kick.wav", 0.55, -1.0, ""),
     ("linndrum", "snare"): ("oramics", "DM/LM-2/samples/snare-m.wav", 0.55, -1.0, ""),
@@ -59,6 +78,8 @@ DOWNLOAD_MAP: dict[tuple[str, str], tuple[str, str, float, float, str]] = {
     ("jazz_brush", "ride_bell"): ("virtuosity", "Samples/oh/ride/oh_ride_bell_vl2_rr1.flac", 1.15, -3.5, "highpass=f=300"),
     ("jazz_brush", "pedal_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_pedal_vl2_rr1.flac", 0.28, -3.2, "highpass=f=300"),
     ("jazz_brush", "closed_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac", 0.28, -3.2, "highpass=f=300"),
+    ("jazz_brush", "brush_tap"): ("swirly", "Samples/snare_main/snare_hit_vl8_rr1_top.wav", 0.30, -2.8, "highpass=f=140"),
+    ("jazz_brush", "brush_swish"): ("swirly", "Samples/snare_flutter/flutter_rr1.wav", 0.55, -3.0, "highpass=f=160"),
     # World & Cinematic (CC0 1.0 via virtuosity_drums & VCSL)
     ("world_cinematic", "kick"): ("virtuosity", "Samples/kickmic/kick/kickmic_kick_snon_vl4_rr1.flac", 0.55, -1.0, ""),
     ("world_cinematic", "snare"): ("virtuosity", "Samples/snaremic/snare/snaremic_snare_center_vl10.flac", 0.55, -1.0, "highpass=f=90"),
@@ -73,7 +94,13 @@ DOWNLOAD_MAP: dict[tuple[str, str], tuple[str, str, float, float, str]] = {
 
 
 def _repo_base_url(repo: str) -> str:
-    return {"virtuosity": VIRTUOSITY_RAW, "vcsl": VCSL_RAW, "oramics": ORAMICS_RAW}[repo]
+    return {
+        "virtuosity": VIRTUOSITY_RAW,
+        "vcsl": VCSL_RAW,
+        "oramics": ORAMICS_RAW,
+        "tr808_fischer": TR808_FISCHER_RAW,
+        "swirly": SWIRLY_RAW,
+    }[repo]
 
 
 def download_all() -> None:
@@ -108,25 +135,6 @@ def _write_wav(path: Path, samples: list[float], peak_db: float = -1.0) -> None:
         wf.writeframes(bytes(pcm))
 
 
-def _metallic_osc(t: float, freqs: tuple[float, ...]) -> float:
-    return sum(1.0 if math.sin(2.0 * math.pi * f * t) >= 0.0 else -1.0 for f in freqs) / len(freqs)
-
-
-class _OnePoleHP:
-    def __init__(self, cutoff_hz: float) -> None:
-        rc = 1.0 / (2.0 * math.pi * cutoff_hz)
-        dt = 1.0 / SAMPLE_RATE
-        self.alpha = rc / (rc + dt)
-        self.prev_x = 0.0
-        self.prev_y = 0.0
-
-    def process(self, x: float) -> float:
-        y = self.alpha * (self.prev_y + x - self.prev_x)
-        self.prev_x = x
-        self.prev_y = y
-        return y
-
-
 class _OnePoleLP:
     def __init__(self, cutoff_hz: float) -> None:
         rc = 1.0 / (2.0 * math.pi * cutoff_hz)
@@ -141,212 +149,12 @@ class _OnePoleLP:
 
 
 def _synth_dsp_voices() -> dict[tuple[str, str], tuple[list[float], float]]:
-    """Deterministic analog/percussion synthesis for TR-909, TR-808, Jazz Brush & Amapiano Log Drum."""
-    rng = random.Random(20261205)
+    """Deterministic FM synthesis for the Amapiano Log Drum."""
     out: dict[tuple[str, str], tuple[list[float], float]] = {}
     sr = SAMPLE_RATE
 
     def n_samples(dur: float) -> int:
         return int(round(dur * sr))
-
-    # --- TR-909 ---
-    # Kick: fast punchy 190->51 Hz drop + transient click + warm soft-clip
-    kick909: list[float] = []
-    phase = 0.0
-    lp = _OnePoleLP(2400)
-    for i in range(n_samples(0.46)):
-        t = i / sr
-        f = 51.0 + 165.0 * math.exp(-t / 0.022) + 420.0 * math.exp(-t / 0.0028)
-        phase += 2.0 * math.pi * f / sr
-        body = math.sin(phase) * math.exp(-t / 0.145)
-        click = (rng.uniform(-1, 1) * 0.45 + math.sin(2 * math.pi * 2100 * t) * 0.6) * math.exp(-t / 0.003)
-        raw = math.tanh(1.6 * (body + click))
-        fade = min(1.0, (n_samples(0.46) - i) / 440.0)
-        kick909.append(lp.process(raw) * fade)
-    out[("tr909", "kick")] = (kick909, -1.0)
-
-    # 909 Snare: 185Hz + 340Hz bridged-T + crisp HP noise
-    snare909: list[float] = []
-    hp = _OnePoleHP(1600)
-    for i in range(n_samples(0.36)):
-        t = i / sr
-        tone = (
-            0.55 * math.sin(2 * math.pi * (182 + 90 * math.exp(-t / 0.012)) * t) * math.exp(-t / 0.065)
-            + 0.42 * math.sin(2 * math.pi * 332 * t) * math.exp(-t / 0.045)
-        )
-        noise = hp.process(rng.uniform(-1, 1)) * math.exp(-t / 0.095) * 0.95
-        snap = rng.uniform(-1, 1) * math.exp(-t / 0.005) * 0.4
-        fade = min(1.0, (n_samples(0.36) - i) / 440.0)
-        snare909.append(math.tanh(1.2 * (tone + noise + snap)) * fade)
-    out[("tr909", "snare")] = (snare909, -1.0)
-
-    # 909 Clap: 3 rapid bursts @ 0, 11ms, 22ms + bandpass reverb tail @ 32ms
-    clap909: list[float] = []
-    hp_c = _OnePoleHP(900)
-    lp_c = _OnePoleLP(5200)
-    for i in range(n_samples(0.42)):
-        t = i / sr
-        n = lp_c.process(hp_c.process(rng.uniform(-1, 1)))
-        env = 0.0
-        for d in (0.0, 0.011, 0.022):
-            if t >= d:
-                env += 0.75 * math.exp(-(t - d) / 0.0055)
-        if t >= 0.030:
-            env += 0.65 * math.exp(-(t - 0.030) / 0.095)
-        fade = min(1.0, (n_samples(0.42) - i) / 440.0)
-        clap909.append(math.tanh(1.3 * n * env) * fade)
-    out[("tr909", "clap")] = (clap909, -1.5)
-
-    # 909 Metallic hats, ride, crash
-    metal_freqs = (205.3, 304.4, 369.6, 522.7, 540.0, 800.0)
-    for voice, dur, decay, cutoff, noise_mix, pk in [
-        ("closed_hat", 0.22, 0.032, 6200, 0.45, -3.0),
-        ("open_hat", 0.85, 0.26, 5600, 0.40, -3.2),
-        ("ride", 1.25, 0.44, 4200, 0.25, -3.5),
-        ("crash", 1.45, 0.56, 3600, 0.55, -3.5),
-    ]:
-        buf: list[float] = []
-        hp_m = _OnePoleHP(cutoff)
-        hp_n = _OnePoleHP(cutoff * 0.7)
-        ns = n_samples(dur)
-        for i in range(ns):
-            t = i / sr
-            m = hp_m.process(_metallic_osc(t, metal_freqs))
-            w = hp_n.process(rng.uniform(-1, 1))
-            sig = ((1.0 - noise_mix) * m + noise_mix * w) * math.exp(-t / decay)
-            fade = min(1.0, (ns - i) / 440.0)
-            buf.append(sig * fade)
-        out[("tr909", voice)] = (buf, pk)
-
-    # 909 Rimshot
-    rim909: list[float] = []
-    hp_r = _OnePoleHP(350)
-    for i in range(n_samples(0.20)):
-        t = i / sr
-        sig = hp_r.process(
-            math.sin(2 * math.pi * 475 * t) * 0.7 * math.exp(-t / 0.012)
-            + math.sin(2 * math.pi * 1680 * t) * 0.5 * math.exp(-t / 0.006)
-        )
-        rim909.append(sig * min(1.0, (n_samples(0.20) - i) / 220.0))
-    out[("tr909", "rim")] = (rim909, -2.5)
-
-    # --- TR-808 ---
-    # 808 Kick: deep long-tail pitch drop settling on 49 Hz
-    kick808: list[float] = []
-    phase = 0.0
-    lp8 = _OnePoleLP(1800)
-    ns_k8 = n_samples(0.75)
-    for i in range(ns_k8):
-        t = i / sr
-        f = 49.0 + 135.0 * math.exp(-t / 0.018)
-        phase += 2.0 * math.pi * f / sr
-        body = math.sin(phase) * math.exp(-t / 0.31)
-        click = math.sin(2 * math.pi * 1400 * t) * math.exp(-t / 0.0025) * 0.32
-        fade = min(1.0, (ns_k8 - i) / 600.0)
-        kick808.append(lp8.process(math.tanh(1.25 * (body + click))) * fade)
-    out[("tr808", "kick")] = (kick808, -1.0)
-
-    # 808 Snare
-    snare808: list[float] = []
-    hp8 = _OnePoleHP(2200)
-    for i in range(n_samples(0.32)):
-        t = i / sr
-        tone = (
-            math.sin(2 * math.pi * 185 * t) * 0.65 * math.exp(-t / 0.052)
-            + math.sin(2 * math.pi * 330 * t) * 0.45 * math.exp(-t / 0.038)
-        )
-        noise = hp8.process(rng.uniform(-1, 1)) * math.exp(-t / 0.080) * 0.90
-        fade = min(1.0, (n_samples(0.32) - i) / 440.0)
-        snare808.append(math.tanh(1.15 * (tone + noise)) * fade)
-    out[("tr808", "snare")] = (snare808, -1.0)
-
-    # 808 Clap
-    clap808: list[float] = []
-    hp_c8 = _OnePoleHP(1050)
-    lp_c8 = _OnePoleLP(4400)
-    for i in range(n_samples(0.40)):
-        t = i / sr
-        n = lp_c8.process(hp_c8.process(rng.uniform(-1, 1)))
-        env = 0.0
-        for d in (0.0, 0.010, 0.020, 0.030):
-            if t >= d:
-                env += 0.68 * math.exp(-(t - d) / 0.0045)
-        if t >= 0.032:
-            env += 0.58 * math.exp(-(t - 0.032) / 0.085)
-        clap808.append(n * env * min(1.0, (n_samples(0.40) - i) / 440.0))
-    out[("tr808", "clap")] = (clap808, -1.5)
-
-    # 808 Hats
-    for voice, dur, decay, cutoff, pk in [
-        ("closed_hat", 0.20, 0.028, 7200, -3.0),
-        ("open_hat", 0.85, 0.25, 6500, -3.2),
-    ]:
-        buf = []
-        hp_h8 = _OnePoleHP(cutoff)
-        ns = n_samples(dur)
-        for i in range(ns):
-            t = i / sr
-            sig = hp_h8.process(_metallic_osc(t, metal_freqs)) * math.exp(-t / decay)
-            buf.append(sig * min(1.0, (ns - i) / 440.0))
-        out[("tr808", voice)] = (buf, pk)
-
-    # 808 Cowbell (540 + 800 Hz square waves bandpassed)
-    cow: list[float] = []
-    lp_cw = _OnePoleLP(2600)
-    hp_cw = _OnePoleHP(450)
-    for i in range(n_samples(0.34)):
-        t = i / sr
-        sq = (1.0 if math.sin(2 * math.pi * 540 * t) >= 0 else -1.0) + (
-            1.0 if math.sin(2 * math.pi * 800 * t) >= 0 else -1.0
-        )
-        env = 0.7 * math.exp(-t / 0.018) + 0.35 * math.exp(-t / 0.095)
-        cow.append(lp_cw.process(hp_cw.process(sq * 0.5)) * env * min(1.0, (n_samples(0.34) - i) / 300.0))
-    out[("tr808", "cowbell")] = (cow, -2.5)
-
-    # 808 Rimshot / Clave
-    rim808: list[float] = []
-    for i in range(n_samples(0.20)):
-        t = i / sr
-        sig = (
-            math.sin(2 * math.pi * 1690 * t) * 0.65 * math.exp(-t / 0.008)
-            + math.sin(2 * math.pi * 515 * t) * 0.55 * math.exp(-t / 0.014)
-        )
-        rim808.append(sig * min(1.0, (n_samples(0.20) - i) / 220.0))
-    out[("tr808", "rim")] = (rim808, -2.5)
-
-    # 808 Perc (classic tuned 808 tom/conga)
-    perc808: list[float] = []
-    phase = 0.0
-    for i in range(n_samples(0.36)):
-        t = i / sr
-        f = 155.0 + 95.0 * math.exp(-t / 0.014)
-        phase += 2.0 * math.pi * f / sr
-        sig = math.sin(phase) * math.exp(-t / 0.11)
-        perc808.append(sig * min(1.0, (n_samples(0.36) - i) / 300.0))
-    out[("tr808", "perc")] = (perc808, -2.0)
-
-    # --- Jazz Brush Tap & Swish (filtered wire brush envelope synthesis) ---
-    btap: list[float] = []
-    hp_bt = _OnePoleHP(1800)
-    lp_bt = _OnePoleLP(8500)
-    for i in range(n_samples(0.24)):
-        t = i / sr
-        n = lp_bt.process(hp_bt.process(rng.uniform(-1, 1)))
-        head = math.sin(2 * math.pi * 195 * t) * 0.18 * math.exp(-t / 0.022)
-        btap.append((n * math.exp(-t / 0.042) + head) * min(1.0, (n_samples(0.24) - i) / 240.0))
-    out[("jazz_brush", "brush_tap")] = (btap, -3.0)
-
-    bswish: list[float] = []
-    hp_bs = _OnePoleHP(2200)
-    lp_bs = _OnePoleLP(7800)
-    ns_sw = n_samples(0.38)
-    for i in range(ns_sw):
-        t = i / sr
-        n = lp_bs.process(hp_bs.process(rng.uniform(-1, 1)))
-        # Soft brush sweep: smooth attack cresting around 45ms then airy tail
-        env = (1.0 - math.exp(-t / 0.025)) * math.exp(-max(0.0, t - 0.025) / 0.115)
-        bswish.append(n * env * min(1.0, (ns_sw - i) / 400.0))
-    out[("jazz_brush", "brush_swish")] = (bswish, -3.2)
 
     # --- World / Amapiano Log Drum (FM wooden knock + warm 110 Hz body) ---
     log_drum: list[float] = []
@@ -432,14 +240,14 @@ All drum one-shot samples in `frontend/public/drums/` are mono 44.1 kHz 16-bit P
 ## Per-Kit Provenance
 
 ### `tr909`
-- **Source:** Original deterministic analog-circuit DSP synthesis generated by `scripts/build_drum_kits.py`.
+- **Source:** `oramics/sampled` TR-909 Detroit (`https://github.com/oramics/sampled/tree/master/DM/TR-909/Detroit`), hardware Roland TR-909 recorded via API & Neve.
 - **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `ride`, `crash`, `rim`.
-- **License:** CC0 1.0 Universal (Original Bar1 DSP assets).
+- **License:** Public Domain / Open Sample Collection (per `oramics/sampled` repository README).
 
 ### `tr808`
-- **Source:** Original deterministic analog-circuit DSP synthesis generated by `scripts/build_drum_kits.py`.
+- **Source:** Michael Fischer (Technopolis) TR-808 Sample Set (`https://github.com/tidalcycles/sounds-tr808-fischer`).
 - **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `rim`, `cowbell`, `perc`.
-- **License:** CC0 1.0 Universal (Original Bar1 DSP assets).
+- **License:** CC0 1.0 Universal (Public Domain).
 
 ### `linndrum`
 - **Source:** `oramics/sampled` LinnDrum LM-2 (`https://github.com/oramics/sampled/tree/master/DM/LM-2`), mirrored from `http://machines.hyperreal.org/manufacturers/Linn/LinnDrum/`.
@@ -452,7 +260,9 @@ All drum one-shot samples in `frontend/public/drums/` are mono 44.1 kHz 16-bit P
 - **License:** CC0 1.0 Universal (Public Domain).
 
 ### `jazz_brush`
-- **Source:** Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`) for `kick`, `snare`, `rim`, `ride`, `ride_bell`, `pedal_hat`, `closed_hat`; Original Bar1 CC0 DSP synthesis in `scripts/build_drum_kits.py` for `brush_tap` and `brush_swish`.
+- **Source:**
+  - Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`): `kick`, `snare`, `rim`, `ride`, `ride_bell`, `pedal_hat`, `closed_hat` (CC0 1.0).
+  - Swirly Drums by Karoryfer Samples (`https://github.com/sfzinstruments/karoryfer.swirly-drums`): `brush_tap`, `brush_swish` (CC0 1.0).
 - **License:** CC0 1.0 Universal.
 
 ### `world_cinematic`

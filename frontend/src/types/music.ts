@@ -90,6 +90,7 @@ export interface TrackData {
   solo: boolean;
   volume: number;
   locked_bars?: number[];
+  is_starter?: boolean;
 }
 
 export interface LoopSettings {
@@ -229,6 +230,19 @@ export interface TrackGenerationResponse {
 export interface ComposeTrackResponse extends TrackGenerationResponse {
   chords_used: string[];
   chords_auto_generated: boolean;
+}
+
+export interface StarterGrooveResponse {
+  genre_id: string;
+  chords: string[];
+  chord_title?: string | null;
+  chord_feeling?: string | null;
+  progression_id?: string | null;
+  roman_numerals?: string[];
+  tracks: TrackData[];
+  drum_variation: DrumVariation;
+  starter_label: string;
+  usage: UsageStats;
 }
 
 export interface AppConfig {

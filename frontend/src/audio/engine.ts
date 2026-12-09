@@ -487,7 +487,14 @@ export class LoopAudioEngine {
           now,
           windowStartTime + beatsToSeconds(hit.offsetBeats, this.state.bpm) + hit.offsetMs / 1000,
         );
-        this.drumEngine.triggerHit(preset.kitId, preset.fxPreset, hit, hitTime, this.state.bpm);
+        this.drumEngine.triggerHit(
+          preset.kitId,
+          preset.fxPreset,
+          hit,
+          hitTime,
+          this.state.bpm,
+          preset.genreId,
+        );
       }
     }
 

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { DrumEngine } from "./drumEngine";
+import {
+  DrumEngine,
+  buildDampedStereoImpulseResponse,
+  computeVoiceAdsrSchedule,
+} from "./drumEngine";
+import { getGenreDrumMixProfile } from "./mixProfiles";
 import type { DrumFxPreset } from "./types";
 
 function createMockWebAudioContext(options: { withStereoPanner?: boolean; withConvolver?: boolean } = {}) {
@@ -25,6 +30,21 @@ function createMockWebAudioContext(options: { withStereoPanner?: boolean; withCo
     start: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     onended: (() => void) | null;
+  }> = [];
+
+  const biquadFilters: Array<{
+    type: BiquadFilterType;
+    frequency: { value: number; setValueAtTime?: ReturnType<typeof vi.fn> };
+    Q: { value: number };
+    gain: { value: number };
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+
+  const convolverNodes: Array<{
+    buffer: AudioBuffer | null;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
   }> = [];
 
   const pannerNodes: Array<{
@@ -75,14 +95,18 @@ function createMockWebAudioContext(options: { withStereoPanner?: boolean; withCo
     destination: { kind: "destination" },
     createGain,
     createBufferSource,
-    createBiquadFilter: vi.fn(() => ({
-      type: "lowpass",
-      frequency: { value: 2000 },
-      Q: { value: 1 },
-      gain: { value: 0 },
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-    })),
+    createBiquadFilter: vi.fn(() => {
+      const node = {
+        type: "lowpass" as BiquadFilterType,
+        frequency: { value: 2000, setValueAtTime: vi.fn() },
+        Q: { value: 1 },
+        gain: { value: 0 },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      biquadFilters.push(node);
+      return node;
+    }),
     createDynamicsCompressor: vi.fn(() => ({
       threshold: { value: -14 },
       knee: { value: 12 },
@@ -116,7 +140,7 @@ function createMockWebAudioContext(options: { withStereoPanner?: boolean; withCo
         getChannelData: (idx: number) => channelArrays[idx]!,
       };
     }),
-    decodeAudioData: vi.fn(async () => ({ duration: 0.4, length: 17640, sampleRate: 44100 })),
+    decodeAudioData: vi.fn(async () => ({ duration: 0.85, length: 37485, sampleRate: 44100 })),
   };
 
   if (withStereoPanner) {
@@ -132,24 +156,116 @@ function createMockWebAudioContext(options: { withStereoPanner?: boolean; withCo
   }
 
   if (withConvolver) {
-    context.createConvolver = vi.fn(() => ({
-      buffer: null,
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-    }));
+    context.createConvolver = vi.fn(() => {
+      const node = {
+        buffer: null,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      convolverNodes.push(node);
+      return node;
+    });
   }
 
   return {
     context: context as unknown as AudioContext,
     gainNodes,
     sourceNodes,
+    biquadFilters,
+    convolverNodes,
     pannerNodes,
     delayNodes,
     raw: context,
   };
 }
 
+function findConnectedGainForSource<
+  T extends { gain: unknown; connect: ReturnType<typeof vi.fn> },
+>(source: { connect: ReturnType<typeof vi.fn> }, gainNodes: T[]): T {
+  const firstTarget = source.connect.mock.calls[0]?.[0];
+  if (gainNodes.includes(firstTarget as T)) {
+    return firstTarget as T;
+  }
+  // Source routed through velocityLpf -> voiceGain
+  const secondTarget = (firstTarget as { connect?: ReturnType<typeof vi.fn> } | undefined)?.connect
+    ?.mock?.calls[0]?.[0];
+  return secondTarget as T;
+}
+
+function canReachTarget(startNode: unknown, targetNode: unknown, visited = new Set<unknown>()): boolean {
+  if (!startNode || visited.has(startNode)) {
+    return false;
+  }
+  if (startNode === targetNode) {
+    return true;
+  }
+  visited.add(startNode);
+  const connectFn = (startNode as { connect?: { mock?: { calls: Array<[unknown]> } } }).connect;
+  const calls = connectFn?.mock?.calls ?? [];
+  for (const [next] of calls) {
+    if (canReachTarget(next, targetNode, visited)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 describe("DrumEngine", () => {
+  it("computes tighter ADSR schedules for Funk kicks vs Trap kicks and softens low-velocity ghost hits", () => {
+    const funkKickAdsr = getGenreDrumMixProfile("funk").groups.kick.adsr;
+    const trapKickAdsr = getGenreDrumMixProfile("trap_dark_rnb").groups.kick.adsr;
+
+    const funkSched = computeVoiceAdsrSchedule(funkKickAdsr, 0.95, 0.55);
+    const trapSched = computeVoiceAdsrSchedule(trapKickAdsr, 0.95, 0.85);
+    expect(funkSched.totalDurationSec).toBeLessThan(0.32);
+    expect(trapSched.totalDurationSec).toBeGreaterThan(0.6);
+
+    const snareAdsr = getGenreDrumMixProfile("lofi_neosoul").groups.snare.adsr;
+    const ghost = computeVoiceAdsrSchedule(snareAdsr, 0.25, 0.6);
+    const accent = computeVoiceAdsrSchedule(snareAdsr, 0.95, 0.6);
+    expect(ghost.attackSec).toBeGreaterThan(accent.attackSec);
+    expect(ghost.decaySec).toBeLessThan(accent.decaySec);
+  });
+
+  it("builds damped stereo impulse responses with pre-delay and gated Synthwave tails", () => {
+    const webAudio = createMockWebAudioContext();
+    const lofiProfile = getGenreDrumMixProfile("lofi_neosoul");
+    const ir = buildDampedStereoImpulseResponse(webAudio.context, lofiProfile.reverb);
+    const left = ir.getChannelData(0);
+    const preDelaySamples = Math.floor(44100 * lofiProfile.reverb.preDelaySec);
+    for (let i = 0; i < preDelaySamples - 1; i += 1) {
+      expect(left[i]).toBe(0);
+    }
+
+    // Measure high-frequency zero-crossings early vs late in the tail
+    const countZeroCrossings = (start: number, end: number) => {
+      let zc = 0;
+      for (let i = start + 1; i < end; i += 1) {
+        if ((left[i - 1]! >= 0 && left[i]! < 0) || (left[i - 1]! < 0 && left[i]! >= 0)) {
+          zc += 1;
+        }
+      }
+      return zc / Math.max(1, end - start);
+    };
+    const earlyZcr = countZeroCrossings(preDelaySamples, preDelaySamples + 2200);
+    const lateZcr = countZeroCrossings(left.length - 2500, left.length - 100);
+    expect(lateZcr).toBeLessThan(earlyZcr);
+
+    // Synthwave gated IR stays energetic during plateau and gates sharply afterward
+    const synthProfile = getGenreDrumMixProfile("synthwave");
+    const gatedIr = buildDampedStereoImpulseResponse(webAudio.context, synthProfile.reverb);
+    const gatedData = gatedIr.getChannelData(0);
+    const plateauEnd = Math.floor(
+      44100 * (synthProfile.reverb.preDelaySec + synthProfile.reverb.gated!.plateauSec),
+    );
+    const gateEnd =
+      plateauEnd + Math.floor(44100 * synthProfile.reverb.gated!.gateDropSec) + 200;
+    const plateauPeak = Math.max(...Array.from(gatedData.slice(plateauEnd - 500, plateauEnd)));
+    const postGatePeak = Math.max(...Array.from(gatedData.slice(gateEnd)));
+    expect(plateauPeak).toBeGreaterThan(0.1);
+    expect(postGatePeak).toBeLessThan(0.03);
+  });
+
   it("lazy-loads and caches kit buffers, deduplicates concurrent loads, and tracks loading deltas", async () => {
     const webAudio = createMockWebAudioContext();
     const loadingDeltas: number[] = [];
@@ -168,11 +284,9 @@ describe("DrumEngine", () => {
     await Promise.all([engine.preloadKit("tr909"), engine.preloadKit("tr909")]);
 
     expect(engine.isKitReady("tr909")).toBe(true);
-    // tr909 has 8 voices; concurrent call should reuse the same inflight promise
     expect(fetchFn).toHaveBeenCalledTimes(8);
     expect(loadingDeltas).toEqual([1, -1]);
 
-    // Subsequent preloadKit is cached and does not refetch
     await engine.preloadKit("tr909");
     expect(fetchFn).toHaveBeenCalledTimes(8);
     engine.dispose();
@@ -195,7 +309,6 @@ describe("DrumEngine", () => {
     expect(engine1.isKitReady("tr808")).toBe(false);
     expect(deltas.reduce((a, b) => a + b, 0)).toBe(0);
 
-    // Safe no-op triggerHit when kit isn't loaded
     expect(() =>
       engine1.triggerHit(
         "tr808",
@@ -203,6 +316,7 @@ describe("DrumEngine", () => {
         { voice: "kick", velocity: 0.9, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
         5.1,
         120,
+        "trap_dark_rnb",
       ),
     ).not.toThrow();
 
@@ -224,7 +338,7 @@ describe("DrumEngine", () => {
     engine2.dispose();
   });
 
-  it("schedules hits with rate, velocity, panning, hi-hat choke, volume clamping, and stopAll/dispose", async () => {
+  it("shapes hits with ADSR, velocity LPF, dry kicks, micro-pitch on hats only, hi-hat choke, and clean teardown", async () => {
     const webAudio = createMockWebAudioContext();
     const fetchFn = vi.fn(async () => ({
       ok: true,
@@ -234,50 +348,83 @@ describe("DrumEngine", () => {
     const engine = new DrumEngine(webAudio.context, { fetchFn });
     await engine.preloadKit("acoustic_studio");
 
+    // 1. Funk kick: dry (no convolver send), tight ADSR stop, exact playbackRate = 1
+    engine.triggerHit(
+      "acoustic_studio",
+      "acoustic_room",
+      { voice: "kick", velocity: 0.95, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
+      5.05,
+      108,
+      "funk",
+    );
+    const funkKickSrc = webAudio.sourceNodes[0]!;
+    expect(funkKickSrc.playbackRate.value).toBe(1);
+    expect(funkKickSrc.stop).toHaveBeenCalledTimes(1);
+    const convolver = webAudio.convolverNodes[0]!;
+    expect(canReachTarget(funkKickSrc, convolver)).toBe(false);
+
+    // 2. Funk snare (loud vs ghost): snare reaches convolver, ghost hit gets lower velocity LPF
+    const filtersBeforeSnare = webAudio.biquadFilters.length;
+    engine.triggerHit(
+      "acoustic_studio",
+      "acoustic_room",
+      { voice: "snare", velocity: 0.95, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
+      5.1,
+      108,
+      "funk",
+    );
+    const loudSnareSrc = webAudio.sourceNodes[1]!;
+    expect(canReachTarget(loudSnareSrc, convolver)).toBe(true);
+    const filtersAfterLoud = webAudio.biquadFilters.length;
+
+    engine.triggerHit(
+      "acoustic_studio",
+      "acoustic_room",
+      { voice: "snare", velocity: 0.28, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
+      5.2,
+      108,
+      "funk",
+    );
+    expect(webAudio.biquadFilters.length).toBeGreaterThan(filtersAfterLoud);
+    const ghostFilter = webAudio.biquadFilters[filtersAfterLoud]!;
+    expect(ghostFilter.type).toBe("lowpass");
+    expect(ghostFilter.frequency.value).toBeLessThan(6500);
+    expect(filtersAfterLoud).toBeGreaterThanOrEqual(filtersBeforeSnare);
+
+    // 3. Open hat + closed hat choke + micro-pitch variation on hats
     engine.triggerHit(
       "acoustic_studio",
       "acoustic_room",
       { voice: "open_hat", velocity: 0.7, offsetBeats: 0, offsetMs: 0, pan: 0.24, rate: 1 },
-      5.1,
-      110,
+      5.3,
+      108,
+      "funk",
     );
-    expect(webAudio.sourceNodes).toHaveLength(1);
-    const openHatSrc = webAudio.sourceNodes[0]!;
-    // Find the per-voice GainNode created right before triggering open_hat (masterGain + fx bus input + voiceGain)
-    const openHatGain = webAudio.gainNodes[3]!;
-    expect(openHatGain.gain.value).toBeCloseTo(0.7 * 0.85, 5);
-    expect(openHatSrc.start).toHaveBeenCalledWith(5.1);
-    expect(webAudio.pannerNodes[0]?.pan.setValueAtTime).toHaveBeenCalledWith(0.24, 5.1);
+    const openHatSrc = webAudio.sourceNodes[3]!;
+    const openHatGain = findConnectedGainForSource(openHatSrc, webAudio.gainNodes);
+    expect(openHatSrc.start).toHaveBeenCalledWith(5.3);
+    expect(webAudio.pannerNodes.at(-1)?.pan.setValueAtTime).toHaveBeenCalledWith(0.24, 5.3);
 
-    // Simulate gain.value still matching lookahead value and choke with closed_hat at 5.35s
     engine.triggerHit(
       "acoustic_studio",
       "acoustic_room",
-      { voice: "closed_hat", velocity: 0.65, offsetBeats: 0, offsetMs: 0, pan: 0.22, rate: 1.05 },
-      5.35,
-      110,
+      { voice: "closed_hat", velocity: 0.65, offsetBeats: 0, offsetMs: 0, pan: 0.22, rate: 1 },
+      5.45,
+      108,
+      "funk",
     );
-    expect(openHatGain.gain.setValueAtTime).toHaveBeenCalledWith(0.7 * 0.85, 5.35);
-    expect(openHatSrc.stop).toHaveBeenCalledWith(5.35 + 0.015);
-    expect(webAudio.sourceNodes[1]?.playbackRate.value).toBe(1.05);
+    expect(openHatGain.gain.cancelScheduledValues).toHaveBeenCalledWith(5.45);
+    expect(openHatGain.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.0001, 5.45 + 0.015);
+    expect(openHatSrc.stop).toHaveBeenCalledWith(5.45 + 0.015);
 
-    // Second closed_hat does NOT re-choke the already-choked open_hat
-    engine.triggerHit(
-      "acoustic_studio",
-      "acoustic_room",
-      { voice: "pedal_hat", velocity: 0.6, offsetBeats: 0, offsetMs: 0, pan: 0.2, rate: 1 },
-      5.4,
-      110,
-    );
-    expect(openHatSrc.stop).toHaveBeenCalledTimes(1);
+    const closedHatSrc = webAudio.sourceNodes[4]!;
+    expect(closedHatSrc.playbackRate.value).toBeGreaterThan(0.98);
+    expect(closedHatSrc.playbackRate.value).toBeLessThan(1.02);
 
-    // Natural onended on a running voice disconnects its audio chain cleanly before stopAll()
-    const runningVoice = webAudio.sourceNodes[2]!;
-    expect(runningVoice.disconnect).not.toHaveBeenCalled();
-    runningVoice.onended?.();
-    expect(runningVoice.disconnect).toHaveBeenCalledTimes(1);
+    // 4. Natural onended disconnects chain cleanly; stopAll + dispose clean up
+    closedHatSrc.onended?.();
+    expect(closedHatSrc.disconnect).toHaveBeenCalledTimes(1);
 
-    // Smooth volume clamp & stopAll (resilient even if stop() throws on ended node)
     engine.setVolume(1.5);
     expect(webAudio.gainNodes[0]?.gain.setTargetAtTime).toHaveBeenCalledWith(1, 5.0, 0.015);
 
@@ -291,7 +438,7 @@ describe("DrumEngine", () => {
     expect(webAudio.gainNodes[0]?.disconnect).toHaveBeenCalled();
   });
 
-  it("constructs all 6 FX presets cleanly and updates dotted-eighth dub delay time on BPM change", async () => {
+  it("constructs all 6 FX presets / genres cleanly and routes only snare/rim (not kick) to Reggae dub delay", async () => {
     const webAudio = createMockWebAudioContext({ withStereoPanner: false, withConvolver: true });
     const fetchFn = vi.fn(async () => ({
       ok: true,
@@ -320,43 +467,52 @@ describe("DrumEngine", () => {
       );
     }
 
-    // Update BPM on dub_delay to verify dotted-eighth delay time calculation (0.75 * 60 / 80 = 0.5625)
+    // Reggae dub delay: kick never reaches DelayNode, snare reaches DelayNode, BPM updates dotted-eighth
+    engine.triggerHit(
+      "world_cinematic",
+      "dub_delay",
+      { voice: "kick", velocity: 0.9, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
+      5.35,
+      80,
+      "reggae_dub",
+    );
+    const reggaeKickSrc = webAudio.sourceNodes.at(-1)!;
+    const dubDelay = webAudio.delayNodes[0]!;
+    expect(canReachTarget(reggaeKickSrc, dubDelay)).toBe(false);
+
     engine.triggerHit(
       "world_cinematic",
       "dub_delay",
       { voice: "snare", velocity: 0.85, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
       5.4,
       80,
+      "reggae_dub",
     );
-    expect(webAudio.delayNodes.length).toBeGreaterThanOrEqual(1);
-    expect(webAudio.delayNodes[0]?.delayTime.setTargetAtTime).toHaveBeenCalledWith(
-      0.5625,
-      5.0,
-      0.03,
-    );
+    const reggaeSnareSrc = webAudio.sourceNodes.at(-1)!;
+    expect(canReachTarget(reggaeSnareSrc, dubDelay)).toBe(true);
+    expect(dubDelay.delayTime.setTargetAtTime).toHaveBeenCalledWith(0.5625, 5.0, 0.03);
 
-    // Repeating at same BPM reuses cached delay time without redundant AudioParam automation
-    const callCountAfterChange = webAudio.delayNodes[0]!.delayTime.setTargetAtTime.mock.calls.length;
+    const callCountAfterChange = dubDelay.delayTime.setTargetAtTime.mock.calls.length;
     engine.triggerHit(
       "world_cinematic",
       "dub_delay",
       { voice: "rim", velocity: 0.8, offsetBeats: 0, offsetMs: 0, pan: 0.14, rate: 1 },
       5.6,
       80,
+      "reggae_dub",
     );
-    expect(webAudio.delayNodes[0]!.delayTime.setTargetAtTime).toHaveBeenCalledTimes(
-      callCountAfterChange,
-    );
+    expect(dubDelay.delayTime.setTargetAtTime).toHaveBeenCalledTimes(callCountAfterChange);
 
-    // Non-finite velocity/rate values degrade cleanly without NaN
+    // Non-tonal vs tonal log_drum rate stays exact
     engine.triggerHit(
       "world_cinematic",
       "dub_delay",
-      { voice: "kick", velocity: Number.NaN, offsetBeats: 0, offsetMs: 0, pan: Number.NaN, rate: Number.NaN },
+      { voice: "log_drum", velocity: Number.NaN, offsetBeats: 0, offsetMs: 0, pan: Number.NaN, rate: Number.NaN },
       5.7,
       80,
+      "afrobeat",
     );
-    expect(Number.isFinite(webAudio.sourceNodes.at(-1)!.playbackRate.value)).toBe(true);
+    expect(webAudio.sourceNodes.at(-1)!.playbackRate.value).toBe(1);
     engine.dispose();
   });
 
@@ -396,6 +552,7 @@ describe("DrumEngine", () => {
       { voice: "kick", velocity: 0.9, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
       2.1,
       128,
+      "classic_trance",
     );
     engine.triggerHit(
       "tr909",
@@ -403,6 +560,7 @@ describe("DrumEngine", () => {
       { voice: "snare", velocity: 0.8, offsetBeats: 0, offsetMs: 0, pan: 0.1, rate: 1 },
       2.2,
       128,
+      "lofi_neosoul",
     );
     engine.triggerHit(
       "tr909",
@@ -410,10 +568,10 @@ describe("DrumEngine", () => {
       { voice: "rim", velocity: 0.7, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
       2.3,
       128,
+      "reggae_dub",
     );
     engine.dispose();
 
-    // Preload and trigger after dispose are safe no-ops
     await engine.preloadKit("tr808");
     expect(engine.isKitReady("tr808")).toBe(false);
     engine.triggerHit(

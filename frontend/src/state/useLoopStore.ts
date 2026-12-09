@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: LoopSettings = {
 
 export interface PersistedLoopState {
   settings: LoopSettings;
+  autoGrooveEnabled: boolean;
+  keyLocked: boolean;
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
@@ -49,6 +51,8 @@ interface LoopStoreState {
 
 const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   settings: DEFAULT_SETTINGS,
+  autoGrooveEnabled: true,
+  keyLocked: false,
   drumsEnabled: false,
   drumVariation: "A",
   drumVolume: DEFAULT_DRUM_VOLUME,
@@ -155,6 +159,9 @@ function loadInitialState(): PersistedLoopState {
     }
     return {
       settings: mergedSettings,
+      autoGrooveEnabled:
+        typeof parsed.autoGrooveEnabled === "boolean" ? parsed.autoGrooveEnabled : true,
+      keyLocked: Boolean(parsed.keyLocked),
       drumsEnabled: Boolean(parsed.drumsEnabled),
       drumVariation: normalizeDrumVariation(parsed.drumVariation),
       drumVolume: clampDrumVolume(parsed.drumVolume),
@@ -240,17 +247,28 @@ function removeTrackUndo(
   return { undoStacks: nextStacks, undoByTrackId: nextUndoByTrackId };
 }
 
+function asUserOwnedTrack(track: TrackData): TrackData {
+  if (!track.is_starter) {
+    return track;
+  }
+  const { is_starter: _omitted, ...rest } = track;
+  void _omitted;
+  return rest;
+}
+
 function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData {
   const normalizedLocks = normalizeLockedBars(existing.locked_bars, incoming.bars);
-  return withLockedBars(
-    {
-      ...incoming,
-      id: existing.id,
-      muted: existing.muted,
-      solo: existing.solo,
-      volume: existing.volume,
-    },
-    normalizedLocks,
+  return asUserOwnedTrack(
+    withLockedBars(
+      {
+        ...incoming,
+        id: existing.id,
+        muted: existing.muted,
+        solo: existing.solo,
+        volume: existing.volume,
+      },
+      normalizedLocks,
+    ),
   );
 }
 
@@ -267,15 +285,17 @@ function buildDuplicatedTrack(source: TrackData, existingTracks: readonly TrackD
       ? crypto.randomUUID().slice(0, 8)
       : `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const normalizedLocks = normalizeLockedBars(source.locked_bars, source.bars);
-  return withLockedBars(
-    {
-      ...source,
-      id: `track-${suffix}`,
-      name: candidate,
-      solo: false,
-      notes: source.notes.map((n) => ({ ...n })),
-    },
-    normalizedLocks,
+  return asUserOwnedTrack(
+    withLockedBars(
+      {
+        ...source,
+        id: `track-${suffix}`,
+        name: candidate,
+        solo: false,
+        notes: source.notes.map((n) => ({ ...n })),
+      },
+      normalizedLocks,
+    ),
   );
 }
 
@@ -349,6 +369,67 @@ export function useLoopStore() {
     [updatePersisted],
   );
 
+  const setAutoGrooveEnabled = useCallback(
+    (enabled: boolean) => {
+      updatePersisted((prev) => ({ ...prev, autoGrooveEnabled: enabled }));
+    },
+    [updatePersisted],
+  );
+
+  const setKeyLocked = useCallback(
+    (locked: boolean) => {
+      updatePersisted((prev) => ({ ...prev, keyLocked: locked }));
+    },
+    [updatePersisted],
+  );
+
+  const applyStarterGroove = useCallback(
+    (payload: {
+      tracks: TrackData[];
+      chords?: string[];
+      drumVariation: DrumVariation;
+      enableDrums: boolean;
+    }) => {
+      setStoreState((prev) => {
+        const preservedTracks: TrackData[] = [];
+        let nextUndoStacks = prev.undoStacks;
+        let nextUndoByTrackId = prev.persisted.undoByTrackId;
+
+        for (const existing of prev.persisted.tracks) {
+          if (existing.is_starter) {
+            const cleared = removeTrackUndo(nextUndoStacks, nextUndoByTrackId, existing.id);
+            nextUndoStacks = cleared.undoStacks;
+            nextUndoByTrackId = cleared.undoByTrackId;
+          } else {
+            preservedTracks.push(existing);
+          }
+        }
+
+        const nextSettings =
+          payload.chords !== undefined
+            ? { ...prev.persisted.settings, chords: payload.chords.slice(0, 8) }
+            : prev.persisted.settings;
+        const normalizedStarterTracks = payload.tracks.map((track) => ({
+          ...normalizeTrackBars(track, nextSettings.bars),
+          is_starter: true,
+        }));
+
+        return {
+          persisted: {
+            ...prev.persisted,
+            settings: nextSettings,
+            tracks: [...normalizedStarterTracks, ...preservedTracks],
+            undoByTrackId: nextUndoByTrackId,
+            drumVariation: normalizeDrumVariation(payload.drumVariation),
+            drumsEnabled: payload.enableDrums ? true : prev.persisted.drumsEnabled,
+          },
+          undoStacks: nextUndoStacks,
+        };
+      });
+    },
+    [],
+  );
+
   const setDrumVariation = useCallback(
     (variation: DrumVariation) => {
       updatePersisted((prev) => ({ ...prev, drumVariation: variation }));
@@ -383,6 +464,7 @@ export function useLoopStore() {
   const updateTrackWithUndo = useCallback((updatedTrack: TrackData) => {
     setStoreState((prev) => {
       const existing = prev.persisted.tracks.find((item) => item.id === updatedTrack.id);
+      const ownedTrack = asUserOwnedTrack(updatedTrack);
       const undoUpdate = existing
         ? pushTrackUndo(prev.undoStacks, prev.persisted.undoByTrackId, updatedTrack.id, existing)
         : { undoStacks: prev.undoStacks, undoByTrackId: prev.persisted.undoByTrackId };
@@ -390,7 +472,7 @@ export function useLoopStore() {
         persisted: {
           ...prev.persisted,
           tracks: prev.persisted.tracks.map((item) =>
-            item.id === updatedTrack.id ? updatedTrack : item,
+            item.id === updatedTrack.id ? ownedTrack : item,
           ),
           undoByTrackId: undoUpdate.undoByTrackId,
         },
@@ -415,7 +497,7 @@ export function useLoopStore() {
         trackId,
         existing,
       );
-      const updatedTrack: TrackData = { ...existing, notes: finalized };
+      const updatedTrack: TrackData = asUserOwnedTrack({ ...existing, notes: finalized });
       return {
         persisted: {
           ...prev.persisted,
@@ -438,7 +520,7 @@ export function useLoopStore() {
         return {
           ...prev,
           tracks: prev.tracks.map((item) =>
-            item.id === trackId ? { ...item, notes: shiftedNotes } : item,
+            item.id === trackId ? asUserOwnedTrack({ ...item, notes: shiftedNotes }) : item,
           ),
         };
       });
@@ -589,7 +671,7 @@ export function useLoopStore() {
       updatePersisted((prev) => ({
         ...prev,
         tracks: prev.tracks.map((item) =>
-          item.id === trackId ? { ...item, instrument_id: instrumentId } : item,
+          item.id === trackId ? asUserOwnedTrack({ ...item, instrument_id: instrumentId }) : item,
         ),
       }));
     },
@@ -605,7 +687,7 @@ export function useLoopStore() {
       updatePersisted((prev) => ({
         ...prev,
         tracks: prev.tracks.map((item) =>
-          item.id === trackId ? { ...item, name: clean } : item,
+          item.id === trackId ? asUserOwnedTrack({ ...item, name: clean }) : item,
         ),
       }));
     },
@@ -626,7 +708,7 @@ export function useLoopStore() {
           } else {
             current.add(barIndex);
           }
-          return withLockedBars(item, Array.from(current).sort((a, b) => a - b));
+          return asUserOwnedTrack(withLockedBars(item, Array.from(current).sort((a, b) => a - b)));
         }),
       }));
     },
@@ -658,7 +740,7 @@ export function useLoopStore() {
             } else {
               current.add(barIndex);
             }
-            return withLockedBars(item, Array.from(current).sort((a, b) => a - b));
+            return asUserOwnedTrack(withLockedBars(item, Array.from(current).sort((a, b) => a - b)));
           }),
         };
       });
@@ -713,6 +795,7 @@ export function useLoopStore() {
     setStoreState((prev) => ({
       persisted: {
         ...DEFAULT_PERSISTED_STATE,
+        autoGrooveEnabled: prev.persisted.autoGrooveEnabled,
         selectedReferenceId: prev.persisted.selectedReferenceId,
       },
       undoStacks: {},
@@ -835,6 +918,9 @@ export function useLoopStore() {
     setChords,
     updateChordBar,
     setDrumsEnabled,
+    setAutoGrooveEnabled,
+    setKeyLocked,
+    applyStarterGroove,
     setDrumVariation,
     setDrumVolume,
     setSelectedReferenceId,

@@ -176,6 +176,14 @@ describe("App studio workflow", () => {
     vi.clearAllMocks();
     vi.spyOn(client, "fetchConfig").mockResolvedValue(MOCK_CONFIG);
     vi.spyOn(client, "listArrangements").mockResolvedValue([]);
+    vi.spyOn(client, "generateStarterGroove").mockResolvedValue({
+      genre_id: "lofi_neosoul",
+      chords: [],
+      tracks: [],
+      drum_variation: "A",
+      starter_label: "Starter",
+      usage: DEFAULT_USAGE,
+    });
   });
 
   afterEach(() => {
@@ -3178,5 +3186,244 @@ describe("App studio workflow", () => {
 
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "auto" } });
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("131.0");
+  });
+
+  it("auto-populates starter groove on genre select, aborts stale requests, protects custom tracks, and supports regenerate + toggle", async () => {
+    let resolveFirst!: (value: Awaited<ReturnType<typeof client.generateStarterGroove>>) => void;
+    const starterSpy = vi.spyOn(client, "generateStarterGroove");
+    starterSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        genre_id: "jazz_swing",
+        chords: ["Dm9", "G13", "Cmaj9", "A7b9"],
+        chord_title: "Autumn Comp",
+        chord_feeling: "Warm swing",
+        progression_id: "jazz-1",
+        roman_numerals: ["ii9", "V13", "Imaj9", "VI7"],
+        tracks: [
+          {
+            id: "starter-jazz-chords",
+            name: "Jazz / Swing Chords",
+            instrument_id: "acoustic_grand_piano",
+            prompt: "jazz chords",
+            musical_summary: "Chords",
+            role: "chords",
+            notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 80 }],
+            bars: 4,
+            muted: false,
+            solo: false,
+            volume: 0.8,
+            is_starter: true,
+          },
+          {
+            id: "starter-jazz-bass",
+            name: "Jazz / Swing Bass",
+            instrument_id: "electric_bass_finger",
+            prompt: "walking bass",
+            musical_summary: "Bass",
+            role: "bass",
+            notes: [{ midi: 38, pitch: "D2", start_beat: 0, duration_beats: 1, velocity: 88 }],
+            bars: 4,
+            muted: false,
+            solo: false,
+            volume: 0.86,
+            is_starter: true,
+          },
+        ],
+        drum_variation: "A",
+        starter_label: "Jazz / Swing: Autumn Comp",
+        usage: DEFAULT_USAGE,
+      })
+      .mockResolvedValueOnce({
+        genre_id: "jazz_swing",
+        chords: ["Dm9", "G13", "Cmaj9", "A7b9"],
+        tracks: [
+          {
+            id: "starter-jazz-chords-v2",
+            name: "Jazz / Swing Chords v2",
+            instrument_id: "acoustic_grand_piano",
+            prompt: "jazz chords v2",
+            musical_summary: "Chords v2",
+            role: "chords",
+            notes: [{ midi: 64, pitch: "E4", start_beat: 0, duration_beats: 1, velocity: 82 }],
+            bars: 4,
+            muted: false,
+            solo: false,
+            volume: 0.8,
+            is_starter: true,
+          },
+        ],
+        drum_variation: "B",
+        starter_label: "Jazz / Swing Starter",
+        usage: DEFAULT_USAGE,
+      });
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    // Rapid switch: lofi_neosoul -> jazz_swing aborts first request and applies latest
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "lofi_neosoul" } });
+    const firstSignal = starterSpy.mock.calls[0]?.[1];
+    expect(firstSignal?.aborted).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
+    expect(firstSignal?.aborted).toBe(true);
+
+    expect(await screen.findByText("Jazz / Swing Chords")).toBeInTheDocument();
+    expect(screen.getByText("Jazz / Swing Bass")).toBeInTheDocument();
+    expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Dm9");
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
+
+    // Stale resolution from aborted first request is ignored
+    await act(async () => {
+      resolveFirst({
+        genre_id: "lofi_neosoul",
+        chords: ["Am9", "Fmaj9", "Dm9", "E7alt"],
+        tracks: [
+          {
+            id: "stale-lofi",
+            name: "Stale Lo-Fi",
+            instrument_id: "electric_piano_1",
+            prompt: "lofi",
+            musical_summary: "",
+            notes: [],
+            bars: 4,
+            muted: false,
+            solo: false,
+            volume: 0.8,
+            is_starter: true,
+          },
+        ],
+        drum_variation: "A",
+        starter_label: "Lo-Fi",
+        usage: DEFAULT_USAGE,
+      });
+    });
+    expect(screen.queryByText("Stale Lo-Fi")).not.toBeInTheDocument();
+
+    // Add a custom user track -> Smart Browser Mode protects it on genre switch
+    generate(GENERATED_TRACK);
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "custom keys" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    const callsBeforeSwitch = starterSpy.mock.calls.length;
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "lofi_neosoul" } });
+    expect(starterSpy).toHaveBeenCalledTimes(callsBeforeSwitch);
+    expect(screen.getByText("Warm Rhodes")).toBeInTheDocument();
+    expect(await screen.findByText(/Kept your custom tracks/i)).toBeInTheDocument();
+
+    // Switch back to jazz_swing with Auto-Groove OFF and click Regenerate -> preserves custom track & existing chords
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Groove/i }));
+    expect(screen.getByRole("button", { name: /Auto-Groove/i })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate starter groove" }));
+    expect(await screen.findByText("Jazz / Swing Chords v2")).toBeInTheDocument();
+    expect(screen.getByText("Warm Rhodes")).toBeInTheDocument();
+    expect(screen.queryByText("Jazz / Swing Chords")).not.toBeInTheDocument();
+    expect(starterSpy.mock.calls.at(-1)?.[0]).toMatchObject({
+      variation: 1,
+      keep_existing_chords: true,
+    });
+  });
+
+  it("randomizes key root + genre mode on starter generation when unlocked, auto-locks on manual key edits, and protects custom tracks", async () => {
+    const starterSpy = vi.spyOn(client, "generateStarterGroove").mockResolvedValue({
+      genre_id: "jazz_swing",
+      chords: ["Fmaj9", "Gm9", "C13", "Fmaj9"],
+      tracks: [
+        {
+          id: "starter-1",
+          name: "Starter Keys",
+          instrument_id: "acoustic_grand_piano",
+          prompt: "keys",
+          musical_summary: "",
+          notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 80 }],
+          bars: 4,
+          muted: false,
+          solo: false,
+          volume: 0.8,
+          is_starter: true,
+        },
+      ],
+      drum_variation: "A",
+      starter_label: "Starter",
+      usage: DEFAULT_USAGE,
+    });
+
+    const randSpy = vi
+      .spyOn(Math, "random")
+      .mockReturnValueOnce(0.25)
+      .mockReturnValueOnce(0.75)
+      .mockReturnValueOnce(0.5);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    expect(screen.getByRole("button", { name: "Lock key" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    // 1. Genre switch while unlocked randomizes key root & genre-recommended mode
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
+    await waitFor(() => expect(starterSpy).toHaveBeenCalledTimes(1));
+    const firstKey = starterSpy.mock.calls[0]?.[0].settings;
+    expect(MOCK_CONFIG.key_roots).toContain(firstKey?.key_root);
+    expect(["major", "dorian"]).toContain(firstKey?.key_mode);
+    expect(`${firstKey?.key_root}|${firstKey?.key_mode}`).not.toBe("A|minor");
+    expect((screen.getByLabelText(/^Key$/i) as HTMLSelectElement).value).toBe(firstKey?.key_root);
+    expect((screen.getByLabelText(/Scale mode/i) as HTMLSelectElement).value).toBe(
+      firstKey?.key_mode,
+    );
+
+    // 2. Regenerate while unlocked picks a new random key
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate starter groove" }));
+    await waitFor(() => expect(starterSpy).toHaveBeenCalledTimes(2));
+    const secondKey = starterSpy.mock.calls[1]?.[0].settings;
+    expect(["major", "dorian"]).toContain(secondKey?.key_mode);
+    expect(`${secondKey?.key_root}|${secondKey?.key_mode}`).not.toBe(
+      `${firstKey?.key_root}|${firstKey?.key_mode}`,
+    );
+
+    // 3. Manual key edit auto-locks Key -> subsequent Regenerate keeps chosen key
+    fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "D" } });
+    fireEvent.change(screen.getByLabelText(/Scale mode/i), { target: { value: "minor" } });
+    expect(screen.getByRole("button", { name: "Unlock key" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate starter groove" }));
+    await waitFor(() => expect(starterSpy).toHaveBeenCalledTimes(3));
+    expect(starterSpy.mock.calls[2]?.[0].settings).toMatchObject({
+      key_root: "D",
+      key_mode: "minor",
+    });
+
+    // 4. Unlocking resumes randomization, and custom user tracks keep the key steady on Regenerate
+    fireEvent.click(screen.getByRole("button", { name: "Unlock key" }));
+    expect(screen.getByRole("button", { name: "Lock key" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    generate(GENERATED_TRACK);
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "custom" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate starter groove" }));
+    await waitFor(() => expect(starterSpy).toHaveBeenCalledTimes(4));
+    expect(starterSpy.mock.calls[3]?.[0].settings).toMatchObject({
+      key_root: "D",
+      key_mode: "minor",
+    });
+    randSpy.mockRestore();
   });
 });
