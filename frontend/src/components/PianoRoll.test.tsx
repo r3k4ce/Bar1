@@ -1,52 +1,22 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { InstrumentOption, TrackData } from "../types/music";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { createPlayheadStore } from "../audio/playheadStore";
+import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
+import type { TrackData } from "../types/music";
 import { PianoRoll, type PianoRollProps } from "./PianoRoll";
 
-afterEach(cleanup);
-
-const RHODES: InstrumentOption = {
-  id: "electric_piano_1",
-  label: "Electric Piano",
-  category: "Keys",
-  gm_program: 4,
-  soundfont_name: "electric_piano_1",
-  octave_range: "C2-C6",
-  role_hint: "Chords",
-};
-
-const BASS: InstrumentOption = {
-  id: "electric_bass_finger",
-  label: "Electric Bass",
-  category: "Bass",
-  gm_program: 33,
-  soundfont_name: "electric_bass_finger",
-  octave_range: "E1-G3",
-  role_hint: "Bass",
-};
-
-const INSTRUMENTS: Record<string, InstrumentOption> = {
-  electric_piano_1: RHODES,
-  electric_bass_finger: BASS,
-};
+const INSTRUMENTS = MOCK_INSTRUMENT_MAP;
 
 function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
-  return {
+  return makeBaseTrack({
     id: "t1",
-    name: "Warm Rhodes",
-    instrument_id: "electric_piano_1",
-    prompt: "lush chords",
     musical_summary: "Am9",
     notes: [
       { midi: 60, pitch: "C4", start_beat: 0.11, duration_beats: 0.5, velocity: 90 },
       { midi: 64, pitch: "E4", start_beat: 1.38, duration_beats: 0.5, velocity: 95 },
     ],
-    bars: 4,
-    muted: false,
-    solo: false,
-    volume: 0.8,
     ...overrides,
-  };
+  });
 }
 
 function makeProps(overrides: Partial<PianoRollProps> = {}): PianoRollProps {
@@ -306,7 +276,7 @@ describe("PianoRoll", () => {
     ]);
   });
 
-  it("nudges, transposes, undoes, and respects dialog/busy/input guards (Review Focus #5)", () => {
+  it("nudges, transposes, undoes, and respects dialog/busy/input guards", () => {
     const onCommitNotes = vi.fn();
     const onUndo = vi.fn();
     const onPreviewNote = vi.fn();
@@ -369,7 +339,7 @@ describe("PianoRoll", () => {
     window.dispatchEvent(spaceEvent);
     expect(spaceEvent.defaultPrevented).toBe(false);
 
-    // Review Focus #5: Shortcuts ignored when focus is in SELECT/INPUT, when isDialogOpen=true, or when isBusy=true
+    // Shortcuts ignored when focus is in SELECT/INPUT, when isDialogOpen=true, or when isBusy=true.
     onCommitNotes.mockClear();
     const select = screen.getByLabelText("Quantize grid");
     fireEvent.keyDown(select, { key: "Delete" });
@@ -505,5 +475,29 @@ describe("PianoRoll", () => {
     fireEvent.click(lockBar2);
     expect(onToggleBarLock).toHaveBeenCalledWith("t1", 1);
     expect(onSeekToBeat).not.toHaveBeenCalled();
+  });
+
+  it("syncs PianoRoll playhead transform on mount mid-playback, wraps to track bars, and cleans up on unmount", () => {
+    const playheadStore = createPlayheadStore(18);
+    const track = makeTrack({ bars: 4 });
+    const { unmount } = render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          isPlaying: true,
+          currentBeat: undefined,
+          playheadStore,
+        })}
+      />,
+    );
+
+    const playhead = screen.getByTestId("piano-roll-playhead");
+    expect(playhead.style.transform).toBe("translateX(12.5%)");
+
+    playheadStore.setBeat(20);
+    expect(playhead.style.transform).toBe("translateX(25%)");
+
+    unmount();
+    expect(() => playheadStore.setBeat(24)).not.toThrow();
   });
 });

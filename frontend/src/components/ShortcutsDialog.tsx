@@ -1,7 +1,7 @@
 import { HelpCircle, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { ModalDialog } from "./ModalDialog";
 
-export interface ShortcutsDialogProps {
+interface ShortcutsDialogProps {
   open: boolean;
   onClose: () => void;
 }
@@ -60,35 +60,12 @@ function ShortcutColumn({ title, items }: { title: string; items: readonly Short
 }
 
 export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (open) {
-      if (!dialog.hasAttribute("open") && typeof dialog.showModal === "function") {
-        dialog.showModal();
-      }
-    } else if (dialog.hasAttribute("open") && typeof dialog.close === "function") {
-      dialog.close();
-    }
-  }, [open]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="shortcuts-dialog-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
-          onClose();
-        }
-      }}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      ariaLabelledBy="shortcuts-dialog-title"
+      closeOnBackdropClick
       className="m-auto w-full max-w-xl rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-0 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
     >
       <div className="flex items-center justify-between gap-2 border-b border-[#2c2c32] px-4 py-3">
@@ -115,6 +92,6 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
         <ShortcutColumn title="Studio" items={STUDIO_SHORTCUTS} />
         <ShortcutColumn title="Piano Roll" items={PIANO_ROLL_SHORTCUTS} />
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

@@ -1,5 +1,12 @@
 import { Lock } from "lucide-react";
+import { memo, useMemo, useRef } from "react";
+import {
+  formatPlayheadTransform,
+  usePlayheadTransform,
+  type PlayheadStore,
+} from "../audio/playheadStore";
 import { barsToBeats } from "../audio/scheduler";
+import { getLockedBarState } from "../music/barLocks";
 import type { LoopBars, NoteEvent } from "../types/music";
 
 interface NoteStripProps {
@@ -9,7 +16,8 @@ interface NoteStripProps {
   notes: NoteEvent[];
   lockedBars?: readonly number[];
   isBusy?: boolean;
-  currentBeat: number;
+  currentBeat?: number;
+  playheadStore?: PlayheadStore;
   isPlaying: boolean;
   muted: boolean;
   accentColor: string;
@@ -20,33 +28,58 @@ const VIEW_WIDTH = 960;
 const VIEW_HEIGHT = 40;
 const PAD_Y = 4;
 
-export function NoteStrip({
+export const NoteStrip = memo(function NoteStrip({
   trackName,
   trackBars,
   displayBars,
   notes,
   lockedBars,
   isBusy = false,
-  currentBeat,
+  currentBeat = 0,
+  playheadStore,
   isPlaying,
   muted,
   accentColor,
   onToggleBarLock,
 }: NoteStripProps) {
+  const playheadRef = useRef<HTMLDivElement | null>(null);
   const trackBeats = barsToBeats(trackBars);
   const displayBeats = barsToBeats(displayBars);
   const isLoopedPreview = trackBars === 4 && displayBars === 8;
-  const lockedBarSet = new Set(
-    (lockedBars ?? []).filter((bar) => Number.isInteger(bar) && bar >= 0 && bar < trackBars),
-  );
-  const lockedBarIndices = Array.from(lockedBarSet).sort((a, b) => a - b);
-  const visibleNotes = notes.filter((n) => n.start_beat < trackBeats);
-  const minMidi = visibleNotes.length > 0 ? Math.min(...visibleNotes.map((n) => n.midi)) : 48;
-  const maxMidi = visibleNotes.length > 0 ? Math.max(...visibleNotes.map((n) => n.midi)) : 72;
-  const span = Math.max(12, maxMidi - minMidi + 2);
-  const lowMidi = minMidi - 1;
 
-  const playheadX = (currentBeat / displayBeats) * VIEW_WIDTH;
+  const { lockedBarSet, lockedBarIndices } = useMemo(
+    () => getLockedBarState(lockedBars, trackBars),
+    [lockedBars, trackBars],
+  );
+
+  const { visibleNotes, lowMidi, span } = useMemo(() => {
+    const visible: NoteEvent[] = [];
+    let min = Infinity;
+    let max = -Infinity;
+    for (const note of notes) {
+      if (note.start_beat >= trackBeats) {
+        continue;
+      }
+      visible.push(note);
+      if (note.midi < min) {
+        min = note.midi;
+      }
+      if (note.midi > max) {
+        max = note.midi;
+      }
+    }
+    const minMidi = visible.length > 0 ? min : 48;
+    const maxMidi = visible.length > 0 ? max : 72;
+    return {
+      visibleNotes: visible,
+      lowMidi: minMidi - 1,
+      span: Math.max(12, maxMidi - minMidi + 2),
+    };
+  }, [notes, trackBeats]);
+
+  usePlayheadTransform(playheadRef, isPlaying, playheadStore, displayBeats);
+
+  const initialBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
   const ariaLabel = isLoopedPreview
     ? `${trackBars}-bar loop repeated across ${displayBars} bars with ${visibleNotes.length} notes`
     : `${displayBars}-bar piano roll preview with ${visibleNotes.length} notes`;
@@ -183,19 +216,20 @@ export function NoteStrip({
             strokeDasharray="3 2"
           />
         )}
-
-        {/* Moving Playhead */}
-        {isPlaying && (
-          <line
-            x1={playheadX}
-            y1={0}
-            x2={playheadX}
-            y2={VIEW_HEIGHT}
-            style={{ stroke: "var(--mc-playhead)" }}
-            strokeWidth={1.5}
-          />
-        )}
       </svg>
+
+      {/* Moving Playhead (GPU-composited overlay) */}
+      {isPlaying && (
+        <div
+          ref={playheadRef}
+          data-testid="note-strip-playhead"
+          aria-hidden="true"
+          style={{ transform: formatPlayheadTransform(initialBeat, displayBeats) }}
+          className="pointer-events-none absolute inset-0 will-change-transform"
+        >
+          <div className="h-full w-[1.5px]" style={{ backgroundColor: "var(--mc-playhead)" }} />
+        </div>
+      )}
 
       {onToggleBarLock && (
         <div
@@ -241,4 +275,4 @@ export function NoteStrip({
       )}
     </div>
   );
-}
+});

@@ -1,38 +1,23 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createPlayheadStore } from "../audio/playheadStore";
+import { MOCK_INSTRUMENTS, makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { InstrumentOption, TrackData } from "../types/music";
 import { ChannelRow, type ChannelRowProps } from "./ChannelRow";
 
-afterEach(cleanup);
-
-const INSTRUMENT: InstrumentOption = {
-  id: "electric_piano_1",
-  label: "Electric Piano",
-  category: "Keys",
-  gm_program: 4,
-  soundfont_name: "GeneralUser",
-  octave_range: "2-6",
-  role_hint: "",
-};
+const INSTRUMENT = MOCK_INSTRUMENTS[0]!;
 
 function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
-  return {
-    id: "track-1",
-    name: "Warm Rhodes",
-    instrument_id: "electric_piano_1",
+  return makeBaseTrack({
     prompt: "lush neo-soul chords",
     musical_summary: "Cm9 · Fm9 · G13 · A7b9",
     notes: [
       { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
       { midi: 67, pitch: "G4", start_beat: 0.5, duration_beats: 0.5, velocity: 82 },
     ],
-    bars: 4,
-    muted: false,
-    solo: false,
-    volume: 0.8,
     ...overrides,
-  };
+  });
 }
 
 function makeProps(overrides: Partial<ChannelRowProps> = {}): ChannelRowProps {
@@ -385,5 +370,52 @@ describe("ChannelRow", () => {
     rerender(<ChannelRow {...props} isBusy={true} />);
     expect(screen.getByLabelText("Instrument for Warm Rhodes")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Duplicate Warm Rhodes" })).toBeDisabled();
+  });
+
+  it("updates NoteStrip playhead overlay directly via playheadStore transform and supports static currentBeat", () => {
+    const playheadStore = createPlayheadStore(4);
+    const props = makeProps({ isPlaying: true, currentBeat: undefined, playheadStore });
+    const { unmount } = render(<ChannelRow {...props} />);
+
+    const playhead = screen.getByTestId("note-strip-playhead");
+    expect(playhead.style.transform).toBe("translateX(25%)");
+
+    playheadStore.setBeat(8);
+    expect(playhead.style.transform).toBe("translateX(50%)");
+
+    unmount();
+
+    const staticProps = makeProps({ isPlaying: true, currentBeat: 12 });
+    const { rerender: rerenderStatic } = render(<ChannelRow {...staticProps} />);
+    expect(screen.getByTestId("note-strip-playhead").style.transform).toBe("translateX(75%)");
+
+    // Re-check Memo fallback doesn't leave stale static playhead when beat updates
+    rerenderStatic(<ChannelRow {...staticProps} currentBeat={4} />);
+    expect(screen.getByTestId("note-strip-playhead").style.transform).toBe("translateX(25%)");
+  });
+
+  it("ignores invalid and out-of-range locked_bars indices on 4-bar tracks", () => {
+    const props = makeProps({
+      track: makeTrack({ bars: 4, locked_bars: [0, 5] }),
+      onToggleBarLock: vi.fn(),
+    });
+    render(<ChannelRow {...props} />);
+
+    expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unlock Bar 1 of Warm Rhodes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Unlock Bar 6 of Warm Rhodes" })).not.toBeInTheDocument();
+
+    render(
+      <ChannelRow
+        {...makeProps({
+          track: makeTrack({ id: "t-invalid", bars: 4, locked_bars: [0, 1, 2, 5] }),
+          onToggleBarLock: vi.fn(),
+        })}
+      />,
+    );
+    expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
   });
 });

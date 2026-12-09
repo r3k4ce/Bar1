@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { normalizeLockedBars, toggleBarInLockedList } from "../music/barLocks";
 import { notesEqual } from "../music/pianoRollOps";
-import { canShiftOctave, shiftNotesOctave } from "../music/pitch";
+import { canShiftOctave, clamp, shiftNotesOctave } from "../music/pitch";
 import { deduplicateAndSortNotes } from "../music/quantize";
 import type {
   DrumVariation,
@@ -12,9 +13,14 @@ import type {
 } from "../types/music";
 
 export const STORAGE_KEY = "bar1:loop:v1";
-export const LEGACY_STORAGE_KEYS = ["barone:loop:v1", "midi-comp:loop:v1"] as const;
+const LEGACY_STORAGE_KEYS = ["barone:loop:v1", "midi-comp:loop:v1"] as const;
+export const PERSIST_DEBOUNCE_MS = 150;
 
-export const DEFAULT_SETTINGS: LoopSettings = {
+interface UseLoopStoreOptions {
+  persistDebounceMs?: number;
+}
+
+const DEFAULT_SETTINGS: LoopSettings = {
   key_root: "A",
   key_mode: "minor",
   bpm: 110,
@@ -68,46 +74,50 @@ function clampDrumVolume(volume: unknown): number {
   if (typeof volume !== "number" || !Number.isFinite(volume)) {
     return DEFAULT_DRUM_VOLUME;
   }
-  return Math.max(0, Math.min(1, volume));
+  return clamp(volume, 0, 1);
 }
 
 function normalizeDrumVariation(variation: unknown): DrumVariation {
   return variation === "B" ? "B" : "A";
 }
 
-function computeArrangementSignature(
-  settings: LoopSettings,
-  tracks: TrackData[],
-  drumsEnabled: boolean,
-  drumVariation: DrumVariation,
-  drumVolume: number,
-): string {
-  return JSON.stringify({ settings, tracks, drumsEnabled, drumVariation, drumVolume });
+function normalizeSettings(raw?: Partial<LoopSettings>): LoopSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(raw ?? {}),
+    bars: raw?.bars === 8 ? 8 : 4,
+    chords: Array.isArray(raw?.chords) ? raw.chords.slice(0, 8) : [],
+  };
 }
 
-function normalizeLockedBars(lockedBars: unknown, bars: LoopBars): number[] {
-  if (!Array.isArray(lockedBars)) {
-    return [];
+function computeArrangementSignature(
+  state: Pick<
+    PersistedLoopState,
+    "settings" | "tracks" | "drumsEnabled" | "drumVariation" | "drumVolume"
+  >,
+): string {
+  return JSON.stringify({
+    settings: state.settings,
+    tracks: state.tracks,
+    drumsEnabled: state.drumsEnabled,
+    drumVariation: state.drumVariation,
+    drumVolume: state.drumVolume,
+  });
+}
+
+function omitTrackKey<K extends keyof TrackData>(track: TrackData, key: K): TrackData {
+  if (!(key in track)) {
+    return track;
   }
-  const unique = new Set<number>();
-  for (const item of lockedBars) {
-    if (typeof item === "number" && Number.isInteger(item) && item >= 0 && item < bars) {
-      unique.add(item);
-    }
-  }
-  return Array.from(unique).sort((a, b) => a - b);
+  const copy = { ...track };
+  delete copy[key];
+  return copy;
 }
 
 function withLockedBars(track: TrackData, lockedBars: number[]): TrackData {
-  if (lockedBars.length === 0) {
-    if (!("locked_bars" in track)) {
-      return track;
-    }
-    const { locked_bars: _omitted, ...rest } = track;
-    void _omitted;
-    return rest;
-  }
-  return { ...track, locked_bars: lockedBars };
+  return lockedBars.length === 0
+    ? omitTrackKey(track, "locked_bars")
+    : { ...track, locked_bars: lockedBars };
 }
 
 function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData {
@@ -126,11 +136,13 @@ function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData
 function loadInitialState(): PersistedLoopState {
   try {
     let raw = window.localStorage.getItem(STORAGE_KEY);
+    let migratedFromLegacy = false;
     if (raw === null) {
       for (const legacyKey of LEGACY_STORAGE_KEYS) {
         const candidate = window.localStorage.getItem(legacyKey);
         if (candidate !== null) {
           raw = candidate;
+          migratedFromLegacy = true;
           break;
         }
       }
@@ -139,12 +151,7 @@ function loadInitialState(): PersistedLoopState {
       return DEFAULT_PERSISTED_STATE;
     }
     const parsed = JSON.parse(raw) as Partial<PersistedLoopState>;
-    const mergedSettings: LoopSettings = {
-      ...DEFAULT_SETTINGS,
-      ...(parsed.settings ?? {}),
-      bars: parsed.settings?.bars === 8 ? 8 : 4,
-      chords: Array.isArray(parsed.settings?.chords) ? parsed.settings.chords.slice(0, 8) : [],
-    };
+    const mergedSettings = normalizeSettings(parsed.settings);
     const rawTracks = Array.isArray(parsed.tracks) ? parsed.tracks : [];
     const normalizedTracks = rawTracks.map((track) =>
       normalizeTrackBars(track, mergedSettings.bars),
@@ -157,7 +164,7 @@ function loadInitialState(): PersistedLoopState {
         }
       }
     }
-    return {
+    const hydratedState: PersistedLoopState = {
       settings: mergedSettings,
       autoGrooveEnabled:
         typeof parsed.autoGrooveEnabled === "boolean" ? parsed.autoGrooveEnabled : true,
@@ -181,6 +188,14 @@ function loadInitialState(): PersistedLoopState {
           : null,
       savedSignature: typeof parsed.savedSignature === "string" ? parsed.savedSignature : null,
     };
+    if (migratedFromLegacy) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(hydratedState));
+      } catch {
+        // Ignore storage quota errors in restricted environments.
+      }
+    }
+    return hydratedState;
   } catch {
     return DEFAULT_PERSISTED_STATE;
   }
@@ -248,12 +263,15 @@ function removeTrackUndo(
 }
 
 function asUserOwnedTrack(track: TrackData): TrackData {
-  if (!track.is_starter) {
-    return track;
-  }
-  const { is_starter: _omitted, ...rest } = track;
-  void _omitted;
-  return rest;
+  return track.is_starter ? omitTrackKey(track, "is_starter") : track;
+}
+
+function mapTrackById(
+  tracks: TrackData[],
+  trackId: string,
+  updater: (track: TrackData) => TrackData,
+): TrackData[] {
+  return tracks.map((item) => (item.id === trackId ? updater(item) : item));
 }
 
 function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData {
@@ -299,7 +317,8 @@ function buildDuplicatedTrack(source: TrackData, existingTracks: readonly TrackD
   );
 }
 
-export function useLoopStore() {
+export function useLoopStore(options?: UseLoopStoreOptions) {
+  const persistDebounceMs = options?.persistDebounceMs ?? PERSIST_DEBOUNCE_MS;
   const [storeState, setStoreState] = useState<LoopStoreState>(() => {
     const persisted = loadInitialState();
     return {
@@ -308,14 +327,65 @@ export function useLoopStore() {
     };
   });
   const state = storeState.persisted;
+  const latestPersistedRef = useRef<PersistedLoopState>(storeState.persisted);
+  const lastSavedStateRef = useRef<PersistedLoopState>(storeState.persisted);
+  const hasPendingPersistRef = useRef(false);
+  const persistTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  const clearPersistTimer = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+  }, []);
+
+  const flushPersist = useCallback(() => {
+    clearPersistTimer();
+    if (!hasPendingPersistRef.current) {
+      return;
+    }
+    hasPendingPersistRef.current = false;
+    lastSavedStateRef.current = latestPersistedRef.current;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(storeState.persisted));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(latestPersistedRef.current));
     } catch {
       // Ignore storage quota errors in restricted environments.
     }
+  }, [clearPersistTimer]);
+
+  useLayoutEffect(() => {
+    latestPersistedRef.current = storeState.persisted;
   }, [storeState.persisted]);
+
+  useEffect(() => {
+    latestPersistedRef.current = storeState.persisted;
+    if (storeState.persisted === lastSavedStateRef.current) {
+      return;
+    }
+    hasPendingPersistRef.current = true;
+    if (persistDebounceMs <= 0) {
+      flushPersist();
+      return;
+    }
+    clearPersistTimer();
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      flushPersist();
+    }, persistDebounceMs);
+  }, [storeState.persisted, persistDebounceMs, clearPersistTimer, flushPersist]);
+
+  useEffect(() => {
+    const handleFlush = () => {
+      flushPersist();
+    };
+    window.addEventListener("pagehide", handleFlush);
+    window.addEventListener("beforeunload", handleFlush);
+    return () => {
+      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleFlush);
+      flushPersist();
+    };
+  }, [flushPersist]);
 
   const updatePersisted = useCallback((updater: (prev: PersistedLoopState) => PersistedLoopState) => {
     setStoreState((prev) => ({
@@ -461,96 +531,87 @@ export function useLoopStore() {
     [updatePersisted],
   );
 
-  const updateTrackWithUndo = useCallback((updatedTrack: TrackData) => {
-    setStoreState((prev) => {
-      const existing = prev.persisted.tracks.find((item) => item.id === updatedTrack.id);
-      const ownedTrack = asUserOwnedTrack(updatedTrack);
-      const undoUpdate = existing
-        ? pushTrackUndo(prev.undoStacks, prev.persisted.undoByTrackId, updatedTrack.id, existing)
-        : { undoStacks: prev.undoStacks, undoByTrackId: prev.persisted.undoByTrackId };
-      return {
-        persisted: {
-          ...prev.persisted,
-          tracks: prev.persisted.tracks.map((item) =>
-            item.id === updatedTrack.id ? ownedTrack : item,
-          ),
-          undoByTrackId: undoUpdate.undoByTrackId,
-        },
-        undoStacks: undoUpdate.undoStacks,
-      };
-    });
-  }, []);
-
-  const updateTrackNotesWithUndo = useCallback((trackId: string, notes: NoteEvent[]) => {
-    setStoreState((prev) => {
-      const existing = prev.persisted.tracks.find((item) => item.id === trackId);
-      if (!existing) {
-        return prev;
-      }
-      const finalized = deduplicateAndSortNotes(notes);
-      if (notesEqual(existing.notes, finalized)) {
-        return prev;
-      }
-      const undoUpdate = pushTrackUndo(
-        prev.undoStacks,
-        prev.persisted.undoByTrackId,
-        trackId,
-        existing,
-      );
-      const updatedTrack: TrackData = asUserOwnedTrack({ ...existing, notes: finalized });
-      return {
-        persisted: {
-          ...prev.persisted,
-          tracks: prev.persisted.tracks.map((item) => (item.id === trackId ? updatedTrack : item)),
-          undoByTrackId: undoUpdate.undoByTrackId,
-        },
-        undoStacks: undoUpdate.undoStacks,
-      };
-    });
-  }, []);
-
-  const shiftTrackOctave = useCallback(
-    (trackId: string, deltaOctaves: number) => {
-      updatePersisted((prev) => {
-        const target = prev.tracks.find((item) => item.id === trackId);
-        if (!target || !canShiftOctave(target.notes, deltaOctaves)) {
-          return prev;
-        }
-        const shiftedNotes = shiftNotesOctave(target.notes, deltaOctaves);
-        return {
-          ...prev,
-          tracks: prev.tracks.map((item) =>
-            item.id === trackId ? asUserOwnedTrack({ ...item, notes: shiftedNotes }) : item,
-          ),
-        };
-      });
+  const mapTrackItem = useCallback(
+    (trackId: string, updater: (track: TrackData) => TrackData) => {
+      updatePersisted((prev) => ({
+        ...prev,
+        tracks: mapTrackById(prev.tracks, trackId, updater),
+      }));
     },
     [updatePersisted],
   );
 
-  const replaceTrackContentWithUndo = useCallback((trackId: string, generatedTrack: TrackData) => {
-    setStoreState((prev) => {
-      const existing = prev.persisted.tracks.find((item) => item.id === trackId);
-      if (!existing) {
-        return prev;
-      }
-      const replaced = mergeReplacedTrack(existing, generatedTrack);
-      const undoUpdate = pushTrackUndo(
-        prev.undoStacks,
-        prev.persisted.undoByTrackId,
-        trackId,
-        existing,
-      );
-      return {
-        persisted: {
-          ...prev.persisted,
-          tracks: prev.persisted.tracks.map((item) => (item.id === trackId ? replaced : item)),
-          undoByTrackId: undoUpdate.undoByTrackId,
-        },
-        undoStacks: undoUpdate.undoStacks,
-      };
-    });
-  }, []);
+  const commitTrackWithUndo = useCallback(
+    (trackId: string, buildNextTrack: (existing: TrackData) => TrackData | null) => {
+      setStoreState((prev) => {
+        const existing = prev.persisted.tracks.find((item) => item.id === trackId);
+        if (!existing) {
+          return prev;
+        }
+        const nextTrack = buildNextTrack(existing);
+        if (!nextTrack) {
+          return prev;
+        }
+        const undoUpdate = pushTrackUndo(
+          prev.undoStacks,
+          prev.persisted.undoByTrackId,
+          trackId,
+          existing,
+        );
+        return {
+          persisted: {
+            ...prev.persisted,
+            tracks: mapTrackById(prev.persisted.tracks, trackId, () => nextTrack),
+            undoByTrackId: undoUpdate.undoByTrackId,
+          },
+          undoStacks: undoUpdate.undoStacks,
+        };
+      });
+    },
+    [],
+  );
+
+  const updateTrackWithUndo = useCallback(
+    (updatedTrack: TrackData) => {
+      commitTrackWithUndo(updatedTrack.id, () => asUserOwnedTrack(updatedTrack));
+    },
+    [commitTrackWithUndo],
+  );
+
+  const updateTrackNotesWithUndo = useCallback(
+    (trackId: string, notes: NoteEvent[]) => {
+      commitTrackWithUndo(trackId, (existing) => {
+        const finalized = deduplicateAndSortNotes(notes);
+        if (notesEqual(existing.notes, finalized)) {
+          return null;
+        }
+        return asUserOwnedTrack({ ...existing, notes: finalized });
+      });
+    },
+    [commitTrackWithUndo],
+  );
+
+  const shiftTrackOctave = useCallback(
+    (trackId: string, deltaOctaves: number) => {
+      mapTrackItem(trackId, (target) => {
+        if (!canShiftOctave(target.notes, deltaOctaves)) {
+          return target;
+        }
+        return asUserOwnedTrack({
+          ...target,
+          notes: shiftNotesOctave(target.notes, deltaOctaves),
+        });
+      });
+    },
+    [mapTrackItem],
+  );
+
+  const replaceTrackContentWithUndo = useCallback(
+    (trackId: string, generatedTrack: TrackData) => {
+      commitTrackWithUndo(trackId, (existing) => mergeReplacedTrack(existing, generatedTrack));
+    },
+    [commitTrackWithUndo],
+  );
 
   const replaceTracksWithUndo = useCallback((updatedTracks: TrackData[]) => {
     if (updatedTracks.length === 0) {
@@ -631,51 +692,31 @@ export function useLoopStore() {
 
   const toggleMute = useCallback(
     (trackId: string) => {
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) =>
-          item.id === trackId ? { ...item, muted: !item.muted } : item,
-        ),
-      }));
+      mapTrackItem(trackId, (item) => ({ ...item, muted: !item.muted }));
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const toggleSolo = useCallback(
     (trackId: string) => {
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) =>
-          item.id === trackId ? { ...item, solo: !item.solo } : item,
-        ),
-      }));
+      mapTrackItem(trackId, (item) => ({ ...item, solo: !item.solo }));
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const setVolume = useCallback(
     (trackId: string, volume: number) => {
-      const clamped = Math.max(0, Math.min(1, volume));
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) =>
-          item.id === trackId ? { ...item, volume: clamped } : item,
-        ),
-      }));
+      const clamped = clamp(volume, 0, 1);
+      mapTrackItem(trackId, (item) => ({ ...item, volume: clamped }));
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const setTrackInstrument = useCallback(
     (trackId: string, instrumentId: string) => {
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) =>
-          item.id === trackId ? asUserOwnedTrack({ ...item, instrument_id: instrumentId }) : item,
-        ),
-      }));
+      mapTrackItem(trackId, (item) => asUserOwnedTrack({ ...item, instrument_id: instrumentId }));
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const renameTrack = useCallback(
@@ -684,35 +725,26 @@ export function useLoopStore() {
       if (!clean) {
         return;
       }
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) =>
-          item.id === trackId ? asUserOwnedTrack({ ...item, name: clean }) : item,
-        ),
-      }));
+      mapTrackItem(trackId, (item) => asUserOwnedTrack({ ...item, name: clean }));
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const toggleTrackBarLock = useCallback(
     (trackId: string, barIndex: number) => {
-      updatePersisted((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((item) => {
-          if (item.id !== trackId || !Number.isInteger(barIndex) || barIndex < 0 || barIndex >= item.bars) {
-            return item;
-          }
-          const current = new Set(normalizeLockedBars(item.locked_bars, item.bars));
-          if (current.has(barIndex)) {
-            current.delete(barIndex);
-          } else {
-            current.add(barIndex);
-          }
-          return asUserOwnedTrack(withLockedBars(item, Array.from(current).sort((a, b) => a - b)));
-        }),
-      }));
+      if (!Number.isInteger(barIndex) || barIndex < 0) {
+        return;
+      }
+      mapTrackItem(trackId, (item) => {
+        if (barIndex >= item.bars) {
+          return item;
+        }
+        return asUserOwnedTrack(
+          withLockedBars(item, toggleBarInLockedList(item.locked_bars, barIndex, item.bars)),
+        );
+      });
     },
-    [updatePersisted],
+    [mapTrackItem],
   );
 
   const toggleAllTracksBarLock = useCallback(
@@ -734,13 +766,12 @@ export function useLoopStore() {
             if (barIndex >= item.bars) {
               return item;
             }
-            const current = new Set(normalizeLockedBars(item.locked_bars, item.bars));
-            if (allLocked) {
-              current.delete(barIndex);
-            } else {
-              current.add(barIndex);
-            }
-            return asUserOwnedTrack(withLockedBars(item, Array.from(current).sort((a, b) => a - b)));
+            return asUserOwnedTrack(
+              withLockedBars(
+                item,
+                toggleBarInLockedList(item.locked_bars, barIndex, item.bars, !allLocked),
+              ),
+            );
           }),
         };
       });
@@ -757,11 +788,12 @@ export function useLoopStore() {
 
   const duplicateTrack = useCallback(
     (trackId: string): TrackData | null => {
-      const sourceIndex = state.tracks.findIndex((item) => item.id === trackId);
-      if (sourceIndex < 0) {
+      const currentTracks = latestPersistedRef.current.tracks;
+      const source = currentTracks.find((item) => item.id === trackId);
+      if (!source) {
         return null;
       }
-      const copy = buildDuplicatedTrack(state.tracks[sourceIndex]!, state.tracks);
+      const copy = buildDuplicatedTrack(source, currentTracks);
       updatePersisted((prev) => {
         const idx = prev.tracks.findIndex((item) => item.id === trackId);
         if (idx < 0) {
@@ -773,7 +805,7 @@ export function useLoopStore() {
       });
       return copy;
     },
-    [state.tracks, updatePersisted],
+    [updatePersisted],
   );
 
   const restoreTrack = useCallback(
@@ -808,13 +840,7 @@ export function useLoopStore() {
         ...prev,
         activeArrangementId: id,
         activeArrangementName: name,
-        savedSignature: computeArrangementSignature(
-          prev.settings,
-          prev.tracks,
-          prev.drumsEnabled,
-          prev.drumVariation,
-          prev.drumVolume,
-        ),
+        savedSignature: computeArrangementSignature(prev),
       }));
     },
     [updatePersisted],
@@ -822,38 +848,28 @@ export function useLoopStore() {
 
   const loadArrangement = useCallback((arrangement: SavedArrangement) => {
     setStoreState((prev) => {
-      const normalizedSettings: LoopSettings = {
-        ...DEFAULT_SETTINGS,
-        ...arrangement.settings,
-        bars: arrangement.settings.bars === 8 ? 8 : 4,
-        chords: Array.isArray(arrangement.settings.chords)
-          ? arrangement.settings.chords.slice(0, 8)
-          : [],
-      };
+      const normalizedSettings = normalizeSettings(arrangement.settings);
       const normalizedTracks = arrangement.tracks.map((track) =>
         normalizeTrackBars(track, normalizedSettings.bars),
       );
       const drumsEnabled = Boolean(arrangement.drums_enabled);
       const drumVariation = normalizeDrumVariation(arrangement.drum_variation);
       const drumVolume = clampDrumVolume(arrangement.drum_volume);
+      const nextPersisted = {
+        ...prev.persisted,
+        settings: normalizedSettings,
+        tracks: normalizedTracks,
+        drumsEnabled,
+        drumVariation,
+        drumVolume,
+        undoByTrackId: {},
+        activeArrangementId: arrangement.id,
+        activeArrangementName: arrangement.name,
+      };
       return {
         persisted: {
-          ...prev.persisted,
-          settings: normalizedSettings,
-          tracks: normalizedTracks,
-          drumsEnabled,
-          drumVariation,
-          drumVolume,
-          undoByTrackId: {},
-          activeArrangementId: arrangement.id,
-          activeArrangementName: arrangement.name,
-          savedSignature: computeArrangementSignature(
-            normalizedSettings,
-            normalizedTracks,
-            drumsEnabled,
-            drumVariation,
-            drumVolume,
-          ),
+          ...nextPersisted,
+          savedSignature: computeArrangementSignature(nextPersisted),
         },
         undoStacks: {},
       };
@@ -889,27 +905,27 @@ export function useLoopStore() {
     [updatePersisted],
   );
 
-  const currentSignature = useMemo(
-    () =>
-      computeArrangementSignature(
-        state.settings,
-        state.tracks,
-        state.drumsEnabled,
-        state.drumVariation,
-        state.drumVolume,
-      ),
-    [
-      state.settings,
-      state.tracks,
-      state.drumsEnabled,
-      state.drumVariation,
-      state.drumVolume,
-    ],
-  );
-  const isDirty =
-    state.activeArrangementId !== null
-      ? currentSignature !== state.savedSignature
-      : state.tracks.length > 0;
+  const isDirty = useMemo(() => {
+    if (state.activeArrangementId === null) {
+      return state.tracks.length > 0;
+    }
+    const currentSignature = computeArrangementSignature({
+      settings: state.settings,
+      tracks: state.tracks,
+      drumsEnabled: state.drumsEnabled,
+      drumVariation: state.drumVariation,
+      drumVolume: state.drumVolume,
+    });
+    return currentSignature !== state.savedSignature;
+  }, [
+    state.activeArrangementId,
+    state.savedSignature,
+    state.settings,
+    state.tracks,
+    state.drumsEnabled,
+    state.drumVariation,
+    state.drumVolume,
+  ]);
 
   return {
     ...state,

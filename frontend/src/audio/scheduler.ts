@@ -2,7 +2,7 @@ import type { LoopBars, NoteEvent, SwingGrid, TrackData } from "../types/music";
 import type { DrumPattern, ScheduledDrumHit } from "./drums/types";
 
 export const DEFAULT_LOOP_BARS: LoopBars = 4;
-export const LOOP_BARS = 8;
+const LOOP_BARS = 8;
 export const BEATS_PER_BAR = 4;
 export const LOOP_BEATS = LOOP_BARS * BEATS_PER_BAR;
 
@@ -20,7 +20,7 @@ export function getMasterBars(
   return 4;
 }
 
-export interface ScheduledTrackNote {
+interface ScheduledTrackNote {
   trackId: string;
   instrumentId: string;
   volume: number;
@@ -60,98 +60,251 @@ export function applySwingToBeat(beat: number, swing: number, swingGrid: SwingGr
   return beat;
 }
 
-export function isTrackAudible(track: TrackData, allTracks: TrackData[]): boolean {
-  const hasSolo = allTracks.some((item) => item.solo);
-  if (hasSolo) {
-    return track.solo;
-  }
-  return !track.muted;
+interface IndexedTrackNote {
+  trackId: string;
+  instrumentId: string;
+  volume: number;
+  note: NoteEvent;
+  swungBeat: number;
 }
 
-export function collectEventsInWindow(
-  tracks: TrackData[],
+interface IndexedTrackBucket {
+  cycleBeats: number;
+  notes: IndexedTrackNote[];
+}
+
+export interface IndexedTrackSchedule {
+  buckets: IndexedTrackBucket[];
+}
+
+interface IndexedDrumHit {
+  hit: ScheduledDrumHit;
+  swungBeat: number;
+}
+
+export interface IndexedDrumSchedule {
+  cycleBeats: number;
+  hits: IndexedDrumHit[];
+}
+
+function resolveTrackCycleBeats(track: TrackData, loopBeats: number): number {
+  return track.bars === 4 || track.bars === 8 ? barsToBeats(track.bars) : loopBeats;
+}
+
+function lowerBoundSwungBeat<T extends { swungBeat: number }>(
+  items: readonly T[],
+  target: number,
+): number {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid]!.swungBeat < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function collectSortedCycleRange<T extends { swungBeat: number }, R>(
+  items: readonly T[],
+  cycleBeats: number,
+  startWrapped: number,
+  limitBeat: number,
+  baseOffset: number,
+  out: R[],
+  mapItem: (item: T, offsetBeats: number) => R,
+): void {
+  const firstEnd = Math.min(cycleBeats, limitBeat);
+  const startIdx = lowerBoundSwungBeat(items, startWrapped);
+  for (let i = startIdx; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.swungBeat >= firstEnd) {
+      break;
+    }
+    out.push(mapItem(item, baseOffset + (item.swungBeat - startWrapped)));
+  }
+
+  if (limitBeat > cycleBeats) {
+    const wrapEnd = limitBeat - cycleBeats;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      if (item.swungBeat >= wrapEnd) {
+        break;
+      }
+      out.push(mapItem(item, baseOffset + (cycleBeats - startWrapped + item.swungBeat)));
+    }
+  }
+}
+
+function collectFromSortedCycle<T extends { swungBeat: number }, R>(
+  items: readonly T[],
+  cycleBeats: number,
   windowStartBeat: number,
   windowEndBeat: number,
+  out: R[],
+  mapItem: (item: T, offsetBeats: number) => R,
+): void {
+  const span = windowEndBeat - windowStartBeat;
+  if (span <= 0 || items.length === 0 || cycleBeats <= 0) {
+    return;
+  }
+  const startWrapped = wrapBeat(windowStartBeat, cycleBeats);
+  const fullCycles = Math.floor(span / cycleBeats);
+  const remainder = span - fullCycles * cycleBeats;
+
+  for (let cycle = 0; cycle < fullCycles; cycle += 1) {
+    collectSortedCycleRange(
+      items,
+      cycleBeats,
+      startWrapped,
+      startWrapped + cycleBeats,
+      cycle * cycleBeats,
+      out,
+      mapItem,
+    );
+  }
+
+  if (remainder > 0) {
+    collectSortedCycleRange(
+      items,
+      cycleBeats,
+      startWrapped,
+      startWrapped + remainder,
+      fullCycles * cycleBeats,
+      out,
+      mapItem,
+    );
+  }
+}
+
+export function compileTrackSchedule(
+  tracks: readonly TrackData[],
   swing = 0,
   swingGrid: SwingGrid = "16th",
   loopBeats = LOOP_BEATS,
-): ScheduledTrackNote[] {
-  const span = windowEndBeat - windowStartBeat;
-  if (span <= 0) {
-    return [];
-  }
+): IndexedTrackSchedule {
+  const hasSolo = tracks.some((item) => item.solo);
+  const byCycleBeats = new Map<number, IndexedTrackNote[]>();
 
-  const events: ScheduledTrackNote[] = [];
   for (const track of tracks) {
-    if (!isTrackAudible(track, tracks) || track.volume <= 0) {
+    const audible = hasSolo ? track.solo : !track.muted;
+    if (!audible || track.volume <= 0) {
       continue;
     }
-    const trackBeats =
-      track.bars === 4 || track.bars === 8 ? barsToBeats(track.bars) : loopBeats;
-    const windowStartWrapped = wrapBeat(windowStartBeat, trackBeats);
+    const trackBeats = resolveTrackCycleBeats(track, loopBeats);
+    let bucket = byCycleBeats.get(trackBeats);
+    if (!bucket) {
+      bucket = [];
+      byCycleBeats.set(trackBeats, bucket);
+    }
     for (const note of track.notes) {
       if (note.start_beat >= trackBeats) {
         continue;
       }
-      const swungBeat = applySwingToBeat(note.start_beat, swing, swingGrid);
-      let delta = wrapBeat(swungBeat, trackBeats) - windowStartWrapped;
-      if (delta < 0) {
-        delta += trackBeats;
-      }
-      while (delta < span) {
-        events.push({
-          trackId: track.id,
-          instrumentId: track.instrument_id,
-          volume: track.volume,
-          note,
-          offsetBeats: delta,
-        });
-        delta += trackBeats;
-      }
+      const swungBeat = wrapBeat(applySwingToBeat(note.start_beat, swing, swingGrid), trackBeats);
+      bucket.push({
+        trackId: track.id,
+        instrumentId: track.instrument_id,
+        volume: track.volume,
+        note,
+        swungBeat,
+      });
     }
+  }
+
+  const buckets: IndexedTrackBucket[] = [];
+  for (const [cycleBeats, notes] of byCycleBeats.entries()) {
+    if (notes.length === 0) {
+      continue;
+    }
+    notes.sort((a, b) => a.swungBeat - b.swungBeat);
+    buckets.push({ cycleBeats, notes });
+  }
+  return { buckets };
+}
+
+export function collectIndexedEventsInWindow(
+  schedule: IndexedTrackSchedule,
+  windowStartBeat: number,
+  windowEndBeat: number,
+): ScheduledTrackNote[] {
+  if (windowEndBeat <= windowStartBeat || schedule.buckets.length === 0) {
+    return [];
+  }
+  const events: ScheduledTrackNote[] = [];
+  for (const bucket of schedule.buckets) {
+    collectFromSortedCycle(
+      bucket.notes,
+      bucket.cycleBeats,
+      windowStartBeat,
+      windowEndBeat,
+      events,
+      (item, offsetBeats) => ({
+        trackId: item.trackId,
+        instrumentId: item.instrumentId,
+        volume: item.volume,
+        note: item.note,
+        offsetBeats,
+      }),
+    );
   }
   return events;
 }
 
-export function collectDrumHitsInWindow(
+export function compileDrumSchedule(
   pattern: DrumPattern,
-  windowStartBeat: number,
-  windowEndBeat: number,
   swing = 0,
   swingGrid: SwingGrid = "16th",
   defaultPan: Record<string, number> = {},
-): ScheduledDrumHit[] {
-  const span = windowEndBeat - windowStartBeat;
-  if (span <= 0) {
-    return [];
-  }
-
-  const patternBeats = pattern.bars * BEATS_PER_BAR;
-  const startWrapped = wrapBeat(windowStartBeat, patternBeats);
-  const scheduled: ScheduledDrumHit[] = [];
+): IndexedDrumSchedule {
+  const cycleBeats = pattern.bars * BEATS_PER_BAR;
+  const hits: IndexedDrumHit[] = [];
 
   for (const hit of pattern.hits) {
-    if (hit.beat < 0 || hit.beat >= patternBeats) {
+    if (hit.beat < 0 || hit.beat >= cycleBeats) {
       continue;
     }
-    const swungBeat = applySwingToBeat(hit.beat, swing, swingGrid);
-    let delta = wrapBeat(swungBeat, patternBeats) - startWrapped;
-    if (delta < 0) {
-      delta += patternBeats;
-    }
-    while (delta < span) {
-      scheduled.push({
+    const swungBeat = wrapBeat(applySwingToBeat(hit.beat, swing, swingGrid), cycleBeats);
+    hits.push({
+      swungBeat,
+      hit: {
         voice: hit.voice,
         velocity: hit.velocity,
-        offsetBeats: delta,
+        offsetBeats: 0,
         offsetMs: hit.offsetMs ?? 0,
         pan: hit.pan ?? defaultPan[hit.voice] ?? 0,
         rate: hit.rate ?? 1,
-      });
-      delta += patternBeats;
-    }
+      },
+    });
   }
 
+  hits.sort((a, b) => a.swungBeat - b.swungBeat);
+  return { cycleBeats, hits };
+}
+
+export function collectIndexedDrumHitsInWindow(
+  schedule: IndexedDrumSchedule,
+  windowStartBeat: number,
+  windowEndBeat: number,
+): ScheduledDrumHit[] {
+  if (windowEndBeat <= windowStartBeat || schedule.hits.length === 0) {
+    return [];
+  }
+  const scheduled: ScheduledDrumHit[] = [];
+  collectFromSortedCycle(
+    schedule.hits,
+    schedule.cycleBeats,
+    windowStartBeat,
+    windowEndBeat,
+    scheduled,
+    (item, offsetBeats) => ({
+      ...item.hit,
+      offsetBeats,
+    }),
+  );
   return scheduled;
 }
 

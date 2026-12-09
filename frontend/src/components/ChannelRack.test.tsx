@@ -1,79 +1,21 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  ChordAlternative,
-  ChordProgressionItem,
-  InstrumentOption,
-  TrackData,
-} from "../types/music";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
+import type { ChordAlternative, ChordProgressionItem, TrackData } from "../types/music";
 import { ChannelRack, type ChannelRackProps } from "./ChannelRack";
 
-afterEach(cleanup);
-
-const KEYS: InstrumentOption = {
-  id: "electric_piano_1",
-  label: "Electric Piano",
-  category: "Keys",
-  gm_program: 4,
-  soundfont_name: "GeneralUser",
-  octave_range: "2-6",
-  role_hint: "",
-};
-
-const BASS: InstrumentOption = {
-  id: "electric_bass_finger",
-  label: "Fingerstyle Bass",
-  category: "Bass",
-  gm_program: 33,
-  soundfont_name: "GeneralUser",
-  octave_range: "1-4",
-  role_hint: "",
-};
-
-const WARM_PAD: InstrumentOption = {
-  id: "pad_2_warm",
-  label: "Warm Pad",
-  category: "Synth",
-  gm_program: 89,
-  soundfont_name: "GeneralUser",
-  octave_range: "2-6",
-  role_hint: "",
-};
-
-const SAW_LEAD: InstrumentOption = {
-  id: "lead_2_sawtooth",
-  label: "Sawtooth Lead",
-  category: "Synth",
-  gm_program: 81,
-  soundfont_name: "GeneralUser",
-  octave_range: "3-6",
-  role_hint: "",
-};
-
-const INSTRUMENTS: Record<string, InstrumentOption> = {
-  electric_piano_1: KEYS,
-  electric_bass_finger: BASS,
-  pad_2_warm: WARM_PAD,
-  lead_2_sawtooth: SAW_LEAD,
-};
+const INSTRUMENTS = MOCK_INSTRUMENT_MAP;
 
 function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
-  return {
-    id: "track-1",
-    name: "Warm Rhodes",
-    instrument_id: "electric_piano_1",
+  return makeBaseTrack({
     prompt: "lush neo-soul chords",
     musical_summary: "Cm9 · Fm9 · G13 · A7b9",
     notes: [
       { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
       { midi: 67, pitch: "G4", start_beat: 0.5, duration_beats: 0.5, velocity: 82 },
     ],
-    bars: 4,
-    muted: false,
-    solo: false,
-    volume: 0.8,
     ...overrides,
-  };
+  });
 }
 
 const TRACK_A = makeTrack();
@@ -168,7 +110,7 @@ describe("ChannelRack", () => {
     expect(rowA).toHaveAttribute("aria-pressed", "false");
     expect(rowB).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/Electric Piano/)).toBeInTheDocument();
-    expect(screen.getByText(/Fingerstyle Bass/)).toBeInTheDocument();
+    expect(screen.getByText(/Electric Bass/)).toBeInTheDocument();
     expect(screen.getAllByLabelText(/piano roll preview/)).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Undo Warm Rhodes" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Undo Finger Bass" })).toBeDisabled();

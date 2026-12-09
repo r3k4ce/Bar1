@@ -1,6 +1,7 @@
 import { Check, FolderOpen, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
+import { ModalDialog } from "./ModalDialog";
 
 export type ArrangementsDialogMode = "closed" | "library" | "save-new";
 
@@ -29,22 +30,9 @@ function formatSavedDate(iso: string): string {
   return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-interface DialogBodyProps {
+type DialogBodyProps = Omit<ArrangementsDialogProps, "openMode"> & {
   openMode: Exclude<ArrangementsDialogMode, "closed">;
-  arrangements: SavedArrangementSummary[];
-  activeArrangementId: string | null;
-  hasTracks: boolean;
-  isDirty: boolean;
-  defaultSaveName: string;
-  modeLabels: Record<KeyMode, string>;
-  isBusy: boolean;
-  errorMessage: string | null;
-  onClose(): void;
-  onSaveNew(name: string): Promise<boolean>;
-  onLoad(id: string): Promise<boolean>;
-  onRename(id: string, name: string): Promise<boolean>;
-  onDelete(id: string): Promise<boolean>;
-}
+};
 
 function ArrangementsDialogBody({
   openMode,
@@ -468,35 +456,20 @@ function ArrangementsDialogBody({
 }
 
 export function ArrangementsDialog(props: ArrangementsDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { openMode, onClose } = props;
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (openMode !== "closed") {
-      if (!dialog.hasAttribute("open") && typeof dialog.showModal === "function") {
-        dialog.showModal();
-      }
-      if (openMode === "save-new") {
-        const input = dialog.querySelector<HTMLInputElement>("#save-arrangement-name");
-        input?.focus();
-        input?.select();
-      }
-    } else if (dialog.hasAttribute("open") && typeof dialog.close === "function") {
-      dialog.close();
-    }
-  }, [openMode]);
-
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="arrangements-dialog-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
+    <ModalDialog
+      open={openMode !== "closed"}
+      openKey={openMode}
+      onClose={onClose}
+      ariaLabelledBy="arrangements-dialog-title"
+      onOpen={(dialog) => {
+        if (openMode === "save-new") {
+          const input = dialog.querySelector<HTMLInputElement>("#save-arrangement-name");
+          input?.focus();
+          input?.select();
+        }
       }}
       className="m-auto w-full max-w-lg rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-0 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
     >
@@ -519,6 +492,6 @@ export function ArrangementsDialog(props: ArrangementsDialogProps) {
           onDelete={props.onDelete}
         />
       )}
-    </dialog>
+    </ModalDialog>
   );
 }

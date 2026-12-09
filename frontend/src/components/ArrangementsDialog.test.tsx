@@ -1,18 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KeyMode, SavedArrangementSummary } from "../types/music";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MODE_LABELS } from "../test/fixtures";
+import type { SavedArrangementSummary } from "../types/music";
 import { ArrangementsDialog, type ArrangementsDialogProps } from "./ArrangementsDialog";
-
-const MODE_LABELS: Record<KeyMode, string> = {
-  major: "Major",
-  minor: "Minor",
-  dorian: "Dorian",
-  phrygian: "Phrygian",
-  lydian: "Lydian",
-  mixolydian: "Mixolydian",
-  harmonic_minor: "Harmonic Minor",
-  pentatonic_minor: "Minor Pentatonic",
-};
 
 const ITEMS: SavedArrangementSummary[] = [
   {
@@ -62,22 +52,6 @@ function makeProps(overrides: Partial<ArrangementsDialogProps> = {}): Arrangemen
 }
 
 describe("ArrangementsDialog", () => {
-  beforeEach(() => {
-    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
-      this.setAttribute("open", "");
-      // Mirror HTML dialog focusing steps: focus [autofocus] descendant or first focusable element.
-      const auto = this.querySelector<HTMLElement>("[autofocus]");
-      const firstFocusable =
-        auto ?? this.querySelector<HTMLElement>("button, input, select, textarea, [tabindex]");
-      firstFocusable?.focus();
-    });
-    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
-      this.removeAttribute("open");
-    });
-  });
-
-  afterEach(cleanup);
-
   it("save-new mode pre-fills default name, focuses the input after showModal, blocks blank input, and submits trimmed name", async () => {
     const props = makeProps({ openMode: "save-new", arrangements: [] });
     render(<ArrangementsDialog {...props} />);

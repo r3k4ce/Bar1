@@ -1,57 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { GenreOption, KeyMode, LoopSettings } from "../types/music";
+import { createPlayheadStore } from "../audio/playheadStore";
+import { MOCK_GENRES, MODE_LABELS, makeSettings } from "../test/fixtures";
 import { Toolbar, type ToolbarProps } from "./Toolbar";
 
-afterEach(cleanup);
-
-const SETTINGS: LoopSettings = {
+const SETTINGS = makeSettings({
   key_root: "C",
-  key_mode: "minor",
   bpm: 92,
-  bars: 4,
-  genre: "auto",
   swing: 0.35,
-  swing_grid: "16th",
   humanize: 0.01,
-  chords: [],
-};
-
-const MODE_LABELS: Record<KeyMode, string> = {
-  major: "Major",
-  minor: "Minor",
-  dorian: "Dorian",
-  phrygian: "Phrygian",
-  lydian: "Lydian",
-  mixolydian: "Mixolydian",
-  harmonic_minor: "Harmonic Minor",
-  pentatonic_minor: "Minor Pentatonic",
-};
-
-const GENRES: GenreOption[] = [
-  {
-    id: "lofi_neosoul",
-    label: "Lo-Fi / Neo-Soul",
-    description: "Warm 9ths",
-    bpm_range: [72, 96],
-    default_bpm: 84,
-    recommended_modes: ["minor", "dorian"],
-    default_swing: 0.35,
-    default_swing_grid: "16th",
-    default_humanize: 0.018,
-  },
-  {
-    id: "jazz_swing",
-    label: "Jazz / Swing",
-    description: "Swing comping",
-    bpm_range: [105, 165],
-    default_bpm: 130,
-    recommended_modes: ["major", "dorian"],
-    default_swing: 0.85,
-    default_swing_grid: "8th",
-    default_humanize: 0.015,
-  },
-];
+});
 
 function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
   return {
@@ -59,7 +17,7 @@ function makeProps(overrides: Partial<ToolbarProps> = {}): ToolbarProps {
     keyRoots: ["C", "D", "A"],
     keyModes: ["major", "minor", "dorian"],
     modeLabels: MODE_LABELS,
-    genres: GENRES,
+    genres: MOCK_GENRES,
     isPlaying: false,
     isLoadingAudio: false,
     currentBeat: 0,
@@ -217,31 +175,27 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).not.toHaveBeenCalled();
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("new loop button opens the confirm dialog", () => {
-    const originalShowModal = HTMLDialogElement.prototype.showModal;
-    const showModal = vi.fn(function (this: HTMLDialogElement) {
-      this.setAttribute("open", "");
-    });
-    HTMLDialogElement.prototype.showModal = showModal;
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, "showModal");
 
-    try {
-      const { props } = renderToolbar();
+    const { props } = renderToolbar();
 
-      fireEvent.click(screen.getByRole("button", { name: "New Loop" }));
+    fireEvent.click(screen.getByRole("button", { name: "New Loop" }));
 
-      expect(showModal).toHaveBeenCalledTimes(1);
-      expect(props.onConfirmResetLoop).not.toHaveBeenCalled();
+    expect(showModal).toHaveBeenCalledTimes(1);
+    expect(props.onConfirmResetLoop).not.toHaveBeenCalled();
 
-      cleanup();
+    cleanup();
 
-      const emptyRack = renderToolbar({ hasTracks: false });
-      fireEvent.click(screen.getByRole("button", { name: "New Loop" }));
+    const emptyRack = renderToolbar({ hasTracks: false });
+    fireEvent.click(screen.getByRole("button", { name: "New Loop" }));
 
-      expect(emptyRack.props.onConfirmResetLoop).toHaveBeenCalledTimes(1);
-      expect(showModal).toHaveBeenCalledTimes(1);
-    } finally {
-      HTMLDialogElement.prototype.showModal = originalShowModal;
-    }
+    expect(emptyRack.props.onConfirmResetLoop).toHaveBeenCalledTimes(1);
+    expect(showModal).toHaveBeenCalledTimes(1);
   });
 
   it("renders Save, Library count, active arrangement name, and unsaved indicator", () => {
@@ -363,5 +317,29 @@ describe("Toolbar", () => {
     rerender(<Toolbar {...props} keyLocked={true} onToggleKeyLock={onToggleKeyLock} />);
     const unlockBtn = screen.getByRole("button", { name: "Unlock key" });
     expect(unlockBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("reads beat updates from playheadStore via integer-beat readout without Toolbar re-renders", () => {
+    const playheadStore = createPlayheadStore(0);
+    renderToolbar({ isPlaying: true, currentBeat: undefined, playheadStore });
+
+    const readout = screen.getByLabelText("Loop playback position");
+    expect(readout).toHaveTextContent("Bar 1 · Beat 1");
+
+    act(() => {
+      playheadStore.setBeat(0.25);
+      playheadStore.setBeat(0.95);
+    });
+    expect(readout).toHaveTextContent("Bar 1 · Beat 1");
+
+    act(() => {
+      playheadStore.setBeat(1.05);
+    });
+    expect(readout).toHaveTextContent("Bar 1 · Beat 2");
+
+    act(() => {
+      playheadStore.setBeat(5.5);
+    });
+    expect(readout).toHaveTextContent("Bar 2 · Beat 2");
   });
 });

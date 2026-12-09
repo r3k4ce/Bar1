@@ -1,6 +1,6 @@
 import type { DrumKitId } from "./types";
 
-export interface DrumKitDefinition {
+interface DrumKitDefinition {
   id: DrumKitId;
   label: string;
   voices: readonly string[];

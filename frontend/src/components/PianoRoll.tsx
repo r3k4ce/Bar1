@@ -12,16 +12,21 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { barsToBeats, wrapBeat } from "../audio/scheduler";
+import {
+  formatPlayheadTransform,
+  usePlayheadTransform,
+  type PlayheadStore,
+} from "../audio/playheadStore";
+import { barsToBeats } from "../audio/scheduler";
+import { getLockedBarState } from "../music/barLocks";
 import { expandChordChart } from "../music/chords";
 import {
-  TRACK_ACCENT_PALETTE,
   addNoteAt,
   computePitchRange,
   deleteSelectedNotes,
   duplicateSelectedNotes,
-  finalizeEditedNotes,
   findNotesInMarquee,
+  getTrackAccentColor,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
@@ -34,11 +39,14 @@ import {
   FINE_NUDGE_BEATS,
   QUANTIZE_GRIDS,
   type QuantizeGrid,
+  deduplicateAndSortNotes,
   getGridStepBeats,
   quantizeNotes,
 } from "../music/quantize";
 import { getScalePitchClasses, isBlackKey, rootToPitchClass } from "../music/scales";
+import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
 import type { InstrumentOption, KeyMode, NoteEvent, TrackData } from "../types/music";
+import { isEditableEventTarget } from "../utils/dom";
 
 export interface PianoRollProps {
   track: TrackData;
@@ -51,9 +59,10 @@ export interface PianoRollProps {
   chords?: readonly string[];
   canUndo: boolean;
   isBusy: boolean;
-  busyMode?: "refine" | "regenerate" | "extend";
+  busyMode?: TrackBusyMode;
   isPlaying: boolean;
-  currentBeat: number;
+  currentBeat?: number;
+  playheadStore?: PlayheadStore;
   isExpanded: boolean;
   isDialogOpen: boolean;
   onCommitNotes(trackId: string, notes: NoteEvent[]): void;
@@ -91,18 +100,6 @@ function clientToGridCoords(
   const beat = (relX / width) * trackBeats;
   const rowIndex = Math.max(0, Math.min(rowCount - 1, Math.floor((relY / height) * rowCount)));
   return { beat, midi: maxMidi - rowIndex };
-}
-
-function isEditableEventTarget(target: EventTarget | null): boolean {
-  const element = target as HTMLElement | null;
-  if (!element) {
-    return false;
-  }
-  const tag = element.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable) {
-    return true;
-  }
-  return typeof element.closest === "function" && Boolean(element.closest("dialog"));
 }
 
 function remapSelectionToFinalized(
@@ -145,7 +142,8 @@ export function PianoRoll({
   isBusy,
   busyMode,
   isPlaying,
-  currentBeat,
+  currentBeat = 0,
+  playheadStore,
   isExpanded,
   isDialogOpen,
   onCommitNotes,
@@ -174,6 +172,7 @@ export function PianoRoll({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const playheadRef = useRef<HTMLDivElement | null>(null);
   const velDraggingRef = useRef(false);
   const velLatestNotesRef = useRef<NoteEvent[] | null>(null);
 
@@ -199,7 +198,7 @@ export function PianoRoll({
 
   const trackBeats = barsToBeats(track.bars);
   const stepBeats = getGridStepBeats(grid);
-  const accentColor = TRACK_ACCENT_PALETTE[trackIndex % TRACK_ACCENT_PALETTE.length] ?? "#4fc76a";
+  const accentColor = getTrackAccentColor(trackIndex);
   const instrumentLabel = instrument?.label ?? track.instrument_id;
 
   const pitchRange = useMemo(() => computePitchRange(track.notes), [track.notes]);
@@ -230,7 +229,7 @@ export function PianoRoll({
 
   const commitNotes = useCallback(
     (candidate: NoteEvent[], nextSelection?: Set<number>) => {
-      const finalized = finalizeEditedNotes(candidate);
+      const finalized = deduplicateAndSortNotes(candidate);
       if (!notesEqual(track.notes, finalized)) {
         onCommitNotes(track.id, finalized);
       }
@@ -347,20 +346,10 @@ export function PianoRoll({
         const delta = (event.key === "ArrowRight" ? 1 : -1) * (useGrid ? stepBeats : FINE_NUDGE_BEATS);
         const result = nudgeSelectedNotes(activeNotes, selectedIndices, delta, trackBeats);
         if (result.changed) {
-          const anchorIdx = selectedIndices.values().next().value;
-          const anchorOrig = anchorIdx !== undefined ? activeNotes[anchorIdx] : undefined;
           onCommitNotes(track.id, result.notes);
-          if (anchorOrig && anchorIdx !== undefined) {
-            const moved = moveSelectedNotes(
-              activeNotes,
-              selectedIndices,
-              anchorIdx,
-              anchorOrig.start_beat + delta,
-              0,
-              { snap: false, stepBeats: FINE_NUDGE_BEATS, trackBeats },
-            );
-            setSelectedIndices(remapSelectionToFinalized(moved, selectedIndices, result.notes));
-          }
+          setSelectedIndices(
+            remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
+          );
         }
         return;
       }
@@ -371,23 +360,14 @@ export function PianoRoll({
         const result = transposeSelectedNotes(activeNotes, selectedIndices, semitones);
         if (result.changed) {
           const anchorIdx = selectedIndices.values().next().value;
-          const anchorOrig = anchorIdx !== undefined ? activeNotes[anchorIdx] : undefined;
+          const movedAnchor = anchorIdx !== undefined ? result.movedNotes[anchorIdx] : undefined;
           onCommitNotes(track.id, result.notes);
-          if (anchorOrig && anchorIdx !== undefined) {
-            const moved = moveSelectedNotes(
-              activeNotes,
-              selectedIndices,
-              anchorIdx,
-              anchorOrig.start_beat,
-              semitones,
-              { snap: false, stepBeats: FINE_NUDGE_BEATS, trackBeats: 32 },
-            );
-            const movedAnchor = moved[anchorIdx];
-            if (movedAnchor) {
-              onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity);
-            }
-            setSelectedIndices(remapSelectionToFinalized(moved, selectedIndices, result.notes));
+          if (movedAnchor) {
+            onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity);
           }
+          setSelectedIndices(
+            remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
+          );
         }
       }
     };
@@ -506,7 +486,7 @@ export function PianoRoll({
       window.removeEventListener("pointerup", handleUp);
       setDraftState(null);
       if (!notesEqual(snapshot, latestNotes)) {
-        const finalized = finalizeEditedNotes(latestNotes);
+        const finalized = deduplicateAndSortNotes(latestNotes);
         commitNotes(latestNotes, remapSelectionToFinalized(latestNotes, workingSelection, finalized));
       }
     };
@@ -708,7 +688,7 @@ export function PianoRoll({
       if (other.id === track.id || other.muted) {
         continue;
       }
-      const color = TRACK_ACCENT_PALETTE[i % TRACK_ACCENT_PALETTE.length] ?? "#9a9aa3";
+      const color = getTrackAccentColor(i);
       const otherBeats = barsToBeats(other.bars);
       for (const note of other.notes) {
         if (note.start_beat >= otherBeats) {
@@ -743,20 +723,24 @@ export function PianoRoll({
 
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
   const totalHeight = midiRows.length * ROW_HEIGHT;
-  const playheadPercent = (wrapBeat(currentBeat, trackBeats) / trackBeats) * 100;
-  const lockedBarSet = new Set(
-    (track.locked_bars ?? []).filter((b) => Number.isInteger(b) && b >= 0 && b < track.bars),
-  );
+
+  usePlayheadTransform(playheadRef, isPlaying, playheadStore, trackBeats);
+
+  const initialBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
+  const playheadTransform = formatPlayheadTransform(initialBeat, trackBeats);
+  const { lockedBarSet, sortedLockedBars } = useMemo(() => {
+    const { lockedBarSet: nextSet, lockedBarIndices } = getLockedBarState(
+      track.locked_bars,
+      track.bars,
+    );
+    return {
+      lockedBarSet: nextSet,
+      sortedLockedBars: lockedBarIndices,
+    };
+  }, [track.locked_bars, track.bars]);
   const quantizeLabel =
     selectedIndices.size > 0 ? `Quantize (${selectedIndices.size})` : "Quantize";
-  const busyStatusLabel =
-    busyMode === "extend"
-      ? `Extending ${track.name}`
-      : busyMode === "regenerate"
-        ? `Regenerating ${track.name}`
-        : busyMode === "refine"
-          ? `Refining ${track.name}`
-          : `Updating ${track.name}`;
+  const busyStatusLabel = getTrackBusyLabel(busyMode, track.name);
 
   const marqueeBounds = marquee
     ? {
@@ -1151,9 +1135,7 @@ export function PianoRoll({
               })}
 
               {/* Locked Bar Column Tints */}
-              {Array.from(lockedBarSet)
-                .sort((a, b) => a - b)
-                .map((barIndex) => (
+              {sortedLockedBars.map((barIndex) => (
                   <div
                     key={`locked-col-${barIndex}`}
                     data-testid={`piano-roll-locked-bar-${barIndex}`}
@@ -1275,10 +1257,14 @@ export function PianoRoll({
               {/* Live Playhead */}
               {isPlaying && (
                 <div
+                  ref={playheadRef}
                   data-testid="piano-roll-playhead"
-                  style={{ left: `${playheadPercent}%` }}
-                  className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-[var(--mc-playhead)]"
-                />
+                  aria-hidden="true"
+                  style={{ transform: playheadTransform }}
+                  className="pointer-events-none absolute inset-0 z-20 will-change-transform"
+                >
+                  <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+                </div>
               )}
             </div>
           </div>

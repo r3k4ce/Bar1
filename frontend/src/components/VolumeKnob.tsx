@@ -1,6 +1,7 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { clamp } from "../music/pitch";
 
-export interface VolumeKnobProps {
+interface VolumeKnobProps {
   volume: number; // 0..1
   label: string; // e.g. "Volume for Warm Rhodes"
   defaultVolume?: number; // 0..1, defaults to 0.8
@@ -10,10 +11,6 @@ export interface VolumeKnobProps {
 const MIN_PERCENT = 0;
 const MAX_PERCENT = 100;
 const PIXELS_PER_PERCENT = 2;
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
 
 interface DragState {
   pointerId: number;
@@ -30,6 +27,11 @@ export function VolumeKnob({
   const dragRef = useRef<DragState | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const percent = Math.round(volume * 100);
+  const wheelStateRef = useRef({ percent, onVolumeChange });
+
+  useLayoutEffect(() => {
+    wheelStateRef.current = { percent, onVolumeChange };
+  }, [percent, onVolumeChange]);
 
   const commitPercent = (next: number) => {
     onVolumeChange(clamp(next, MIN_PERCENT, MAX_PERCENT) / 100);
@@ -45,11 +47,13 @@ export function VolumeKnob({
         return;
       }
       event.preventDefault();
-      commitPercent(percent + (event.deltaY < 0 ? 1 : -1));
+      const current = wheelStateRef.current;
+      const next = clamp(current.percent + (event.deltaY < 0 ? 1 : -1), MIN_PERCENT, MAX_PERCENT);
+      current.onVolumeChange(next / 100);
     };
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => element.removeEventListener("wheel", handleWheel);
-  });
+  }, []);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {

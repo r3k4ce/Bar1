@@ -1,21 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
-import { STORAGE_KEY, useLoopStore } from "./useLoopStore";
+import { PERSIST_DEBOUNCE_MS, STORAGE_KEY, useLoopStore } from "./useLoopStore";
 
 function makeTrack(id = "t1", name = "Rhodes"): TrackData {
-  return {
+  return makeBaseTrack({
     id,
     name,
-    instrument_id: "electric_piano_1",
     prompt: "chords",
     musical_summary: "Am9",
     notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 2, velocity: 80 }],
-    bars: 4,
-    muted: false,
-    solo: false,
-    volume: 0.8,
-  };
+  });
 }
 
 describe("useLoopStore", () => {
@@ -23,9 +19,14 @@ describe("useLoopStore", () => {
     window.localStorage.clear();
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it("handles corrupt localStorage gracefully and persists updates", () => {
     window.localStorage.setItem(STORAGE_KEY, "{not-valid-json");
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     expect(result.current.settings.key_root).toBe("A");
     expect(result.current.tracks).toEqual([]);
 
@@ -100,7 +101,7 @@ describe("useLoopStore", () => {
         metronomeEnabled: true,
       }),
     );
-    const { result: hydrated } = renderHook(() => useLoopStore());
+    const { result: hydrated } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     expect(hydrated.current).not.toHaveProperty("selectedModel");
     expect(hydrated.current).not.toHaveProperty("customModel");
     expect(hydrated.current).not.toHaveProperty("setSelectedModel");
@@ -146,7 +147,7 @@ describe("useLoopStore", () => {
   });
 
   it("shifts track octaves within bounds without clobbering undo snapshots", () => {
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     const track1 = makeTrack("t1", "Rhodes");
     const track2 = {
       ...makeTrack("t2", "Sub Bass"),
@@ -298,7 +299,7 @@ describe("useLoopStore", () => {
   });
 
   it("tracks active arrangement identity, dirty state, load, rename sync, and detach across persistence", () => {
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     expect(result.current.activeArrangementId).toBeNull();
     expect(result.current.activeArrangementName).toBeNull();
     expect(result.current.isDirty).toBe(false);
@@ -459,7 +460,7 @@ describe("useLoopStore", () => {
   });
 
   it("supports updateTrackNotesWithUndo, 20-step per-track undo, no-op guard, and preserves localStorage schema", () => {
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     const initial = makeTrack("t1", "Rhodes");
 
     act(() => {
@@ -748,7 +749,7 @@ describe("useLoopStore", () => {
   });
 
   it("persists autoGrooveEnabled (default true), tracks ownership on creative edits, and applies starter grooves atomically", () => {
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     expect(result.current.autoGrooveEnabled).toBe(true);
 
     act(() => {
@@ -813,7 +814,7 @@ describe("useLoopStore", () => {
   });
 
   it("persists keyLocked (default false) and resets it back to false on resetLoop", () => {
-    const { result } = renderHook(() => useLoopStore());
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
     expect(result.current.keyLocked).toBe(false);
 
     act(() => {
@@ -828,5 +829,131 @@ describe("useLoopStore", () => {
       result.current.resetLoop();
     });
     expect(result.current.keyLocked).toBe(false);
+  });
+
+  it("debounces rapid localStorage writes, flushes on pagehide/beforeunload/unmount, and skips unused arrangement signatures", () => {
+    vi.useFakeTimers();
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    const { result, unmount } = renderHook(() => useLoopStore());
+    // Initial mount without legacy migration does not serialize or write redundantly
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Multiple rapid edits coalesce into one localStorage write after PERSIST_DEBOUNCE_MS,
+    // and activeArrangementId === null skips signature JSON.stringify completely before timer fires.
+    act(() => {
+      result.current.updateSettings({ bpm: 120 });
+      result.current.updateSettings({ bpm: 124 });
+      result.current.setDrumVolume(0.5);
+      result.current.addTrack(makeTrack("t-fast", "Fast Keys"));
+    });
+    expect(result.current.isDirty).toBe(true);
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(PERSIST_DEBOUNCE_MS - 1);
+    });
+    expect(setItemSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
+      settings: { bpm: number };
+      drumVolume: number;
+      tracks: TrackData[];
+    };
+    expect(saved.settings.bpm).toBe(124);
+    expect(saved.drumVolume).toBe(0.5);
+    expect(saved.tracks).toHaveLength(1);
+
+    // pagehide flushes immediately and cancels any duplicate delayed write
+    setItemSpy.mockClear();
+    act(() => {
+      result.current.updateSettings({ bpm: 136 });
+    });
+    expect(setItemSpy).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(
+      (JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as { settings: { bpm: number } })
+        .settings.bpm,
+    ).toBe(136);
+    act(() => {
+      vi.advanceTimersByTime(PERSIST_DEBOUNCE_MS);
+    });
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    // beforeunload also flushes pending state immediately
+    setItemSpy.mockClear();
+    act(() => {
+      result.current.updateSettings({ bpm: 142 });
+    });
+    window.dispatchEvent(new Event("beforeunload"));
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(
+      (JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as { settings: { bpm: number } })
+        .settings.bpm,
+    ).toBe(142);
+
+    // Unmount flushes pending state and cleans up timer
+    setItemSpy.mockClear();
+    act(() => {
+      result.current.updateSettings({ bpm: 150 });
+    });
+    unmount();
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(
+      (JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as { settings: { bpm: number } })
+        .settings.bpm,
+    ).toBe(150);
+  });
+
+  it("keeps stable === references for all store action callbacks across updates", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const initialActions = {
+      addTrack: result.current.addTrack,
+      updateTrackWithUndo: result.current.updateTrackWithUndo,
+      updateTrackNotesWithUndo: result.current.updateTrackNotesWithUndo,
+      shiftTrackOctave: result.current.shiftTrackOctave,
+      replaceTrackContentWithUndo: result.current.replaceTrackContentWithUndo,
+      replaceTracksWithUndo: result.current.replaceTracksWithUndo,
+      undoTrack: result.current.undoTrack,
+      deleteTrack: result.current.deleteTrack,
+      toggleMute: result.current.toggleMute,
+      toggleSolo: result.current.toggleSolo,
+      setVolume: result.current.setVolume,
+      setTrackInstrument: result.current.setTrackInstrument,
+      renameTrack: result.current.renameTrack,
+      toggleTrackBarLock: result.current.toggleTrackBarLock,
+      toggleAllTracksBarLock: result.current.toggleAllTracksBarLock,
+      clearAllTrackBarLocks: result.current.clearAllTrackBarLocks,
+      duplicateTrack: result.current.duplicateTrack,
+      restoreTrack: result.current.restoreTrack,
+      resetLoop: result.current.resetLoop,
+      markArrangementSaved: result.current.markArrangementSaved,
+      loadArrangement: result.current.loadArrangement,
+    };
+
+    act(() => {
+      result.current.addTrack(makeTrack("t1", "Rhodes"));
+      result.current.updateSettings({ bpm: 132 });
+    });
+
+    for (const [name, fn] of Object.entries(initialActions)) {
+      expect(result.current[name as keyof typeof initialActions]).toBe(fn);
+    }
+
+    let duplicated: TrackData | null = null;
+    act(() => {
+      duplicated = result.current.duplicateTrack("t1");
+    });
+    expect(duplicated).not.toBeNull();
+    expect(result.current.tracks).toHaveLength(2);
+    expect(result.current.duplicateTrack).toBe(initialActions.duplicateTrack);
   });
 });

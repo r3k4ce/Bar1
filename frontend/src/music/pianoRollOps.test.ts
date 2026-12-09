@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { NoteEvent } from "../types/music";
+import { makeNote } from "../test/fixtures";
 import {
   DEFAULT_MAX_MIDI,
   DEFAULT_MIN_MIDI,
@@ -8,7 +8,6 @@ import {
   computePitchRange,
   deleteSelectedNotes,
   duplicateSelectedNotes,
-  finalizeEditedNotes,
   findNotesInMarquee,
   moveSelectedNotes,
   notesEqual,
@@ -17,15 +16,7 @@ import {
   setSelectedNotesVelocity,
   transposeSelectedNotes,
 } from "./pianoRollOps";
-
-function makeNote(
-  midi: number,
-  start_beat: number,
-  duration_beats = 0.5,
-  velocity = 90,
-): NoteEvent {
-  return { midi, pitch: `M${midi}`, start_beat, duration_beats, velocity };
-}
+import { deduplicateAndSortNotes } from "./quantize";
 
 describe("pianoRollOps", () => {
   it("computes pitch range with C1-C7 default and expands for extreme notes", () => {
@@ -50,7 +41,7 @@ describe("pianoRollOps", () => {
     });
   });
 
-  it("moves selected notes with group clamping preserving relative offsets (Review Focus #3)", () => {
+  it("moves selected notes with group clamping preserving relative offsets", () => {
     // [C4@0.0, G4@1.0] dragged left by -0.5 beats clamps deltaBeat to 0 so relative 1.0 beat offset stays intact
     const chord = [makeNote(60, 0.0, 0.5), makeNote(67, 1.0, 0.5)];
     const movedLeft = moveSelectedNotes(chord, new Set([0, 1]), 1, 0.5, 0, {
@@ -143,6 +134,7 @@ describe("pianoRollOps", () => {
     const nudged = nudgeSelectedNotes(notes, new Set([0]), -0.0625, 16);
     expect(nudged.changed).toBe(true);
     expect(nudged.notes[0]?.start_beat).toBe(0.1875);
+    expect(nudged.movedNotes[0]?.start_beat).toBe(0.1875);
 
     const noOpNudge = nudgeSelectedNotes(
       [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 }],
@@ -155,6 +147,7 @@ describe("pianoRollOps", () => {
     const transposed = transposeSelectedNotes(notes, new Set([0, 1]), 12);
     expect(transposed.changed).toBe(true);
     expect(transposed.notes.map((n) => n.pitch)).toEqual(["C5", "G5"]);
+    expect(transposed.movedNotes.map((n) => n.pitch)).toEqual(["C5", "G5"]);
 
     const clampedTranspose = transposeSelectedNotes(
       [{ midi: 127, pitch: "G9", start_beat: 0, duration_beats: 0.5, velocity: 90 }],
@@ -205,7 +198,7 @@ describe("pianoRollOps", () => {
 
   it("compares note lists and finalizes sorted deduplicated notes", () => {
     const a = [makeNote(64, 1, 0.5), makeNote(60, 0, 0.5)];
-    const finalized = finalizeEditedNotes(a);
+    const finalized = deduplicateAndSortNotes(a);
     expect(finalized.map((n) => n.midi)).toEqual([60, 64]);
     expect(notesEqual(a, a)).toBe(true);
     expect(notesEqual(a, finalized)).toBe(false);

@@ -1,24 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import {
   LOOP_BEATS,
   applySwingToBeat,
   barsToBeats,
   beatsToSeconds,
-  collectDrumHitsInWindow,
-  collectEventsInWindow,
+  collectIndexedDrumHitsInWindow,
+  collectIndexedEventsInWindow,
+  compileDrumSchedule,
+  compileTrackSchedule,
   formatBarBeat,
   getMasterBars,
-  isTrackAudible,
   secondsToBeats,
   wrapBeat,
 } from "./scheduler";
 
 function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
-  return {
+  return makeBaseTrack({
     id: "t1",
     name: "Rhodes",
-    instrument_id: "electric_piano_1",
     prompt: "chords",
     musical_summary: "Am9",
     notes: [
@@ -26,11 +27,8 @@ function makeTrack(overrides: Partial<TrackData> = {}): TrackData {
       { midi: 60, pitch: "C4", start_beat: 31.5, duration_beats: 0.5, velocity: 90 },
     ],
     bars: 8,
-    muted: false,
-    solo: false,
-    volume: 0.8,
     ...overrides,
-  };
+  });
 }
 
 describe("scheduler", () => {
@@ -49,7 +47,8 @@ describe("scheduler", () => {
 
   it("skips bar 5-8 notes when track.bars is 4", () => {
     const track = makeTrack({ bars: 4 });
-    const events = collectEventsInWindow([track], 15.25, 16.25, 0, "16th", 16);
+    const schedule = compileTrackSchedule([track], 0, "16th", 16);
+    const events = collectIndexedEventsInWindow(schedule, 15.25, 16.25);
     expect(events).toHaveLength(1);
     expect(events[0]?.note.start_beat).toBe(0);
     expect(events[0]?.offsetBeats).toBeCloseTo(0.75);
@@ -75,44 +74,58 @@ describe("scheduler", () => {
     expect(getMasterBars([bass4, lead8], 4)).toBe(8);
     expect(getMasterBars([bass4], 8)).toBe(8);
 
+    const schedule = compileTrackSchedule([bass4, lead8], 0, "16th", 32);
+
     // At bar 5 downbeat (beat 16): 4-bar bass loops back to beat 0 while 8-bar lead plays beat 16.
-    const bar5Events = collectEventsInWindow([bass4, lead8], 15.5, 16.5, 0, "16th", 32);
+    const bar5Events = collectIndexedEventsInWindow(schedule, 15.5, 16.5);
     expect(bar5Events.map((e) => [e.trackId, e.note.midi, e.offsetBeats])).toEqual([
       ["bass", 45, 0.5],
       ["lead", 67, 0.5],
     ]);
 
     // At bar 1 wrap (beat 32): both fire beat 0.
-    const bar1Events = collectEventsInWindow([bass4, lead8], 31.5, 32.5, 0, "16th", 32);
+    const bar1Events = collectIndexedEventsInWindow(schedule, 31.5, 32.5);
     expect(bar1Events.map((e) => [e.trackId, e.note.midi, e.offsetBeats])).toEqual([
       ["bass", 45, 0.5],
       ["lead", 60, 0.5],
     ]);
   });
 
-  it("resolves solo and mute audibility", () => {
+  it("resolves solo and mute audibility in compiled track schedules", () => {
     const t1 = makeTrack({ id: "t1", muted: true });
     const t2 = makeTrack({ id: "t2", solo: true });
     const t3 = makeTrack({ id: "t3" });
 
-    expect(isTrackAudible(t1, [t1, t3])).toBe(false);
-    expect(isTrackAudible(t3, [t1, t3])).toBe(true);
-    expect(isTrackAudible(t2, [t1, t2, t3])).toBe(true);
-    expect(isTrackAudible(t3, [t1, t2, t3])).toBe(false);
+    const unsoloed = collectIndexedEventsInWindow(
+      compileTrackSchedule([t1, t3], 0, "16th", 32),
+      0,
+      0.5,
+    );
+    expect(unsoloed.map((e) => e.trackId)).toEqual(["t3"]);
+
+    const soloed = collectIndexedEventsInWindow(
+      compileTrackSchedule([t1, t2, t3], 0, "16th", 32),
+      0,
+      0.5,
+    );
+    expect(soloed.map((e) => e.trackId)).toEqual(["t2"]);
   });
 
   it("collects note events across the bar 8 -> bar 1 loop boundary", () => {
     const track = makeTrack();
-    const events = collectEventsInWindow([track], 31.25, 32.25);
+    const schedule = compileTrackSchedule([track], 0, "16th", 32);
+    const events = collectIndexedEventsInWindow(schedule, 31.25, 32.25);
 
     expect(events).toHaveLength(2);
-    expect(events[0]?.note.start_beat).toBe(0);
-    expect(events[0]?.offsetBeats).toBeCloseTo(0.75);
-    expect(events[1]?.note.start_beat).toBe(31.5);
-    expect(events[1]?.offsetBeats).toBeCloseTo(0.25);
+    expect(events[0]?.note.start_beat).toBe(31.5);
+    expect(events[0]?.offsetBeats).toBeCloseTo(0.25);
+    expect(events[1]?.note.start_beat).toBe(0);
+    expect(events[1]?.offsetBeats).toBeCloseTo(0.75);
 
-    expect(collectEventsInWindow([track], 5, 5)).toEqual([]);
-    expect(collectEventsInWindow([makeTrack({ volume: 0 })], 0, 4)).toEqual([]);
+    expect(collectIndexedEventsInWindow(schedule, 5, 5)).toEqual([]);
+    expect(
+      collectIndexedEventsInWindow(compileTrackSchedule([makeTrack({ volume: 0 })]), 0, 4),
+    ).toEqual([]);
   });
 
   it("collects drum hits with wrap-around, swing, triplet preservation, and defaults", () => {
@@ -126,20 +139,20 @@ describe("scheduler", () => {
       ],
     };
 
-    const wrapHits = collectDrumHitsInWindow(pattern, 15.25, 16.25, 0, "16th", {
-      closed_hat: 0.2,
-      snare: 0,
-    });
+    const wrapHits = collectIndexedDrumHitsInWindow(
+      compileDrumSchedule(pattern, 0, "16th", { closed_hat: 0.2, snare: 0 }),
+      15.25,
+      16.25,
+    );
     expect(wrapHits).toEqual([
-      { voice: "kick", velocity: 0.9, offsetBeats: 0.75, offsetMs: 0, pan: 0, rate: 1 },
       { voice: "snare", velocity: 0.85, offsetBeats: 0.25, offsetMs: 12, pan: -0.1, rate: 0.98 },
+      { voice: "kick", velocity: 0.9, offsetBeats: 0.75, offsetMs: 0, pan: 0, rate: 1 },
     ]);
 
     // Swings straight 16th offbeat (0.25 -> 0.25 + 1/12) across an 8-bar master cycle,
     // while keeping triplet roll beat (2 + 1/6) untouched by 16th or 8th swing.
-    const swung = collectDrumHitsInWindow(pattern, 16.0, 18.5, 1.0, "16th", {
-      closed_hat: 0.2,
-    });
+    const swungSchedule = compileDrumSchedule(pattern, 1.0, "16th", { closed_hat: 0.2 });
+    const swung = collectIndexedDrumHitsInWindow(swungSchedule, 16.0, 18.5);
     const swungHat = swung.find((h) => h.voice === "closed_hat" && h.offsetBeats < 1);
     const tripletHat = swung.find((h) => h.voice === "closed_hat" && h.offsetBeats > 2);
     expect(swungHat?.offsetBeats).toBeCloseTo(0.25 + 1 / 12);
@@ -147,7 +160,7 @@ describe("scheduler", () => {
     expect(swungHat?.offsetMs).toBe(-3);
     expect(tripletHat?.offsetBeats).toBeCloseTo(2 + 1 / 6);
 
-    expect(collectDrumHitsInWindow(pattern, 4, 4)).toEqual([]);
+    expect(collectIndexedDrumHitsInWindow(swungSchedule, 4, 4)).toEqual([]);
   });
 
   it("applies 16th and 8th swing accurately", () => {
@@ -159,8 +172,86 @@ describe("scheduler", () => {
     const swungTrack = makeTrack({
       notes: [{ midi: 60, pitch: "C4", start_beat: 0.25, duration_beats: 0.5, velocity: 80 }],
     });
-    const events = collectEventsInWindow([swungTrack], 0.3, 0.4, 1.0, "16th");
+    const events = collectIndexedEventsInWindow(
+      compileTrackSchedule([swungTrack], 1.0, "16th"),
+      0.3,
+      0.4,
+    );
     expect(events).toHaveLength(1);
     expect(events[0]?.offsetBeats).toBeCloseTo(0.25 + 1 / 12 - 0.3);
+  });
+
+  it("handles exact boundary hits, zero/negative spans, and multi-cycle stalls accurately", () => {
+    const sortNotes = (items: ReturnType<typeof collectIndexedEventsInWindow>) =>
+      [...items].sort(
+        (a, b) =>
+          a.offsetBeats - b.offsetBeats ||
+          a.trackId.localeCompare(b.trackId) ||
+          a.note.midi - b.note.midi ||
+          a.note.start_beat - b.note.start_beat,
+      );
+
+    const track4 = makeTrack({
+      id: "t4",
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.5, velocity: 80 },
+        { midi: 67, pitch: "G4", start_beat: 16.0, duration_beats: 0.5, velocity: 88 }, // ignored out-of-range
+      ],
+    });
+    const track8 = makeTrack({
+      id: "t8",
+      bars: 8,
+      notes: [{ midi: 48, pitch: "C3", start_beat: 0, duration_beats: 1, velocity: 92 }],
+    });
+
+    const compiled = compileTrackSchedule([track4, track8], 0, "16th", 32);
+    // [start, end): beat 0 included, beat 0.5 excluded at [0, 0.5)
+    expect(
+      sortNotes(collectIndexedEventsInWindow(compiled, 0, 0.5)).map((e) => [
+        e.trackId,
+        e.note.midi,
+        e.offsetBeats,
+      ]),
+    ).toEqual([
+      ["t4", 60, 0],
+      ["t8", 48, 0],
+    ]);
+
+    // Zero/negative spans emit nothing
+    expect(collectIndexedEventsInWindow(compiled, 4, 4)).toEqual([]);
+    expect(collectIndexedEventsInWindow(compiled, 5, 4)).toEqual([]);
+
+    // Huge stall across [0, 40): t4 (16b) wraps at 0, 16, 32 (beat 0*3 + beat 0.5*3 = 6);
+    // t8 (32b) fires at 0 and 32 (2). Total = 8 events.
+    const stallEvents = sortNotes(collectIndexedEventsInWindow(compiled, 0, 40));
+    expect(stallEvents.map((e) => [e.trackId, e.note.midi, e.offsetBeats])).toEqual([
+      ["t4", 60, 0],
+      ["t8", 48, 0],
+      ["t4", 64, 0.5],
+      ["t4", 60, 16],
+      ["t4", 64, 16.5],
+      ["t4", 60, 32],
+      ["t8", 48, 32],
+      ["t4", 64, 32.5],
+    ]);
+
+    const pattern = {
+      bars: 4 as const,
+      hits: [
+        { voice: "kick", beat: -1, velocity: 0.9 },
+        { voice: "kick", beat: 0, velocity: 0.9 },
+        { voice: "snare", beat: 15.9, velocity: 0.85, pan: 0.1, rate: 1.02 },
+        { voice: "crash", beat: 16, velocity: 0.9 },
+      ],
+    };
+    const drumSchedule = compileDrumSchedule(pattern, 0, "16th");
+    expect(collectIndexedDrumHitsInWindow(drumSchedule, 3, 3)).toEqual([]);
+    const stallDrums = collectIndexedDrumHitsInWindow(drumSchedule, 2, 24);
+    expect(stallDrums.map((h) => [h.voice, Number(h.offsetBeats.toFixed(4))])).toEqual([
+      ["snare", 13.9],
+      ["kick", 14],
+    ]);
   });
 });

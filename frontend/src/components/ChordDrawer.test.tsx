@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ChordProgressionItem } from "../types/music";
 import { ChordDrawer, getProgressionPreviewKey, type ChordDrawerProps } from "./ChordDrawer";
-
-afterEach(cleanup);
 
 const SAMPLE_PROGRESSIONS: ChordProgressionItem[] = [
   {

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeSettings, makeTrack } from "../test/fixtures";
 import {
   ApiError,
   assistChords,
   composeTrack,
   createArrangement,
   deleteArrangement,
-  deleteReferenceMidi,
   detectChords,
   downloadLoopMidi,
   downloadTrackMidi,
@@ -55,17 +55,7 @@ describe("api client", () => {
     const cfg = await fetchConfig();
     expect(cfg.default_model).toBe("deepseek/deepseek-v4.1-flash");
 
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
+    const settings = makeSettings();
 
     const gen = await generateTrack({
       settings,
@@ -83,18 +73,7 @@ describe("api client", () => {
     await expect(
       refineTrack({
         settings,
-        target_track: {
-          id: "t1",
-          name: "Track",
-          instrument_id: "electric_piano_1",
-          prompt: "chords",
-          musical_summary: "",
-          notes: [],
-          bars: 4,
-          muted: false,
-          solo: false,
-          volume: 0.8,
-        },
+        target_track: makeTrack({ id: "t1", name: "Track", prompt: "chords", musical_summary: "", notes: [] }),
         refinement_prompt: "softer",
         other_tracks: [],
       }),
@@ -132,29 +111,15 @@ describe("api client", () => {
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    const settings = {
-      key_root: "C",
-      key_mode: "major" as const,
-      bpm: 120,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
-    const track = {
+    const settings = makeSettings({ key_root: "C", key_mode: "major", bpm: 120 });
+    const track = makeTrack({
       id: "t1",
       name: "Piano",
       instrument_id: "acoustic_grand_piano",
       prompt: "chords",
       musical_summary: "",
       notes: [],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
 
     await downloadLoopMidi(settings, [track]);
     await downloadTrackMidi(settings, track);
@@ -185,17 +150,7 @@ describe("api client", () => {
       ),
     );
 
-    const settings = {
-      key_root: "C",
-      key_mode: "major" as const,
-      bpm: 120,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
+    const settings = makeSettings({ key_root: "C", key_mode: "major", bpm: 120 });
     await downloadLoopMidi(settings, []);
 
     expect(downloads).toEqual(["bar1-120bpm.mid"]);
@@ -225,17 +180,7 @@ describe("api client", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ status: "deleted" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
+    const settings = makeSettings();
 
     await expect(fetchConfig()).rejects.toThrow("Request failed with status 500");
     await expect(
@@ -248,18 +193,14 @@ describe("api client", () => {
       }),
     ).rejects.toThrow("Bad prompt");
 
-    const track = {
+    const track = makeTrack({
       id: "t1",
       name: "Piano",
       instrument_id: "acoustic_grand_piano",
       prompt: "chords",
       musical_summary: "",
       notes: [],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
     await expect(downloadLoopMidi(settings, [track])).rejects.toThrow("No tracks");
     await expect(downloadTrackMidi(settings, track)).rejects.toThrow("Request failed with status 502");
 
@@ -275,20 +216,17 @@ describe("api client", () => {
     const file = new File([new Uint8Array([77, 84, 104, 100])], "clip.mid", { type: "audio/midi" });
     const uploaded = await uploadReferenceMidi({ file, genre_id: "funk", name: "Clip" });
     expect(uploaded.id).toBe("up-1");
-    await deleteReferenceMidi("up-1");
 
     const errFetch = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad chords" }), { status: 400 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad MIDI" }), { status: 400 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Not found" }), { status: 404 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad MIDI" }), { status: 400 }));
     vi.stubGlobal("fetch", errFetch);
 
     await expect(
       suggestChords({ genre: "funk", key_root: "C", key_mode: "dorian", bars: 8, variation: 0 }),
     ).rejects.toThrow("Bad chords");
     await expect(uploadReferenceMidi({ file, genre_id: "auto" })).rejects.toThrow("Bad MIDI");
-    await expect(deleteReferenceMidi("missing")).rejects.toThrow("Not found");
   });
 
   it("posts extendTrack to /api/tracks/extend and surfaces error details", async () => {
@@ -304,29 +242,14 @@ describe("api client", () => {
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
-    const track = {
+    const settings = makeSettings();
+    const track = makeTrack({
       id: "t1",
       name: "Rhodes",
-      instrument_id: "electric_piano_1",
       prompt: "chords",
       musical_summary: "Am9",
       notes: [],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
 
     const res = await extendTrack({
       settings,
@@ -354,29 +277,14 @@ describe("api client", () => {
   });
 
   it("supports arrangement library CRUD and exposes HTTP status via ApiError", async () => {
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
-    const track = {
+    const settings = makeSettings();
+    const track = makeTrack({
       id: "t1",
       name: "Rhodes",
-      instrument_id: "electric_piano_1",
       prompt: "chords",
       musical_summary: "Am9",
       notes: [],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
     const summary = {
       id: "arr-1",
       name: "Late Night",
@@ -480,29 +388,14 @@ describe("api client", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Bad request" }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
-      genre: "auto",
-      swing: 0,
-      swing_grid: "16th" as const,
-      humanize: 0,
-      chords: [],
-    };
-    const track = {
+    const settings = makeSettings();
+    const track = makeTrack({
       id: "t1",
       name: "Rhodes",
-      instrument_id: "electric_piano_1",
       prompt: "chords",
       musical_summary: "Am9",
       notes: [],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
 
     const controller = new AbortController();
     const res = await suggestIdeas(
@@ -545,17 +438,11 @@ describe("api client", () => {
   });
 
   it("posts composeTrack to /api/tracks/compose and throws formatted error on failure", async () => {
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
+    const settings = makeSettings({
       genre: "lofi_neosoul",
       swing: 0.35,
-      swing_grid: "16th" as const,
       humanize: 0.018,
-      chords: [],
-    };
+    });
     const composed = {
       track: {
         id: "sym-1",
@@ -637,30 +524,20 @@ describe("api client", () => {
   });
 
   it("supports chord library, suggest, transform, alternatives, assist, detect, and resync endpoints", async () => {
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
-      bpm: 110,
-      bars: 4 as const,
+    const settings = makeSettings({
       genre: "lofi_neosoul",
       swing: 0.35,
-      swing_grid: "16th" as const,
       humanize: 0.018,
       chords: ["Am9", "Fmaj7", "Dm9", "E7alt"],
-    };
-    const track = {
+    });
+    const track = makeTrack({
       id: "t1",
       name: "Rhodes",
-      instrument_id: "electric_piano_1",
       prompt: "chords",
       musical_summary: "Am9",
-      role: "chords" as const,
+      role: "chords",
       notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 4, velocity: 80 }],
-      bars: 4 as const,
-      muted: false,
-      solo: false,
-      volume: 0.8,
-    };
+    });
     const libraryPayload = {
       genre_used: "lofi_neosoul",
       genre_inferred: false,
@@ -969,17 +846,12 @@ describe("api client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const controller = new AbortController();
-    const settings = {
-      key_root: "A",
-      key_mode: "minor" as const,
+    const settings = makeSettings({
       bpm: 84,
-      bars: 4 as const,
       genre: "lofi_neosoul",
       swing: 0.35,
-      swing_grid: "16th" as const,
       humanize: 0.018,
-      chords: [],
-    };
+    });
     const res = await generateStarterGroove(
       { settings, variation: 1, keep_existing_chords: false },
       controller.signal,

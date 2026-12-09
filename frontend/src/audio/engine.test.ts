@@ -1,35 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Soundfont } from "smplr";
 import { parseChordToMidiVoicing } from "../music/chords";
+import { makeTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import type { DrumEngineInterface } from "./drums/drumEngine";
 import { LoopAudioEngine } from "./engine";
+import * as scheduler from "./scheduler";
 
 function createMockAudioContext() {
-  const oscMock = {
-    type: "sine",
-    frequency: { setValueAtTime: vi.fn() },
-    connect: vi.fn(),
-    start: vi.fn(),
-    stop: vi.fn(),
-  };
-  const gainMock = {
-    gain: {
-      setValueAtTime: vi.fn(),
-      exponentialRampToValueAtTime: vi.fn(),
-    },
-    connect: vi.fn(),
-  };
   return {
     state: "suspended" as AudioContextState,
     currentTime: 10,
     destination: {} as AudioDestinationNode,
     resume: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
-    createOscillator: vi.fn(() => oscMock),
-    createGain: vi.fn(() => gainMock),
-    oscMock,
-    gainMock,
   };
 }
 
@@ -61,18 +45,15 @@ function createMockDrumEngine() {
   } satisfies DrumEngineInterface;
 }
 
-const sampleTrack: TrackData = {
+const sampleTrack = makeTrack({
   id: "t1",
   name: "Piano",
   instrument_id: "acoustic_grand_piano",
   prompt: "chords",
   musical_summary: "C major",
   notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 100 }],
-  bars: 4,
-  muted: false,
-  solo: false,
   volume: 0.75,
-};
+});
 
 describe("LoopAudioEngine", () => {
   let mockContext: ReturnType<typeof createMockAudioContext>;
@@ -130,7 +111,6 @@ describe("LoopAudioEngine", () => {
     );
     expect(drumEngine.triggerHit).toHaveBeenCalled();
     expect(drumEngine.triggerHit.mock.calls[0]?.[5]).toBe("classic_trance");
-    expect(mockContext.createOscillator).not.toHaveBeenCalled();
     expect(loadingStates).toContain(1);
     expect(loadingStates.at(-1)).toBe(0);
 
@@ -524,7 +504,7 @@ describe("LoopAudioEngine", () => {
     engine.dispose();
   });
 
-  it("auditions individual notes via previewNote without interrupting active loop playback (Review Focus #4)", async () => {
+  it("auditions individual notes via previewNote without interrupting active loop playback", async () => {
     const sf = createMockSoundfont();
     const engine = new LoopAudioEngine({
       createSoundfont: () => sf,
@@ -747,5 +727,94 @@ describe("LoopAudioEngine", () => {
     expect(notesAfterSeek).toContain(60);
 
     engine.dispose();
+  });
+
+  it("caches compiled track/drum schedules across BPM and volume drags and rebuilds on musical edits", async () => {
+    const sf = createMockSoundfont();
+    const drumEngine = createMockDrumEngine();
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+    const compileDrumSpy = vi.spyOn(scheduler, "compileDrumSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: () => sf,
+        createDrumEngine: () => drumEngine,
+      });
+
+      const baseTracks = [sampleTrack];
+      engine.updateState({
+        tracks: baseTracks,
+        bpm: 120,
+        bars: 4,
+        genre: "lofi_neosoul",
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+      expect(compileDrumSpy).toHaveBeenCalledTimes(1);
+
+      // BPM and drum volume changes must NOT recompile note or drum schedules
+      engine.updateState({
+        tracks: baseTracks,
+        bpm: 132,
+        bars: 4,
+        genre: "lofi_neosoul",
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.5,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+      expect(compileDrumSpy).toHaveBeenCalledTimes(1);
+
+      await engine.start(0);
+
+      // Mute track mid-playback -> rebuilds track schedule immediately on next tick
+      const mutedTracks = [{ ...sampleTrack, muted: true }];
+      engine.updateState({
+        tracks: mutedTracks,
+        bpm: 132,
+        bars: 4,
+        genre: "lofi_neosoul",
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.5,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileDrumSpy).toHaveBeenCalledTimes(1);
+
+      // Next bar tick must not schedule notes for the newly muted track
+      sf.start.mockClear();
+      mockContext.currentTime += 1.0;
+      vi.advanceTimersByTime(100);
+      expect(sf.start).not.toHaveBeenCalled();
+
+      // Switch drum variation mid-playback -> rebuilds drum schedule without rebuilding notes
+      drumEngine.triggerHit.mockClear();
+      engine.updateState({
+        tracks: mutedTracks,
+        bpm: 132,
+        bars: 4,
+        genre: "lofi_neosoul",
+        drumsEnabled: true,
+        drumVariation: "B",
+        drumVolume: 0.5,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileDrumSpy).toHaveBeenCalledTimes(2);
+
+      engine.dispose();
+    } finally {
+      compileTrackSpy.mockRestore();
+      compileDrumSpy.mockRestore();
+    }
   });
 });

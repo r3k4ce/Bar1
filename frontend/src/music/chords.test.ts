@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI } from "./pitch";
 import {
-  buildChordPreviewNotes,
   buildChordPreviewSegments,
   expandChordChart,
   isValidChordBar,
@@ -135,29 +134,6 @@ describe("parseChordToMidiVoicing", () => {
     ]) {
       expect(parseChordToMidiVoicing(invalid)).toEqual([]);
     }
-  });
-});
-
-describe("buildChordPreviewNotes", () => {
-  it("returns one entry per bar 0..bars-1 with mirrored 8-bar entries", () => {
-    const result = buildChordPreviewNotes(["Am9", "Fmaj7", "", ""], 8);
-    expect(result).toHaveLength(8);
-    expect(result.map((entry) => entry.barIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(result.map((entry) => entry.symbol)).toEqual([
-      "Am9",
-      "Fmaj7",
-      "",
-      "",
-      "Am9",
-      "Fmaj7",
-      "",
-      "",
-    ]);
-    expect(result[0]!.midiNotes.length).toBeGreaterThan(0);
-    expect(result[4]!.midiNotes).toEqual(result[0]!.midiNotes);
-    expect(result[5]!.midiNotes).toEqual(result[1]!.midiNotes);
-    expect(result[2]!.midiNotes).toEqual([]);
-    expect(result[6]!.midiNotes).toEqual([]);
   });
 });
 

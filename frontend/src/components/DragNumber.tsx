@@ -1,11 +1,13 @@
 import { Minus, Plus } from "lucide-react";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { clamp } from "../music/pitch";
 
 export interface DragNumberProps {
   id: string;
@@ -22,10 +24,6 @@ export interface DragNumberProps {
 }
 
 const PIXELS_PER_STEP = 4;
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
 
 interface DragState {
   pointerId: number;
@@ -50,12 +48,21 @@ export function DragNumber({
   const dragRef = useRef<DragState | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const formattedValue = value.toFixed(decimals);
+  const isEditing = draft !== null;
+  const wheelStateRef = useRef({ value, min, max, step, onValueChange });
+
+  useLayoutEffect(() => {
+    wheelStateRef.current = { value, min, max, step, onValueChange };
+  }, [value, min, max, step, onValueChange]);
 
   const commitValue = (next: number) => {
     onValueChange(clamp(next, min, max));
   };
 
   useEffect(() => {
+    if (isEditing) {
+      return;
+    }
     const element = elementRef.current;
     if (!element) {
       return;
@@ -65,11 +72,13 @@ export function DragNumber({
         return;
       }
       event.preventDefault();
-      commitValue(value + (event.deltaY < 0 ? step : -step));
+      const current = wheelStateRef.current;
+      const next = current.value + (event.deltaY < 0 ? current.step : -current.step);
+      current.onValueChange(clamp(next, current.min, current.max));
     };
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => element.removeEventListener("wheel", handleWheel);
-  });
+  }, [isEditing]);
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {

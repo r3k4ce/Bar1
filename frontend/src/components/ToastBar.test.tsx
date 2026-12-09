@@ -1,8 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ToastBar } from "./ToastBar";
-
-afterEach(cleanup);
 
 describe("ToastBar", () => {
   it("renders nothing when toast is null", () => {

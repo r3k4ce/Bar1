@@ -9,9 +9,9 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
-  InstrumentCategory,
   InstrumentOption,
   LoopBars,
   QuickIdea,
@@ -19,6 +19,7 @@ import type {
   SymbolicRole,
   TrackData,
 } from "../types/music";
+import { InstrumentOptions } from "./InstrumentOptions";
 
 const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
   "builtin-lofi": "builtin-lofi-chords",
@@ -106,8 +107,6 @@ export interface ComposerDockProps {
   onClearSelection(): void;
 }
 
-const CATEGORIES: InstrumentCategory[] = ["Keys", "Bass", "Guitar", "Orchestral", "Synth"];
-
 const INSTANT_ROLES: readonly { role: SymbolicRole; label: string }[] = [
   { role: "chords", label: "Chords" },
   { role: "pad", label: "Pad" },
@@ -194,7 +193,7 @@ export function ComposerDock({
   };
 
   const selectedLockedBars = selectedTrack
-    ? (selectedTrack.locked_bars ?? []).filter((b) => Number.isInteger(b) && b >= 0 && b < selectedTrack.bars)
+    ? normalizeLockedBars(selectedTrack.locked_bars, selectedTrack.bars)
     : [];
   const allSelectedBarsLocked =
     selectedTrack !== null && selectedLockedBars.length >= selectedTrack.bars;
@@ -387,21 +386,7 @@ export function ComposerDock({
                   className={SELECT_CLASS}
                 >
                   <option value="auto">Auto (from prompt)</option>
-                  {CATEGORIES.map((category) => {
-                    const items = instruments.filter((item) => item.category === category);
-                    if (items.length === 0) {
-                      return null;
-                    }
-                    return (
-                      <optgroup key={category} label={category}>
-                        {items.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
+                  <InstrumentOptions instruments={instruments} />
                 </select>
                 <ChevronDown
                   className="pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[#7f7f7f]"

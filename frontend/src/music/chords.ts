@@ -1,13 +1,7 @@
 import type { LoopBars } from "../types/music";
-import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI } from "./pitch";
+import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI, parsePitchClassToken } from "./pitch";
 
-export interface ChordPreviewNote {
-  barIndex: number;
-  symbol: string;
-  midiNotes: number[];
-}
-
-export interface ChordPreviewSegment {
+interface ChordPreviewSegment {
   barIndex: number;
   startBeatInBar: number;
   durationBeats: number;
@@ -16,16 +10,6 @@ export interface ChordPreviewSegment {
 }
 
 type BaseQuality = "plain" | "maj" | "delta" | "min" | "mmaj" | "dim" | "hdim" | "aug";
-
-const NOTE_BASE_PITCH_CLASS: Record<string, number> = {
-  C: 0,
-  D: 2,
-  E: 4,
-  F: 5,
-  G: 7,
-  A: 9,
-  B: 11,
-};
 
 const BASS_OCTAVE_BASE = 48; // C3
 const UPPER_OCTAVE_BASE = 60; // C4
@@ -49,26 +33,7 @@ const MODIFIER_REGEX =
 const PAREN_MODIFIER_REGEX =
   /\(([#b+-]?(?:5|9|11|13)|maj(?:7|9|11|13)|add(?:2|4|6|9|11|13)|sus[24]?|alt)\)/gi;
 
-function parsePitchClass(token: string): { pitchClass: number; rest: string } | null {
-  const match = /^([A-Ga-g])([#b]?)(.*)$/.exec(token);
-  if (!match) {
-    return null;
-  }
-  const base = NOTE_BASE_PITCH_CLASS[match[1]!.toUpperCase()];
-  if (base === undefined) {
-    return null;
-  }
-  let offset = 0;
-  if (match[2] === "#") {
-    offset = 1;
-  } else if (match[2] === "b") {
-    offset = -1;
-  }
-  return {
-    pitchClass: (base + offset + 12) % 12,
-    rest: match[3]!,
-  };
-}
+const parsePitchClass = parsePitchClassToken;
 
 function replaceInterval(intervals: Set<number>, target: number, replacement: number): void {
   intervals.delete(target);
@@ -267,20 +232,6 @@ export function parseChordToMidiVoicing(symbol: string): number[] {
   }
 
   return Array.from(midiNotes).sort((a, b) => a - b);
-}
-
-/**
- * Build per-bar chord preview entries for a 4-bar or 8-bar progression.
- */
-export function buildChordPreviewNotes(
-  chords: readonly string[],
-  bars: LoopBars,
-): ChordPreviewNote[] {
-  return expandChordChart(chords, bars).map((symbol, barIndex) => ({
-    barIndex,
-    symbol,
-    midiNotes: parseChordToMidiVoicing(symbol),
-  }));
 }
 
 const PREVIEW_BAR_BEATS = 4;

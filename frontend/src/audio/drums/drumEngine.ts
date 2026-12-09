@@ -1,3 +1,4 @@
+import { clamp } from "../../music/pitch";
 import { DRUM_KITS, getDrumSampleUrl } from "./kits";
 import { NON_JITTER_VOICES, getGenreDrumMixProfile, resolveVoiceGroup } from "./mixProfiles";
 import type {
@@ -27,12 +28,12 @@ export interface DrumEngineInterface {
   dispose(): void;
 }
 
-export interface DrumEngineOptions {
+interface DrumEngineOptions {
   onLoadingDelta?: (delta: number) => void;
   fetchFn?: typeof fetch;
 }
 
-export interface ComputedAdsrSchedule {
+interface ComputedAdsrSchedule {
   attackSec: number;
   holdSec: number;
   decaySec: number;
@@ -61,11 +62,34 @@ const CHOKE_FADE_SECONDS = 0.015;
 const VOICE_GAIN_HEADROOM = 0.85;
 const MICRO_JITTER_PATTERN = [0.35, -0.65, 0.85, -0.25, -0.8, 0.55, -0.45, 0.7] as const;
 
-function clamp(value: number, min: number, max: number, fallback = min): number {
-  if (!Number.isFinite(value)) {
-    return fallback;
+function disconnectNodes(nodes: readonly AudioNode[]): void {
+  for (const node of nodes) {
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore cleanup errors during teardown
+    }
   }
-  return Math.min(max, Math.max(min, value));
+}
+
+function connectFilter(
+  context: AudioContext,
+  upstream: AudioNode,
+  cleanupNodes: AudioNode[],
+  options: { type: BiquadFilterType; frequency: number; q?: number; gainDb?: number },
+): AudioNode {
+  const filter = context.createBiquadFilter();
+  filter.type = options.type;
+  filter.frequency.value = options.frequency;
+  if (options.q !== undefined) {
+    filter.Q.value = options.q;
+  }
+  if (options.gainDb !== undefined) {
+    filter.gain.value = options.gainDb;
+  }
+  upstream.connect(filter);
+  cleanupNodes.push(filter);
+  return filter;
 }
 
 function dbToLinear(db: number): number {
@@ -280,32 +304,26 @@ export class DrumEngine implements DrumEngineInterface {
 
     if (typeof this.context.createBiquadFilter === "function") {
       if (groupMix.hpfHz !== undefined) {
-        const hpf = this.context.createBiquadFilter();
-        hpf.type = "highpass";
-        hpf.frequency.value = groupMix.hpfHz;
-        hpf.Q.value = 0.7;
-        tail.connect(hpf);
-        cleanupNodes.push(hpf);
-        tail = hpf;
+        tail = connectFilter(this.context, tail, cleanupNodes, {
+          type: "highpass",
+          frequency: groupMix.hpfHz,
+          q: 0.7,
+        });
       }
       if (groupMix.lpfHz !== undefined) {
-        const lpf = this.context.createBiquadFilter();
-        lpf.type = "lowpass";
-        lpf.frequency.value = groupMix.lpfHz;
-        lpf.Q.value = 0.7;
-        tail.connect(lpf);
-        cleanupNodes.push(lpf);
-        tail = lpf;
+        tail = connectFilter(this.context, tail, cleanupNodes, {
+          type: "lowpass",
+          frequency: groupMix.lpfHz,
+          q: 0.7,
+        });
       }
       if (groupMix.eqBell) {
-        const bell = this.context.createBiquadFilter();
-        bell.type = "peaking";
-        bell.frequency.value = groupMix.eqBell.freqHz;
-        bell.Q.value = groupMix.eqBell.q;
-        bell.gain.value = groupMix.eqBell.gainDb;
-        tail.connect(bell);
-        cleanupNodes.push(bell);
-        tail = bell;
+        tail = connectFilter(this.context, tail, cleanupNodes, {
+          type: "peaking",
+          frequency: groupMix.eqBell.freqHz,
+          q: groupMix.eqBell.q,
+          gainDb: groupMix.eqBell.gainDb,
+        });
       }
     }
 
@@ -347,13 +365,11 @@ export class DrumEngine implements DrumEngineInterface {
     // Master drum bus chain: busInput -> [busLpf] -> [WaveShaper] -> [Compressor] -> outputTrim -> masterGain
     let masterTail: AudioNode = busInput;
     if (profile.bus.busLpfHz !== undefined && typeof this.context.createBiquadFilter === "function") {
-      const busLpf = this.context.createBiquadFilter();
-      busLpf.type = "lowpass";
-      busLpf.frequency.value = profile.bus.busLpfHz;
-      busLpf.Q.value = 0.7;
-      masterTail.connect(busLpf);
-      cleanupNodes.push(busLpf);
-      masterTail = busLpf;
+      masterTail = connectFilter(this.context, masterTail, cleanupNodes, {
+        type: "lowpass",
+        frequency: profile.bus.busLpfHz,
+        q: 0.7,
+      });
     }
     if (profile.bus.saturationDrive > 0 && typeof this.context.createWaveShaper === "function") {
       const shaper = this.context.createWaveShaper();
@@ -387,13 +403,11 @@ export class DrumEngine implements DrumEngineInterface {
       let revTarget: AudioNode = sendInput;
 
       if (typeof this.context.createBiquadFilter === "function") {
-        const revHpf = this.context.createBiquadFilter();
-        revHpf.type = "highpass";
-        revHpf.frequency.value = profile.reverb.hpfHz;
-        revHpf.Q.value = 0.7;
-        revTarget.connect(revHpf);
-        cleanupNodes.push(revHpf);
-        revTarget = revHpf;
+        revTarget = connectFilter(this.context, revTarget, cleanupNodes, {
+          type: "highpass",
+          frequency: profile.reverb.hpfHz,
+          q: 0.7,
+        });
       }
 
       const convolver = this.context.createConvolver();
@@ -421,16 +435,14 @@ export class DrumEngine implements DrumEngineInterface {
 
       let wetTarget: AudioNode = delay;
       if (typeof this.context.createBiquadFilter === "function") {
-        const lpf = this.context.createBiquadFilter();
-        lpf.type = "lowpass";
-        lpf.frequency.value = profile.dubDelay.lpfHz;
-        const hpf = this.context.createBiquadFilter();
-        hpf.type = "highpass";
-        hpf.frequency.value = profile.dubDelay.hpfHz;
-        delay.connect(lpf);
-        lpf.connect(hpf);
-        cleanupNodes.push(lpf, hpf);
-        wetTarget = hpf;
+        const lpf = connectFilter(this.context, delay, cleanupNodes, {
+          type: "lowpass",
+          frequency: profile.dubDelay.lpfHz,
+        });
+        wetTarget = connectFilter(this.context, lpf, cleanupNodes, {
+          type: "highpass",
+          frequency: profile.dubDelay.hpfHz,
+        });
       }
 
       sendInput.connect(delay);
@@ -441,49 +453,19 @@ export class DrumEngine implements DrumEngineInterface {
       dubDelay = delay;
     }
 
+    const buildGroup = (groupMix: VoiceGroupMix) =>
+      this.buildGroupSubBus(groupMix, busInput, reverbSendInput, dubSendInput, cleanupNodes);
     const groupInputs: Record<DrumVoiceGroup, GainNode> = {
-      kick: this.buildGroupSubBus(
-        profile.groups.kick,
-        busInput,
-        reverbSendInput,
-        dubSendInput,
-        cleanupNodes,
-      ),
-      snare: this.buildGroupSubBus(
-        profile.groups.snare,
-        busInput,
-        reverbSendInput,
-        dubSendInput,
-        cleanupNodes,
-      ),
-      hats: this.buildGroupSubBus(
-        profile.groups.hats,
-        busInput,
-        reverbSendInput,
-        dubSendInput,
-        cleanupNodes,
-      ),
-      perc: this.buildGroupSubBus(
-        profile.groups.perc,
-        busInput,
-        reverbSendInput,
-        dubSendInput,
-        cleanupNodes,
-      ),
+      kick: buildGroup(profile.groups.kick),
+      snare: buildGroup(profile.groups.snare),
+      hats: buildGroup(profile.groups.hats),
+      perc: buildGroup(profile.groups.perc),
     };
 
     const bus: GenreMixBus = {
       groupInputs,
       dubDelay,
-      cleanup: () => {
-        for (const node of cleanupNodes) {
-          try {
-            node.disconnect();
-          } catch {
-            // Ignore disconnect errors during teardown
-          }
-        }
-      },
+      cleanup: () => disconnectNodes(cleanupNodes),
     };
     this.genreBuses.set(profile.id, bus);
     return bus;
@@ -601,13 +583,11 @@ export class DrumEngine implements DrumEngineInterface {
       const t = clamp((velocity - 0.15) / 0.7, 0, 1, 1);
       const minHz = Math.max(400, groupMix.velocityLpfMinHz);
       const cutoff = minHz * Math.pow(16000 / minHz, t);
-      const velLpf = this.context.createBiquadFilter();
-      velLpf.type = "lowpass";
-      velLpf.frequency.value = cutoff;
-      velLpf.Q.value = 0.7;
-      sourceTail.connect(velLpf);
-      nodesToDisconnect.push(velLpf);
-      sourceTail = velLpf;
+      sourceTail = connectFilter(this.context, sourceTail, nodesToDisconnect, {
+        type: "lowpass",
+        frequency: cutoff,
+        q: 0.7,
+      });
     }
 
     sourceTail.connect(voiceGain);
@@ -630,15 +610,7 @@ export class DrumEngine implements DrumEngineInterface {
       gainNode: voiceGain,
       baseGain: peakGain,
       choked: false,
-      disconnectChain: () => {
-        for (const node of nodesToDisconnect) {
-          try {
-            node.disconnect();
-          } catch {
-            // Ignore cleanup errors
-          }
-        }
-      },
+      disconnectChain: () => disconnectNodes(nodesToDisconnect),
     };
     this.activeVoices.add(activeRecord);
     source.onended = () => {

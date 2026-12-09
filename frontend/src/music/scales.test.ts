@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   getScalePitchClasses,
   isBlackKey,
-  isPitchInScale,
   pickRandomGenreKey,
   rootToPitchClass,
 } from "./scales";
@@ -45,14 +44,6 @@ describe("scales", () => {
     expect(Array.from(getScalePitchClasses("A", "pentatonic_minor")).sort((a, b) => a - b)).toEqual(
       [0, 2, 4, 7, 9],
     );
-  });
-
-  it("checks whether MIDI notes belong to a given key and mode", () => {
-    expect(isPitchInScale(60, "C", "major")).toBe(true); // C4
-    expect(isPitchInScale(61, "C", "major")).toBe(false); // C#4
-    expect(isPitchInScale(68, "A", "harmonic_minor")).toBe(true); // G#4
-    expect(isPitchInScale(67, "A", "harmonic_minor")).toBe(false); // G4
-    expect(isPitchInScale(58, "Eb", "minor")).toBe(true); // Bb3
   });
 
   it("identifies black keys across octaves", () => {

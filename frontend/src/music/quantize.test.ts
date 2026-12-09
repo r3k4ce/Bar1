@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { NoteEvent } from "../types/music";
+import { makeNote } from "../test/fixtures";
 import {
   QUANTIZE_GRIDS,
   deduplicateAndSortNotes,
@@ -9,15 +9,6 @@ import {
   roundBeat,
   snapBeatToGrid,
 } from "./quantize";
-
-function makeNote(
-  midi: number,
-  start_beat: number,
-  duration_beats = 0.5,
-  velocity = 90,
-): NoteEvent {
-  return { midi, pitch: "C4", start_beat, duration_beats, velocity };
-}
 
 describe("quantize", () => {
   it("exposes standard and triplet grid steps", () => {
@@ -43,7 +34,7 @@ describe("quantize", () => {
   });
 
   it("snaps loop-end beats to the last valid grid line strictly below trackBeats", () => {
-    // Review Focus #1: beat 15.95 in a 16-beat loop on 1/16 must snap to 15.75, never 16.0
+    // Beat 15.95 in a 16-beat loop on 1/16 must snap to 15.75, never 16.0.
     const notes = [makeNote(60, 15.95, 0.5)];
     const result = quantizeNotes(notes, "1/16", 16);
     expect(result.changed).toBe(true);
@@ -54,7 +45,7 @@ describe("quantize", () => {
   });
 
   it("quantizes triplet grids and deduplicates colliding notes keeping longer then louder", () => {
-    // Review Focus #2: 0.31 and 0.35 on 1/8T (1/3) both land on 0.3333 and deduplicate
+    // 0.31 and 0.35 on 1/8T (1/3) both land on 0.3333 and deduplicate.
     const notes = [
       makeNote(60, 0.31, 0.25, 80),
       makeNote(60, 0.35, 0.5, 70),

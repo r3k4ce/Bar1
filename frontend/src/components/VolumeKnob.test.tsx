@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { VolumeKnob } from "./VolumeKnob";
-
-afterEach(cleanup);
 
 const LABEL = "Volume for Warm Rhodes";
 
@@ -85,5 +83,30 @@ describe("VolumeKnob", () => {
     const drumSlider = screen.getByRole("slider", { name: "Drum volume" });
     expect(drumSlider).toHaveAttribute("title", "Drum volume: 30% (double-click to reset)");
     fireEvent.doubleClick(drumSlider);
+  });
+
+  it("registers the wheel listener once on mount across volume updates", () => {
+    const addSpy = vi.spyOn(HTMLDivElement.prototype, "addEventListener");
+    try {
+      render(<Harness initialVolume={0.5} />);
+      const slider = screen.getByRole("slider", { name: LABEL });
+
+      const countNonPassiveWheelListeners = () =>
+        addSpy.mock.calls.filter(
+          ([type, , opts]) =>
+            type === "wheel" && typeof opts === "object" && opts !== null && opts.passive === false,
+        ).length;
+
+      expect(countNonPassiveWheelListeners()).toBe(1);
+
+      fireEvent.wheel(slider, { deltaY: -100 });
+      fireEvent.wheel(slider, { deltaY: -100 });
+      fireEvent.wheel(slider, { deltaY: -100 });
+
+      expect(slider).toHaveAttribute("aria-valuenow", "53");
+      expect(countNonPassiveWheelListeners()).toBe(1);
+    } finally {
+      addSpy.mockRestore();
+    }
   });
 });

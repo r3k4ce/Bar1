@@ -1,8 +1,9 @@
 import type { NoteEvent } from "../types/music";
+import { clamp } from "./pitch";
 
 export type QuantizeGrid = "1/4" | "1/8" | "1/16" | "1/8T" | "1/16T";
 
-export interface QuantizeGridOption {
+interface QuantizeGridOption {
   id: QuantizeGrid;
   label: string;
   stepBeats: number;
@@ -19,7 +20,7 @@ export const QUANTIZE_GRIDS: readonly QuantizeGridOption[] = [
 export const MIN_DURATION_BEATS = 0.0625;
 export const FINE_NUDGE_BEATS = 0.0625;
 
-const COLLISION_EPSILON = 1e-4;
+export const COLLISION_EPSILON = 1e-4;
 
 /** Return beat spacing for a named quantize grid. */
 export function getGridStepBeats(grid: QuantizeGrid): number {
@@ -30,6 +31,41 @@ export function getGridStepBeats(grid: QuantizeGrid): number {
 /** Round beat values to 4 decimal places for clean serialization. */
 export function roundBeat(beat: number): number {
   return Math.round(beat * 10000) / 10000;
+}
+
+/** Clamp a note's duration to [MIN_DURATION_BEATS, trackBeats - startBeat]. */
+export function clampNoteDuration(
+  startBeat: number,
+  durationBeats: number,
+  trackBeats: number,
+): number {
+  const maxDuration = Math.max(MIN_DURATION_BEATS, roundBeat(trackBeats - startBeat));
+  return roundBeat(clamp(durationBeats, MIN_DURATION_BEATS, maxDuration));
+}
+
+/** Return true if two note arrays contain identical notes in order. */
+export function notesEqual(a: readonly NoteEvent[], b: readonly NoteEvent[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.midi !== right.midi ||
+      Math.abs(left.start_beat - right.start_beat) > 1e-6 ||
+      Math.abs(left.duration_beats - right.duration_beats) > 1e-6 ||
+      left.velocity !== right.velocity
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Return true if two notes occupy the same pitch and start beat within COLLISION_EPSILON. */
+export function notesMatchPosition(a: NoteEvent, b: NoteEvent): boolean {
+  return a.midi === b.midi && Math.abs(a.start_beat - b.start_beat) < COLLISION_EPSILON;
 }
 
 function getLastValidGridBeat(stepBeats: number, trackBeats: number): number {
@@ -113,10 +149,7 @@ export function quantizeNotes(
       return { ...note };
     }
     const snappedBeat = snapBeatToGrid(note.start_beat, stepBeats, trackBeats);
-    const maxDuration = Math.max(MIN_DURATION_BEATS, roundBeat(trackBeats - snappedBeat));
-    const clampedDuration = roundBeat(
-      Math.max(MIN_DURATION_BEATS, Math.min(note.duration_beats, maxDuration)),
-    );
+    const clampedDuration = clampNoteDuration(snappedBeat, note.duration_beats, trackBeats);
     if (
       Math.abs(snappedBeat - note.start_beat) > 1e-6 ||
       Math.abs(clampedDuration - note.duration_beats) > 1e-6
@@ -131,19 +164,7 @@ export function quantizeNotes(
   });
 
   const finalized = deduplicateAndSortNotes(updated);
-  const changed =
-    anyMoved ||
-    finalized.length !== notes.length ||
-    finalized.some((note, idx) => {
-      const orig = notes[idx];
-      return (
-        !orig ||
-        note.midi !== orig.midi ||
-        Math.abs(note.start_beat - orig.start_beat) > 1e-6 ||
-        Math.abs(note.duration_beats - orig.duration_beats) > 1e-6 ||
-        note.velocity !== orig.velocity
-      );
-    });
+  const changed = anyMoved || !notesEqual(notes, finalized);
 
   return { notes: finalized, changed };
 }

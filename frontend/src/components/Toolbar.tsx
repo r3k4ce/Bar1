@@ -12,8 +12,9 @@ import {
   Square,
   Unlock,
 } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
-import { barsToBeats, formatBarBeat } from "../audio/scheduler";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { PlayheadStore } from "../audio/playheadStore";
+import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
 import type {
   DrumVariation,
   GenreOption,
@@ -24,6 +25,7 @@ import type {
 } from "../types/music";
 import { Bar1LogoMark } from "./Bar1LogoMark";
 import { DragNumber } from "./DragNumber";
+import { ModalDialog } from "./ModalDialog";
 import { VolumeKnob } from "./VolumeKnob";
 
 export interface ToolbarProps {
@@ -35,7 +37,8 @@ export interface ToolbarProps {
   genres: GenreOption[];
   isPlaying: boolean;
   isLoadingAudio: boolean;
-  currentBeat: number;
+  currentBeat?: number;
+  playheadStore?: PlayheadStore;
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
@@ -105,16 +108,7 @@ function SelectTrigger({
   );
 }
 
-interface ToolbarSelectProps {
-  id: string;
-  name: string;
-  label: string;
-  value: string;
-  title?: string;
-  selectClassName?: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}
+type ToolbarSelectProps = SelectTriggerProps;
 
 function ToolbarSelect({
   id,
@@ -156,6 +150,40 @@ const ROW_DIVIDER_CLASS = "hidden h-4 w-px bg-[#2c2c32] sm:block";
 const SEGMENT_GROUP_CLASS =
   "inline-flex h-[28px] items-center rounded-[6px] border border-[#2b2b30] bg-[#121214] p-[2px]";
 
+interface PlaybackBeatDisplayProps {
+  playheadStore?: PlayheadStore;
+  fallbackBeat: number;
+  displayBeats: number;
+  isLoadingAudio: boolean;
+}
+
+function PlaybackBeatDisplay({
+  playheadStore,
+  fallbackBeat,
+  displayBeats,
+  isLoadingAudio,
+}: PlaybackBeatDisplayProps) {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      playheadStore ? playheadStore.subscribe(onStoreChange) : () => {},
+    [playheadStore],
+  );
+  const getSnapshot = useCallback(() => {
+    const rawBeat = playheadStore ? playheadStore.getBeat() : fallbackBeat;
+    return Math.floor(wrapBeat(rawBeat, displayBeats));
+  }, [playheadStore, fallbackBeat, displayBeats]);
+  const beatIndex = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  return (
+    <div
+      className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
+      aria-label="Loop playback position"
+    >
+      {isLoadingAudio ? "Loading audio..." : formatBarBeat(beatIndex, displayBeats)}
+    </div>
+  );
+}
+
 export function Toolbar({
   settings,
   displayBars,
@@ -165,7 +193,8 @@ export function Toolbar({
   genres,
   isPlaying,
   isLoadingAudio,
-  currentBeat,
+  currentBeat = 0,
+  playheadStore,
   drumsEnabled,
   drumVariation,
   drumVolume,
@@ -192,43 +221,23 @@ export function Toolbar({
   onConfirmResetLoop,
   onOpenShortcuts,
 }: ToolbarProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    const handleClose = () => {
-      if (dialog.returnValue === "confirm") {
-        onConfirmResetLoop();
-      }
-      dialog.returnValue = "";
-    };
-    dialog.addEventListener("close", handleClose);
-    return () => dialog.removeEventListener("close", handleClose);
-  }, [onConfirmResetLoop]);
+  const [isResetOpen, setIsResetOpen] = useState(false);
+  const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
 
   const openResetDialog = () => {
     if (!hasTracks) {
       onConfirmResetLoop();
       return;
     }
-    const dialog = dialogRef.current;
-    if (dialog && typeof dialog.showModal === "function") {
-      dialog.showModal();
-    } else {
-      onConfirmResetLoop();
-    }
+    setResetReturnValue("cancel");
+    setIsResetOpen(true);
   };
 
-  const closeDialogWithValue = (value: "cancel" | "confirm") => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
-    if (typeof dialog.close === "function") {
-      dialog.close(value);
+  const closeResetDialog = (value: "cancel" | "confirm") => {
+    setResetReturnValue(value);
+    setIsResetOpen(false);
+    if (value === "confirm") {
+      onConfirmResetLoop();
     }
   };
 
@@ -284,14 +293,12 @@ export function Toolbar({
             )}
           </button>
 
-          <div
-            className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
-            aria-label="Loop playback position"
-          >
-            {isLoadingAudio
-              ? "Loading audio..."
-              : formatBarBeat(currentBeat, barsToBeats(displayBars ?? settings.bars))}
-          </div>
+          <PlaybackBeatDisplay
+            playheadStore={playheadStore}
+            fallbackBeat={currentBeat}
+            displayBeats={barsToBeats(displayBars ?? settings.bars)}
+            isLoadingAudio={isLoadingAudio}
+          />
 
           <span className="h-4 w-px bg-[#27272c]" aria-hidden="true" />
 
@@ -618,9 +625,11 @@ export function Toolbar({
         </div>
       </div>
 
-      <dialog
-        ref={dialogRef}
-        aria-labelledby="reset-dialog-title"
+      <ModalDialog
+        open={isResetOpen}
+        onClose={() => closeResetDialog("cancel")}
+        closeReturnValue={resetReturnValue}
+        ariaLabelledBy="reset-dialog-title"
         className="m-auto w-full max-w-sm rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-5 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
       >
         <h2
@@ -637,20 +646,20 @@ export function Toolbar({
           <button
             type="button"
             autoFocus
-            onClick={() => closeDialogWithValue("cancel")}
+            onClick={() => closeResetDialog("cancel")}
             className="h-[30px] rounded-[6px] border border-[#34343a] bg-[#26262b] px-3.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#303036]"
           >
             Cancel
           </button>
           <button
             type="button"
-            onClick={() => closeDialogWithValue("confirm")}
+            onClick={() => closeResetDialog("confirm")}
             className="h-[30px] rounded-[6px] border border-rose-500/60 bg-rose-500 px-3.5 text-[11px] font-semibold text-white transition hover:bg-rose-400"
           >
             Clear Loop
           </button>
         </div>
-      </dialog>
+      </ModalDialog>
     </header>
   );
 }

@@ -1,8 +1,6 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { Bar1LogoMark } from "./Bar1LogoMark";
-
-afterEach(cleanup);
 
 describe("Bar1LogoMark", () => {
   it("renders a decorative 64x64 SVG mark with 4 quadrant paths by default", () => {

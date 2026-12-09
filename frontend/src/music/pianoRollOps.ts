@@ -1,9 +1,12 @@
 import type { NoteEvent } from "../types/music";
-import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI, midiToPitch } from "./pitch";
+import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI, clamp, midiToPitch } from "./pitch";
 import {
   MIN_DURATION_BEATS,
+  clampNoteDuration,
   deduplicateAndSortNotes,
   floorBeatToGrid,
+  notesEqual,
+  notesMatchPosition,
   roundBeat,
   snapBeatToGrid,
 } from "./quantize";
@@ -20,15 +23,16 @@ export const TRACK_ACCENT_PALETTE = [
   "#9d8cff",
 ] as const;
 
-export interface PitchRange {
+export function getTrackAccentColor(index: number): string {
+  return TRACK_ACCENT_PALETTE[index % TRACK_ACCENT_PALETTE.length] ?? "#4fc76a";
+}
+
+export { notesEqual };
+
+interface PitchRange {
   minMidi: number;
   maxMidi: number;
   initialCenterMidi: number;
-}
-
-function clampNoteDuration(startBeat: number, durationBeats: number, trackBeats: number): number {
-  const maxDuration = Math.max(MIN_DURATION_BEATS, roundBeat(trackBeats - startBeat));
-  return roundBeat(Math.max(MIN_DURATION_BEATS, Math.min(durationBeats, maxDuration)));
 }
 
 function computeGroupDeltaBounds(
@@ -90,26 +94,6 @@ export function computePitchRange(notes: readonly NoteEvent[]): PitchRange {
   };
 }
 
-/** Return true if two note arrays contain identical notes in order. */
-export function notesEqual(a: readonly NoteEvent[], b: readonly NoteEvent[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i += 1) {
-    const left = a[i]!;
-    const right = b[i]!;
-    if (
-      left.midi !== right.midi ||
-      Math.abs(left.start_beat - right.start_beat) > 1e-6 ||
-      Math.abs(left.duration_beats - right.duration_beats) > 1e-6 ||
-      left.velocity !== right.velocity
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /** Move selected notes together in time & pitch while preserving array order during drag preview. */
 export function moveSelectedNotes(
   notes: readonly NoteEvent[],
@@ -134,24 +118,19 @@ export function moveSelectedNotes(
     selectedIndices,
     options.trackBeats,
   );
-  const deltaBeat = Math.max(minDeltaBeat, Math.min(maxDeltaBeat, rawDeltaBeat));
-  const deltaMidi = Math.max(minDeltaMidi, Math.min(maxDeltaMidi, Math.round(rawDeltaMidi)));
+  const deltaBeat = clamp(rawDeltaBeat, minDeltaBeat, maxDeltaBeat);
+  const deltaMidi = clamp(Math.round(rawDeltaMidi), minDeltaMidi, maxDeltaMidi);
 
   return notes.map((note, idx) => {
     if (!selectedIndices.has(idx)) {
       return { ...note };
     }
-    const nextStart = Math.max(
+    const nextStart = clamp(
+      roundBeat(note.start_beat + deltaBeat),
       0,
-      Math.min(
-        roundBeat(options.trackBeats - MIN_DURATION_BEATS),
-        roundBeat(note.start_beat + deltaBeat),
-      ),
+      roundBeat(options.trackBeats - MIN_DURATION_BEATS),
     );
-    const nextMidi = Math.max(
-      MIN_TRANSPOSE_MIDI,
-      Math.min(MAX_TRANSPOSE_MIDI, note.midi + deltaMidi),
-    );
+    const nextMidi = clamp(note.midi + deltaMidi, MIN_TRANSPOSE_MIDI, MAX_TRANSPOSE_MIDI);
     return {
       ...note,
       midi: nextMidi,
@@ -212,13 +191,15 @@ export function nudgeSelectedNotes(
   selectedIndices: ReadonlySet<number>,
   deltaBeat: number,
   trackBeats: number,
-): { notes: NoteEvent[]; changed: boolean } {
+): { notes: NoteEvent[]; movedNotes: NoteEvent[]; changed: boolean } {
   if (selectedIndices.size === 0 || deltaBeat === 0) {
-    return { notes: notes.map((n) => ({ ...n })), changed: false };
+    const copy = notes.map((n) => ({ ...n }));
+    return { notes: copy, movedNotes: copy, changed: false };
   }
   const anchorIdx = selectedIndices.values().next().value;
   if (anchorIdx === undefined || !notes[anchorIdx]) {
-    return { notes: notes.map((n) => ({ ...n })), changed: false };
+    const copy = notes.map((n) => ({ ...n }));
+    return { notes: copy, movedNotes: copy, changed: false };
   }
   const moved = moveSelectedNotes(
     notes,
@@ -229,7 +210,7 @@ export function nudgeSelectedNotes(
     { snap: false, stepBeats: MIN_DURATION_BEATS, trackBeats },
   );
   const finalized = deduplicateAndSortNotes(moved);
-  return { notes: finalized, changed: !notesEqual(notes, finalized) };
+  return { notes: finalized, movedNotes: moved, changed: !notesEqual(notes, finalized) };
 }
 
 /** Transpose selected notes vertically by semitones with group clamping and return sorted notes. */
@@ -237,13 +218,15 @@ export function transposeSelectedNotes(
   notes: readonly NoteEvent[],
   selectedIndices: ReadonlySet<number>,
   deltaSemitones: number,
-): { notes: NoteEvent[]; changed: boolean } {
+): { notes: NoteEvent[]; movedNotes: NoteEvent[]; changed: boolean } {
   if (selectedIndices.size === 0 || deltaSemitones === 0) {
-    return { notes: notes.map((n) => ({ ...n })), changed: false };
+    const copy = notes.map((n) => ({ ...n }));
+    return { notes: copy, movedNotes: copy, changed: false };
   }
   const anchorIdx = selectedIndices.values().next().value;
   if (anchorIdx === undefined || !notes[anchorIdx]) {
-    return { notes: notes.map((n) => ({ ...n })), changed: false };
+    const copy = notes.map((n) => ({ ...n }));
+    return { notes: copy, movedNotes: copy, changed: false };
   }
   const moved = moveSelectedNotes(
     notes,
@@ -254,7 +237,7 @@ export function transposeSelectedNotes(
     { snap: false, stepBeats: MIN_DURATION_BEATS, trackBeats: 32 },
   );
   const finalized = deduplicateAndSortNotes(moved);
-  return { notes: finalized, changed: !notesEqual(notes, finalized) };
+  return { notes: finalized, movedNotes: moved, changed: !notesEqual(notes, finalized) };
 }
 
 /** Insert a note at (midi, rawBeat), respecting snap and bounds, and return its sorted index. */
@@ -284,10 +267,7 @@ export function addNoteAt(
   };
 
   const finalized = deduplicateAndSortNotes([...notes, created]);
-  const insertedIndex = finalized.findIndex(
-    (note) =>
-      note.midi === created.midi && Math.abs(note.start_beat - created.start_beat) < 1e-4,
-  );
+  const insertedIndex = finalized.findIndex((note) => notesMatchPosition(note, created));
   return { notes: finalized, insertedIndex };
 }
 
@@ -322,11 +302,6 @@ export function findNotesInMarquee(
     }
   }
   return result;
-}
-
-/** Sort and deduplicate notes before committing to the store. */
-export function finalizeEditedNotes(notes: readonly NoteEvent[]): NoteEvent[] {
-  return deduplicateAndSortNotes(notes);
 }
 
 /** Update velocity (1..127) for all selected notes while preserving array order. */
@@ -402,10 +377,7 @@ export function duplicateSelectedNotes(
   const duplicatedIndices = new Set<number>();
   for (const clone of clones) {
     const matchIdx = finalized.findIndex(
-      (candidate, idx) =>
-        !duplicatedIndices.has(idx) &&
-        candidate.midi === clone.midi &&
-        Math.abs(candidate.start_beat - clone.start_beat) < 1e-4,
+      (candidate, idx) => !duplicatedIndices.has(idx) && notesMatchPosition(candidate, clone),
     );
     if (matchIdx >= 0) {
       duplicatedIndices.add(matchIdx);

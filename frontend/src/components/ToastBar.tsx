@@ -7,7 +7,7 @@ export interface ToastMessage {
   onAction?: () => void;
 }
 
-export interface ToastBarProps {
+interface ToastBarProps {
   toast: ToastMessage | null;
   onDismiss: () => void;
 }

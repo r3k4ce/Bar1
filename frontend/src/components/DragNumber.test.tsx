@@ -1,9 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DragNumber, type DragNumberProps } from "./DragNumber";
-
-afterEach(cleanup);
 
 type HarnessProps = Omit<Partial<DragNumberProps>, "value" | "onValueChange"> & {
   initialValue: number;
@@ -160,5 +158,30 @@ describe("DragNumber", () => {
     fireEvent.doubleClick(slider);
     const input = screen.getByRole("textbox", { name: "BPM" });
     expect(input).toHaveClass("mc-mono");
+  });
+
+  it("registers the wheel listener once on mount across value updates", () => {
+    const addSpy = vi.spyOn(HTMLDivElement.prototype, "addEventListener");
+    try {
+      render(<Harness initialValue={120} />);
+      const slider = screen.getByRole("slider", { name: "BPM" });
+
+      const countNonPassiveWheelListeners = () =>
+        addSpy.mock.calls.filter(
+          ([type, , opts]) =>
+            type === "wheel" && typeof opts === "object" && opts !== null && opts.passive === false,
+        ).length;
+
+      expect(countNonPassiveWheelListeners()).toBe(1);
+
+      fireEvent.wheel(slider, { deltaY: -100 });
+      fireEvent.wheel(slider, { deltaY: -100 });
+      fireEvent.wheel(slider, { deltaY: -100 });
+
+      expect(slider).toHaveAttribute("aria-valuenow", "123");
+      expect(countNonPassiveWheelListeners()).toBe(1);
+    } finally {
+      addSpy.mockRestore();
+    }
   });
 });

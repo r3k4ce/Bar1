@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MOCK_INSTRUMENTS, makeInstrument, makeTrack } from "../test/fixtures";
 import type {
   GenreOption,
-  InstrumentCategory,
   InstrumentOption,
   QuickIdea,
   ReferenceClip,
@@ -10,30 +10,17 @@ import type {
 } from "../types/music";
 import { ComposerDock, QUICK_IDEAS, type ComposerDockProps } from "./ComposerDock";
 
-afterEach(cleanup);
-
-function makeInstrument(
-  id: string,
-  label: string,
-  category: InstrumentCategory,
-): InstrumentOption {
-  return {
-    id,
-    label,
-    category,
-    gm_program: 0,
+const INSTRUMENTS: InstrumentOption[] = [
+  ...MOCK_INSTRUMENTS,
+  {
+    id: "guitar_nylon",
+    label: "Nylon Guitar",
+    category: "Guitar",
+    gm_program: 24,
     soundfont_name: "GeneralUser",
     octave_range: "2-6",
     role_hint: "",
-  };
-}
-
-const INSTRUMENTS: InstrumentOption[] = [
-  makeInstrument("electric_piano_1", "Electric Piano", "Keys"),
-  makeInstrument("electric_bass_finger", "Fingerstyle Bass", "Bass"),
-  makeInstrument("lead_2_sawtooth", "Sawtooth Lead", "Synth"),
-  makeInstrument("pad_2_warm", "Warm Pad", "Synth"),
-  makeInstrument("guitar_nylon", "Nylon Guitar", "Guitar"),
+  },
 ];
 
 const REFERENCES: ReferenceClip[] = [
@@ -55,21 +42,14 @@ const REFERENCES: ReferenceClip[] = [
   },
 ];
 
-const TRACK: TrackData = {
-  id: "track-1",
-  name: "Warm Rhodes",
-  instrument_id: "electric_piano_1",
+const TRACK: TrackData = makeTrack({
   prompt: "lush neo-soul chords",
   musical_summary: "Cm9 · Fm9 · G13 · A7b9",
   notes: [
     { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 96 },
     { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.5, velocity: 88 },
   ],
-  bars: 4,
-  muted: false,
-  solo: false,
-  volume: 0.8,
-};
+});
 
 const TRACK_B: TrackData = {
   ...TRACK,

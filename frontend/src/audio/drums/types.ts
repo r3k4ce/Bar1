@@ -1,4 +1,6 @@
-export type DrumVariation = "A" | "B";
+import type { DrumVariation } from "../../types/music";
+
+export type { DrumVariation };
 
 export type DrumKitId =
   | "tr909"
@@ -92,7 +94,7 @@ export interface GenreReverbSpec {
   gated?: { plateauSec: number; gateDropSec: number };
 }
 
-export interface GenreBusSpec {
+interface GenreBusSpec {
   compThresholdDb: number;
   compKneeDb: number;
   compRatio: number;

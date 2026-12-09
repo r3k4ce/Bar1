@@ -1,0 +1,392 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import * as client from "./api/client";
+import {
+  MOCK_CONFIG,
+} from "./test/fixtures";
+import {
+  GENERATED_TRACK,
+  SECOND_TRACK,
+  generate,
+  makeResponse,
+  rowFor,
+  setupDefaultAppSpies,
+} from "./test/appTestHarness";
+import type {
+  ChordLibraryResponse,
+  TrackData,
+} from "./types/music";
+
+const engineMocks = vi.hoisted(() => ({
+  start: vi.fn().mockResolvedValue(undefined),
+  stop: vi.fn(),
+  dispose: vi.fn(),
+  updateState: vi.fn(),
+  getCurrentBeat: vi.fn().mockReturnValue(2.0),
+  seekToBeat: vi.fn(),
+  previewChords: vi.fn().mockResolvedValue(true),
+  previewSingleChord: vi.fn().mockResolvedValue(true),
+  previewNote: vi.fn().mockResolvedValue(undefined),
+  stopPreview: vi.fn(),
+}));
+
+vi.mock("./audio/engine", () => ({
+  LoopAudioEngine: vi.fn(function () {
+    return engineMocks;
+  }),
+}));
+
+describe("App studio UI", () => {
+  beforeEach(() => {
+    setupDefaultAppSpies();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("passes config.genres to ComposerDock so built-in references render grouped by genre label", async () => {
+    vi.spyOn(client, "fetchConfig").mockResolvedValueOnce({
+      ...MOCK_CONFIG,
+      genres: [
+        ...MOCK_CONFIG.genres,
+        {
+          id: "classic_trance",
+          label: "Classic Trance (Dutch)",
+          description: "Euphoric 138 BPM trance",
+          bpm_range: [134, 142],
+          default_bpm: 138,
+          recommended_modes: ["minor"],
+          default_swing: 0,
+          default_swing_grid: "16th",
+          default_humanize: 0.005,
+        },
+      ],
+      references: [
+        {
+          id: "builtin-lofi-chords",
+          name: "Starter: Neo-Soul Rhodes 9ths",
+          genre_id: "lofi_neosoul",
+          key_root: "C",
+          note_count: 14,
+          source: "builtin",
+        },
+        {
+          id: "builtin-classic-trance-arp",
+          name: "Starter: Classic Trance 16th Arp",
+          genre_id: "classic_trance",
+          key_root: "C",
+          note_count: 32,
+          source: "builtin",
+        },
+      ],
+    });
+
+    render(<App />);
+    const select = (await screen.findByLabelText("Reference .mid")) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelector('optgroup[label="Classic Trance (Dutch)"]')).toBeInTheDocument();
+    });
+
+    expect(screen.getByRole("option", { name: "Auto (genre + role match)" })).toBeInTheDocument();
+    const lofiGroup = select.querySelector('optgroup[label="Lo-Fi / Neo-Soul"]');
+    const tranceGroup = select.querySelector('optgroup[label="Classic Trance (Dutch)"]');
+    expect(lofiGroup).toBeInTheDocument();
+    expect(tranceGroup).toBeInTheDocument();
+    expect(tranceGroup?.querySelector('option[value="builtin-classic-trance-arp"]')).toBeInTheDocument();
+  });
+
+  it("opens PianoRoll expanded by default, supports Split/Expand/Quantize/Undo/previewNote/Space, and closes on track delete or reset", async () => {
+    const offGridTrack: TrackData = {
+      ...GENERATED_TRACK,
+      notes: [
+        { midi: 57, pitch: "A3", start_beat: 0.12, duration_beats: 1.5, velocity: 82 },
+        { midi: 60, pitch: "C4", start_beat: 2.11, duration_beats: 1.5, velocity: 78 },
+      ],
+    };
+    generate(offGridTrack);
+    generate(SECOND_TRACK);
+    render(<App />);
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Opening PianoRoll enters Expanded mode by default and selects the track in ComposerDock
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+    expect(screen.getByText(/AI — REFINE: Warm Rhodes/)).toBeInTheDocument();
+
+    // Auditioning a piano key calls engine.previewNote
+    fireEvent.click(screen.getByRole("button", { name: "Audition C4" }));
+    expect(engineMocks.previewNote).toHaveBeenCalledWith("electric_piano_1", 60, undefined);
+
+    // Spacebar still toggles playback while PianoRoll is open
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
+
+    // Quantize commits snapped beats to store + audio engine, and Undo reverts them
+    fireEvent.click(screen.getByRole("button", { name: "Quantize" }));
+    expect(engineMocks.updateState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tracks: expect.arrayContaining([
+          expect.objectContaining({
+            id: "track-1",
+            notes: [
+              expect.objectContaining({ midi: 57, start_beat: 0 }),
+              expect.objectContaining({ midi: 60, start_beat: 2 }),
+            ],
+          }),
+        ]),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
+    expect(engineMocks.updateState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tracks: expect.arrayContaining([
+          expect.objectContaining({
+            id: "track-1",
+            notes: [
+              expect.objectContaining({ midi: 57, start_beat: 0.12 }),
+              expect.objectContaining({ midi: 60, start_beat: 2.11 }),
+            ],
+          }),
+        ]),
+      }),
+    );
+
+    // Toggle Split -> shows both ChannelRack and PianoRoll; Expand hides ChannelRack again
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand piano roll" }));
+    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+
+    // Close button returns to ChannelRack and deselects the track back to ADD LAYER
+    fireEvent.click(screen.getByRole("button", { name: "Close piano roll" }));
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+    // Deleting the edited track in Split mode closes PianoRoll cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Warm Rhodes" }));
+    expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+
+    // Resetting loop while PianoRoll is open closes it cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Finger Bass" }));
+    expect(screen.getByRole("region", { name: "Piano Roll for Finger Bass" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
+    const clearBtn = screen.queryByRole("button", { name: /Clear Loop/i });
+    if (clearBtn) {
+      fireEvent.click(clearBtn);
+    }
+    expect(screen.queryByRole("region", { name: "Piano Roll for Finger Bass" })).not.toBeInTheDocument();
+    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+  });
+
+  it("preserves Add Layer prompt on error, supports undoable delete toast, inline edit/duplicate, and D/M/S/Esc shortcuts", async () => {
+    vi.spyOn(client, "generateTrack")
+      .mockRejectedValueOnce(new Error("Temporary generation error"))
+      .mockResolvedValueOnce(makeResponse(GENERATED_TRACK));
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+    expect(document.title).toBe("Bar1 — MIDI Idea Studio");
+
+    // 1. Failed generate preserves Part Prompt
+    const partPrompt = screen.getByLabelText(/Part Prompt/i);
+    fireEvent.change(partPrompt, { target: { value: "keep this on fail" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Temporary generation error")).toBeInTheDocument();
+    expect(partPrompt).toHaveValue("keep this on fail");
+
+    // Succeeding clears Part Prompt and updates document.title
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+    expect(partPrompt).toHaveValue("");
+    await waitFor(() => expect(document.title).toBe("A Minor · 110 BPM — Bar1"));
+
+    // 2. Inline instrument swap, inline rename, and duplicate track
+    const instSelect = screen.getByLabelText("Instrument for Warm Rhodes");
+    fireEvent.change(instSelect, { target: { value: "electric_bass_finger" } });
+    expect(instSelect).toHaveValue("electric_bass_finger");
+
+    fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
+    const renameInput = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(renameInput, { target: { value: "Sub Rhodes" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+    expect(screen.getByText("Sub Rhodes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate Sub Rhodes" }));
+    expect(screen.getByText("Sub Rhodes (Copy)")).toBeInTheDocument();
+    expect(screen.getByText("Duplicated Sub Rhodes (Copy)")).toBeInTheDocument();
+
+    // 3. Delete track shows 5s Undo toast and restores track when clicked
+    fireEvent.click(screen.getByRole("button", { name: "Delete Sub Rhodes (Copy)" }));
+    expect(screen.queryByText("Sub Rhodes (Copy)")).not.toBeInTheDocument();
+    expect(screen.getByText("Removed Sub Rhodes (Copy)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByText("Sub Rhodes (Copy)")).toBeInTheDocument();
+
+    // Remove duplicate so we work cleanly with Sub Rhodes
+    fireEvent.click(screen.getByRole("button", { name: "Delete Sub Rhodes (Copy)" }));
+
+    // 4. Global shortcuts: D toggles drums, M/S mute & solo selected track, Esc clears selection
+    fireEvent.keyDown(document, { key: "d" });
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(rowFor("Sub Rhodes"));
+    expect(screen.getByText("AI — REFINE: Sub Rhodes")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "m" });
+    expect(screen.getByLabelText("Mute Sub Rhodes")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(document, { key: "s" });
+    expect(screen.getByRole("button", { name: "Solo Sub Rhodes" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Esc clears selection (exits Refine mode)
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+  });
+
+  it("supports Ctrl+S save and title updates, shortcuts dialog, chord drawer preview, PianoRoll seek, and quick deselect", async () => {
+    vi.spyOn(client, "generateTrack").mockResolvedValueOnce(makeResponse(GENERATED_TRACK));
+    const createSpy = vi.spyOn(client, "createArrangement").mockResolvedValue({
+      id: "arr-qol",
+      name: "My QoL Loop",
+      created_at: "2026-12-07T12:00:00Z",
+      updated_at: "2026-12-07T12:00:00Z",
+      settings: {
+        key_root: "A",
+        key_mode: "minor",
+        bpm: 110,
+        bars: 4,
+        genre: "auto",
+        swing: 0,
+        swing_grid: "16th",
+        humanize: 0,
+        chords: [],
+      },
+      tracks: [GENERATED_TRACK],
+      drums_enabled: false,
+      drum_variation: "A",
+      drum_volume: 0.75,
+    });
+    const updateSpy = vi.spyOn(client, "updateArrangement").mockResolvedValue({
+      id: "arr-qol",
+      name: "My QoL Loop",
+      created_at: "2026-12-07T12:00:00Z",
+      updated_at: "2026-12-07T12:00:00Z",
+      settings: {
+        key_root: "A",
+        key_mode: "minor",
+        bpm: 110,
+        bars: 4,
+        genre: "auto",
+        swing: 0,
+        swing_grid: "16th",
+        humanize: 0,
+        chords: [],
+      },
+      tracks: [GENERATED_TRACK],
+      drums_enabled: true,
+      drum_variation: "A",
+      drum_volume: 0.75,
+    });
+    const chordLib: ChordLibraryResponse = {
+      genre_used: "lofi_neosoul",
+      genre_inferred: true,
+      progressions: [
+        {
+          id: "prog-qol-1",
+          genre_id: "lofi_neosoul",
+          title: "Midnight Sway",
+          feeling: "Lush",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+          roman_numerals: ["i9", "iv9", "VII13", "IIImaj9"],
+        },
+      ],
+    };
+    vi.spyOn(client, "fetchChordLibrary").mockResolvedValue(chordLib);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    // Ctrl+S opens Save dialog for unsaved arrangement, then saves and updates title; second Ctrl+S updates in place
+    fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+    const saveInput = await screen.findByRole("textbox", { name: "Arrangement name" });
+    fireEvent.change(saveInput, { target: { value: "My QoL Loop" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Arrangement" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(document.title).toBe("My QoL Loop — Bar1"));
+
+    // Dirty change adds "*" to title, Ctrl+S saves directly
+    fireEvent.keyDown(document, { key: "d" });
+    await waitFor(() => expect(document.title).toBe("My QoL Loop* — Bar1"));
+    fireEvent.keyDown(document, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(document.title).toBe("My QoL Loop — Bar1"));
+
+    // ? opens ShortcutsDialog
+    fireEvent.keyDown(document, { key: "?" });
+    expect(screen.getByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
+
+    // 5. Chord Drawer preview Play/Stop toggle + Esc closes Chord Drawer
+    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    const previewCardBtn = await screen.findByRole("button", { name: "Preview Midnight Sway" });
+    fireEvent.click(previewCardBtn);
+    const stopCardBtn = await screen.findByRole("button", {
+      name: "Stop previewing Midnight Sway",
+    });
+    expect(stopCardBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(stopCardBtn);
+    expect(engineMocks.stopPreview).toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Chord progression drawer" })).not.toBeInTheDocument();
+
+    // 6. PianoRoll bar ruler click-to-seek when stopped and while playing
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledWith(4));
+    await waitFor(() => expect(document.title).toMatch(/^▶ /));
+
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3" }));
+    expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
+
+    // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+    fireEvent.click(rowFor("Warm Rhodes"));
+    expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("main"));
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+
+    fireEvent.click(rowFor("Warm Rhodes"));
+    const refineInput = screen.getByLabelText("Refine Warm Rhodes");
+    fireEvent.keyDown(refineInput, { key: "Escape" });
+    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+  });
+
+});

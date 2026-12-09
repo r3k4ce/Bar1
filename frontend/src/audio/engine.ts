@@ -4,19 +4,24 @@ import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/mus
 import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
 import { getGenreDrumPreset } from "./drums/patterns";
+import type { GenreDrumPreset } from "./drums/types";
 import {
   BEATS_PER_BAR,
   DEFAULT_LOOP_BARS,
+  type IndexedDrumSchedule,
+  type IndexedTrackSchedule,
   barsToBeats,
   beatsToSeconds,
-  collectDrumHitsInWindow,
-  collectEventsInWindow,
+  collectIndexedDrumHitsInWindow,
+  collectIndexedEventsInWindow,
+  compileDrumSchedule,
+  compileTrackSchedule,
   getMasterBars,
   secondsToBeats,
   wrapBeat,
 } from "./scheduler";
 
-export interface EngineState {
+interface EngineState {
   tracks: TrackData[];
   bpm: number;
   bars: LoopBars;
@@ -28,7 +33,7 @@ export interface EngineState {
   swingGrid: SwingGrid;
 }
 
-export interface EngineOptions {
+interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
   createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
   createDrumEngine?: (
@@ -37,7 +42,7 @@ export interface EngineOptions {
   ) => DrumEngineInterface;
 }
 
-export interface ChordPreviewOptions {
+interface ChordPreviewOptions {
   bars: LoopBars;
   bpm: number;
   onBarChange?: (barIndex: number | null) => void;
@@ -111,6 +116,10 @@ export class LoopAudioEngine {
   private previewToken = 0;
   private notePreviewToken = 0;
   private previewTimerIds: number[] = [];
+  private cachedMasterBeats = barsToBeats(DEFAULT_LOOP_BARS);
+  private compiledTrackSchedule: IndexedTrackSchedule = { buckets: [] };
+  private compiledDrumSchedule: IndexedDrumSchedule | null = null;
+  private cachedDrumPreset: GenreDrumPreset | null = null;
 
   constructor(options: EngineOptions = {}) {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
@@ -180,17 +189,61 @@ export class LoopAudioEngine {
   }
 
   updateState(next: EngineState): void {
-    if (this.isPlaying && this.context && next.bpm !== this.state.bpm) {
+    const prev = this.state;
+    if (this.isPlaying && this.context && next.bpm !== prev.bpm) {
       const now = this.context.currentTime;
-      const elapsedBeats = secondsToBeats(Math.max(0, now - this.anchorTime), this.state.bpm);
+      const elapsedBeats = secondsToBeats(Math.max(0, now - this.anchorTime), prev.bpm);
       this.anchorBeat = this.anchorBeat + elapsedBeats;
       this.anchorTime = now;
     }
-    const wasDrumsEnabled = this.state.drumsEnabled;
+    const nextMasterBeats = barsToBeats(getMasterBars(next.tracks, next.bars));
+    const trackScheduleDirty =
+      next.tracks !== prev.tracks ||
+      next.swing !== prev.swing ||
+      next.swingGrid !== prev.swingGrid ||
+      nextMasterBeats !== this.cachedMasterBeats;
+    const drumScheduleDirty =
+      next.drumsEnabled !== prev.drumsEnabled ||
+      (next.drumsEnabled &&
+        (this.compiledDrumSchedule === null ||
+          next.genre !== prev.genre ||
+          next.drumVariation !== prev.drumVariation ||
+          next.swing !== prev.swing ||
+          next.swingGrid !== prev.swingGrid));
+
     this.state = next;
+    this.cachedMasterBeats = nextMasterBeats;
+
+    if (trackScheduleDirty) {
+      this.compiledTrackSchedule = compileTrackSchedule(
+        next.tracks,
+        next.swing,
+        next.swingGrid,
+        nextMasterBeats,
+      );
+    }
+
+    if (drumScheduleDirty) {
+      if (next.drumsEnabled) {
+        const preset = getGenreDrumPreset(next.genre);
+        const pattern = preset.patterns[next.drumVariation];
+        const defaultPan = DRUM_KITS[preset.kitId].defaultPan;
+        this.cachedDrumPreset = preset;
+        this.compiledDrumSchedule = compileDrumSchedule(
+          pattern,
+          next.swing,
+          next.swingGrid,
+          defaultPan,
+        );
+      } else {
+        this.cachedDrumPreset = null;
+        this.compiledDrumSchedule = null;
+      }
+    }
+
     if (this.drumEngine) {
       this.drumEngine.setVolume(next.drumVolume);
-      if (wasDrumsEnabled && !next.drumsEnabled) {
+      if (prev.drumsEnabled && !next.drumsEnabled) {
         this.drumEngine.stopAll();
       }
     }
@@ -199,7 +252,7 @@ export class LoopAudioEngine {
         this.getOrLoadInstrument(track.instrument_id);
       }
       if (next.drumsEnabled) {
-        const preset = getGenreDrumPreset(next.genre);
+        const preset = this.cachedDrumPreset ?? getGenreDrumPreset(next.genre);
         const drums = this.getOrCreateDrumEngine();
         drums.setVolume(next.drumVolume);
         void drums.preloadKit(preset.kitId);
@@ -416,7 +469,7 @@ export class LoopAudioEngine {
   }
 
   private getMasterBeats(): number {
-    return barsToBeats(getMasterBars(this.state.tracks, this.state.bars));
+    return this.cachedMasterBeats;
   }
 
   getCurrentBeat(): number {
@@ -445,15 +498,8 @@ export class LoopAudioEngine {
     const windowStartTime =
       this.anchorTime + beatsToSeconds(windowStart - this.anchorBeat, this.state.bpm);
 
-    const loopBeats = this.getMasterBeats();
-    const events = collectEventsInWindow(
-      this.state.tracks,
-      windowStart,
-      windowEnd,
-      this.state.swing,
-      this.state.swingGrid,
-      loopBeats,
-    );
+    const loopBeats = this.cachedMasterBeats;
+    const events = collectIndexedEventsInWindow(this.compiledTrackSchedule, windowStart, windowEnd);
     for (const item of events) {
       const sf = this.getOrLoadInstrument(item.instrumentId);
       if (!this.readyFlags.has(item.instrumentId)) {
@@ -470,18 +516,14 @@ export class LoopAudioEngine {
       });
     }
 
-    if (this.state.drumsEnabled && this.drumEngine) {
-      const preset = getGenreDrumPreset(this.state.genre);
-      const pattern = preset.patterns[this.state.drumVariation];
-      const defaultPan = DRUM_KITS[preset.kitId].defaultPan;
-      const hits = collectDrumHitsInWindow(
-        pattern,
-        windowStart,
-        windowEnd,
-        this.state.swing,
-        this.state.swingGrid,
-        defaultPan,
-      );
+    if (
+      this.state.drumsEnabled &&
+      this.drumEngine &&
+      this.cachedDrumPreset &&
+      this.compiledDrumSchedule
+    ) {
+      const preset = this.cachedDrumPreset;
+      const hits = collectIndexedDrumHitsInWindow(this.compiledDrumSchedule, windowStart, windowEnd);
       for (const hit of hits) {
         const hitTime = Math.max(
           now,

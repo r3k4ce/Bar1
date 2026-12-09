@@ -1,13 +1,16 @@
 import { Copy, Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { PlayheadStore } from "../audio/playheadStore";
+import { getLockedBarState } from "../music/barLocks";
+import { getTrackAccentColor } from "../music/pianoRollOps";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
-import { TRACK_ACCENT_PALETTE } from "../music/pianoRollOps";
+import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
 import type {
-  InstrumentCategory,
   InstrumentOption,
   LoopBars,
   TrackData,
 } from "../types/music";
+import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
 import { VolumeKnob } from "./VolumeKnob";
 
@@ -20,11 +23,12 @@ export interface ChannelRowProps {
   isAudible?: boolean;
   canUndo: boolean;
   isBusy: boolean;
-  busyMode?: "refine" | "regenerate" | "extend";
+  busyMode?: TrackBusyMode;
   isSelected: boolean;
   isEditingNotes?: boolean;
   isPlaying: boolean;
-  currentBeat: number;
+  currentBeat?: number;
+  playheadStore?: PlayheadStore;
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
@@ -42,21 +46,13 @@ export interface ChannelRowProps {
   onToggleBarLock?: (trackId: string, barIndex: number) => void;
 }
 
-const CATEGORIES: readonly InstrumentCategory[] = [
-  "Keys",
-  "Bass",
-  "Guitar",
-  "Orchestral",
-  "Synth",
-];
-
 const ACTION_BUTTON_CLASS =
   "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
 
 const OCTAVE_BUTTON_CLASS =
   "mc-mono inline-flex h-[18px] w-[18px] items-center justify-center text-[11px] leading-none text-[#bdbdbd] transition hover:bg-[#353535] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-30";
 
-export function ChannelRow({
+export const ChannelRow = memo(function ChannelRow({
   track,
   displayBars,
   index,
@@ -70,6 +66,7 @@ export function ChannelRow({
   isEditingNotes = false,
   isPlaying,
   currentBeat,
+  playheadStore,
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
@@ -90,14 +87,23 @@ export function ChannelRow({
   const [nameDraft, setNameDraft] = useState("");
   const cancelRenameRef = useRef(false);
 
-  const accentColor = TRACK_ACCENT_PALETTE[index % TRACK_ACCENT_PALETTE.length] ?? "#4fc76a";
+  const handleToggleBarLock = useCallback(
+    (barIndex: number) => {
+      onToggleBarLock?.(track.id, barIndex);
+    },
+    [onToggleBarLock, track.id],
+  );
+  const accentColor = getTrackAccentColor(index);
   const instrumentLabel = instrument?.label ?? track.instrument_id;
   const pitchRange = formatPitchRange(track.notes);
   const canShiftDown = canShiftOctave(track.notes, -1);
   const canShiftUp = canShiftOctave(track.notes, 1);
   const isSilenced = !(isAudible ?? !track.muted);
   const isSoloDimmed = !track.muted && isSilenced;
-  const lockedBars = track.locked_bars ?? [];
+  const { lockedBarIndices: lockedBars } = useMemo(
+    () => getLockedBarState(track.locked_bars, track.bars),
+    [track.locked_bars, track.bars],
+  );
   const hasLockedBars = lockedBars.length > 0;
   const allBarsLocked = lockedBars.length >= track.bars;
 
@@ -258,25 +264,11 @@ export function ChannelRow({
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
                   className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  {CATEGORIES.map((category) => {
-                    const items = instruments.filter((item) => item.category === category);
-                    if (items.length === 0) {
-                      return null;
-                    }
-                    return (
-                      <optgroup key={category} label={category} className="bg-[#18181c] text-[#a1a1aa]">
-                        {items.map((item) => (
-                          <option
-                            key={item.id}
-                            value={item.id}
-                            className="bg-[#18181c] text-[#e4e4e7]"
-                          >
-                            {item.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
+                  <InstrumentOptions
+                    instruments={instruments}
+                    optgroupClassName="bg-[#18181c] text-[#a1a1aa]"
+                    optionClassName="bg-[#18181c] text-[#e4e4e7]"
+                  />
                 </select>
               </span>
             ) : (
@@ -304,23 +296,16 @@ export function ChannelRow({
           lockedBars={lockedBars}
           isBusy={isBusy}
           currentBeat={currentBeat}
+          playheadStore={playheadStore}
           isPlaying={isPlaying}
           muted={isSilenced}
           accentColor={accentColor}
-          onToggleBarLock={
-            onToggleBarLock ? (barIndex) => onToggleBarLock(track.id, barIndex) : undefined
-          }
+          onToggleBarLock={onToggleBarLock ? handleToggleBarLock : undefined}
         />
         {isBusy && (
           <span
             role="status"
-            aria-label={
-              busyMode === "extend"
-                ? `Extending ${track.name}`
-                : busyMode === "regenerate"
-                  ? `Regenerating ${track.name}`
-                  : `Refining ${track.name}`
-            }
+            aria-label={getTrackBusyLabel(busyMode, track.name)}
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
@@ -480,4 +465,4 @@ export function ChannelRow({
       </div>
     </div>
   );
-}
+});

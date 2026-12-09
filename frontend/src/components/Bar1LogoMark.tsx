@@ -1,4 +1,4 @@
-export interface Bar1LogoMarkProps {
+interface Bar1LogoMarkProps {
   className?: string;
   label?: string;
   "data-testid"?: string;

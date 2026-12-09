@@ -1,12 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ChordAlternative } from "../types/music";
 import {
   ChordBarAlternatives,
   type ChordBarAlternativesProps,
 } from "./ChordBarAlternatives";
-
-afterEach(cleanup);
 
 const SAMPLE_ALTERNATIVES: ChordAlternative[] = [
   { symbol: "Fm11", category: "color", label: "Add 11th color extension" },
