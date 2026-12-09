@@ -2374,6 +2374,8 @@ describe("App studio workflow", () => {
 
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
+    // Lock the default A minor key so genre switch doesn't randomize into C or dorian before the explicit key/mode changes below.
+    fireEvent.click(screen.getByRole("button", { name: "Lock key" }));
 
     // Open drawer (starts request 1), then rapidly switch genre (aborts request 1, starts request 2).
     fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
