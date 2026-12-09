@@ -42,3 +42,7 @@ saved_arrangements/
 
 # Superpowers scratch (SDD workspaces, brainstorm mockups)
 .superpowers/
+
+# Local planning docs and heavy source video assets
+docs/superpowers/
+docs/assets/*.mp4

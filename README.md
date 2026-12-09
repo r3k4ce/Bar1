@@ -6,20 +6,20 @@
   <img src="docs/assets/bar1-logo-dark.svg" alt="Bar1" width="180" />
 </picture>
 
-**AI-assisted MIDI loop & arrangement studio for music producers and beat makers.**
+**MIDI loop & arrangement workstation for the browser.**
 
-Describe a vibe in plain English, lock in your key, scale, BPM, and chord progression, audition multi-track SoundFont arrangements right in the browser, and export DAW-ready `.mid` stems.
+Compose multi-track ideas from plain-English prompts or deterministic symbolic generators, lock keys and chord progressions, edit notes in an interactive piano roll, audition full arrangements with SoundFonts and multi-kit ADSR drums, and export standard `.mid` files for any DAW.
 
 <p>
-  <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12+" />
-  <img src="https://img.shields.io/badge/FastAPI-0.141-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=161618" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-8-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" />
-  <img src="https://img.shields.io/badge/WebAudio-smplr_SoundFonts-ff9e2c?style=for-the-badge" alt="WebAudio smplr" />
-  <img src="https://img.shields.io/badge/OpenRouter-LLM_Routing-6467F2?style=for-the-badge" alt="OpenRouter" />
-  <img src="https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=for-the-badge&logo=uv&logoColor=white" alt="uv" />
+  <a href="https://github.com/r3k4ce/Bar1/actions/workflows/ci.yml">
+    <img src="https://github.com/r3k4ce/Bar1/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=161618" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-ff9e2c?style=flat-square" alt="MIT License" />
+  </a>
 </p>
 
 </div>
@@ -27,49 +27,62 @@ Describe a vibe in plain English, lock in your key, scale, BPM, and chord progre
 https://github.com/user-attachments/assets/af890d65-fcc2-482c-8d75-11cfaddd85ec
 
 <div align="center">
-  <sub>Narrated walkthrough (2:17 · 140 BPM · F Minor · 20% swing) &nbsp;·&nbsp; <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a></sub>
+  <sub>Walkthrough demo &nbsp;·&nbsp; <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a></sub>
 </div>
 
 ---
 
-## Quick Setup with an AI Agent
+## Features
 
-Want an AI coding agent (Claude Code, Codex, Cursor, Antigravity, etc.) to set everything up for you? Copy and paste this prompt:
-
-```text
-Set up and run Bar1 for me. If we aren't already inside the repo, clone https://github.com/r3k4ce/Bar1.git and cd into it. Follow the README to check prerequisites (Python 3.12+, uv, Node.js >= 22.13), install backend and frontend dependencies, and copy .env.example to .env (if .env doesn't exist yet). Do NOT ask me to paste an API key in chat — instead, tell me to open .env and add my OPENROUTER_API_KEY (or tell you to skip it for offline playback/export), wait for my go-ahead, then start the app and give me the local URL.
-```
-
----
-
-## What Bar1 Does
-
-Bar1 gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Composer Dock** in a single dark-studio workspace so you can sketch musical ideas fast without leaving the groove:
-
-- **Prompt-to-MIDI Layering & Refinement** — Generate individual instrument tracks (*"Spooky dark trap keys with eerie minor voicings"*, *"Smooth deep bassline"*) that lock to your active key, mode, chords, and existing tracks. Click any track to switch the dock into **Refine** mode and iterate on it conversationally.
-- **Dynamic Quick Ideas** — One-click prompt chips tailored to what is already in your rack, with a refresh button to brainstorm the next complementary layer.
-- **4-Bar & 8-Bar Chord Chart + Preview** — Edit chord symbols per bar (`Em`, `Fmaj7`, `Dm9`, `G7alt`), generate progressions with **Suggest / Shuffle Chords**, and audition the chords on Rhodes with the built-in **Chord Preview** button.
-- **Channel Rack Mixing & MIDI Transforms** — Each track renders a color-coded piano-roll strip with a live sweeping playhead, **Mute / Solo**, **Volume** knob, **`-` / `+` octave** shifting, independent **4 → 8 bar extension**, **Regenerate**, **Undo**, and **Delete**.
-- **12 Genre Packs + Groove Controls** — Built-in harmonic/rhythmic blueprints for *Lo-Fi / Neo-Soul*, *Deep House*, *Synthwave / Retrowave*, *Jazz / Swing*, *Funk*, *Bossa Nova*, *Trap / Dark R&B*, *UK Garage / 2-Step*, *Reggae / Dub*, *Afrobeat / Amapiano*, *Cinematic / Ambient*, and *Techno / Acid*, paired with **Swing** (`8th` / `16th` grid) and automatic per-genre humanization.
-- **Reference MIDI Style Matching** — Pick from 6 built-in `.mid` grooves or upload your own `.mid` / `.midi` file so generated parts follow its rhythmic feel and density.
-- **14 Curated Instruments & Live WebAudio Playback** — Instant SoundFont playback (`smplr` MusyngKite kit) across Keys, Guitars, Basses, Orchestral, and Synths, plus a built-in **Metronome**.
-- **Saved Arrangements & DAW Export** — Save, reload, rename, or update arrangements in your local library (`saved_arrangements/`), and export either a single track or the entire multi-track arrangement as a standard `.mid` file ready for Ableton Live, FL Studio, Logic Pro, or any DAW.
+- **Prompt-to-MIDI Layering & Conversational Refine** — Generate individual instrument layers (*"Spooky dark trap keys"*, *"Pocket fingerstyle bassline"*) locked to your session key, mode, chord chart, and existing tracks. Select any channel to switch the dock into **Refine** mode, or start from context-aware **Quick Idea** suggestions.
+- **Instant Symbolic Compose & Genre Song Starter** — Generate **Chords**, **Pad**, **Bass**, or **Arp** layers instantaneously via pure-Python voice-leading engines—even offline without an API key. Switching genres can optionally auto-populate a multi-track starter groove with randomized key selection (or keep your key fixed with **Key Lock**).
+- **Chord Studio Drawer & Harmonic Re-sync** — Open the **Chords** drawer to browse curated genre progressions, fetch per-bar chord alternatives, re-spice harmonies, ask AI to shape progressions, detect chords from existing tracks, preview individual chords or progressions on Rhodes, and run adaptive **Re-sync** across backing/melody layers when harmonies change.
+- **Interactive Piano Roll & Channel Rack** — Double-click to draw notes, drag to move (snap or `Alt` free-move), resize note edges, marquee-select, quantize (`Q`), edit selection velocity, inspect scale shading and sibling ghost notes, and control **Mute / Solo**, **Volume** knobs, **`-` / `+` octave** shifts, independent **`4 → 8` bar** extension, **Regenerate**, **Duplicate**, **Rename**, and 20-step per-track **Undo**.
+- **Per-Bar Locking** — Lock specific bars on individual layers—or toggle aligned bar columns across all layers—before regenerating so strong phrases stay intact while unlocked bars vary.
+- **13 Genre Packs & Multi-Kit ADSR Drums** — Built-in harmonic/rhythmic blueprints for *Lo-Fi / Neo-Soul*, *Deep House*, *Synthwave / Retrowave*, *Jazz / Swing*, *Funk*, *Bossa Nova*, *Trap / Dark R&B*, *UK Garage / 2-Step*, *Reggae / Dub*, *Afrobeat / Amapiano*, *Cinematic / Ambient*, *Techno / Acid*, and *Classic Trance (Dutch)*, paired with `8th`/`16th` swing, per-genre humanization, `14` SoundFont instruments (`smplr`), and a sampled multi-kit ADSR drum engine with A/B patterns and mix profiles.
+- **55 Reference Grooves & Custom `.mid` Upload** — Match rhythmic density and phrasing against 55 built-in multi-role reference clips or upload your own `.mid` / `.midi` files.
+- **Saved Arrangements & DAW Export** — Save, reload, rename, or update studio projects locally (`saved_arrangements/`) and export single-track stems or full multi-track `.mid` files.
 
 <details>
-<summary>Preview: completed 4-bar F minor studio view</summary>
+<summary>Studio screenshot: 4-bar F minor loop view</summary>
 <br />
-<img src="docs/assets/bar1-studio.png" alt="Bar1 studio with 4-bar F minor chord chart, 140 BPM, 20% swing, and 3 MIDI tracks with TR-808 drums" width="100%" />
+<img src="docs/assets/bar1-studio.png" alt="Bar1 studio with 4-bar F minor chord chart, 140 BPM, 20% swing, MIDI tracks, and drums" width="100%" />
 </details>
 
 ---
 
-## How to Use It
+## Architecture Highlights
 
-1. **Dial in your session** — Set **Bars** (`4` or `8`), **BPM** (drag, scroll, arrow keys, or double-click to type), **Key & Scale Mode** (12 roots × 8 modes), and **Genre** in the top console.
-2. **Lay down a chord chart (optional)** — Click **Suggest Chords** or type your own chord symbols bar by bar, then hit the chord **Play** button to preview the progression.
-3. **Generate & stack layers** — Choose an instrument (or leave on **Auto**), optionally pick a **Reference .mid**, describe the part in **Part Prompt** (or click a Quick Idea chip), and click **Generate Part**.
-4. **Shape the groove** — Hit **`Space`** (or **Play**) to audition the loop. Adjust track **Volume**, **Mute/Solo**, **`-` / `+` octave**, **Swing**, **4→8 bar** extension, or select a track to **Refine** / **Regenerate** it.
-5. **Save or export to your DAW** — Click **Save** to store the project in your **Library**, or click **Export Full MIDI** (or the per-track download icon) to drop the `.mid` clips straight into your DAW.
+- **60 FPS Browser Audio & UI Engine** — An indexed lookahead audio scheduler (`scheduler.ts`) compiles beat-bucketed track and drum events for WebAudio (`smplr` MusyngKite SoundFonts + custom WebAudio `DrumEngine`), while an external `playheadStore` animates GPU-composited `translateX` playheads directly without triggering React tree re-renders.
+- **Deterministic Symbolic + Hybrid AI Pipeline** — Python composition modules combine deterministic harmonic/voicing engines (`symbolic.py`, `chord_engine.py`), a rule-based MIDI critic + Best-of-N melody compiler (`critic.py`, `melody_compiler.py`), blueprint prompting (`genre_blueprints.py`, `prompts.py`), and optional Jev routing (`jev.py`) so simple edits like octave shifts run without an LLM round-trip.
+- **Modular Frontend State** — Persistent studio/undo state lives in `useLoopStore` paired with six focused domain hooks (`useAudioTransport`, `useChordStudio`, `useTrackOperations`, `useArrangementsLibrary`, `useGlobalShortcuts`, `useToast`), memoized `ChannelRow` lanes, and shared native `<dialog>` primitives.
+- **Verified CI Pipeline** — GitHub Actions runs formatting, lint, static typechecking (`pyright` strict standard mode + `tsc --noEmit` + `tsc -b`), `235` backend pytest tests, and `263` frontend Vitest tests (~94% coverage).
+
+---
+
+## Workflow at a Glance
+
+1. **Set the session** — Choose **Bars** (`4` or `8`), **BPM** (drag, wheel, arrows, or double-click to type), **Key & Scale Mode** (12 roots × 8 modes), and **Genre**.
+2. **Build chords (optional)** — Type chord symbols per bar, click **Suggest**, or open the **Chords** drawer to audition and apply progressions.
+3. **Stack layers** — Pick an instrument (or **Auto**), optionally select a **Reference .mid**, click an instant **Chords / Pad / Bass / Arp** chip or enter a prompt, and click **Generate Part**.
+4. **Edit & arrange** — Press **`Space`** to audition, open any track in the **Piano Roll** to edit notes, lock strong bars, and select any track in the rack to **Refine** or **Regenerate**.
+5. **Save or export** — Press **`Ctrl/Cmd+S`** (or click **Save**) to store the arrangement, or click **Export Full MIDI** / per-track download for `.mid` stems.
+
+<details>
+<summary>Keyboard shortcuts</summary>
+
+| Scope | Shortcut | Action |
+| :--- | :--- | :--- |
+| **Studio** | `Space` | Play / Stop |
+| **Studio** | `Ctrl/Cmd + S` | Save arrangement |
+| **Studio** | `Ctrl/Cmd + Z` | Undo selected track |
+| **Studio** | `D` / `M` / `S` | Toggle drums / Mute / Solo selected track |
+| **Studio** | `?` | Open shortcuts dialog |
+| **Piano Roll** | `Double-click` / `Del` | Add note / Delete selected |
+| **Piano Roll** | `Q` / `Ctrl+A` / `Ctrl+D` | Quantize / Select all / Duplicate |
+| **Piano Roll** | `Arrow keys` (`Alt`/`Shift`) | Nudge / Transpose / Shift octave |
+
+</details>
 
 ---
 
@@ -79,7 +92,7 @@ Bar1 gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Compos
 
 - **Python 3.12+** and [`uv`](https://docs.astral.sh/uv/)
 - **Node.js ≥ 22.13** and `npm`
-- An [OpenRouter](https://openrouter.ai/) API key for AI track generation & prompt suggestions *(you can still open, play, edit chords, transpose, and export existing/saved arrangements without one)*
+- *(Optional)* An [OpenRouter](https://openrouter.ai/) API key for AI track generation, refinement, chord assist, and quick-idea suggestions. Playback, symbolic compose, chord progressions/alternatives, piano-roll editing, saved arrangements, and MIDI export work without a key.
 
 ### 1. Install Dependencies
 
@@ -97,7 +110,7 @@ cp .env.example .env
 ```
 
 ```dotenv
-OPENROUTER_API_KEY=sk-or-v1-...
+OPENROUTER_API_KEY=
 OPENROUTER_DEFAULT_MODEL=minimax/minimax-m3.1-flash
 OPENROUTER_SUGGESTIONS_MODEL=openrouter/free
 OPENROUTER_SUGGESTIONS_FALLBACK_MODEL=deepseek/deepseek-v4.1-flash
@@ -106,13 +119,13 @@ OPENROUTER_JEV_ENABLED=true
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_DECISIONS_URL=https://openrouter.ai/api/alpha/decisions
 OPENROUTER_TIMEOUT_SECONDS=45
+OPENROUTER_MELODY_BEST_OF_N=2
+OPENROUTER_MELODY_REASONING_EFFORT=low
 ```
-
-> **Tip:** Model routing is configured on the backend via `.env` (`minimax/minimax-m3.1-flash` for composition, `openrouter/free` with `deepseek/deepseek-v4.1-flash` fallback for quick-idea suggestions, and `typesafe/jev-latest` for intent routing). When `OPENROUTER_JEV_ENABLED=true`, simple deterministic edits (like octave shifts) run instantaneously without an extra LLM call.
 
 ### 3. Run the App
 
-Start both the FastAPI backend (`http://127.0.0.1:8000`) and Vite frontend (`http://localhost:5173`) with one command:
+Start both the FastAPI backend (`http://127.0.0.1:8000`) and Vite dev server (`http://localhost:5173`):
 
 ```bash
 uv run scripts/dev.py
@@ -121,21 +134,19 @@ uv run scripts/dev.py
 Open **http://localhost:5173** in your browser.
 
 <details>
-<summary>Additional dev, background server, and quality-check commands</summary>
+<summary>Server, verification, and dev tooling commands</summary>
 
 ```bash
 # Background server management
 uv run scripts/dev.py start    # Start backend + frontend in background
-uv run scripts/dev.py status   # Check running status & URLs
+uv run scripts/dev.py status   # Show running PIDs and URLs
 uv run scripts/dev.py stop     # Stop both background servers
 
-# Run individually
-uv --directory backend run uvicorn bar1_backend.main:app --reload
-npm --prefix frontend run dev
+# Full verification suite (Ruff format/lint, Pyright, Pytest, Vitest, TypeScript, ESLint, Vite build)
+uv run scripts/check.py
 
-# Verification & auto-formatting
-uv run scripts/check.py        # Ruff, Pyright, Pytest, Vitest, TypeScript, ESLint, Vite build
-uv run scripts/fix.py          # Auto-format/fix backend & frontend
+# Auto-format & lint fixes
+uv run scripts/fix.py
 ```
 
 </details>
@@ -147,10 +158,10 @@ uv run scripts/fix.py          # Auto-format/fix backend & frontend
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 19, TypeScript 5.9, Vite 8, Tailwind CSS v4, `lucide-react` |
-| **Audio Engine** | Web Audio API, [`smplr`](https://github.com/danigb/smplr) (MusyngKite SoundFonts), custom beat-locked lookahead scheduler |
+| **Audio Engine** | Web Audio API, [`smplr`](https://github.com/danigb/smplr) (MusyngKite SoundFonts), custom beat-indexed scheduler & sampled ADSR drum engine |
 | **Backend** | Python 3.12+, FastAPI, Uvicorn, Pydantic, `httpx`, `python-dotenv` |
-| **Music & MIDI** | `mido` (MIDI compilation/parsing), `pychord` (harmonic parsing & voicings) |
-| **AI Generation** | OpenRouter Chat Completions + optional Jev routing (`typesafe/jev-latest`) |
+| **Music & MIDI** | `mido` (MIDI compilation & parsing), `pychord` (harmonic parsing & voicings) |
+| **AI Composition** | OpenRouter Chat Completions, Best-of-N melody compiler, music critic, Jev routing (`typesafe/jev-latest`) |
 | **Tooling & QA** | `uv`, `ruff`, `pyright`, `pytest` / `pytest-cov`, `vitest`, `eslint` |
 
 ---
@@ -160,29 +171,36 @@ uv run scripts/fix.py          # Auto-format/fix backend & frontend
 ```text
 Bar1/
 ├── backend/
-│   ├── pyproject.toml                  # Python dependencies, Ruff, Pyright, Pytest config
-│   └── src/bar1_backend/
-│       ├── main.py                     # FastAPI endpoints (/api/config, /api/tracks/*, /api/midi/*, /api/arrangements/*)
-│       ├── catalog.py                  # Curated GM instruments, model presets, key modes, quick ideas
-│       ├── genres.py                   # 12 genre packs, chord progression templates, few-shot anchors
-│       ├── groove.py                   # Swing & humanization transforms
-│       ├── theory.py                   # Key/scale helpers & deterministic transforms
-│       ├── midi_compiler.py            # Standard MIDI (.mid) compilation
-│       ├── openrouter.py / jev.py      # LLM composition & Jev routing clients
-│       ├── references.py               # Built-in & uploaded reference .mid analyzer
-│       └── arrangements.py             # Saved arrangement JSON persistence
+│   ├── pyproject.toml                  # Dependencies, Ruff, Pyright, and Pytest config
+│   ├── src/bar1_backend/
+│   │   ├── main.py                     # FastAPI routes (/api/config, /api/chords/*, /api/tracks/*, /api/starter-groove, /api/arrangements/*, /api/export/*)
+│   │   ├── catalog.py                  # 14 curated GM instruments, model presets, key modes, quick ideas
+│   │   ├── genres.py / genre_blueprints.py  # 13 genre packs, progression templates, few-shot blueprints
+│   │   ├── chord_engine.py             # Progression library, bar alternatives, re-spice, AI assist & chord detection
+│   │   ├── symbolic.py                 # Voice-led symbolic generators (chords, pad, bass, arp)
+│   │   ├── critic.py / melody_compiler.py  # Music critic scoring & Best-of-N melody compiler
+│   │   ├── arrangement.py / groove.py / theory.py  # Shared harmonic context, swing, humanization & pitch transforms
+│   │   ├── midi_compiler.py / references.py  # MIDI compilation & 55 built-in / uploaded reference analyzers
+│   │   ├── starter.py / reference_starters.py  # Genre starter groove & reference-guided arrangement builders
+│   │   ├── openrouter.py / jev.py      # OpenRouter & Jev routing clients
+│   │   └── arrangements.py / schemas.py  # Saved arrangement JSON persistence & Pydantic schemas
+│   └── tests/                          # Pytest backend test suite
 ├── frontend/
 │   ├── package.json                    # React, Vite, Tailwind, smplr, Vitest, ESLint config
+│   ├── public/drums/                   # Sampled drum kits (one-shot WAV assets)
 │   └── src/
-│       ├── App.tsx                     # Studio shell & transport/generation orchestration
-│       ├── audio/                      # WebAudio SoundFont engine & lookahead scheduler
-│       ├── components/                 # Toolbar, ChannelRack, ChannelRow, NoteStrip, ComposerDock, ArrangementsDialog
-│       ├── music/                      # Chord parsing & pitch/octave helpers
-│       └── state/useLoopStore.ts       # Local loop & undo state persistence
-├── saved_arrangements/                 # Persisted studio arrangements (.json)
+│       ├── App.tsx                     # Top-level studio shell & layout composition
+│       ├── api/client.ts               # Typed REST & MIDI blob client
+│       ├── audio/                      # SoundFont engine, indexed scheduler, 60 FPS playheadStore, ADSR DrumEngine
+│       ├── components/                 # Toolbar, ChannelRack, ChannelRow, NoteStrip, PianoRoll, ChordDrawer, ComposerDock, dialogs & knobs
+│       ├── music/                      # Chord parsing, scales, quantize, barLocks, trackRoles, pitch & piano-roll ops
+│       ├── state/                      # useLoopStore + domain hooks (transport, chord studio, track ops, arrangements, shortcuts, toast)
+│       └── utils/                      # DOM and error helpers
 ├── scripts/
-│   ├── dev.py                          # Unified dev server launcher (foreground & background)
-│   ├── check.py                        # Full backend + frontend test/lint/typecheck/build suite
-│   └── fix.py                          # Auto-fix formatting and lint issues
-└── docs/assets/                        # Logo SVGs, demo video (MP4 with audio), and studio screenshot
+│   ├── dev.py                          # Unified dev server launcher
+│   ├── check.py                        # Full backend + frontend QA runner
+│   ├── fix.py                          # Auto-formatter & lint fixer
+│   ├── build_drum_kits.py              # Sampled drum kit asset builder
+│   └── eval_composition.py             # Composition quality evaluation harness
+└── docs/assets/                        # Adaptive SVG logos & studio screenshot
 ```
