@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 import mido
@@ -132,18 +133,35 @@ def _build_music_track(
             edges.append(_MidiNoteEdge(tick=safe_end, is_on=False, midi=midi_note, velocity=0))
 
     # Process note_off before note_on at identical ticks to prevent overlapping triggers.
-    edges.sort(key=lambda edge: (edge.tick, 0 if not edge.is_on else 1, edge.midi))
+    cursor = write_midi_edges(
+        midi_track,
+        ((edge.tick, 1 if edge.is_on else 0, edge.midi, edge.velocity) for edge in edges),
+        channel=channel,
+    )
 
+    end_delta = max(0, loop_ticks - cursor)
+    midi_track.append(mido.MetaMessage("end_of_track", time=end_delta))
+    return midi_track
+
+
+def write_midi_edges(
+    midi_track: mido.MidiTrack,
+    raw_edges: Iterable[tuple[int, int, int, int]],
+    *,
+    channel: int = 0,
+) -> int:
+    """Sort `(tick, is_on_order, midi, velocity)` edges and append delta-timed MIDI messages."""
+    edges = sorted(raw_edges, key=lambda edge: (edge[0], edge[1], edge[2]))
     cursor = 0
-    for edge in edges:
-        delta = max(0, edge.tick - cursor)
-        cursor = edge.tick
-        if edge.is_on:
+    for tick, is_on, midi_note, velocity in edges:
+        delta = max(0, tick - cursor)
+        cursor = tick
+        if is_on:
             midi_track.append(
                 mido.Message(
                     "note_on",
-                    note=edge.midi,
-                    velocity=edge.velocity,
+                    note=midi_note,
+                    velocity=velocity,
                     channel=channel,
                     time=delta,
                 )
@@ -152,16 +170,43 @@ def _build_music_track(
             midi_track.append(
                 mido.Message(
                     "note_off",
-                    note=edge.midi,
+                    note=midi_note,
                     velocity=0,
                     channel=channel,
                     time=delta,
                 )
             )
+    return cursor
 
-    end_delta = max(0, loop_ticks - cursor)
-    midi_track.append(mido.MetaMessage("end_of_track", time=end_delta))
-    return midi_track
+
+def build_starter_midi_bytes(
+    notes: Sequence[tuple[int, float, float, int]],
+    *,
+    program: int,
+    key_sig: str = "Cm",
+    tpb: int = TICKS_PER_BEAT,
+) -> bytes:
+    """Compile starter note tuples `(midi, start, dur, vel)` into a Type-1 reference MIDI."""
+    mid = mido.MidiFile(type=1, ticks_per_beat=tpb)
+    meta = mido.MidiTrack()
+    meta.append(mido.MetaMessage("key_signature", key=key_sig, time=0))
+    meta.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(meta)
+
+    tr = mido.MidiTrack()
+    tr.append(mido.Message("program_change", program=program, channel=0, time=0))
+    raw_edges: list[tuple[int, int, int, int]] = []
+    for pitch, start, dur, vel in notes:
+        s_tick = round(start * tpb)
+        e_tick = max(s_tick + 60, round((start + dur) * tpb))
+        raw_edges.append((s_tick, 1, pitch, vel))
+        raw_edges.append((e_tick, 0, pitch, 0))
+    write_midi_edges(tr, raw_edges, channel=0)
+    tr.append(mido.MetaMessage("end_of_track", time=0))
+    mid.tracks.append(tr)
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    return buf.getvalue()
 
 
 def compile_loop_midi(

@@ -2,6 +2,7 @@ import io
 
 import mido
 import pytest
+from helpers import make_note, make_track
 
 from bar1_backend.catalog import LoopBars
 from bar1_backend.midi_compiler import (
@@ -20,16 +21,16 @@ def _sample_track(
     solo: bool = False,
     bars: LoopBars = 8,
 ) -> TrackData:
-    return TrackData(
-        id=track_id,
+    return make_track(
+        [
+            make_note(60, 0.0, duration_beats=2.5, velocity=90),
+            # Overlaps the first C4 note to verify overlap guard prevents stuck notes
+            make_note(60, 2.0, duration_beats=2.0, velocity=85),
+            make_note(64, 28.0, duration_beats=4.0, velocity=80),
+        ],
+        track_id=track_id,
         name=f"Track {track_id}",
         instrument_id=instrument_id,
-        notes=[
-            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.5, velocity=90),
-            # Overlaps the first C4 note to verify overlap guard prevents stuck notes
-            NoteEvent(midi=60, pitch="C4", start_beat=2.0, duration_beats=2.0, velocity=85),
-            NoteEvent(midi=64, pitch="E4", start_beat=28.0, duration_beats=4.0, velocity=80),
-        ],
         bars=bars,
         muted=muted,
         solo=solo,

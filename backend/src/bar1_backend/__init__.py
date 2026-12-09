@@ -1,2 +1,1 @@
-def project_name() -> str:
-    return "bar1"
+"""Bar1 backend package."""

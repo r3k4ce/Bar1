@@ -3,11 +3,11 @@ import json
 
 import mido
 from fastapi.testclient import TestClient
+from helpers import make_note, make_track
 
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
 from bar1_backend.jev import JevClient, JevPlanResult, JevRefineDecision
-from bar1_backend.main import app
 from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
@@ -19,20 +19,16 @@ from bar1_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def _sample_track() -> TrackData:
-    return TrackData(
-        id="track1",
+    return make_track(
+        [make_note("A3", 0.0, 2.0, 82), make_note("C4", 0.0, 2.0, 78)],
+        track_id="track1",
         name="Warm Rhodes",
-        instrument_id="electric_piano_1",
         prompt="neo-soul chords",
         musical_summary="Am9 voicing",
-        notes=[
-            NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=2.0, velocity=82),
-            NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.0, velocity=78),
-        ],
     )
 
 
-def test_generate_track_endpoint_with_jev_auto(monkeypatch) -> None:
+def test_generate_track_endpoint_with_jev_auto(monkeypatch, api_client: TestClient) -> None:
     async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
         return JevPlanResult(
             instrument_id="electric_piano_1",
@@ -73,8 +69,7 @@ def test_generate_track_endpoint_with_jev_auto(monkeypatch) -> None:
     monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
     monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
@@ -91,7 +86,7 @@ def test_generate_track_endpoint_with_jev_auto(monkeypatch) -> None:
     assert body["usage"]["jev_action"] == "lofi_neosoul, electric_piano_1, chords"
 
 
-def test_refine_track_jev_deterministic_bypasses_llm(monkeypatch) -> None:
+def test_refine_track_jev_deterministic_bypasses_llm(monkeypatch, api_client: TestClient) -> None:
     async def fake_classify(self, target_track, refinement_prompt):
         return JevRefineDecision(
             is_deterministic=True,
@@ -108,8 +103,7 @@ def test_refine_track_jev_deterministic_bypasses_llm(monkeypatch) -> None:
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
     monkeypatch.setattr(OpenRouterClient, "refine_track", fail_if_called)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
@@ -125,7 +119,9 @@ def test_refine_track_jev_deterministic_bypasses_llm(monkeypatch) -> None:
     assert body["track"]["notes"][0]["midi"] == 69
 
 
-def test_refine_track_falls_through_to_llm_and_maps_missing_key(monkeypatch) -> None:
+def test_refine_track_falls_through_to_llm_and_maps_missing_key(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_classify(self, target_track, refinement_prompt):
         return None
 
@@ -135,8 +131,7 @@ def test_refine_track_falls_through_to_llm_and_maps_missing_key(monkeypatch) -> 
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_missing_key)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
@@ -148,11 +143,10 @@ def test_refine_track_falls_through_to_llm_and_maps_missing_key(monkeypatch) -> 
     assert res.status_code == 503
 
 
-def test_export_midi_endpoints() -> None:
-    client = TestClient(app)
+def test_export_midi_endpoints(api_client: TestClient) -> None:
     track_dict = _sample_track().model_dump()
 
-    res_full = client.post(
+    res_full = api_client.post(
         "/api/export/midi",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 118},
@@ -165,7 +159,7 @@ def test_export_midi_endpoints() -> None:
     parsed = mido.MidiFile(file=io.BytesIO(res_full.content))
     assert len(parsed.tracks) == 2
 
-    res_single = client.post(
+    res_single = api_client.post(
         "/api/export/track-midi",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 118},
@@ -176,12 +170,13 @@ def test_export_midi_endpoints() -> None:
     assert "warm-rhodes-118bpm.mid" in res_single.headers["content-disposition"]
 
 
-def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
+def test_suggest_chords_and_references_endpoints(
+    monkeypatch, tmp_path, api_client: TestClient, ref_library: ReferenceLibrary
+) -> None:
+    lib = ref_library
     monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
-    client = TestClient(app)
 
-    chords_4_res = client.post(
+    chords_4_res = api_client.post(
         "/api/chords/suggest",
         json={"genre": "jazz_swing", "key_root": "F", "key_mode": "major", "variation": 0},
     )
@@ -189,7 +184,7 @@ def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
     assert len(chords_4_res.json()["chords"]) == 4
     assert chords_4_res.json()["genre_used"] == "jazz_swing"
 
-    chords_8_res = client.post(
+    chords_8_res = api_client.post(
         "/api/chords/suggest",
         json={
             "genre": "jazz_swing",
@@ -214,7 +209,7 @@ def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
     buf = io.BytesIO()
     mid.save(file=buf)
     raw_mid = buf.getvalue()
-    up_res = client.post(
+    up_res = api_client.post(
         "/api/references/upload",
         files={"file": ("clip.mid", raw_mid, "audio/midi")},
         data={"genre_id": "funk", "name": "Funk Ref"},
@@ -222,16 +217,18 @@ def test_suggest_chords_and_references_endpoints(monkeypatch, tmp_path) -> None:
     assert up_res.status_code == 200
     ref_id = up_res.json()["id"]
 
-    list_res = client.get("/api/references")
+    list_res = api_client.get("/api/references")
     assert list_res.status_code == 200
     assert any(item["id"] == ref_id for item in list_res.json())
 
-    del_res = client.delete(f"/api/references/{ref_id}")
+    del_res = api_client.delete(f"/api/references/{ref_id}")
     assert del_res.status_code == 200
-    assert client.delete(f"/api/references/{ref_id}").status_code == 404
+    assert api_client.delete(f"/api/references/{ref_id}").status_code == 404
 
 
-def test_extend_track_endpoint_returns_8_bar_track_and_skips_jev(monkeypatch) -> None:
+def test_extend_track_endpoint_returns_8_bar_track_and_skips_jev(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fail_jev(*_args, **_kwargs):
         raise AssertionError("Jev must not be called on /api/tracks/extend")
 
@@ -269,8 +266,7 @@ def test_extend_track_endpoint_returns_8_bar_track_and_skips_jev(monkeypatch) ->
     monkeypatch.setattr(JevClient, "classify_refinement", fail_jev)
     monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/extend",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -285,10 +281,9 @@ def test_extend_track_endpoint_returns_8_bar_track_and_skips_jev(monkeypatch) ->
     assert body["usage"]["routed_via"] == "llm"
 
 
-def test_extend_track_endpoint_rejects_already_8_bar_track() -> None:
-    client = TestClient(app)
+def test_extend_track_endpoint_rejects_already_8_bar_track(api_client: TestClient) -> None:
     track_8 = _sample_track().model_copy(update={"bars": 8})
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/extend",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -300,13 +295,12 @@ def test_extend_track_endpoint_rejects_already_8_bar_track() -> None:
     assert "already 8 bars" in res.json()["detail"].lower()
 
 
-def test_extend_track_endpoint_maps_parse_error_to_422(monkeypatch) -> None:
+def test_extend_track_endpoint_maps_parse_error_to_422(monkeypatch, api_client: TestClient) -> None:
     async def fake_parse_error(self, **_kwargs):
         raise GenerationParseError("No valid notes remained for bars 5-8.")
 
     monkeypatch.setattr(OpenRouterClient, "extend_track", fake_parse_error)
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/extend",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -317,7 +311,9 @@ def test_extend_track_endpoint_maps_parse_error_to_422(monkeypatch) -> None:
     assert res.status_code == 422
 
 
-def test_refine_track_deterministic_uses_target_track_bars(monkeypatch) -> None:
+def test_refine_track_deterministic_uses_target_track_bars(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_classify(self, target_track, refinement_prompt):
         return JevRefineDecision(
             is_deterministic=True,
@@ -329,9 +325,8 @@ def test_refine_track_deterministic_uses_target_track_bars(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
-    client = TestClient(app)
     track_8 = _sample_track().model_copy(update={"bars": 8})
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -346,14 +341,13 @@ def test_refine_track_deterministic_uses_target_track_bars(monkeypatch) -> None:
     assert any(n["start_beat"] == 16.0 for n in body["track"]["notes"])
 
 
-def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
+def test_arrangements_crud_endpoints(monkeypatch, tmp_path, api_client: TestClient) -> None:
     lib = ArrangementLibrary(storage_dir=tmp_path)
     monkeypatch.setattr("bar1_backend.main._get_arrangement_library", lambda: lib)
-    client = TestClient(app)
 
-    assert client.get("/api/arrangements").json() == []
+    assert api_client.get("/api/arrangements").json() == []
 
-    create_res = client.post(
+    create_res = api_client.post(
         "/api/arrangements",
         json={
             "name": "Late Night Rhodes",
@@ -373,7 +367,7 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
     assert created["drum_volume"] == 0.65
 
     assert (
-        client.post(
+        api_client.post(
             "/api/arrangements",
             json={
                 "name": "Invalid Drum Payload",
@@ -385,7 +379,7 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
         == 422
     )
     assert (
-        client.post(
+        api_client.post(
             "/api/arrangements",
             json={
                 "name": "Invalid Drum Volume",
@@ -397,7 +391,7 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
         == 422
     )
 
-    list_res = client.get("/api/arrangements")
+    list_res = api_client.get("/api/arrangements")
     assert list_res.status_code == 200
     summaries = list_res.json()
     assert len(summaries) == 1
@@ -405,13 +399,13 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
     assert summaries[0]["track_count"] == 1
     assert summaries[0]["bars"] == 4
 
-    get_res = client.get(f"/api/arrangements/{arr_id}")
+    get_res = api_client.get(f"/api/arrangements/{arr_id}")
     assert get_res.status_code == 200
     assert get_res.json()["id"] == arr_id
-    assert client.get("/api/arrangements/arr-missing").status_code == 404
-    assert client.get("/api/arrangements/bad%20id!").status_code == 400
+    assert api_client.get("/api/arrangements/arr-missing").status_code == 404
+    assert api_client.get("/api/arrangements/bad%20id!").status_code == 400
 
-    put_res = client.put(
+    put_res = api_client.put(
         f"/api/arrangements/{arr_id}",
         json={
             "name": "Late Night Rhodes",
@@ -428,7 +422,7 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
     assert put_res.json()["drum_variation"] == "A"
     assert put_res.json()["drum_volume"] == 0.9
     assert (
-        client.put(
+        api_client.put(
             "/api/arrangements/arr-missing",
             json={
                 "name": "Missing",
@@ -439,21 +433,23 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path) -> None:
         == 404
     )
 
-    patch_res = client.patch(f"/api/arrangements/{arr_id}", json={"name": "Midnight Rhodes"})
+    patch_res = api_client.patch(f"/api/arrangements/{arr_id}", json={"name": "Midnight Rhodes"})
     assert patch_res.status_code == 200
     assert patch_res.json()["name"] == "Midnight Rhodes"
     assert patch_res.json()["bars"] == 8
-    assert client.patch(f"/api/arrangements/{arr_id}", json={"name": "   "}).status_code == 422
-    assert client.patch("/api/arrangements/arr-missing", json={"name": "X"}).status_code == 404
+    assert api_client.patch(f"/api/arrangements/{arr_id}", json={"name": "   "}).status_code == 422
+    assert api_client.patch("/api/arrangements/arr-missing", json={"name": "X"}).status_code == 404
 
-    del_res = client.delete(f"/api/arrangements/{arr_id}")
+    del_res = api_client.delete(f"/api/arrangements/{arr_id}")
     assert del_res.status_code == 200
     assert del_res.json() == {"status": "deleted", "id": arr_id}
-    assert client.delete(f"/api/arrangements/{arr_id}").status_code == 404
-    assert client.delete("/api/arrangements/bad%20id!").status_code == 400
+    assert api_client.delete(f"/api/arrangements/{arr_id}").status_code == 404
+    assert api_client.delete("/api/arrangements/bad%20id!").status_code == 400
 
 
-def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(monkeypatch) -> None:
+def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(
+    monkeypatch, api_client: TestClient
+) -> None:
     expected_ideas = [
         QuickIdea(
             label="Pocket bass",
@@ -485,8 +481,7 @@ def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(monkeyp
 
     monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_suggest)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -501,10 +496,11 @@ def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(monkeyp
     assert body["ideas"] == [idea.model_dump() for idea in expected_ideas]
 
 
-def test_suggestions_endpoint_fails_open_when_api_key_missing(monkeypatch) -> None:
+def test_suggestions_endpoint_fails_open_when_api_key_missing(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "")
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "C", "key_mode": "major", "bpm": 110, "bars": 4},
@@ -520,13 +516,14 @@ def test_suggestions_endpoint_fails_open_when_api_key_missing(monkeypatch) -> No
     assert all(idea["instrument_id"] in INSTRUMENTS_BY_ID for idea in body["ideas"])
 
 
-def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch) -> None:
+def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_rate_limited(self, **_kwargs):
         raise OpenRouterRequestError("OpenRouter returned HTTP 429: rate limited")
 
     monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_rate_limited)
-    client = TestClient(app)
-    res_429 = client.post(
+    res_429 = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -545,7 +542,7 @@ def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch
         raise GenerationParseError("Malformed JSON from model")
 
     monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_malformed)
-    res_bad = client.post(
+    res_bad = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -560,7 +557,9 @@ def test_suggestions_endpoint_fails_open_on_429_and_malformed_output(monkeypatch
     assert len(body_bad["ideas"]) == 4
 
 
-def test_suggestions_endpoint_falls_back_from_free_to_deepseek_v4_1_flash(monkeypatch) -> None:
+def test_suggestions_endpoint_falls_back_from_free_to_deepseek_v4_1_flash(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.delenv("OPENROUTER_SUGGESTIONS_MODEL", raising=False)
     monkeypatch.delenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", raising=False)
 
@@ -611,8 +610,7 @@ def test_suggestions_endpoint_falls_back_from_free_to_deepseek_v4_1_flash(monkey
             return expected_ideas
 
         monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_suggest)
-        client = TestClient(app)
-        res = client.post(
+        res = api_client.post(
             "/api/suggestions",
             json={
                 "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -628,7 +626,9 @@ def test_suggestions_endpoint_falls_back_from_free_to_deepseek_v4_1_flash(monkey
         assert called_models == ["openrouter/free", "deepseek/deepseek-v4.1-flash"]
 
 
-def test_suggestions_endpoint_skips_fallback_when_api_key_missing(monkeypatch) -> None:
+def test_suggestions_endpoint_skips_fallback_when_api_key_missing(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.delenv("OPENROUTER_SUGGESTIONS_MODEL", raising=False)
     monkeypatch.delenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", raising=False)
     called_models: list[str | None] = []
@@ -638,8 +638,7 @@ def test_suggestions_endpoint_skips_fallback_when_api_key_missing(monkeypatch) -
         raise MissingApiKeyError("OPENROUTER_API_KEY is missing")
 
     monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_missing_key)
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "C", "key_mode": "major", "bpm": 110, "bars": 4},
@@ -655,7 +654,9 @@ def test_suggestions_endpoint_skips_fallback_when_api_key_missing(monkeypatch) -
     assert called_models == ["openrouter/free"]
 
 
-def test_suggestions_endpoint_does_not_call_same_model_twice(monkeypatch) -> None:
+def test_suggestions_endpoint_does_not_call_same_model_twice(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.setenv("OPENROUTER_SUGGESTIONS_MODEL", "deepseek/deepseek-v4.1-flash")
     monkeypatch.setenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", "deepseek/deepseek-v4.1-flash")
     called_models: list[str | None] = []
@@ -665,8 +666,7 @@ def test_suggestions_endpoint_does_not_call_same_model_twice(monkeypatch) -> Non
         raise OpenRouterRequestError("OpenRouter returned HTTP 502")
 
     monkeypatch.setattr(OpenRouterClient, "suggest_next_ideas", fake_fail)
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/suggestions",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -682,7 +682,9 @@ def test_suggestions_endpoint_does_not_call_same_model_twice(monkeypatch) -> Non
     assert called_models == ["deepseek/deepseek-v4.1-flash"]
 
 
-def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
+def test_generate_and_refine_propagate_critic_usage_fields(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
         return JevPlanResult(
             instrument_id="electric_piano_1",
@@ -730,9 +732,7 @@ def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
 
-    client = TestClient(app)
-
-    gen_res = client.post(
+    gen_res = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
@@ -747,7 +747,7 @@ def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
     assert gen_usage["critic_repaired"] is True
     assert gen_usage["critic_clamped"] == 2
 
-    refine_res = client.post(
+    refine_res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
@@ -764,9 +764,9 @@ def test_generate_and_refine_propagate_critic_usage_fields(monkeypatch) -> None:
 
 
 def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, api_client: TestClient, ref_library: ReferenceLibrary
 ) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
+    lib = ref_library
     rag_calls: list[dict[str, object]] = []
     orig_retrieve = lib.retrieve_reference_context
 
@@ -861,10 +861,8 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
     monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
 
-    client = TestClient(app)
-
     # 1. Generate bass in classic_trance must retrieve classic_trance bass starter, not arp
-    res_gen_bass = client.post(
+    res_gen_bass = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {
@@ -883,7 +881,7 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
     assert res_gen_bass.status_code == 200
 
     # 2. Generate arp in classic_trance (instrument auto) resolves "arp" from prompt
-    res_gen_arp = client.post(
+    res_gen_arp = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {
@@ -903,7 +901,7 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
 
     # 3. Refine chords track in classic_trance passes role="chords" and key_mode
     chords_track = _sample_track().model_copy(update={"prompt": "Euphoric trance chords"})
-    res_refine = client.post(
+    res_refine = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {
@@ -930,7 +928,7 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
         bars=4,
         notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=96)],
     )
-    res_extend = client.post(
+    res_extend = api_client.post(
         "/api/tracks/extend",
         json={
             "settings": {
@@ -986,11 +984,10 @@ def test_generate_refine_extend_pass_role_and_key_mode_to_reference_rag(
 
 
 def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, api_client: TestClient, ref_library: ReferenceLibrary
 ) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "b", uploads_dir=tmp_path / "u")
+    lib = ref_library
     monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
-    client = TestClient(app)
 
     mid = mido.MidiFile(type=1, ticks_per_beat=480)
     meta = mido.MidiTrack(
@@ -1015,7 +1012,7 @@ def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
     mid.save(file=buf)
     raw_mid = buf.getvalue()
 
-    auto_res = client.post(
+    auto_res = api_client.post(
         "/api/references/upload",
         files={"file": ("sub.mid", raw_mid, "audio/midi")},
         data={"genre_id": "classic_trance", "name": "Auto Bass"},
@@ -1025,7 +1022,7 @@ def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
     assert auto_body["role"] == "bass"
     assert auto_body["mode_family"] == "minor"
 
-    override_res = client.post(
+    override_res = api_client.post(
         "/api/references/upload",
         files={"file": ("sub.mid", raw_mid, "audio/midi")},
         data={"genre_id": "classic_trance", "name": "Forced Arp", "role": "arp"},
@@ -1035,7 +1032,7 @@ def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
     assert override_body["role"] == "arp"
     assert override_body["mode_family"] == "minor"
 
-    bad_res = client.post(
+    bad_res = api_client.post(
         "/api/references/upload",
         files={"file": ("sub.mid", raw_mid, "audio/midi")},
         data={"genre_id": "classic_trance", "role": "laser_kazoo"},
@@ -1044,12 +1041,13 @@ def test_upload_reference_auto_detects_role_mode_and_honors_role_override(
     assert "role" in bad_res.json()["detail"].lower()
 
 
-def test_compose_endpoint_succeeds_for_all_roles_without_api_key(monkeypatch) -> None:
+def test_compose_endpoint_succeeds_for_all_roles_without_api_key(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    client = TestClient(app)
 
     for role in ("chords", "pad", "bass", "arp"):
-        res = client.post(
+        res = api_client.post(
             "/api/tracks/compose",
             json={
                 "settings": {
@@ -1079,7 +1077,7 @@ def test_compose_endpoint_succeeds_for_all_roles_without_api_key(monkeypatch) ->
         assert body["track"]["bars"] == 4
         assert len(body["track"]["notes"]) > 0
 
-    auto_res = client.post(
+    auto_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1101,12 +1099,13 @@ def test_compose_endpoint_succeeds_for_all_roles_without_api_key(monkeypatch) ->
     assert len(auto_body["track"]["notes"]) > 0
 
 
-def test_compose_endpoint_chord_resolution_and_mirroring(monkeypatch) -> None:
+def test_compose_endpoint_chord_resolution_and_mirroring(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    client = TestClient(app)
 
     # 1. Blank chart + empty existing_tracks -> auto-generated chords
-    blank_res = client.post(
+    blank_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1128,7 +1127,7 @@ def test_compose_endpoint_chord_resolution_and_mirroring(monkeypatch) -> None:
     assert all(symbol.strip() for symbol in blank_body["chords_used"])
 
     # 2. Explicit 4-bar chords on 8-bar loop -> mirrored into 8 chords_used, not auto-generated
-    mirror_res = client.post(
+    mirror_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1150,7 +1149,7 @@ def test_compose_endpoint_chord_resolution_and_mirroring(monkeypatch) -> None:
     assert mirror_body["track"]["bars"] == 8
 
     # 3. Blank chart + non-empty existing_tracks -> inferred from tracks, not auto-generated
-    inferred_res = client.post(
+    inferred_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1172,11 +1171,12 @@ def test_compose_endpoint_chord_resolution_and_mirroring(monkeypatch) -> None:
     assert all(symbol.strip() for symbol in inferred_body["chords_used"])
 
 
-def test_compose_endpoint_instrument_override_validation_and_variations(monkeypatch) -> None:
+def test_compose_endpoint_instrument_override_validation_and_variations(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    client = TestClient(app)
 
-    override_res = client.post(
+    override_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1194,7 +1194,7 @@ def test_compose_endpoint_instrument_override_validation_and_variations(monkeypa
     assert override_res.status_code == 200
     assert override_res.json()["track"]["instrument_id"] == "vibraphone"
 
-    bad_res = client.post(
+    bad_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1210,7 +1210,7 @@ def test_compose_endpoint_instrument_override_validation_and_variations(monkeypa
     )
     assert bad_res.status_code == 400
 
-    var0_res = client.post(
+    var0_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1224,7 +1224,7 @@ def test_compose_endpoint_instrument_override_validation_and_variations(monkeypa
             "variation": 0,
         },
     )
-    var1_res = client.post(
+    var1_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {
@@ -1249,7 +1249,9 @@ def test_compose_endpoint_instrument_override_validation_and_variations(monkeypa
     assert notes0 != notes1
 
 
-def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> None:
+def test_generate_and_refine_preserve_symbolic_engine_under_jev(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
         return JevPlanResult(
             instrument_id="pad_2_warm",
@@ -1325,9 +1327,7 @@ def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> 
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
     monkeypatch.setattr(OpenRouterClient, "_post_completion", fake_post_completion)
 
-    client = TestClient(app)
-
-    gen_res = client.post(
+    gen_res = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {
@@ -1356,7 +1356,7 @@ def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> 
         bars=4,
         notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=96)],
     )
-    refine_res = client.post(
+    refine_res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {
@@ -1378,7 +1378,9 @@ def test_generate_and_refine_preserve_symbolic_engine_under_jev(monkeypatch) -> 
     assert len(refine_body["track"]["notes"]) > 0
 
 
-def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monkeypatch) -> None:
+def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(
+    monkeypatch, api_client: TestClient
+) -> None:
     async def fake_plan(self, **_kwargs):
         return JevPlanResult(
             instrument_id="lead_2_sawtooth",
@@ -1473,8 +1475,7 @@ def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monk
     monkeypatch.setattr(JevClient, "plan_track_intent", fake_plan)
     monkeypatch.setattr(OpenRouterClient, "_post_completion", fake_post_completion)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {
@@ -1498,7 +1499,9 @@ def test_generate_melody_under_jev_preserves_best_of_n_and_reasoning_effort(monk
     assert body["usage"]["total_tokens"] == 465
 
 
-def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register() -> None:
+def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register(
+    api_client: TestClient,
+) -> None:
     from bar1_backend.critic import critique_track
     from bar1_backend.genres import get_genre
     from bar1_backend.schemas import LoopSettings
@@ -1525,9 +1528,8 @@ def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register(
         ],
     )
 
-    client = TestClient(app)
     for role in ("arp", "chords"):
-        res = client.post(
+        res = api_client.post(
             "/api/tracks/compose",
             json={
                 "settings": {
@@ -1567,7 +1569,7 @@ def test_compose_endpoint_passes_arrangement_context_to_avoid_existing_register(
         assert crowding == [], f"Expected 0 register_crowding for {role}, got: {crowding}"
 
 
-def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
+def test_track_role_persistence_across_track_endpoints(monkeypatch, api_client: TestClient) -> None:
     async def fake_plan(self, settings, prompt, existing_tracks, requested_instrument_id):
         return JevPlanResult(
             instrument_id="electric_piano_1",
@@ -1615,9 +1617,7 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify)
     monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
 
-    client = TestClient(app)
-
-    gen_res = client.post(
+    gen_res = api_client.post(
         "/api/tracks/generate",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -1631,7 +1631,7 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
 
     legacy_track = _sample_track().model_dump()
     assert legacy_track["role"] is None
-    refine_det_res = client.post(
+    refine_det_res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -1657,7 +1657,7 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
 
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify_none)
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_llm)
-    refine_llm_res = client.post(
+    refine_llm_res = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -1669,7 +1669,7 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
     assert refine_llm_res.status_code == 200
     assert refine_llm_res.json()["track"]["role"] == "melody"
 
-    extend_res = client.post(
+    extend_res = api_client.post(
         "/api/tracks/extend",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 8},
@@ -1680,7 +1680,7 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
     assert extend_res.status_code == 200
     assert extend_res.json()["track"]["role"] == "chords"
 
-    compose_res = client.post(
+    compose_res = api_client.post(
         "/api/tracks/compose",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -1693,13 +1693,11 @@ def test_track_role_persistence_across_track_endpoints(monkeypatch) -> None:
     assert compose_res.json()["track"]["role"] == "bass"
 
 
-def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
+def test_chord_library_transform_alternatives_and_detect_endpoints(api_client: TestClient) -> None:
     from bar1_backend.chord_engine import validate_chord_bar
 
-    client = TestClient(app)
-
     # 1. GET /api/chords/library (known genre + auto)
-    lib_known = client.get(
+    lib_known = api_client.get(
         "/api/chords/library",
         params={
             "genre": "lofi_neosoul",
@@ -1717,7 +1715,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert known_body["progressions"][0]["mode_match"] == "exact"
     assert all(len(item["chords"]) == 4 for item in known_body["progressions"])
 
-    lib_auto = client.get(
+    lib_auto = api_client.get(
         "/api/chords/library",
         params={"genre": "auto", "key_root": "D", "key_mode": "minor", "bars": 8, "bpm": 138},
     )
@@ -1729,7 +1727,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert all(len(item["chords"]) == 8 for item in auto_body["progressions"])
 
     # 2. POST /api/chords/suggest with bpm (auto), locked_bars, and out-of-range lock indices
-    suggest_auto = client.post(
+    suggest_auto = api_client.post(
         "/api/chords/suggest",
         json={
             "genre": "auto",
@@ -1749,7 +1747,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert len(auto_suggest_body["roman_numerals"]) == 4
     assert auto_suggest_body["spice"] in {"classic", "lush", "adventurous"}
 
-    suggest_locked = client.post(
+    suggest_locked = api_client.post(
         "/api/chords/suggest",
         json={
             "genre": "lofi_neosoul",
@@ -1770,7 +1768,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert len(locked_body["chord_tones"]) == 4
 
     # 3. POST /api/chords/transform preserving locked bars (spice & transform + validation)
-    tx_res = client.post(
+    tx_res = api_client.post(
         "/api/chords/transform",
         json={
             "genre": "lofi_neosoul",
@@ -1791,7 +1789,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert len(tx_body["chord_tones"]) == 4
     assert tx_body["transform_applied"] == "adventurous"
 
-    tx_simplify_res = client.post(
+    tx_simplify_res = api_client.post(
         "/api/chords/transform",
         json={
             "genre": "auto",
@@ -1809,7 +1807,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert tx_simplify_res.json()["chords"][0] == "Am9"
     assert tx_simplify_res.json()["transform_applied"] == "simplify_triads"
 
-    tx_missing_res = client.post(
+    tx_missing_res = api_client.post(
         "/api/chords/transform",
         json={
             "genre": "lofi_neosoul",
@@ -1822,7 +1820,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert tx_missing_res.status_code == 422
 
     # 4. POST /api/chords/alternatives (normal, invalid/blank bars, and out-of-range bar_index)
-    alt_res = client.post(
+    alt_res = api_client.post(
         "/api/chords/alternatives",
         json={
             "genre": "lofi_neosoul",
@@ -1842,7 +1840,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert all(item["symbol"] != "E7#9" for item in alt_body["alternatives"])
     assert all(validate_chord_bar(item["symbol"]) for item in alt_body["alternatives"])
 
-    alt_oob_res = client.post(
+    alt_oob_res = api_client.post(
         "/api/chords/alternatives",
         json={
             "genre": "lofi_neosoul",
@@ -1856,7 +1854,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     )
     assert alt_oob_res.status_code == 422
 
-    alt_invalid_res = client.post(
+    alt_invalid_res = api_client.post(
         "/api/chords/alternatives",
         json={
             "genre": "lofi_neosoul",
@@ -1893,7 +1891,7 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
             NoteEvent(midi=59, pitch="B3", start_beat=12.0, duration_beats=4.0, velocity=80),
         ],
     )
-    detect_res = client.post(
+    detect_res = api_client.post(
         "/api/chords/detect",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 96, "bars": 4},
@@ -1908,7 +1906,9 @@ def test_chord_library_transform_alternatives_and_detect_endpoints() -> None:
     assert all(validate_chord_bar(sym) for sym in detect_body["chords"])
 
 
-def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) -> None:
+def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
+    monkeypatch, api_client: TestClient
+) -> None:
     from bar1_backend.chord_engine import CHORD_PROGRESSIONS
     from bar1_backend.jev import JevChordDecision
     from bar1_backend.openrouter import ComposedChordsResult
@@ -1950,8 +1950,7 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) 
     monkeypatch.setattr(JevClient, "pick_chord_preset", fake_pick_preset)
     monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
 
-    client = TestClient(app)
-    curated_res = client.post(
+    curated_res = api_client.post(
         "/api/chords/assist",
         json={
             "settings": {
@@ -2000,7 +1999,7 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) 
         )
 
     monkeypatch.setattr(JevClient, "plan_chord_assist", fake_plan_transform)
-    tx_res = client.post(
+    tx_res = api_client.post(
         "/api/chords/assist",
         json={
             "settings": {
@@ -2058,7 +2057,7 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) 
         )
 
     monkeypatch.setattr(OpenRouterClient, "compose_chords", fake_compose_chords)
-    llm_res = client.post(
+    llm_res = api_client.post(
         "/api/chords/assist",
         json={
             "settings": {
@@ -2086,7 +2085,7 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) 
     assert llm_body["usage"]["completion_tokens"] == 70
 
     # (d) force_llm=True with explicit genre calls compose_chords directly (routed_via="llm")
-    llm_explicit_res = client.post(
+    llm_explicit_res = api_client.post(
         "/api/chords/assist",
         json={
             "settings": {
@@ -2109,7 +2108,9 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(monkeypatch) 
     assert llm_explicit_res.json()["usage"]["routed_via"] == "llm"
 
 
-def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch) -> None:
+def test_resync_tracks_backing_only_unclassified_and_partial_failure(
+    monkeypatch, api_client: TestClient
+) -> None:
     chords_track = TrackData(
         id="t-chords",
         name="Main Keys",
@@ -2176,12 +2177,10 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
         melody_track.model_dump(),
     ]
 
-    client = TestClient(app)
-
     # 1. mode="backing_only" without API key -> syncs chords (4 bars) & bass (8 bars) at $0;
     # skips unclassified pizzicato_strings and melody.
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    backing_res = client.post(
+    backing_res = api_client.post(
         "/api/tracks/resync",
         json={"settings": new_settings, "tracks": tracks_payload, "mode": "backing_only"},
     )
@@ -2213,7 +2212,7 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
     assert resynced_by_id["t-melody"]["notes"] == [n.model_dump() for n in melody_orig_notes]
 
     # 2. mode="all" with missing OPENROUTER_API_KEY -> HTTP 503 up front
-    missing_key_res = client.post(
+    missing_key_res = api_client.post(
         "/api/tracks/resync",
         json={"settings": new_settings, "tracks": tracks_payload, "mode": "all"},
     )
@@ -2251,7 +2250,7 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
         )
 
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_partial)
-    partial_res = client.post(
+    partial_res = api_client.post(
         "/api/tracks/resync",
         json={"settings": new_settings, "tracks": tracks_payload, "mode": "all"},
     )
@@ -2274,7 +2273,7 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
         raise OpenRouterRequestError("All upstream calls failed")
 
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_all_fail)
-    all_fail_res = client.post(
+    all_fail_res = api_client.post(
         "/api/tracks/resync",
         json={
             "settings": new_settings,
@@ -2289,7 +2288,7 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
         raise GenerationParseError("Bad model JSON")
 
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine_parse_fail)
-    parse_fail_res = client.post(
+    parse_fail_res = api_client.post(
         "/api/tracks/resync",
         json={
             "settings": new_settings,
@@ -2310,7 +2309,7 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
         bars=4,
         notes=[NoteEvent(midi=72, pitch="C5", start_beat=0.0, duration_beats=0.5, velocity=78)],
     )
-    dep_res = client.post(
+    dep_res = api_client.post(
         "/api/tracks/resync",
         json={
             "settings": new_settings,
@@ -2323,3 +2322,26 @@ def test_resync_tracks_backing_only_unclassified_and_partial_failure(monkeypatch
     assert [t["id"] for t in dep_body["tracks"]] == ["t-arp", "t-bass", "t-chords"]
     assert dep_body["synced_track_ids"] == ["t-arp", "t-bass", "t-chords"]
     assert all(len(t["notes"]) > 0 for t in dep_body["tracks"])
+
+
+def test_lifespan_http_client_and_reference_library_singleton() -> None:
+    import httpx
+
+    from bar1_backend.main import _get_http_client, _get_reference_library, app
+
+    assert _get_reference_library() is _get_reference_library()
+
+    # Without lifespan active (bare TestClient), _get_http_client() safely returns None.
+    bare_client = TestClient(app)
+    assert _get_http_client() is None
+    assert bare_client.get("/api/health").status_code == 200
+
+    # With FastAPI lifespan active, a shared httpx.AsyncClient is created and closed cleanly.
+    with TestClient(app) as live_client:
+        pooled = _get_http_client()
+        assert isinstance(pooled, httpx.AsyncClient)
+        assert not pooled.is_closed
+        assert live_client.get("/api/config").status_code == 200
+
+    assert pooled.is_closed
+    assert _get_http_client() is None

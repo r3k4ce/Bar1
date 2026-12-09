@@ -898,7 +898,6 @@ def test_symbolic_chords_respect_arrangement_register_window() -> None:
         open_pockets=(0.5, 2.5),
         target_low_midi=64,
         target_high_midi=81,
-        bar_active_pcs={},
     )
     directive = SymbolicDirective(engine="chords", voicing="close", rhythm="half_bar_pulse")
     notes = compile_symbolic_directive(
@@ -1020,7 +1019,6 @@ def test_default_strum_roll_and_passing_bass_tokens_and_track_arrangement() -> N
         open_pockets=(0.5, 2.5),
         target_low_midi=64,
         target_high_midi=81,
-        bar_active_pcs={},
     )
     settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
     track = compose_symbolic_track(

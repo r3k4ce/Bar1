@@ -1,37 +1,41 @@
-import time
+import json
 from pathlib import Path
 
 import pytest
+from helpers import make_note, make_track
 from pydantic import ValidationError
 
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.schemas import (
     LoopSettings,
-    NoteEvent,
     RenameArrangementRequest,
     SaveArrangementRequest,
-    TrackData,
 )
 
 
-def _sample_track(track_id: str = "t1", bars: int = 4) -> TrackData:
-    notes = [NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=2.0, velocity=84)]
+def _sample_track(track_id: str = "t1", bars: int = 4):
+    notes = [make_note(60, 0.0, 2.0, 84)]
     if bars == 8:
-        notes.append(
-            NoteEvent(midi=67, pitch="G4", start_beat=20.0, duration_beats=2.0, velocity=86)
-        )
-    return TrackData(
-        id=track_id,
+        notes.append(make_note(67, 20.0, 2.0, 86))
+    return make_track(
+        notes,
+        track_id=track_id,
         name=f"Track {track_id}",
-        instrument_id="electric_piano_1",
-        prompt="warm chords",
-        musical_summary="Am9 groove",
-        notes=notes,
         bars=8 if bars == 8 else 4,
     )
 
 
-def test_arrangement_library_crud_and_sorting(tmp_path: Path) -> None:
+def test_arrangement_library_crud_and_sorting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tick = 0
+
+    def fake_now() -> str:
+        nonlocal tick
+        tick += 1
+        return f"2026-01-01T00:00:{tick:02d}+00:00"
+
+    monkeypatch.setattr("bar1_backend.arrangements._utc_now_iso", fake_now)
     lib = ArrangementLibrary(storage_dir=tmp_path)
     assert lib.list_arrangements() == []
 
@@ -52,7 +56,6 @@ def test_arrangement_library_crud_and_sorting(tmp_path: Path) -> None:
     assert first.drum_volume == 0.6
     assert (tmp_path / f"{first.id}.json").exists()
 
-    time.sleep(0.01)
     second = lib.create_arrangement(
         name="Mixed Length Jam",
         settings=LoopSettings(key_root="D", key_mode="dorian", bpm=118, bars=4),
@@ -71,7 +74,6 @@ def test_arrangement_library_crud_and_sorting(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded.model_dump() == first.model_dump()
 
-    time.sleep(0.01)
     updated = lib.update_arrangement(
         arrangement_id=first.id,
         name="Late Night Rhodes",
@@ -135,6 +137,78 @@ def test_arrangement_library_skips_corrupt_json_files(tmp_path: Path) -> None:
 
     summaries = lib.list_arrangements()
     assert [s.id for s in summaries] == [valid.id]
+
+
+def test_arrangement_library_summary_listing_skips_invalid_nested_fields_and_infers_bars(
+    tmp_path: Path,
+) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+    base_meta = {
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "updated_at": "2026-12-03T00:00:00+00:00",
+    }
+    (tmp_path / "arr-inferred8.json").write_text(
+        json.dumps(
+            {
+                "id": "arr-inferred8",
+                "name": "Inferred 8 Bars",
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "updated_at": "2026-12-02T00:00:00+00:00",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110},
+                "tracks": [
+                    {
+                        "id": "t1",
+                        "name": "Keys",
+                        "instrument_id": "electric_piano_1",
+                        "notes": [
+                            {
+                                "midi": 60,
+                                "pitch": "C4",
+                                "start_beat": 20.0,
+                                "duration_beats": 1.0,
+                                "velocity": 80,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "bad-tracks.json").write_text(
+        json.dumps(
+            {
+                **base_meta,
+                "id": "bad-1",
+                "name": "Bad Tracks",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+                "tracks": "not-a-list",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "bad-settings.json").write_text(
+        json.dumps(
+            {
+                **base_meta,
+                "id": "bad-2",
+                "name": "Bad Key",
+                "settings": {"key_root": "H#", "key_mode": "minor", "bpm": 110, "bars": 4},
+                "tracks": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "missing-settings.json").write_text(
+        json.dumps({**base_meta, "id": "bad-3", "name": "No Settings", "tracks": []}),
+        encoding="utf-8",
+    )
+
+    summaries = lib.list_arrangements()
+    assert [s.id for s in summaries] == ["arr-inferred8"]
+    assert summaries[0].bars == 8
+    assert summaries[0].genre == "auto"
+    assert summaries[0].track_count == 1
 
 
 def test_arrangement_library_reads_legacy_metronome_json_cleanly(tmp_path: Path) -> None:

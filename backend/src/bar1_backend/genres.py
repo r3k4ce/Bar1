@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from typing import Literal
 
 from pychord import Chord
@@ -16,6 +17,7 @@ from bar1_backend.catalog import (
     LoopBars,
     MusicalRole,
     SwingGrid,
+    as_musical_role,
     infer_role_from_instrument,
 )
 from bar1_backend.chord_engine import list_progressions
@@ -26,7 +28,14 @@ from bar1_backend.genre_blueprints import (
     GenreBlueprint,
     MetricsProfileOverride,
 )
-from bar1_backend.theory import parse_bar_chords, root_semitone, transpose_pitch_name
+from bar1_backend.theory import (
+    expand_chords_for_bars as expand_chords_for_bars,
+)
+from bar1_backend.theory import (
+    parse_bar_chords,
+    root_semitone,
+    transpose_bar_notes,
+)
 
 ChromaticTolerance = Literal["strict", "moderate", "chromatic"]
 
@@ -70,7 +79,6 @@ class GenrePack(BaseModel):
     avoid_rules: str = ""
     role_recipes: dict[MusicalRole, RoleRecipe] = Field(default_factory=dict)
     metrics_profiles: dict[MusicalRole, GenreMetricsProfile] = Field(default_factory=dict)
-    chord_templates: tuple[tuple[str, ...], ...]
     few_shot_c_bars: dict[str, BarTuples]
 
     @model_validator(mode="after")
@@ -103,10 +111,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         rhythmic_rules=(
             "Anticipate bar transitions on beat 3.5 or 3.75, leave beat 2 open for snare feel, "
             "and vary velocities (58-92) with gentle rolled chord starts (+0.02 to +0.06 beats)."
-        ),
-        chord_templates=(
-            ("Cm9", "Cm9", "Abmaj9", "Fm11", "Dm7b5", "G7#9", "Cm9", "G7alt"),
-            ("Cmaj9", "A7", "Dm9", "G13", "Em9", "A7b9", "Dm9", "G13"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -178,10 +182,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Anchor stabs around off-beat 16ths (0.75, 1.5, 2.5, 3.25) so they bounce around "
             "a four-on-the-floor kick. Keep basslines syncopated and dodging downbeat 1.0."
         ),
-        chord_templates=(
-            ("Cm9", "Cm9", "Fm7", "Gm7", "Cm9", "Cm9", "EbMaj7", "Dm7"),
-            ("Cm7", "Dm7", "Ebmaj7", "Fm7", "Cm7", "Bb6", "Abmaj7", "Gm7"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -241,10 +241,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         rhythmic_rules=(
             "Strict straight 8th or 16th grid with zero swing. Basslines drive relentlessly on "
             "repeated 8th notes with octave pops; pads hold full 1-2 bar swells."
-        ),
-        chord_templates=(
-            ("Cm", "Ab", "Eb", "Bb", "Cm", "Ab", "Fm7", "Gsus4"),
-            ("Cadd9", "G/B", "Am7", "Fmaj7", "Cadd9", "G", "Fadd9", "G"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -309,10 +305,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Comp rhythmically on Charleston (0.0 and 1.5) and off-beat 8ths (0.5, 2.5, 3.5) so "
             "swing shines. Walking bass plays steady quarter notes (0.0, 1.0, 2.0, 3.0)."
         ),
-        chord_templates=(
-            ("Dm9", "G13", "Cmaj9", "A7b9", "Dm9", "G7#9", "Em7", "A7alt"),
-            ("Cm9", "Fm9", "Dm7b5", "G7b9", "Cm9", "Ab13", "Dm7b5", "G7alt"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -376,10 +368,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         rhythmic_rules=(
             "Hit beat 1.0 hard, then play crisp staccato 16th-note chops (duration 0.18-0.35) "
             "on 1.75, 2.5, 3.25. Leave plenty of rhythmic rests for tight pocket."
-        ),
-        chord_templates=(
-            ("Cm9", "Cm9", "F9", "F9", "Cm9", "Cm9", "Ab9", "G7#9"),
-            ("C9", "C9", "F9", "C9", "C9", "Eb9", "F9", "G9"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -449,10 +437,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "bar 1 hits (0.0, 1.5, 3.0), bar 2 hits (0.5, 2.0, 3.5). "
             "Bass alternates root (0.0, 1.5) and 5th (2.0, 3.5)."
         ),
-        chord_templates=(
-            ("Cmaj9", "Cmaj9", "D9", "D9", "Dm9", "G13", "Cmaj9", "G7b9"),
-            ("Cm9", "Fm9", "Bb13", "Ebmaj9", "Abmaj7", "Dm7b5", "G7b9", "Cm9"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -518,10 +502,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Leave wide space between long sustained sub-bass hits (0.0, 1.5, 2.75) while upper "
             "plucks or arps weave haunting 8th/16th ostinatos."
         ),
-        chord_templates=(
-            ("Cm", "Dbmaj7", "Cm", "Bb", "Abmaj7", "Dbmaj7", "G", "Cm"),
-            ("Cm7", "Abmaj7", "Fm7", "G", "Cm7", "Db", "Bb", "G"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -574,10 +554,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         rhythmic_rules=(
             "2-step bounce: place crisp short stabs on 0.0, 0.75, 1.5, 2.75, 3.5 so the heavy 16th "
             "swing drives the groove. Bass skips beat 1.0 or jumps octaves on beat 2.75."
-        ),
-        chord_templates=(
-            ("Cm9", "Fm9", "Abmaj7", "Gm7", "Cm9", "Bb7", "Abmaj7", "G7#9"),
-            ("Cm7", "Dm7", "Ebmaj7", "Gm7", "Fm9", "Bb13", "Ebmaj7", "G7"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -635,10 +611,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Signature reggae skank: short staccato chops strictly on off-beats 0.5, 1.5, 2.5, 3.5 "
             "(duration 0.15-0.25). Dub bass leaves beat 1.0 open in alternate bars."
         ),
-        chord_templates=(
-            ("Cm", "Cm", "Fm", "Fm", "Cm", "Bb", "Ab", "G"),
-            ("C", "G", "Am", "F", "C", "G", "F", "G"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -694,10 +666,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Build around the 3+3+2 tresillo pulse (0.0, 0.75, 1.5, 2.0, 2.75, 3.5). "
             "Leave clear call-and-response gaps between bars 1 and 2."
         ),
-        chord_templates=(
-            ("Cm7", "Bb6", "Abmaj7", "Gm7", "Cm7", "Bb6", "Fm9", "Gm7"),
-            ("Cm9", "Fm7", "Cm9", "Gm7", "Abmaj7", "Bb6", "Cm9", "Gm7"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [
@@ -752,10 +720,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Long overlapping durations (2.0-4.0 beats) with soft dynamics (50-82). "
             "Avoid dense rhythmic chatter; place sparse bell/piano motif notes delicately."
         ),
-        chord_templates=(
-            ("Cadd9", "Cadd9", "D/C", "D/C", "Am9", "Fmaj7", "Gsus4", "Cadd9"),
-            ("Cm9", "Abmaj7", "Ebsus2", "Bbadd9", "Fm9", "Abmaj7", "Gsus4", "Cm9"),
-        ),
         few_shot_c_bars={
             "chords": {
                 "1": [["C3", 0.0, 3.9, 64], ["G3", 0.0, 3.9, 62], ["D4", 0.0, 3.9, 60]],
@@ -790,10 +754,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
         rhythmic_rules=(
             "Grid-locked 16th notes with dramatic velocity accents (55 vs 118) creating a hypnotic "
             "3-over-4 or 16th polymetric pulse. Stabs hit sparsely on off-beats."
-        ),
-        chord_templates=(
-            ("Cm", "Cm", "Db", "Cm", "Cm", "Cm", "Db", "Bb"),
-            ("Cm", "Cm", "Cm", "Cm", "Gm", "Gm", "Db", "Cm"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -850,10 +810,6 @@ _BASE_GENRES: tuple[GenrePack, ...] = (
             "Grid-locked straight 16ths with zero swing. Bass drives with off-beat 8ths "
             "(0.5, 1.5, 2.5, 3.5) or rolling 16th-note gallops and octave pops dodging beat 1.0; "
             "pads hold 1-2 bar swells while leads weave 16th arps and soaring anthem hooks."
-        ),
-        chord_templates=(
-            ("Cm", "Ab", "Eb", "Bb", "Cm", "Abadd9", "Fm7", "Gsus4"),
-            ("Cm9", "Abmaj7", "Bb6", "Cm", "Fm7", "Abadd9", "Ebsus2", "Gsus4"),
         ),
         few_shot_c_bars={
             "chords": {
@@ -985,8 +941,6 @@ def _attach_blueprint(pack: GenrePack) -> GenrePack:
 GENRES: tuple[GenrePack, ...] = tuple(_attach_blueprint(pack) for pack in _BASE_GENRES)
 GENRES_BY_ID: dict[str, GenrePack] = {genre.id: genre for genre in GENRES}
 
-_MUSICAL_ROLES_MAP: dict[str, MusicalRole] = {role: role for role in MUSICAL_ROLES}
-
 # Companion/spacing clauses describe *other* arrangement layers rather than the
 # target track's own role (e.g. "Warm Rhodes chords leaving room for the bass").
 _COMPANION_CLAUSE_RE = re.compile(
@@ -1106,9 +1060,9 @@ def resolve_musical_role(
 ) -> MusicalRole | None:
     """Resolve musical role via Jev classification, prompt keywords, then instrument fallback."""
     if jev_role is not None:
-        normalized = jev_role.strip().lower()
-        if normalized in _MUSICAL_ROLES_MAP:
-            return _MUSICAL_ROLES_MAP[normalized]
+        resolved = as_musical_role(jev_role.strip().lower())
+        if resolved is not None:
+            return resolved
 
     clean_prompt = prompt.strip()
     if clean_prompt:
@@ -1152,15 +1106,7 @@ def transpose_bars_from_c(bars: BarTuples, target_key_root: str) -> BarTuples:
     semitones = root_semitone(target_key_root)
     if semitones > 6:
         semitones -= 12
-    transposed: BarTuples = {}
-    for bar_key, items in bars.items():
-        new_items: list[list[str | float | int]] = []
-        for item in items:
-            pitch = str(item[0])
-            new_pitch = transpose_pitch_name(pitch, semitones) if semitones != 0 else pitch
-            new_items.append([new_pitch, item[1], item[2], item[3]])
-        transposed[bar_key] = new_items
-    return transposed
+    return transpose_bar_notes(bars, semitones)
 
 
 def format_few_shot_example(genre: GenrePack, target_key_root: str, role: str | None) -> str:
@@ -1198,6 +1144,7 @@ def suggest_chord_progression(
     return list(selected.chords[:bars]), resolved_genre_id
 
 
+@lru_cache(maxsize=1024)
 def _describe_single_chord_tones(symbol: str) -> str:
     try:
         tones = [str(tone) for tone in Chord(symbol).components(visible=True)]
@@ -1218,16 +1165,6 @@ def describe_chord_tones(chords: list[str], bars: int = 8) -> list[str]:
             " | ".join(_describe_single_chord_tones(seg.symbol) for seg in segments)
         )
     return descriptions
-
-
-def expand_chords_for_bars(chords: list[str], bars: int = 4) -> list[str]:
-    """Return a chord list sized to `bars`, mirroring bars 1-4 into blank bars 5-8 when needed."""
-    padded = [chords[idx].strip() if idx < len(chords) else "" for idx in range(bars)]
-    if bars == 8 and any(padded[:4]):
-        for idx in range(4, 8):
-            if not padded[idx] and padded[idx - 4]:
-                padded[idx] = padded[idx - 4]
-    return padded
 
 
 def format_chord_chart_for_prompt(

@@ -5,10 +5,15 @@ from __future__ import annotations
 from typing import Literal
 
 from bar1_backend.arrangement import analyze_arrangement
-from bar1_backend.catalog import INSTRUMENTS_BY_ID, SymbolicRole, get_instrument
+from bar1_backend.catalog import (
+    INSTRUMENTS_BY_ID,
+    InstrumentSpec,
+    SymbolicRole,
+    get_instrument,
+)
 from bar1_backend.chord_engine import list_progressions
 from bar1_backend.critic import CLAMPABLE_CATEGORIES, clamp_track_violations, critique_track
-from bar1_backend.genres import GENRES_BY_ID, expand_chords_for_bars
+from bar1_backend.genres import GENRES_BY_ID, GenrePack, expand_chords_for_bars
 from bar1_backend.schemas import (
     LoopSettings,
     StarterGrooveResponse,
@@ -39,6 +44,57 @@ _FALLBACK_INSTRUMENT_BY_ROLE: dict[SymbolicRole, str] = {
     "bass": "electric_bass_finger",
     "arp": "vibraphone",
 }
+
+
+def compose_and_clamp_symbolic_track(
+    *,
+    settings: LoopSettings,
+    role: SymbolicRole,
+    instrument: InstrumentSpec,
+    genre_pack: GenrePack,
+    effective_chords: list[str],
+    existing_tracks: list[TrackData],
+    variation: int = 0,
+) -> tuple[TrackData, int]:
+    """Compose one symbolic track and clamp any hard critic range or clash violations."""
+    arrangement = analyze_arrangement(
+        existing_tracks=existing_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre_pack,
+        role=role,
+        loop_bars=settings.bars,
+    )
+    track = compose_symbolic_track(
+        settings=settings,
+        role=role,
+        instrument=instrument,
+        genre=genre_pack,
+        effective_chords=effective_chords,
+        variation=variation,
+        arrangement=arrangement,
+    )
+    report = critique_track(
+        track=track,
+        settings=settings,
+        instrument=instrument,
+        existing_tracks=existing_tracks,
+        genre=genre_pack,
+        role=role,
+        effective_chords=effective_chords,
+    )
+    clamped_count = 0
+    if any(issue.category in CLAMPABLE_CATEGORIES for issue in report.hard_issues):
+        track, clamped_count = clamp_track_violations(
+            track=track,
+            settings=settings,
+            instrument=instrument,
+            genre=genre_pack,
+            role=role,
+            effective_chords=effective_chords,
+            existing_tracks=existing_tracks,
+        )
+    return track.model_copy(update={"role": role}), clamped_count
 
 
 def compose_starter_groove(
@@ -97,52 +153,18 @@ def compose_starter_groove(
             inst_id = _FALLBACK_INSTRUMENT_BY_ROLE[role]
         instrument = get_instrument(inst_id)
 
-        arrangement = analyze_arrangement(
-            existing_tracks=composed_tracks,
-            settings=settings,
-            instrument=instrument,
-            genre=genre,
-            role=role,
-            loop_bars=settings.bars,
-        )
-        track = compose_symbolic_track(
+        track, clamped = compose_and_clamp_symbolic_track(
             settings=settings,
             role=role,
             instrument=instrument,
-            genre=genre,
+            genre_pack=genre,
             effective_chords=effective_chords,
+            existing_tracks=composed_tracks,
             variation=variation + role_index,
-            arrangement=arrangement,
         )
-        report = critique_track(
-            track=track,
-            settings=settings,
-            instrument=instrument,
-            existing_tracks=composed_tracks,
-            genre=genre,
-            role=role,
-            effective_chords=effective_chords,
-        )
-        if any(issue.category in CLAMPABLE_CATEGORIES for issue in report.hard_issues):
-            track, clamped = clamp_track_violations(
-                track=track,
-                settings=settings,
-                instrument=instrument,
-                genre=genre,
-                role=role,
-                effective_chords=effective_chords,
-                existing_tracks=composed_tracks,
-            )
-            total_clamped += clamped
+        total_clamped += clamped
 
-        composed_tracks.append(
-            track.model_copy(
-                update={
-                    "role": role,
-                    "is_starter": True,
-                }
-            )
-        )
+        composed_tracks.append(track.model_copy(update={"is_starter": True}))
 
     drum_variation: Literal["A", "B"] = "B" if variation % 2 == 1 else "A"
     starter_label = f"{genre.label}: {chord_title}" if chord_title else f"{genre.label} Starter"

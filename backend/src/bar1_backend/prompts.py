@@ -17,7 +17,6 @@ from bar1_backend.catalog import (
     MusicalRole,
     infer_role_from_instrument,
 )
-from bar1_backend.chord_engine import ChordSpice
 from bar1_backend.genres import (
     GENRES_BY_ID,
     GenrePack,
@@ -25,7 +24,7 @@ from bar1_backend.genres import (
     format_few_shot_example,
     resolve_musical_role,
 )
-from bar1_backend.schemas import LoopSettings, TrackData
+from bar1_backend.schemas import ChordSpice, LoopSettings, TrackData
 from bar1_backend.symbolic import (
     VALID_ARP_PATTERNS,
     VALID_ARP_RATES,
@@ -304,6 +303,74 @@ def build_melody_blueprint_hint(
     )
 
 
+def _build_common_track_context(
+    *,
+    settings: LoopSettings,
+    instrument: InstrumentSpec | None,
+    context_tracks: list[TrackData],
+    genre: GenrePack | None,
+    active_role: MusicalRole | None,
+    effective_chords: list[str] | None,
+    chords_inferred: bool,
+    reference_name: str | None,
+    reference_bars_json: str | None,
+    arrangement: ArrangementContext | None,
+    loop_bars: int,
+) -> tuple[str, str, str, str, str, str]:
+    """Build shared prompt sections for generate, refine, and extend requests."""
+    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
+    chord_section = _chord_section(
+        settings,
+        bars=loop_bars,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+    )
+    genre_section = _genre_guidance_block(
+        genre,
+        key_root=settings.key_root,
+        resolved_role=active_role,
+        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
+    )
+    ref_section = _reference_block(reference_name, reference_bars_json)
+    arrangement_section = _arrangement_block(
+        arrangement=arrangement,
+        existing_tracks=context_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=active_role,
+        loop_bars=loop_bars,
+    )
+    tracks_json = tracks_to_compact_context(context_tracks, loop_bars=loop_bars)
+    return mode_label, genre_section, chord_section, ref_section, arrangement_section, tracks_json
+
+
+def _format_existing_tracks_summary(
+    tracks: list[TrackData],
+    *,
+    include_category: bool,
+    include_muted: bool,
+    empty_text: str,
+) -> str:
+    """Format existing tracks as numbered one-line summaries for prompt context."""
+    if not tracks:
+        return empty_text
+    lines: list[str] = []
+    for idx, track in enumerate(tracks, start=1):
+        inst = INSTRUMENTS_BY_ID.get(track.instrument_id)
+        if inst is not None:
+            inst_desc = f"{inst.label} ({inst.category})" if include_category else inst.label
+        else:
+            inst_desc = track.instrument_id
+        detail = (track.musical_summary or track.prompt or "no summary").strip()
+        muted_tag = ", muted" if (include_muted and track.muted) else ""
+        lines.append(
+            f"{idx}. {track.name} [{inst_desc}, {track.bars} bars, "
+            f"{len(track.notes)} notes{muted_tag}]: {detail}"
+        )
+    return "\n".join(lines)
+
+
 def build_generate_user_prompt(
     settings: LoopSettings,
     prompt: str,
@@ -333,37 +400,28 @@ def build_generate_user_prompt(
         jev_hints.append(f"Target rhythmic density: {jev_density_label}.")
     hint_block = ("\nArrangement guidance: " + " ".join(jev_hints)) if jev_hints else ""
 
-    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_section = _chord_section(
-        settings,
-        bars=settings.bars,
-        effective_chords=effective_chords,
-        chords_inferred=chords_inferred,
-    )
     active_role: MusicalRole | None = (
         resolve_musical_role(jev_role, prompt, instrument)
         if isinstance(resolved_role, _UnsetType)
         else resolved_role
     )
-    genre_section = _genre_guidance_block(
-        genre,
-        key_root=settings.key_root,
-        resolved_role=active_role,
-        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
-    )
-    ref_section = _reference_block(reference_name, reference_bars_json)
-    arrangement_section = _arrangement_block(
-        arrangement=arrangement,
-        existing_tracks=existing_tracks,
-        settings=settings,
-        instrument=instrument,
-        genre=genre,
-        role=active_role,
-        loop_bars=settings.bars,
+    mode_label, genre_section, chord_section, ref_section, arrangement_section, existing_json = (
+        _build_common_track_context(
+            settings=settings,
+            instrument=instrument,
+            context_tracks=existing_tracks,
+            genre=genre,
+            active_role=active_role,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
+            reference_name=reference_name,
+            reference_bars_json=reference_bars_json,
+            arrangement=arrangement,
+            loop_bars=settings.bars,
+        )
     )
     symbolic_section = build_symbolic_plan_hint(active_role, mode="generate")
     melody_blueprint_section = build_melody_blueprint_hint(active_role, mode="generate")
-    existing_json = tracks_to_compact_context(existing_tracks, loop_bars=settings.bars)
 
     return (
         f"Loop settings: Key = {settings.key_root} {mode_label}, "
@@ -397,13 +455,6 @@ def build_refine_user_prompt(
         notes_to_compact_bars(target_track.notes, loop_bars=target_bars_count),
         separators=(",", ":"),
     )
-    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_section = _chord_section(
-        settings,
-        bars=target_bars_count,
-        effective_chords=effective_chords,
-        chords_inferred=chords_inferred,
-    )
     active_role: MusicalRole | None = (
         resolve_refine_musical_role(
             refinement_prompt,
@@ -414,25 +465,23 @@ def build_refine_user_prompt(
         if isinstance(resolved_role, _UnsetType)
         else resolved_role
     )
-    genre_section = _genre_guidance_block(
-        genre,
-        key_root=settings.key_root,
-        resolved_role=active_role,
-        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
-    )
-    ref_section = _reference_block(reference_name, reference_bars_json)
-    arrangement_section = _arrangement_block(
-        arrangement=arrangement,
-        existing_tracks=other_tracks,
-        settings=settings,
-        instrument=instrument,
-        genre=genre,
-        role=active_role,
-        loop_bars=target_bars_count,
+    mode_label, genre_section, chord_section, ref_section, arrangement_section, others_json = (
+        _build_common_track_context(
+            settings=settings,
+            instrument=instrument,
+            context_tracks=other_tracks,
+            genre=genre,
+            active_role=active_role,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
+            reference_name=reference_name,
+            reference_bars_json=reference_bars_json,
+            arrangement=arrangement,
+            loop_bars=target_bars_count,
+        )
     )
     symbolic_section = build_symbolic_plan_hint(active_role, mode="refine")
     melody_blueprint_section = build_melody_blueprint_hint(active_role, mode="refine")
-    others_json = tracks_to_compact_context(other_tracks, loop_bars=target_bars_count)
     valid_locked = sorted({b for b in target_track.locked_bars if 0 <= b < target_bars_count})
     locked_section = ""
     if valid_locked:
@@ -482,35 +531,26 @@ def build_extend_user_prompt(
         notes_to_compact_bars(target_track.notes, loop_bars=4),
         separators=(",", ":"),
     )
-    mode_label = MODE_LABELS.get(settings.key_mode, settings.key_mode)
-    chord_section = _chord_section(
-        settings,
-        bars=8,
-        effective_chords=effective_chords,
-        chords_inferred=chords_inferred,
-    )
     active_role: MusicalRole | None = (
         (target_track.role or resolve_musical_role(None, target_track.prompt, instrument))
         if isinstance(resolved_role, _UnsetType)
         else resolved_role
     )
-    genre_section = _genre_guidance_block(
-        genre,
-        key_root=settings.key_root,
-        resolved_role=active_role,
-        include_few_shot=not (bool(reference_name) and bool(reference_bars_json)),
+    mode_label, genre_section, chord_section, ref_section, arrangement_section, others_json = (
+        _build_common_track_context(
+            settings=settings,
+            instrument=instrument,
+            context_tracks=other_tracks,
+            genre=genre,
+            active_role=active_role,
+            effective_chords=effective_chords,
+            chords_inferred=chords_inferred,
+            reference_name=reference_name,
+            reference_bars_json=reference_bars_json,
+            arrangement=arrangement,
+            loop_bars=8,
+        )
     )
-    ref_section = _reference_block(reference_name, reference_bars_json)
-    arrangement_section = _arrangement_block(
-        arrangement=arrangement,
-        existing_tracks=other_tracks,
-        settings=settings,
-        instrument=instrument,
-        genre=genre,
-        role=active_role,
-        loop_bars=8,
-    )
-    others_json = tracks_to_compact_context(other_tracks, loop_bars=8)
     original_prompt_line = (
         f"Original part prompt: {target_track.prompt.strip()}\n"
         if target_track.prompt.strip()
@@ -591,22 +631,12 @@ def build_suggestions_user_prompt(
     chord_block = format_chord_chart_for_prompt(settings.chords, bars=settings.bars)
     chord_section = f"\n{chord_block}\n" if chord_block else ""
 
-    if existing_tracks:
-        layer_lines: list[str] = []
-        for idx, track in enumerate(existing_tracks, start=1):
-            inst = INSTRUMENTS_BY_ID.get(track.instrument_id)
-            inst_desc = (
-                f"{inst.label} ({inst.category})" if inst is not None else track.instrument_id
-            )
-            detail = (track.musical_summary or track.prompt or "no summary").strip()
-            muted_tag = ", muted" if track.muted else ""
-            layer_lines.append(
-                f"{idx}. {track.name} [{inst_desc}, {track.bars} bars, "
-                f"{len(track.notes)} notes{muted_tag}]: {detail}"
-            )
-        layers_block = "\n".join(layer_lines)
-    else:
-        layers_block = "None yet — this will be the foundation layer."
+    layers_block = _format_existing_tracks_summary(
+        existing_tracks,
+        include_category=True,
+        include_muted=True,
+        empty_text="None yet — this will be the foundation layer.",
+    )
 
     clean_excluded = [label.strip() for label in (exclude_labels or []) if label.strip()]
     exclude_section = (
@@ -701,19 +731,12 @@ def build_chord_assist_user_prompt(
         else ""
     )
 
-    if existing_tracks:
-        track_lines: list[str] = []
-        for idx, track in enumerate(existing_tracks, start=1):
-            inst = INSTRUMENTS_BY_ID.get(track.instrument_id)
-            inst_desc = inst.label if inst is not None else track.instrument_id
-            detail = (track.musical_summary or track.prompt or "no summary").strip()
-            track_lines.append(
-                f"{idx}. {track.name} [{inst_desc}, {track.bars} bars, "
-                f"{len(track.notes)} notes]: {detail}"
-            )
-        tracks_block = "\n".join(track_lines)
-    else:
-        tracks_block = "None yet."
+    tracks_block = _format_existing_tracks_summary(
+        existing_tracks,
+        include_category=False,
+        include_muted=False,
+        empty_text="None yet.",
+    )
 
     return (
         f"Loop settings: Key = {settings.key_root} {mode_label}, "

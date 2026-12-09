@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from pychord import Chord
@@ -15,22 +16,51 @@ from bar1_backend.catalog import (
     LoopBars,
     mode_family_for_key_mode,
 )
-from bar1_backend.theory import parse_bar_chords, root_semitone
+from bar1_backend.schemas import (
+    ChordAlternativeCategory,
+    ChordAlternativeItem,
+    ChordProgressionItem,
+    ChordSpice,
+    ChordTransform,
+    ModeMatch,
+)
+from bar1_backend.theory import (
+    diatonic_degree_specs,
+    expand_chords_for_bars,
+    parse_bar_chords,
+    pc_name,
+    root_semitone,
+)
 
-ChordSpice = Literal["classic", "lush", "adventurous"]
-ModeMatch = Literal["exact", "family", "other"]
-ChordTransform = Literal[
-    "simplify_triads",
-    "add_extensions",
-    "make_spicier",
-    "add_turnaround",
-    "darker_color",
-    "brighter_color",
-]
-ChordAlternativeCategory = Literal["color", "substitute", "borrowed", "leading"]
+ResolvedProgression = ChordProgressionItem
+ChordAlternative = ChordAlternativeItem
 
 _MODE_MATCH_ORDER: dict[ModeMatch, int] = {"exact": 0, "family": 1, "other": 2}
 _VALID_GENRE_IDS: frozenset[str] = frozenset(GENRE_IDS)
+
+ChordKind = Literal[
+    "major",
+    "minor",
+    "dominant",
+    "half_dim",
+    "dim",
+    "aug",
+    "sus4",
+    "sus2",
+    "power",
+]
+
+
+@dataclass(frozen=True)
+class _ParsedChord:
+    root: str
+    root_pc: int
+    kind: ChordKind
+    ext: str
+    mod_tokens: tuple[str, ...]
+    is_explicit_maj: bool
+    slash_bass: str | None
+
 
 _SLASH_BASS_RE = re.compile(r"^(.+)/([A-G][#b]?)$")
 _ROOT_RE = re.compile(r"^([A-G])([#b]?)(.*)$")
@@ -71,28 +101,6 @@ class ChordProgressionPreset(BaseModel):
     chords_c_8: tuple[str, str, str, str, str, str, str, str]
 
 
-class ResolvedProgression(BaseModel):
-    """Key-transposed and mode-ranked chord progression ready for UI/API delivery."""
-
-    id: str
-    genre_id: str
-    title: str
-    feeling: str
-    mode: KeyMode
-    spice: ChordSpice
-    mode_match: ModeMatch
-    chords: list[str]
-    roman_numerals: list[str]
-
-
-class ChordAlternative(BaseModel):
-    """Context-aware single-bar chord substitution option."""
-
-    symbol: str
-    category: ChordAlternativeCategory
-    label: str
-
-
 class SuggestedProgressionResult(BaseModel):
     """Result of deterministic progression suggestion or locked-bar shuffle."""
 
@@ -105,55 +113,105 @@ class SuggestedProgressionResult(BaseModel):
     spice: ChordSpice
 
 
-def _matches_frontend_grammar(symbol: str) -> bool:
-    """Verify a single chord token matches frontend/src/music/chords.ts grammar."""
-    chord_part = symbol
-    if "/" in symbol:
-        slash_match = _SLASH_BASS_RE.match(symbol)
+@lru_cache(maxsize=1024)
+def _parse_single_chord(symbol: str) -> _ParsedChord | None:
+    clean = symbol.strip()
+    if not clean:
+        return None
+    slash_bass: str | None = None
+    chord_part = clean
+    if "/" in clean:
+        slash_match = _SLASH_BASS_RE.match(clean)
         if slash_match is None:
-            return False
+            return None
         chord_part = slash_match.group(1).strip()
+        slash_bass = slash_match.group(2)
 
     root_match = _ROOT_RE.match(chord_part)
     if root_match is None:
-        return False
+        return None
+
+    root = root_match.group(1).upper() + root_match.group(2)
+    try:
+        root_pc = root_semitone(root)
+    except ValueError:
+        return None
 
     unwrapped = _PAREN_MODIFIER_RE.sub(r"\1", root_match.group(3))
     if "(" in unwrapped or ")" in unwrapped:
-        return False
+        return None
 
-    quality = "plain"
+    base_quality = "plain"
     remainder = unwrapped
-    for pattern, base_quality in _QUALITY_PREFIXES:
+    for pattern, quality_name in _QUALITY_PREFIXES:
         match = pattern.match(unwrapped)
         if match is not None:
-            quality = base_quality
+            base_quality = quality_name
             remainder = match.group(1)
             break
 
     ext_match = _EXTENSION_RE.match(remainder.lower())
     if ext_match is None:
-        return False
+        return None
     ext = ext_match.group(1) or ""
-    modifier_tail = ext_match.group(2) or ""
+    tail = ext_match.group(2) or ""
+    if base_quality == "mmaj" and ext not in {"7", "9", "11", "13"}:
+        return None
+    if ext == "5" and base_quality != "plain":
+        return None
 
-    if quality == "mmaj" and ext not in {"7", "9", "11", "13"}:
-        return False
-    if ext == "5" and quality != "plain":
-        return False
-
-    while modifier_tail:
-        mod_match = _MODIFIER_RE.match(modifier_tail)
+    tokens: list[str] = []
+    while tail:
+        mod_match = _MODIFIER_RE.match(tail)
         if mod_match is None:
-            return False
+            return None
         token = mod_match.group(1)
-        modifier_tail = mod_match.group(2)
-        if token == "alt" and quality != "plain":
-            return False
+        if token == "alt" and base_quality != "plain":
+            return None
+        tokens.append(token)
+        tail = mod_match.group(2)
+    mod_tokens = tuple(tokens)
 
-    return True
+    is_explicit_maj = base_quality in {"maj", "delta"}
+    if ext == "5" and base_quality == "plain":
+        kind: ChordKind = "power"
+    elif base_quality == "hdim" or (base_quality == "min" and "b5" in mod_tokens):
+        kind = "half_dim"
+    elif base_quality == "dim":
+        kind = "dim"
+    elif base_quality == "aug":
+        kind = "aug"
+    elif "sus4" in mod_tokens or "sus" in mod_tokens:
+        kind = "sus4"
+    elif "sus2" in mod_tokens:
+        kind = "sus2"
+    elif base_quality in {"min", "mmaj"}:
+        kind = "minor"
+    elif base_quality == "plain" and (
+        ext in {"7", "9", "11", "13"}
+        or any(t in {"#9", "b9", "#5", "b13", "#11", "alt"} for t in mod_tokens)
+    ):
+        kind = "dominant"
+    else:
+        kind = "major"
+
+    return _ParsedChord(
+        root=root,
+        root_pc=root_pc,
+        kind=kind,
+        ext=ext,
+        mod_tokens=mod_tokens,
+        is_explicit_maj=is_explicit_maj,
+        slash_bass=slash_bass,
+    )
 
 
+def _matches_frontend_grammar(symbol: str) -> bool:
+    """Verify a single chord token matches frontend/src/music/chords.ts grammar."""
+    return _parse_single_chord(symbol) is not None
+
+
+@lru_cache(maxsize=1024)
 def _validate_single_chord(symbol: str) -> bool:
     clean = symbol.strip()
     if not clean or not _matches_frontend_grammar(clean):
@@ -178,6 +236,7 @@ def validate_chord_bar(bar_symbol: str) -> bool:
     return bool(segments) and all(_validate_single_chord(seg.symbol) for seg in segments)
 
 
+@lru_cache(maxsize=1024)
 def _transpose_single_chord(symbol: str, semitones: int) -> str:
     shift = semitones % 12
     if shift == 0:
@@ -1412,6 +1471,18 @@ CHORD_PROGRESSIONS_BY_ID: dict[str, ChordProgressionPreset] = {
 }
 
 
+def _group_progressions_by_genre() -> dict[str, tuple[ChordProgressionPreset, ...]]:
+    grouped: dict[str, list[ChordProgressionPreset]] = {}
+    for preset in CHORD_PROGRESSIONS:
+        grouped.setdefault(preset.genre_id, []).append(preset)
+    return {genre: tuple(items) for genre, items in grouped.items()}
+
+
+CHORD_PROGRESSIONS_BY_GENRE: dict[str, tuple[ChordProgressionPreset, ...]] = (
+    _group_progressions_by_genre()
+)
+
+
 def list_progressions(
     genre_id: str,
     key_root: str,
@@ -1420,8 +1491,7 @@ def list_progressions(
     bpm: int = 110,
 ) -> tuple[list[ResolvedProgression], str, bool]:
     """Return 6 key-transposed progressions ranked by exact, family, then other mode match."""
-    if bars not in (4, 8):
-        raise ValueError(f"Unsupported loop bars: {bars!r}")
+    loop_bars = _normalize_bars_arg(bars)
 
     if genre_id == "auto":
         resolved_genre = infer_genre_from_settings(bpm, key_mode)
@@ -1433,13 +1503,11 @@ def list_progressions(
         resolved_genre = "lofi_neosoul"
         inferred = False
 
-    semitones = root_semitone(key_root) % 12
+    semitones = root_semitone(key_root)
     resolved_items: list[ResolvedProgression] = []
-    for preset in CHORD_PROGRESSIONS:
-        if preset.genre_id != resolved_genre:
-            continue
-        raw_chords = preset.chords_c_4 if bars == 4 else preset.chords_c_8
-        numerals = preset.roman_numerals_4 if bars == 4 else preset.roman_numerals_8
+    for preset in CHORD_PROGRESSIONS_BY_GENRE.get(resolved_genre, ()):
+        raw_chords = preset.chords_c_4 if loop_bars == 4 else preset.chords_c_8
+        numerals = preset.roman_numerals_4 if loop_bars == 4 else preset.roman_numerals_8
         mode_match = _mode_match_for_preset(preset.mode, key_mode)
         resolved_items.append(
             ResolvedProgression(
@@ -1459,97 +1527,10 @@ def list_progressions(
     return resolved_items, resolved_genre, inferred
 
 
-_SHARP_PC_NAMES: tuple[str, ...] = (
-    "C",
-    "C#",
-    "D",
-    "D#",
-    "E",
-    "F",
-    "F#",
-    "G",
-    "G#",
-    "A",
-    "A#",
-    "B",
-)
-_FLAT_PC_NAMES: tuple[str, ...] = (
-    "C",
-    "Db",
-    "D",
-    "Eb",
-    "E",
-    "F",
-    "Gb",
-    "G",
-    "Ab",
-    "A",
-    "Bb",
-    "B",
-)
-_MODE_REL_MAJOR_OFFSETS: dict[KeyMode, int] = {
-    "major": 0,
-    "minor": 9,
-    "dorian": 2,
-    "phrygian": 4,
-    "lydian": 5,
-    "mixolydian": 7,
-    "harmonic_minor": 9,
-    "pentatonic_minor": 9,
-}
-_SHARP_MAJOR_PITCH_CLASSES: frozenset[int] = frozenset({0, 7, 2, 9, 4, 11, 6, 1})
-_MODE_SCALES: dict[KeyMode, tuple[int, ...]] = {
-    "major": (0, 2, 4, 5, 7, 9, 11),
-    "minor": (0, 2, 3, 5, 7, 8, 10),
-    "dorian": (0, 2, 3, 5, 7, 9, 10),
-    "phrygian": (0, 1, 3, 5, 7, 8, 10),
-    "lydian": (0, 2, 4, 6, 7, 9, 11),
-    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
-    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
-    "pentatonic_minor": (0, 2, 3, 5, 7, 8, 10),
-}
-_TRIAD_SUFFIX_MAP: dict[tuple[int, int, int], str] = {
-    (0, 4, 7): "",
-    (0, 3, 7): "m",
-    (0, 3, 6): "dim",
-    (0, 4, 8): "aug",
-}
-_SEVENTH_SUFFIX_MAP: dict[tuple[int, int, int, int], str] = {
-    (0, 4, 7, 11): "maj7",
-    (0, 4, 7, 10): "7",
-    (0, 3, 7, 10): "m7",
-    (0, 3, 6, 10): "m7b5",
-    (0, 3, 7, 11): "mmaj7",
-    (0, 4, 8, 11): "maj7+5",
-    (0, 3, 6, 9): "dim7",
-}
 _JAZZY_GENRES: frozenset[str] = frozenset(
     {"lofi_neosoul", "jazz_swing", "bossa_nova", "deep_house", "uk_garage", "afrobeat"}
 )
 _DARK_GENRES: frozenset[str] = frozenset({"trap_dark_rnb", "techno_acid", "cinematic_ambient"})
-
-ChordKind = Literal[
-    "major",
-    "minor",
-    "dominant",
-    "half_dim",
-    "dim",
-    "aug",
-    "sus4",
-    "sus2",
-    "power",
-]
-
-
-@dataclass(frozen=True)
-class _ParsedChord:
-    root: str
-    root_pc: int
-    kind: ChordKind
-    ext: str
-    mod_tokens: tuple[str, ...]
-    is_explicit_maj: bool
-    slash_bass: str | None
 
 
 def _normalize_bars_arg(bars: int) -> LoopBars:
@@ -1562,110 +1543,6 @@ def _normalize_bars_arg(bars: int) -> LoopBars:
 
 def _normalize_locked_bars(locked_bars: list[int] | None, bars: LoopBars) -> set[int]:
     return {i for i in (locked_bars or []) if 0 <= i < bars}
-
-
-def _pad_chords_to_bars(chords: list[str], bars: LoopBars) -> list[str]:
-    padded = [chords[i].strip() if i < len(chords) else "" for i in range(bars)]
-    if bars == 8 and any(padded[:4]):
-        for i in range(4, 8):
-            if not padded[i] and padded[i - 4]:
-                padded[i] = padded[i - 4]
-    return padded
-
-
-def _use_flat_names(key_root: str, key_mode: KeyMode) -> bool:
-    if "b" in key_root:
-        return True
-    if "#" in key_root:
-        return False
-    rel_major_pc = (root_semitone(key_root) - _MODE_REL_MAJOR_OFFSETS[key_mode]) % 12
-    return rel_major_pc not in _SHARP_MAJOR_PITCH_CLASSES
-
-
-def _pc_name(pc: int, key_root: str, key_mode: KeyMode) -> str:
-    names = _FLAT_PC_NAMES if _use_flat_names(key_root, key_mode) else _SHARP_PC_NAMES
-    return names[pc % 12]
-
-
-def _parse_single_chord(symbol: str) -> _ParsedChord | None:
-    clean = symbol.strip()
-    if not clean:
-        return None
-    slash_bass: str | None = None
-    chord_part = clean
-    if "/" in clean:
-        slash_match = _SLASH_BASS_RE.match(clean)
-        if slash_match is None:
-            return None
-        chord_part = slash_match.group(1).strip()
-        slash_bass = slash_match.group(2)
-
-    root_match = _ROOT_RE.match(chord_part)
-    if root_match is None:
-        return None
-
-    root = root_match.group(1).upper() + root_match.group(2)
-    try:
-        root_pc = root_semitone(root) % 12
-    except ValueError:
-        return None
-
-    unwrapped = _PAREN_MODIFIER_RE.sub(r"\1", root_match.group(3))
-    base_quality = "plain"
-    remainder = unwrapped
-    for pattern, quality_name in _QUALITY_PREFIXES:
-        match = pattern.match(unwrapped)
-        if match is not None:
-            base_quality = quality_name
-            remainder = match.group(1)
-            break
-
-    ext_match = _EXTENSION_RE.match(remainder.lower())
-    if ext_match is None:
-        return None
-    ext = ext_match.group(1) or ""
-    tail = ext_match.group(2) or ""
-    tokens: list[str] = []
-    while tail:
-        mod_match = _MODIFIER_RE.match(tail)
-        if mod_match is None:
-            return None
-        tokens.append(mod_match.group(1))
-        tail = mod_match.group(2)
-    mod_tokens = tuple(tokens)
-
-    is_explicit_maj = base_quality in {"maj", "delta"}
-    if ext == "5" and base_quality == "plain":
-        kind: ChordKind = "power"
-    elif base_quality == "hdim" or (base_quality == "min" and "b5" in mod_tokens):
-        kind = "half_dim"
-    elif base_quality == "dim":
-        kind = "dim"
-    elif base_quality == "aug":
-        kind = "aug"
-    elif "sus4" in mod_tokens or "sus" in mod_tokens:
-        kind = "sus4"
-    elif "sus2" in mod_tokens:
-        kind = "sus2"
-    elif base_quality in {"min", "mmaj"}:
-        kind = "minor"
-    elif base_quality == "plain" and (
-        ext in {"7", "9", "11", "13"}
-        or any(t in {"#9", "b9", "#5", "b13", "#11", "alt"} for t in mod_tokens)
-    ):
-        kind = "dominant"
-    else:
-        kind = "major"
-
-    return _ParsedChord(
-        root=root,
-        root_pc=root_pc,
-        kind=kind,
-        ext=ext,
-        mod_tokens=mod_tokens,
-        is_explicit_maj=is_explicit_maj,
-        slash_bass=slash_bass,
-    )
 
 
 def _validate_and_build(root: str, suffix: str, slash_bass: str | None, fallback: str) -> str:
@@ -1822,10 +1699,10 @@ def _darker_color_segment(
         if interval == 5 and parsed.kind == "major":
             return _validate_and_build(parsed.root, "m7", parsed.slash_bass, original)
         if interval == 9 and parsed.kind == "minor":
-            b6_root = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+            b6_root = pc_name((key_root_pc + 8) % 12, key_root, key_mode)
             return _validate_and_build(b6_root, "maj7", None, original)
         if interval == 4 and parsed.kind == "minor":
-            b3_root = _pc_name((key_root_pc + 3) % 12, key_root, key_mode)
+            b3_root = pc_name((key_root_pc + 3) % 12, key_root, key_mode)
             return _validate_and_build(b3_root, "maj7", None, original)
         if interval == 2 and parsed.kind == "minor":
             return _validate_and_build(parsed.root, "m7b5", parsed.slash_bass, original)
@@ -1839,7 +1716,7 @@ def _darker_color_segment(
         if interval == 2 and parsed.kind == "minor":
             return _validate_and_build(parsed.root, "m7b5", parsed.slash_bass, original)
         if interval == 10 and parsed.kind == "major":
-            b6_root = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+            b6_root = pc_name((key_root_pc + 8) % 12, key_root, key_mode)
             return _validate_and_build(b6_root, "maj7", None, original)
         if interval == 8 and parsed.kind == "major":
             return _validate_and_build(parsed.root, "m7", parsed.slash_bass, original)
@@ -1868,7 +1745,7 @@ def _brighter_color_segment(
         if interval == 8 and parsed.kind == "major":
             return _validate_and_build(parsed.root, "maj7#11", parsed.slash_bass, original)
         if interval == 1 and parsed.kind == "major":
-            ii_root = _pc_name((key_root_pc + 2) % 12, key_root, key_mode)
+            ii_root = pc_name((key_root_pc + 2) % 12, key_root, key_mode)
             return _validate_and_build(ii_root, "m7", None, original)
         if interval == 0 and parsed.kind == "minor":
             return _validate_and_build(parsed.root, "m69", parsed.slash_bass, original)
@@ -1934,7 +1811,7 @@ def apply_spice_level(
     """Deterministically restyle unlocked bars to match classic, lush, or adventurous spice."""
     loop_bars = _normalize_bars_arg(bars)
     locked = _normalize_locked_bars(locked_bars, loop_bars)
-    padded = _pad_chords_to_bars(chords, loop_bars)
+    padded = expand_chords_for_bars(chords, loop_bars)
     return [
         bar
         if idx in locked or not bar
@@ -1958,8 +1835,8 @@ def _build_turnaround_bar(
         if target_parsed is not None
         else mode_family_for_key_mode(key_mode) == "minor"
     )
-    ii_name = _pc_name((target_pc + 2) % 12, key_root, key_mode)
-    v_name = _pc_name((target_pc + 7) % 12, key_root, key_mode)
+    ii_name = pc_name((target_pc + 2) % 12, key_root, key_mode)
+    v_name = pc_name((target_pc + 7) % 12, key_root, key_mode)
 
     if target_is_minor:
         ii_chord = f"{ii_name}m7" if key_mode == "dorian" else f"{ii_name}m7b5"
@@ -1991,7 +1868,7 @@ def transform_chords(
     """Apply a deterministic harmonic transform across unlocked bars while preserving locks."""
     loop_bars = _normalize_bars_arg(bars)
     locked = _normalize_locked_bars(locked_bars, loop_bars)
-    padded = _pad_chords_to_bars(chords, loop_bars)
+    padded = expand_chords_for_bars(chords, loop_bars)
 
     if transform == "add_turnaround":
         out = list(padded)
@@ -2021,25 +1898,14 @@ def _diatonic_degree_chords(
     key_mode: KeyMode,
     spice: ChordSpice,
 ) -> list[str]:
-    base_scale = _MODE_SCALES[key_mode]
-    root_pc = root_semitone(key_root) % 12
-    scale_len = len(base_scale)
+    specs = diatonic_degree_specs(key_root, key_mode, restrict_pentatonic=False)
     candidates: list[str] = []
-    for deg in range(scale_len):
-        deg_interval = base_scale[deg]
-        chord_root_pc = (root_pc + deg_interval) % 12
-        chord_root_name = _pc_name(chord_root_pc, key_root, key_mode)
-        third = (base_scale[(deg + 2) % scale_len] - deg_interval) % 12
-        fifth = (base_scale[(deg + 4) % scale_len] - deg_interval) % 12
-        seventh = (base_scale[(deg + 6) % scale_len] - deg_interval) % 12
+    for spec in specs:
         if spice == "classic":
-            suffix = _TRIAD_SUFFIX_MAP.get((0, third, fifth), "")
-            base_sym = f"{chord_root_name}{suffix}"
+            base_sym = f"{spec.root_name}{spec.triad_suffix}"
         else:
-            suffix = _SEVENTH_SUFFIX_MAP.get((0, third, fifth, seventh), "")
-            base_sym = f"{chord_root_name}{suffix}"
-            if spice != "classic":
-                base_sym = _transform_bar_segments(base_sym, key_root, key_mode, ("spice", spice))
+            base_sym = f"{spec.root_name}{spec.seventh_suffix}"
+            base_sym = _transform_bar_segments(base_sym, key_root, key_mode, ("spice", spice))
         if validate_chord_bar(base_sym):
             candidates.append(base_sym)
     return candidates
@@ -2212,7 +2078,7 @@ def compute_bar_alternatives(
     if not 0 <= bar_index < loop_bars:
         raise ValueError(f"bar_index out of range: {bar_index!r}")
 
-    padded = _pad_chords_to_bars(chords, loop_bars)
+    padded = expand_chords_for_bars(chords, loop_bars)
     current_bar = padded[bar_index]
     next_bar = padded[(bar_index + 1) % loop_bars]
 
@@ -2303,21 +2169,21 @@ def compute_bar_alternatives(
     # 2. Functional substitutes
     if current_parsed is not None:
         if _is_dominant_function(current_parsed, key_root_pc, key_mode):
-            tritone_root = _pc_name((current_parsed.root_pc + 6) % 12, key_root, key_mode)
+            tritone_root = pc_name((current_parsed.root_pc + 6) % 12, key_root, key_mode)
             add_candidate(f"{tritone_root}7", "substitute", "Tritone sub (bII7)", 4.1)
             add_candidate(f"{tritone_root}9", "substitute", "Tritone sub 9th", 3.9)
             add_candidate(f"{tritone_root}7#11", "substitute", "Tritone sub #11", 3.7)
-            vii_dim_root = _pc_name((current_parsed.root_pc + 4) % 12, key_root, key_mode)
+            vii_dim_root = pc_name((current_parsed.root_pc + 4) % 12, key_root, key_mode)
             add_candidate(f"{vii_dim_root}dim7", "substitute", "Diminished dominant sub", 3.3)
         elif current_parsed.kind == "minor":
-            rel_maj = _pc_name((current_parsed.root_pc + 3) % 12, key_root, key_mode)
-            sub_maj = _pc_name((current_parsed.root_pc + 8) % 12, key_root, key_mode)
+            rel_maj = pc_name((current_parsed.root_pc + 3) % 12, key_root, key_mode)
+            sub_maj = pc_name((current_parsed.root_pc + 8) % 12, key_root, key_mode)
             add_candidate(f"{rel_maj}maj7", "substitute", "Relative major sub", 4.0)
             add_candidate(f"{rel_maj}maj9", "substitute", "Relative major 9th", 3.8)
             add_candidate(f"{sub_maj}maj7", "substitute", "Third-related sub", 3.5)
         else:
-            rel_min = _pc_name((current_parsed.root_pc + 9) % 12, key_root, key_mode)
-            ii_rel = _pc_name((current_parsed.root_pc + 2) % 12, key_root, key_mode)
+            rel_min = pc_name((current_parsed.root_pc + 9) % 12, key_root, key_mode)
+            ii_rel = pc_name((current_parsed.root_pc + 2) % 12, key_root, key_mode)
             add_candidate(f"{rel_min}m7", "substitute", "Relative minor sub", 4.0)
             add_candidate(f"{rel_min}m9", "substitute", "Relative minor 9th", 3.8)
             add_candidate(f"{ii_rel}m7", "substitute", "Mediant/subdominant sub", 3.4)
@@ -2327,10 +2193,10 @@ def compute_bar_alternatives(
 
     # 3. Modal interchange / borrowed chords
     if is_minor_mode:
-        iv_name = _pc_name((key_root_pc + 5) % 12, key_root, key_mode)
-        b2_name = _pc_name((key_root_pc + 1) % 12, key_root, key_mode)
-        v_name = _pc_name((key_root_pc + 7) % 12, key_root, key_mode)
-        i_name = _pc_name(key_root_pc, key_root, key_mode)
+        iv_name = pc_name((key_root_pc + 5) % 12, key_root, key_mode)
+        b2_name = pc_name((key_root_pc + 1) % 12, key_root, key_mode)
+        v_name = pc_name((key_root_pc + 7) % 12, key_root, key_mode)
+        i_name = pc_name(key_root_pc, key_root, key_mode)
         borrowed_pool = [
             (f"{iv_name}9", "Dorian IV9 lift", 3.8),
             (f"{b2_name}maj7", "Phrygian bIImaj7", 3.7),
@@ -2338,10 +2204,10 @@ def compute_bar_alternatives(
             (f"{i_name}maj7", "Picardy major lift", 3.2),
         ]
     else:
-        iv_name = _pc_name((key_root_pc + 5) % 12, key_root, key_mode)
-        b6_name = _pc_name((key_root_pc + 8) % 12, key_root, key_mode)
-        b7_name = _pc_name((key_root_pc + 10) % 12, key_root, key_mode)
-        b3_name = _pc_name((key_root_pc + 3) % 12, key_root, key_mode)
+        iv_name = pc_name((key_root_pc + 5) % 12, key_root, key_mode)
+        b6_name = pc_name((key_root_pc + 8) % 12, key_root, key_mode)
+        b7_name = pc_name((key_root_pc + 10) % 12, key_root, key_mode)
+        b3_name = pc_name((key_root_pc + 3) % 12, key_root, key_mode)
         borrowed_pool = [
             (f"{iv_name}m7", "Borrowed minor iv7", 3.9),
             (f"{b6_name}maj7", "Borrowed bVImaj7", 3.7),
@@ -2358,8 +2224,8 @@ def compute_bar_alternatives(
         if next_parsed is not None
         else is_minor_mode
     )
-    lead_v = _pc_name((target_pc + 7) % 12, key_root, key_mode)
-    lead_ii = _pc_name((target_pc + 2) % 12, key_root, key_mode)
+    lead_v = pc_name((target_pc + 7) % 12, key_root, key_mode)
+    lead_ii = pc_name((target_pc + 2) % 12, key_root, key_mode)
     if target_is_minor:
         leading_pool = [
             (f"{lead_v}7#9", "Altered V7#9 lead-in", 4.3),

@@ -4,6 +4,8 @@ from typing import Any
 
 import httpx
 import pytest
+from helpers import chat_completion_response as _chat_completion_response
+from helpers import mock_openrouter_client
 
 from bar1_backend.catalog import DEFAULT_SUGGESTIONS_MODEL, INSTRUMENTS_BY_ID
 from bar1_backend.genres import format_few_shot_example, get_genre
@@ -52,42 +54,26 @@ async def test_openrouter_reasoning_fallback_and_repair_retry() -> None:
         # 2nd call (without reasoning): return broken JSON to trigger 1-shot repair
         if len(calls) == 2:
             assert "reasoning" not in body
-            return httpx.Response(
-                200,
-                json={
-                    "model": "deepseek/deepseek-v4.1-flash",
-                    "choices": [{"message": {"content": '{"name": "Broken", "bars": {}}'}}],
-                    "usage": {"prompt_tokens": 200, "completion_tokens": 20, "cost": 0.0001},
-                },
+            return _chat_completion_response(
+                '{"name": "Broken", "bars": {}}',
+                prompt_tokens=200,
+                completion_tokens=20,
+                cost=0.0001,
             )
         # 3rd call (repair retry): return valid JSON
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "name": "Warm Rhodes",
-                                    "instrument_id": "electric_piano_1",
-                                    "musical_summary": "Am9 groove",
-                                    "bars": {"1": [["A3", 0.0, 2.0, 80]]},
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 250, "completion_tokens": 60, "cost": 0.0002},
+        return _chat_completion_response(
+            {
+                "name": "Warm Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Am9 groove",
+                "bars": {"1": [["A3", 0.0, 2.0, 80]]},
             },
+            prompt_tokens=250,
+            completion_tokens=60,
+            cost=0.0002,
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110),
             prompt="neo-soul chords",
@@ -113,11 +99,7 @@ async def test_openrouter_missing_key_and_upstream_error() -> None:
     def fail_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, text="bad gateway")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(fail_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(fail_handler) as client:
         with pytest.raises(OpenRouterRequestError, match="HTTP 502"):
             await client.generate_track(LoopSettings(), "chords", None, [])
 
@@ -125,26 +107,15 @@ async def test_openrouter_missing_key_and_upstream_error() -> None:
 @pytest.mark.anyio
 async def test_openrouter_refine_preserves_original_prompt() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "name": "Bass Pocket",
-                                    "instrument_id": "electric_bass_finger",
-                                    "musical_summary": "Syncopated root-fifth pocket",
-                                    "bars": {"1": [["A2", 0.0, 1.0, 90]]},
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 120, "completion_tokens": 40},
+        return _chat_completion_response(
+            {
+                "name": "Bass Pocket",
+                "instrument_id": "electric_bass_finger",
+                "musical_summary": "Syncopated root-fifth pocket",
+                "bars": {"1": [["A2", 0.0, 1.0, 90]]},
             },
+            prompt_tokens=120,
+            completion_tokens=40,
         )
 
     target = TrackData(
@@ -159,11 +130,7 @@ async def test_openrouter_refine_preserves_original_prompt() -> None:
         volume=0.65,
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         refined, _usage = await client.refine_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110),
             target_track=target,
@@ -193,28 +160,18 @@ async def test_extend_track_splices_bars_5_to_8_preserving_bars_1_to_4_verbatim(
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         captured_messages.extend(body["messages"])
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "musical_summary": "8-bar A-A' groove with bar-8 turnaround",
-                                    "bars": {
-                                        "1": [["C5", 0.0, 1.0, 99]],  # must be ignored
-                                        "5": [["A3", 0.0, 2.0, 84]],
-                                        "8": [["E4", 3.0, 1.0, 88]],
-                                    },
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 300, "completion_tokens": 90, "cost": 0.00012},
+        return _chat_completion_response(
+            {
+                "musical_summary": "8-bar A-A' groove with bar-8 turnaround",
+                "bars": {
+                    "1": [["C5", 0.0, 1.0, 99]],  # must be ignored
+                    "5": [["A3", 0.0, 2.0, 84]],
+                    "8": [["E4", 3.0, 1.0, 88]],
+                },
             },
+            prompt_tokens=300,
+            completion_tokens=90,
+            cost=0.00012,
         )
 
     orig_notes = [
@@ -241,11 +198,7 @@ async def test_extend_track_splices_bars_5_to_8_preserving_bars_1_to_4_verbatim(
         notes=[NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=1.0, velocity=88)],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         extended, usage = await client.extend_track(
             settings=LoopSettings(
                 key_root="A",
@@ -286,43 +239,15 @@ async def test_extend_track_retries_when_bars_5_to_8_missing_and_fails_on_second
         body = json.loads(request.content)
         calls.append(body)
         if len(calls) == 1:
-            return httpx.Response(
-                200,
-                json={
-                    "model": "deepseek/deepseek-v4.1-flash",
-                    "choices": [
-                        {
-                            "message": {
-                                "content": json.dumps(
-                                    {
-                                        "musical_summary": "oops",
-                                        "bars": {"1": [["A3", 0.0, 1.0, 80]]},
-                                    }
-                                )
-                            }
-                        }
-                    ],
-                    "usage": {"prompt_tokens": 100, "completion_tokens": 25},
-                },
+            return _chat_completion_response(
+                {"musical_summary": "oops", "bars": {"1": [["A3", 0.0, 1.0, 80]]}},
+                prompt_tokens=100,
+                completion_tokens=25,
             )
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "musical_summary": "Recovered",
-                                    "bars": {"5": [["A3", 0.0, 1.0, 80]]},
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 140, "completion_tokens": 30},
-            },
+        return _chat_completion_response(
+            {"musical_summary": "Recovered", "bars": {"5": [["A3", 0.0, 1.0, 80]]}},
+            prompt_tokens=140,
+            completion_tokens=30,
         )
 
     target = TrackData(
@@ -333,11 +258,7 @@ async def test_extend_track_retries_when_bars_5_to_8_missing_and_fails_on_second
         notes=[NoteEvent(midi=57, pitch="A3", start_beat=0.0, duration_beats=1.0, velocity=80)],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(recover_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(recover_handler) as client:
         extended, usage = await client.extend_track(LoopSettings(), target, [])
     assert len(calls) == 2
     assert "'5'..'8'" in str(calls[1]["messages"][-1])
@@ -345,19 +266,9 @@ async def test_extend_track_retries_when_bars_5_to_8_missing_and_fails_on_second
     assert usage.prompt_tokens == 240
 
     def always_bad_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [{"message": {"content": '{"musical_summary": "bad", "bars": {}}'}}],
-            },
-        )
+        return _chat_completion_response('{"musical_summary": "bad", "bars": {}}')
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(always_bad_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(always_bad_handler) as client:
         with pytest.raises(GenerationParseError, match="bars 5-8"):
             await client.extend_track(LoopSettings(), target, [])
 
@@ -370,29 +281,18 @@ async def test_refine_track_uses_target_track_bars_not_settings_bars() -> None:
         nonlocal captured_prompt
         body = json.loads(request.content)
         captured_prompt = body["messages"][-1]["content"]
-        return httpx.Response(
-            200,
-            json={
-                "model": "deepseek/deepseek-v4.1-flash",
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "name": "Extended Rhodes",
-                                    "instrument_id": "electric_piano_1",
-                                    "musical_summary": "Syncopated 8-bar Rhodes",
-                                    "bars": {
-                                        "1": [["A3", 0.0, 1.0, 80]],
-                                        "7": [["E4", 2.0, 1.0, 86]],
-                                    },
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 150, "completion_tokens": 50},
+        return _chat_completion_response(
+            {
+                "name": "Extended Rhodes",
+                "instrument_id": "electric_piano_1",
+                "musical_summary": "Syncopated 8-bar Rhodes",
+                "bars": {
+                    "1": [["A3", 0.0, 1.0, 80]],
+                    "7": [["E4", 2.0, 1.0, 86]],
+                },
             },
+            prompt_tokens=150,
+            completion_tokens=50,
         )
 
     target_8 = TrackData(
@@ -406,11 +306,7 @@ async def test_refine_track_uses_target_track_bars_not_settings_bars() -> None:
         ],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         refined, _ = await client.refine_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             target_track=target_8,
@@ -459,13 +355,7 @@ async def test_suggest_next_ideas_uses_free_model_and_skips_unknown_instruments(
                 },
             ]
         }
-        return httpx.Response(
-            200,
-            json={
-                "model": "google/gemma-3-27b-it:free",
-                "choices": [{"message": {"content": json.dumps(payload)}}],
-            },
-        )
+        return _chat_completion_response(payload, model="google/gemma-3-27b-it:free")
 
     existing = [
         TrackData(
@@ -477,11 +367,7 @@ async def test_suggest_next_ideas_uses_free_model_and_skips_unknown_instruments(
         )
     ]
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         ideas = await client.suggest_next_ideas(
             settings=LoopSettings(
                 key_root="A",
@@ -530,44 +416,29 @@ async def test_suggest_next_ideas_retries_without_response_format_and_reasoning_
             return httpx.Response(400, text="unsupported parameter: reasoning")
         assert "response_format" not in body
         assert "reasoning" not in body
-        return httpx.Response(
-            200,
-            json={
-                "model": "openrouter/free",
-                "choices": [
-                    {
-                        "message": {
-                            "content": (
-                                "Here are two ideas:\n```json\n"
-                                + json.dumps(
-                                    {
-                                        "ideas": [
-                                            {
-                                                "label": "Sub bass pulse",
-                                                "instrument_id": "synth_bass_1",
-                                                "prompt": "Driving 8th-note sub roots.",
-                                            },
-                                            {
-                                                "label": "Hook lead",
-                                                "instrument_id": "lead_2_sawtooth",
-                                                "prompt": "Call-and-response synth hook.",
-                                            },
-                                        ]
-                                    }
-                                )
-                                + "\n```"
-                            )
-                        }
-                    }
-                ],
-            },
+        return _chat_completion_response(
+            "Here are two ideas:\n```json\n"
+            + json.dumps(
+                {
+                    "ideas": [
+                        {
+                            "label": "Sub bass pulse",
+                            "instrument_id": "synth_bass_1",
+                            "prompt": "Driving 8th-note sub roots.",
+                        },
+                        {
+                            "label": "Hook lead",
+                            "instrument_id": "lead_2_sawtooth",
+                            "prompt": "Call-and-response synth hook.",
+                        },
+                    ]
+                }
+            )
+            + "\n```",
+            model="openrouter/free",
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         ideas = await client.suggest_next_ideas(
             settings=LoopSettings(),
             existing_tracks=[],
@@ -585,35 +456,20 @@ async def test_suggest_next_ideas_errors_on_missing_key_or_zero_valid_ideas() ->
         await no_key.suggest_next_ideas(LoopSettings(), [], [])
 
     def bad_ideas_handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "model": "openrouter/free",
-                "choices": [
+        return _chat_completion_response(
+            {
+                "ideas": [
                     {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "ideas": [
-                                        {
-                                            "label": "Bad",
-                                            "instrument_id": "not_real",
-                                            "prompt": "Nope",
-                                        }
-                                    ]
-                                }
-                            )
-                        }
+                        "label": "Bad",
+                        "instrument_id": "not_real",
+                        "prompt": "Nope",
                     }
-                ],
+                ]
             },
+            model="openrouter/free",
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(bad_ideas_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(bad_ideas_handler) as client:
         with pytest.raises(GenerationParseError):
             await client.suggest_next_ideas(LoopSettings(), [], [])
 
@@ -631,30 +487,6 @@ def test_openrouter_config_defaults_and_suggestions_fallback_env(monkeypatch) ->
     monkeypatch.setenv("OPENROUTER_SUGGESTIONS_FALLBACK_MODEL", "custom/fallback")
     custom_cfg = OpenRouterConfig.from_env()
     assert custom_cfg.suggestions_fallback_model == "custom/fallback"
-
-
-def _chat_completion_response(
-    content: str | dict[str, Any],
-    *,
-    prompt_tokens: int = 100,
-    completion_tokens: int = 40,
-    cost: float | None = None,
-) -> httpx.Response:
-    usage: dict[str, Any] = {
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-    }
-    if cost is not None:
-        usage["cost"] = cost
-    text = content if isinstance(content, str) else json.dumps(content)
-    return httpx.Response(
-        200,
-        json={
-            "model": "deepseek/deepseek-v4.1-flash",
-            "choices": [{"message": {"content": text}}],
-            "usage": usage,
-        },
-    )
 
 
 @pytest.mark.anyio
@@ -677,11 +509,7 @@ async def test_critic_clean_take_uses_zero_repairs() -> None:
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="warm chords",
@@ -734,11 +562,7 @@ async def test_critic_repairs_hard_violation_and_picks_higher_score() -> None:
             completion_tokens=60,
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=120, bars=4),
             prompt="warm chords",
@@ -794,11 +618,7 @@ async def test_critic_clamps_remaining_violations_after_repair() -> None:
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=120, bars=4),
             prompt="pocket bass",
@@ -836,11 +656,7 @@ async def test_shared_single_repair_budget_skips_second_llm_call_after_json_repa
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="bassline",
@@ -877,11 +693,7 @@ async def test_critic_repair_fails_open_when_worse_or_unparseable() -> None:
             )
         return _chat_completion_response("not valid json {{{")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(unparseable_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(unparseable_handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="bassline",
@@ -922,11 +734,7 @@ async def test_critic_repair_fails_open_when_worse_or_unparseable() -> None:
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(worse_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(worse_handler) as client:
         track_worse, usage_worse = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="bassline",
@@ -981,11 +789,7 @@ async def test_extend_track_clamps_only_bars_5_to_8_preserving_bars_1_to_4() -> 
         ],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         extended, usage = await client.extend_track(
             settings=LoopSettings(
                 key_root="A",
@@ -1055,11 +859,7 @@ async def test_implied_chord_inference_conditions_prompts_when_chords_blank() ->
     )
     settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.generate_track(
             settings=settings,
             prompt="bassline",
@@ -1140,11 +940,7 @@ async def test_critic_soft_only_skips_repair_and_hard_carries_soft_advisory() ->
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(soft_only_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(soft_only_handler) as client:
         _track, soft_usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="chords",
@@ -1188,13 +984,7 @@ async def test_critic_soft_only_skips_repair_and_hard_carries_soft_advisory() ->
             }
         )
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(hard_plus_soft_handler)
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(hard_plus_soft_handler) as client:
         _track2, hard_usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="chords",
@@ -1236,11 +1026,7 @@ async def test_critic_repair_fails_open_on_request_error(
 
     caplog.set_level(logging.WARNING, logger="bar1_backend.openrouter")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="bassline",
@@ -1295,11 +1081,7 @@ async def test_implied_chord_inference_ignores_stale_bars_5_to_8_when_loop_bars_
         chords=["", "", "", "", "Cm", "Ab", "Eb", "Bb"],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.generate_track(
             settings=settings,
             prompt="bassline",
@@ -1334,11 +1116,7 @@ async def test_generate_track_injects_avoid_rules_role_focus_and_arp_few_shot() 
         )
 
     genre = get_genre("classic_trance")
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.generate_track(
             settings=LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4),
             prompt="Driving 16th arp",
@@ -1410,11 +1188,7 @@ async def test_refine_and_extend_resolve_role_and_inject_avoid_rules_and_role_fo
         notes=[NoteEvent(midi=62, pitch="D4", start_beat=0.0, duration_beats=0.25, velocity=86)],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.refine_track(
             settings=settings,
             target_track=bass_track,
@@ -1493,11 +1267,7 @@ async def test_suggest_next_ideas_injects_genre_description_missing_roles_and_in
         notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=98)],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.suggest_next_ideas(
             settings=LoopSettings(
                 key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance"
@@ -1539,11 +1309,7 @@ async def test_suggest_next_ideas_injects_genre_description_missing_roles_and_in
         ),
         TrackData(id="t-pad", name="Pad", instrument_id="pad_2_warm", prompt="Warm pad", notes=[]),
     ]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.suggest_next_ideas(
             settings=LoopSettings(
                 key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance"
@@ -1587,11 +1353,7 @@ async def test_refine_track_switching_to_unspecialized_instrument_clears_prior_r
         notes=[NoteEvent(midi=38, pitch="D2", start_beat=0.5, duration_beats=0.25, velocity=98)],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         await client.refine_track(
             settings=settings,
             target_track=bass_track,
@@ -1660,11 +1422,7 @@ async def test_refine_track_companion_bass_clause_on_rhodes_does_not_clamp_chord
         ],
     )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         refined, usage = await client.refine_track(
             settings=settings,
             target_track=rhodes_track,
@@ -1830,15 +1588,9 @@ async def test_refine_and_extend_preserve_persisted_melody_role_on_pad_without_k
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(
-                api_key="sk-test",
-                melody_best_of_n=3,
-                melody_reasoning_effort="low",
-            ),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(
+        handler, melody_best_of_n=3, melody_reasoning_effort="low"
+    ) as client:
         _refined, refine_usage = await client.refine_track(
             settings=settings,
             target_track=melody_on_pad,
@@ -1987,11 +1739,7 @@ async def test_generate_track_compiles_valid_symbolic_directive_and_sets_usage()
 
     genre = get_genre("classic_trance")
     settings = LoopSettings(key_root="D", key_mode="minor", bpm=138, bars=4, genre="classic_trance")
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler) as client:
         track, usage = await client.generate_track(
             settings=settings,
             prompt="Rolling 16th trance bassline",
@@ -2038,13 +1786,7 @@ async def test_symbolic_chord_precedence_prefers_explicit_then_inferred_then_dir
         bars=4,
         chords=["Dm7", "Gm7", "C7", "Fmaj7"],
     )
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(make_handler(explicit_payload))
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(make_handler(explicit_payload)) as client:
         explicit_track, explicit_usage = await client.generate_track(
             settings=explicit_settings,
             prompt="warm Rhodes chords",
@@ -2092,13 +1834,7 @@ async def test_symbolic_chord_precedence_prefers_explicit_then_inferred_then_dir
         },
     }
     inferred_settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(make_handler(inferred_payload))
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(make_handler(inferred_payload)) as client:
         inferred_track, inferred_usage = await client.generate_track(
             settings=inferred_settings,
             prompt="walking bassline",
@@ -2123,13 +1859,7 @@ async def test_symbolic_chord_precedence_prefers_explicit_then_inferred_then_dir
         },
     }
     open_settings = LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4, chords=[])
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(make_handler(directive_payload))
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(make_handler(directive_payload)) as client:
         directive_track, directive_usage = await client.generate_track(
             settings=open_settings,
             prompt="jazz chords",
@@ -2190,11 +1920,7 @@ async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symb
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(fallback_handler) as client:
         fallback_track, fallback_usage = await client.generate_track(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
             prompt="warm chords",
@@ -2227,11 +1953,7 @@ async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symb
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(json_repair_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(json_repair_handler) as client:
         with pytest.raises(GenerationParseError):
             await client.generate_track(
                 settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
@@ -2282,11 +2004,7 @@ async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symb
         genre="classic_trance",
         chords=["Dm", "Bb", "F", "C"],
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(sym_to_bars_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(sym_to_bars_handler) as client:
         repaired_to_bars, usage_to_bars = await client.generate_track(
             settings=locked_d_minor,
             prompt="bassline",
@@ -2328,11 +2046,7 @@ async def test_invalid_symbolic_engine_falls_back_to_bars_and_repair_clears_symb
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(bars_to_sym_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(bars_to_sym_handler) as client:
         _repaired_to_sym, usage_to_sym = await client.generate_track(
             settings=locked_d_minor,
             prompt="trance chords",
@@ -2419,11 +2133,7 @@ async def test_generate_melody_runs_concurrent_best_of_2_picks_higher_craft_and_
         bars=4,
         chords=["Am7", "Fmaj7", "Dm7", "Em7"],
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(melody_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(melody_handler) as client:
         track, usage = await client.generate_track(
             settings=settings,
             prompt="Expressive lead melody hook",
@@ -2464,11 +2174,7 @@ async def test_generate_melody_runs_concurrent_best_of_2_picks_higher_craft_and_
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(chord_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(chord_handler) as client:
         _, chord_usage = await client.generate_track(
             settings=settings,
             prompt="Warm neo-soul chords",
@@ -2518,11 +2224,7 @@ async def test_refine_melody_elevates_reasoning_with_single_take_and_extend_uses
     )
     settings = LoopSettings(key_root="A", key_mode="minor", bars=4)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(refine_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(refine_handler) as client:
         _, refine_usage = await client.refine_track(
             settings=settings,
             target_track=target_4,
@@ -2564,11 +2266,7 @@ async def test_refine_melody_elevates_reasoning_with_single_take_and_extend_uses
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(extend_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(extend_handler) as client:
         extended, extend_usage = await client.extend_track(
             settings=settings,
             target_track=target_4,
@@ -2609,11 +2307,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
             cost=0.00009,
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(partial_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(partial_handler, melody_best_of_n=2) as client:
         surviving, partial_usage = await client.generate_track(
             settings=settings,
             prompt="Catchy lead melody",
@@ -2656,13 +2350,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
             cost=0.00008,
         )
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(all_bad_json_handler)
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(all_bad_json_handler, melody_best_of_n=2) as client:
         recovered, json_usage = await client.generate_track(
             settings=settings,
             prompt="Catchy lead melody",
@@ -2709,11 +2397,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(both_hard_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(both_hard_handler, melody_best_of_n=2) as client:
         repaired_track, repair_usage = await client.generate_track(
             settings=settings,
             prompt="Catchy lead melody",
@@ -2749,13 +2433,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
             }
         )
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(no_reasoning_handler)
-    ) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=2),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(no_reasoning_handler, melody_best_of_n=2) as client:
         compat, compat_usage = await client.generate_track(
             settings=settings,
             prompt="Catchy lead melody",
@@ -2789,15 +2467,9 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
             }
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(effort_none_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(
-                api_key="sk-test",
-                melody_best_of_n=2,
-                melody_reasoning_effort="none",
-            ),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(
+        effort_none_handler, melody_best_of_n=2, melody_reasoning_effort="none"
+    ) as client:
         _, none_usage = await client.generate_track(
             settings=settings,
             prompt="Catchy lead melody",
@@ -2814,11 +2486,7 @@ async def test_best_of_2_partial_failure_all_malformed_repair_and_400_reasoning_
     def all_fail_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="downstream unavailable")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(all_fail_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(all_fail_handler) as client:
         with pytest.raises(OpenRouterRequestError, match="HTTP 500"):
             await client.generate_track(
                 settings=settings,
@@ -3007,11 +2675,7 @@ async def test_openrouter_compiles_melody_blueprint_and_falls_back_on_invalid_bl
     def bp_handler(_request: httpx.Request) -> httpx.Response:
         return _chat_completion_response(valid_blueprint_payload)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(bp_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(bp_handler, melody_best_of_n=1) as client:
         track, usage = await client.generate_track(
             settings=settings,
             prompt="Soulful lead melody",
@@ -3045,11 +2709,7 @@ async def test_openrouter_compiles_melody_blueprint_and_falls_back_on_invalid_bl
     def fallback_handler(_request: httpx.Request) -> httpx.Response:
         return _chat_completion_response(fallback_payload)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(fallback_handler, melody_best_of_n=1) as client:
         fb_track, fb_usage = await client.generate_track(
             settings=settings,
             prompt="Soulful lead melody",
@@ -3097,11 +2757,7 @@ async def test_openrouter_melody_blueprint_respects_locked_chords() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         return _chat_completion_response(payload_with_conflicting_chords)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test", melody_best_of_n=1),
-            http_client=http_client,
-        )
+    async with mock_openrouter_client(handler, melody_best_of_n=1) as client:
         track, usage = await client.generate_track(
             settings=settings,
             prompt="Simple root-fifth lead melody",
@@ -3153,11 +2809,7 @@ async def test_compose_chords_validates_locks_and_repairs_bad_symbols() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        or_client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=client,
-        )
+    async with mock_openrouter_client(handler) as or_client:
         result, usage = await or_client.compose_chords(
             settings=LoopSettings(
                 key_root="A",
@@ -3187,11 +2839,7 @@ async def test_compose_chords_all_bars_locked_skips_llm_call() -> None:
         calls += 1
         return httpx.Response(500, text="should not be called")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        or_client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=client,
-        )
+    async with mock_openrouter_client(handler) as or_client:
         result, usage = await or_client.compose_chords(
             settings=LoopSettings(
                 key_root="A",
@@ -3234,11 +2882,7 @@ async def test_compose_chords_partial_lock_preserves_legacy_non_canonical_chord(
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        or_client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=client,
-        )
+    async with mock_openrouter_client(handler) as or_client:
         result, usage = await or_client.compose_chords(
             settings=LoopSettings(
                 key_root="A",
@@ -3288,11 +2932,7 @@ async def test_compose_chords_raises_after_failed_repair() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        or_client = OpenRouterClient(
-            config=OpenRouterConfig(api_key="sk-test"),
-            http_client=client,
-        )
+    async with mock_openrouter_client(handler) as or_client:
         with pytest.raises(GenerationParseError):
             await or_client.compose_chords(
                 settings=LoopSettings(key_root="A", key_mode="minor", bars=4),

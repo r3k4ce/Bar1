@@ -4,19 +4,8 @@ from fastapi.testclient import TestClient
 
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
 from bar1_backend.genres import GENRES
-from bar1_backend.main import app
-from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
+from bar1_backend.schemas import LoopSettings
 from bar1_backend.starter import STARTER_RECIPES, compose_starter_groove
-
-
-def test_track_data_defaults_is_starter_false() -> None:
-    track = TrackData(
-        id="t1",
-        name="Keys",
-        instrument_id="electric_piano_1",
-        notes=[NoteEvent(midi=60, pitch="C4", start_beat=0.0, duration_beats=1.0, velocity=80)],
-    )
-    assert track.is_starter is False
 
 
 def test_all_curated_genres_compose_valid_starter_grooves_for_4_and_8_bars() -> None:
@@ -88,10 +77,10 @@ def test_keep_existing_chords_preserves_non_empty_chords_and_generates_when_empt
     assert generated.chord_title is not None
 
 
-def test_starter_groove_endpoint_returns_200_for_curated_and_400_for_auto() -> None:
-    client = TestClient(app)
-
-    ok_resp = client.post(
+def test_starter_groove_endpoint_returns_200_for_curated_and_400_for_auto(
+    api_client: TestClient,
+) -> None:
+    ok_resp = api_client.post(
         "/api/starter-groove",
         json={
             "settings": {
@@ -117,7 +106,7 @@ def test_starter_groove_endpoint_returns_200_for_curated_and_400_for_auto() -> N
     assert all(track["is_starter"] is True for track in payload["tracks"])
     assert payload["usage"]["routed_via"] == "symbolic_engine"
 
-    bad_resp = client.post(
+    bad_resp = api_client.post(
         "/api/starter-groove",
         json={
             "settings": {

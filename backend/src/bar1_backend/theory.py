@@ -2,18 +2,19 @@
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from bisect import bisect_right
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from pychord import Chord
 
-from bar1_backend.catalog import DEFAULT_LOOP_BARS, KeyMode
+from bar1_backend.catalog import DEFAULT_LOOP_BARS, KeyMode, mode_family_for_key_mode
 from bar1_backend.schemas import NoteEvent, TrackData
 
 LOOP_BARS = 8
 BEATS_PER_BAR = 4
-LOOP_BEATS = float(LOOP_BARS * BEATS_PER_BAR)
 MIN_DURATION_BEATS = 0.0625
 
 
@@ -32,7 +33,7 @@ _NOTE_BASE_SEMITONES: dict[str, int] = {
     "A": 9,
     "B": 11,
 }
-_SHARP_NAMES: tuple[str, ...] = (
+SHARP_PC_NAMES: tuple[str, ...] = (
     "C",
     "C#",
     "D",
@@ -46,6 +47,29 @@ _SHARP_NAMES: tuple[str, ...] = (
     "A#",
     "B",
 )
+_ROOT_SEMITONES: dict[str, int] = {
+    "C": 0,
+    "B#": 0,
+    "C#": 1,
+    "Db": 1,
+    "D": 2,
+    "D#": 3,
+    "Eb": 3,
+    "E": 4,
+    "Fb": 4,
+    "F": 5,
+    "E#": 5,
+    "F#": 6,
+    "Gb": 6,
+    "G": 7,
+    "G#": 8,
+    "Ab": 8,
+    "A": 9,
+    "A#": 10,
+    "Bb": 10,
+    "B": 11,
+    "Cb": 11,
+}
 
 # Valid mido key_signature strings for all 12 roots x major/minor.
 # Enharmonic adjustments (e.g. Eb minor -> D#m, Ab minor -> G#m) keep mido happy.
@@ -77,13 +101,6 @@ _MIDO_MINOR_KEYS: dict[str, str] = {
     "Bb": "Bbm",
     "B": "Bm",
 }
-_MINOR_FAMILY_MODES: set[KeyMode] = {
-    "minor",
-    "dorian",
-    "phrygian",
-    "harmonic_minor",
-    "pentatonic_minor",
-}
 
 
 def pitch_to_midi(pitch: str) -> int:
@@ -109,7 +126,7 @@ def midi_to_pitch(midi: int) -> str:
     if not 0 <= midi <= 127:
         raise ValueError(f"MIDI note out of range: {midi}")
     octave = (midi // 12) - 1
-    return f"{_SHARP_NAMES[midi % 12]}{octave}"
+    return f"{SHARP_PC_NAMES[midi % 12]}{octave}"
 
 
 def transpose_pitch_name(pitch: str, semitones: int) -> str:
@@ -121,12 +138,15 @@ def transpose_pitch_name(pitch: str, semitones: int) -> str:
 
 def root_semitone(key_root: str) -> int:
     """Return pitch-class semitone 0..11 for a supported key_root."""
+    cached = _ROOT_SEMITONES.get(key_root)
+    if cached is not None:
+        return cached
     return pitch_to_midi(f"{key_root}4") % 12
 
 
 def format_mido_key_signature(key_root: str, key_mode: KeyMode) -> str:
     """Map loop key_root and any KeyMode to a valid mido key_signature string."""
-    table = _MIDO_MINOR_KEYS if key_mode in _MINOR_FAMILY_MODES else _MIDO_MAJOR_KEYS
+    table = _MIDO_MINOR_KEYS if mode_family_for_key_mode(key_mode) == "minor" else _MIDO_MAJOR_KEYS
     if key_root not in table:
         raise ValueError(f"Unsupported key root: {key_root!r}")
     return table[key_root]
@@ -173,17 +193,21 @@ def _parse_note_tuple(bar_num: int, raw_item: Any, loop_bars: int = LOOP_BARS) -
     )
 
 
-def normalize_llm_bars(
-    bars_payload: Mapping[str, Any], loop_bars: int = LOOP_BARS
+def _normalize_bar_map(
+    bars_payload: Mapping[str, Any],
+    *,
+    min_bar: int,
+    max_bar: int,
+    loop_bars: int,
+    error_message: str,
 ) -> list[NoteEvent]:
-    """Flatten and clamp bar-indexed note tuples ('1'..str(loop_bars)) into sorted NoteEvents."""
     notes: list[NoteEvent] = []
     for bar_key, raw_events in bars_payload.items():
         try:
             bar_num = int(str(bar_key).strip())
         except ValueError:
             continue
-        if not 1 <= bar_num <= loop_bars or not isinstance(raw_events, list):
+        if not min_bar <= bar_num <= max_bar or not isinstance(raw_events, list):
             continue
         for raw_item in raw_events:
             parsed = _parse_note_tuple(bar_num, raw_item, loop_bars=loop_bars)
@@ -191,30 +215,33 @@ def normalize_llm_bars(
                 notes.append(parsed)
 
     if not notes:
-        raise ValueError("No valid notes remained after normalizing bar output.")
+        raise ValueError(error_message)
     notes.sort(key=lambda note: (note.start_beat, note.midi))
     return notes
+
+
+def normalize_llm_bars(
+    bars_payload: Mapping[str, Any], loop_bars: int = LOOP_BARS
+) -> list[NoteEvent]:
+    """Flatten and clamp bar-indexed note tuples ('1'..str(loop_bars)) into sorted NoteEvents."""
+    return _normalize_bar_map(
+        bars_payload,
+        min_bar=1,
+        max_bar=loop_bars,
+        loop_bars=loop_bars,
+        error_message="No valid notes remained after normalizing bar output.",
+    )
 
 
 def normalize_extend_bars(bars_payload: Mapping[str, Any]) -> list[NoteEvent]:
     """Parse only bars '5'..'8' from an extend LLM response into sorted NoteEvents."""
-    notes: list[NoteEvent] = []
-    for bar_key, raw_events in bars_payload.items():
-        try:
-            bar_num = int(str(bar_key).strip())
-        except ValueError:
-            continue
-        if not 5 <= bar_num <= LOOP_BARS or not isinstance(raw_events, list):
-            continue
-        for raw_item in raw_events:
-            parsed = _parse_note_tuple(bar_num, raw_item, loop_bars=LOOP_BARS)
-            if parsed is not None:
-                notes.append(parsed)
-
-    if not notes:
-        raise ValueError("No valid notes remained for bars 5-8.")
-    notes.sort(key=lambda note: (note.start_beat, note.midi))
-    return notes
+    return _normalize_bar_map(
+        bars_payload,
+        min_bar=5,
+        max_bar=LOOP_BARS,
+        loop_bars=LOOP_BARS,
+        error_message="No valid notes remained for bars 5-8.",
+    )
 
 
 def splice_extended_notes(
@@ -356,9 +383,12 @@ def _scale_durations(
         max_len = loop_beats - note.start_beat
         if factor > 1.0:
             onsets = next_onset_by_pitch[note.midi]
-            later = [beat for beat in onsets if beat > note.start_beat + 1e-6]
-            if later:
-                max_len = min(max_len, max(MIN_DURATION_BEATS, later[0] - note.start_beat - 0.02))
+            next_idx = bisect_right(onsets, note.start_beat + 1e-6)
+            if next_idx < len(onsets):
+                max_len = min(
+                    max_len,
+                    max(MIN_DURATION_BEATS, onsets[next_idx] - note.start_beat - 0.02),
+                )
         clamped = round(max(MIN_DURATION_BEATS, min(target, max_len)), 4)
         updated.append(note.model_copy(update={"duration_beats": clamped}))
     return updated
@@ -446,7 +476,7 @@ def apply_deterministic_transform(
     )
 
 
-_SCALE_INTERVALS: dict[KeyMode, tuple[int, ...]] = {
+SCALE_INTERVALS: dict[KeyMode, tuple[int, ...]] = {
     "major": (0, 2, 4, 5, 7, 9, 11),
     "minor": (0, 2, 3, 5, 7, 8, 10),
     "dorian": (0, 2, 3, 5, 7, 9, 10),
@@ -465,7 +495,7 @@ _MAJ_TOKEN_RE = re.compile(r"maj", re.IGNORECASE)
 _PAREN_ALTERATION_RE = re.compile(r"(?<=\w)\(([#b](?:5|9|11|13))\)")
 _ALT_DOMINANT_INTERVALS: tuple[int, ...] = (0, 4, 10, 13, 15, 20)
 
-_FLAT_NAMES: tuple[str, ...] = (
+FLAT_PC_NAMES: tuple[str, ...] = (
     "C",
     "Db",
     "D",
@@ -479,7 +509,7 @@ _FLAT_NAMES: tuple[str, ...] = (
     "Bb",
     "B",
 )
-_MODE_REL_MAJOR_OFFSET: dict[KeyMode, int] = {
+MODE_REL_MAJOR_OFFSET: dict[KeyMode, int] = {
     "major": 0,
     "minor": 9,
     "dorian": 2,
@@ -489,14 +519,14 @@ _MODE_REL_MAJOR_OFFSET: dict[KeyMode, int] = {
     "harmonic_minor": 9,
     "pentatonic_minor": 9,
 }
-_SHARP_MAJOR_PCS: frozenset[int] = frozenset({0, 7, 2, 9, 4, 11, 6, 1})
-_TRIAD_QUALITIES: dict[tuple[int, int, int], str] = {
+SHARP_MAJOR_PCS: frozenset[int] = frozenset({0, 7, 2, 9, 4, 11, 6, 1})
+TRIAD_QUALITIES: dict[tuple[int, int, int], str] = {
     (0, 4, 7): "",
     (0, 3, 7): "m",
     (0, 3, 6): "dim",
     (0, 4, 8): "aug",
 }
-_SEVENTH_QUALITIES: dict[tuple[int, int, int, int], str] = {
+SEVENTH_QUALITIES: dict[tuple[int, int, int, int], str] = {
     (0, 4, 7, 11): "maj7",
     (0, 4, 7, 10): "7",
     (0, 3, 7, 10): "m7",
@@ -510,6 +540,19 @@ _BASS_REGISTER_CUTOFF_MIDI = 52
 
 
 @dataclass(frozen=True)
+class DiatonicDegreeSpec:
+    """Diatonic triad and seventh degree metadata for a root pitch class."""
+
+    degree_rank: int
+    root_pc: int
+    root_name: str
+    triad_suffix: str
+    triad_tones: frozenset[int]
+    seventh_suffix: str
+    seventh_tones: frozenset[int]
+
+
+@dataclass(frozen=True)
 class _ChordCandidate:
     symbol: str
     root_pc: int
@@ -519,18 +562,20 @@ class _ChordCandidate:
 
 
 def _scale_intervals(key_mode: KeyMode) -> tuple[int, ...]:
-    if key_mode not in _SCALE_INTERVALS:
+    if key_mode not in SCALE_INTERVALS:
         raise ValueError(f"Unsupported key mode: {key_mode!r}")
-    return _SCALE_INTERVALS[key_mode]
+    return SCALE_INTERVALS[key_mode]
 
 
-def scale_pitch_classes(key_root: str, key_mode: KeyMode) -> set[int]:
+@lru_cache(maxsize=128)
+def scale_pitch_classes(key_root: str, key_mode: KeyMode) -> frozenset[int]:
     """Return pitch classes 0..11 belonging to `(key_root, key_mode)`."""
     intervals = _scale_intervals(key_mode)
-    root_pc = root_semitone(key_root) % 12
-    return {(root_pc + interval) % 12 for interval in intervals}
+    root_pc = root_semitone(key_root)
+    return frozenset((root_pc + interval) % 12 for interval in intervals)
 
 
+@lru_cache(maxsize=64)
 def parse_octave_range(octave_range: str) -> tuple[int, int]:
     """Parse an instrument range like 'E1-G3' into inclusive `(low_midi, high_midi)`."""
     match = _OCTAVE_RANGE_RE.match(octave_range)
@@ -579,11 +624,12 @@ def chord_for_beat_in_bar(bar_symbol: str, beat_in_bar: float) -> str:
     return segments[-1].symbol
 
 
-def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, set[int]]:
+@lru_cache(maxsize=1024)
+def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, frozenset[int]]:
     """Resolve a chord symbol to `(root_pc, slash_bass_pc, tone_pcs)` in pitch classes 0..11."""
     raw = symbol.strip()
     if not raw:
-        return None, None, set()
+        return None, None, frozenset()
 
     chord_part = raw
     slash_bass_pc: int | None = None
@@ -591,14 +637,14 @@ def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, set[int]]:
     if slash_match is not None:
         chord_part = slash_match.group(1).strip()
         bass_token = slash_match.group(2)
-        slash_bass_pc = root_semitone(bass_token[0].upper() + bass_token[1:]) % 12
+        slash_bass_pc = root_semitone(bass_token[0].upper() + bass_token[1:])
 
     root_match = _CHORD_ROOT_RE.match(chord_part)
     if root_match is None:
-        return None, None, set()
+        return None, None, frozenset()
 
     canonical_root = root_match.group(1).upper() + root_match.group(2)
-    root_pc = root_semitone(canonical_root) % 12
+    root_pc = root_semitone(canonical_root)
     suffix = root_match.group(3).strip()
 
     if _ALT_CHORD_RE.match(suffix):
@@ -616,30 +662,44 @@ def chord_pitch_classes(symbol: str) -> tuple[int | None, int | None, set[int]]:
 
     if slash_bass_pc is not None:
         tone_pcs.add(slash_bass_pc)
-    return root_pc, slash_bass_pc, tone_pcs
+    return root_pc, slash_bass_pc, frozenset(tone_pcs)
 
 
-def _use_flat_spellings(key_root: str, key_mode: KeyMode) -> bool:
+def use_flat_spellings(key_root: str, key_mode: KeyMode) -> bool:
+    """Return True when note spellings in `(key_root, key_mode)` prefer flats."""
     if "b" in key_root:
         return True
     if "#" in key_root:
         return False
-    rel_major_pc = (root_semitone(key_root) - _MODE_REL_MAJOR_OFFSET[key_mode]) % 12
-    return rel_major_pc not in _SHARP_MAJOR_PCS
+    rel_major_pc = (root_semitone(key_root) - MODE_REL_MAJOR_OFFSET[key_mode]) % 12
+    return rel_major_pc not in SHARP_MAJOR_PCS
 
 
-def _diatonic_chord_candidates(key_root: str, key_mode: KeyMode) -> list[_ChordCandidate]:
+def pc_name(pc: int, key_root: str, key_mode: KeyMode) -> str:
+    """Return key-appropriate pitch-class name for `pc` (0..11)."""
+    names = FLAT_PC_NAMES if use_flat_spellings(key_root, key_mode) else SHARP_PC_NAMES
+    return names[pc % 12]
+
+
+@lru_cache(maxsize=128)
+def diatonic_degree_specs(
+    key_root: str,
+    key_mode: KeyMode,
+    *,
+    restrict_pentatonic: bool = False,
+) -> tuple[DiatonicDegreeSpec, ...]:
+    """Return cached diatonic triad and seventh degree specs for `(key_root, key_mode)`."""
     base_scale = _scale_intervals("minor" if key_mode == "pentatonic_minor" else key_mode)
-    root_pc = root_semitone(key_root) % 12
+    root_pc = root_semitone(key_root)
     degrees = (
         _PENTATONIC_MINOR_DEGREES
-        if key_mode == "pentatonic_minor"
+        if restrict_pentatonic and key_mode == "pentatonic_minor"
         else tuple(range(len(base_scale)))
     )
-    pc_names = _FLAT_NAMES if _use_flat_spellings(key_root, key_mode) else _SHARP_NAMES
+    pc_names = FLAT_PC_NAMES if use_flat_spellings(key_root, key_mode) else SHARP_PC_NAMES
     scale_len = len(base_scale)
 
-    candidates: list[_ChordCandidate] = []
+    specs: list[DiatonicDegreeSpec] = []
     for rank, deg in enumerate(degrees):
         deg_interval = base_scale[deg]
         chord_root_pc = (root_pc + deg_interval) % 12
@@ -648,32 +708,50 @@ def _diatonic_chord_candidates(key_root: str, key_mode: KeyMode) -> list[_ChordC
         fifth = (base_scale[(deg + 4) % scale_len] - deg_interval) % 12
         seventh = (base_scale[(deg + 6) % scale_len] - deg_interval) % 12
 
-        triad_suffix = _TRIAD_QUALITIES[(0, third, fifth)]
+        triad_suffix = TRIAD_QUALITIES.get((0, third, fifth), "")
         triad_tones = frozenset(
             {chord_root_pc, (chord_root_pc + third) % 12, (chord_root_pc + fifth) % 12}
         )
+        seventh_suffix = SEVENTH_QUALITIES.get((0, third, fifth, seventh), "")
+        seventh_tones = triad_tones | {(chord_root_pc + seventh) % 12}
+        specs.append(
+            DiatonicDegreeSpec(
+                degree_rank=rank,
+                root_pc=chord_root_pc,
+                root_name=chord_root_name,
+                triad_suffix=triad_suffix,
+                triad_tones=triad_tones,
+                seventh_suffix=seventh_suffix,
+                seventh_tones=seventh_tones,
+            )
+        )
+    return tuple(specs)
+
+
+@lru_cache(maxsize=128)
+def _diatonic_chord_candidates(key_root: str, key_mode: KeyMode) -> tuple[_ChordCandidate, ...]:
+    specs = diatonic_degree_specs(key_root, key_mode, restrict_pentatonic=True)
+    candidates: list[_ChordCandidate] = []
+    for spec in specs:
         candidates.append(
             _ChordCandidate(
-                symbol=f"{chord_root_name}{triad_suffix}",
-                root_pc=chord_root_pc,
-                tones=triad_tones,
-                degree_rank=rank,
+                symbol=f"{spec.root_name}{spec.triad_suffix}",
+                root_pc=spec.root_pc,
+                tones=spec.triad_tones,
+                degree_rank=spec.degree_rank,
                 is_seventh=False,
             )
         )
-
-        seventh_suffix = _SEVENTH_QUALITIES[(0, third, fifth, seventh)]
-        seventh_tones = triad_tones | {(chord_root_pc + seventh) % 12}
         candidates.append(
             _ChordCandidate(
-                symbol=f"{chord_root_name}{seventh_suffix}",
-                root_pc=chord_root_pc,
-                tones=seventh_tones,
-                degree_rank=rank,
+                symbol=f"{spec.root_name}{spec.seventh_suffix}",
+                root_pc=spec.root_pc,
+                tones=spec.seventh_tones,
+                degree_rank=spec.degree_rank,
                 is_seventh=True,
             )
         )
-    return candidates
+    return tuple(candidates)
 
 
 def _strong_beat_weight(start_beat: float) -> float:
@@ -693,7 +771,7 @@ def _score_bar_candidate(
     bass_weights: dict[int, float],
     total_bass_weight: float,
     present_pcs: set[int],
-    pentatonic_pcs: set[int] | None,
+    pentatonic_pcs: frozenset[int] | None,
 ) -> tuple[float, int, bool, int]:
     in_ratio = sum(pc_weights.get(pc, 0.0) for pc in cand.tones) / total_weight
     out_ratio = 1.0 - in_ratio
@@ -715,8 +793,8 @@ def _score_bar_candidate(
 
 def _infer_bar_chord(
     bar_notes: list[NoteEvent],
-    candidates: list[_ChordCandidate],
-    pentatonic_pcs: set[int] | None,
+    candidates: Sequence[_ChordCandidate],
+    pentatonic_pcs: frozenset[int] | None,
 ) -> str:
     if not bar_notes:
         return ""
@@ -812,16 +890,172 @@ def splice_locked_bars(
         if bar_idx in valid_locked or bar_idx < 0 or bar_idx >= loop_bars:
             continue
         next_locked = min((b for b in valid_locked if b > bar_idx), default=None)
-        updated_note = note
         if next_locked is not None:
             boundary = float(next_locked * BEATS_PER_BAR)
             if note.start_beat + note.duration_beats > boundary:
                 clamped = round(boundary - note.start_beat, 4)
                 if clamped < MIN_DURATION_BEATS:
                     continue
-                updated_note = note.model_copy(update={"duration_beats": clamped})
-        kept_generated.append(updated_note.model_copy())
+                kept_generated.append(note.model_copy(update={"duration_beats": clamped}))
+                continue
+        kept_generated.append(note.model_copy())
 
     combined = kept_original + kept_generated
     combined.sort(key=lambda n: (n.start_beat, n.midi, -n.duration_beats))
     return combined
+
+
+def expand_chords_for_bars(chords: Sequence[str], bars: int) -> list[str]:
+    """Pad/truncate chord entries to `bars`, mirroring bars 1-4 into 5-8 when empty."""
+    padded = [chords[i].strip() if i < len(chords) else "" for i in range(bars)]
+    if bars == 8 and any(padded[:4]):
+        for i in range(4, 8):
+            if not padded[i] and padded[i - 4]:
+                padded[i] = padded[i - 4]
+    return padded
+
+
+def _closest_pc_in_range(
+    target_midi: int,
+    pc: int,
+    min_midi: int,
+    max_midi: int,
+    *,
+    prefer_down: bool = False,
+) -> int | None:
+    first = min_midi + ((pc - min_midi) % 12)
+    if first > max_midi:
+        return None
+    last = max_midi - ((max_midi - pc) % 12)
+    if prefer_down and first <= target_midi:
+        return min(last, first + 12 * ((target_midi - first) // 12))
+    if target_midi <= first:
+        return first
+    if target_midi >= last:
+        return last
+    cand_low = first + 12 * ((target_midi - first) // 12)
+    cand_high = cand_low + 12
+    return cand_low if target_midi - cand_low <= cand_high - target_midi else cand_high
+
+
+def nearest_midi_for_pcs(
+    target_midi: int,
+    allowed_pcs: Collection[int],
+    min_midi: int,
+    max_midi: int,
+    *,
+    preferred_pcs: Collection[int] = (),
+    prefer_down: bool = False,
+) -> int | None:
+    """Return nearest MIDI note in `[min_midi, max_midi]` matching `allowed_pcs`, in O(1)."""
+    if min_midi > max_midi or not allowed_pcs:
+        return None
+    if prefer_down:
+        below: list[int] = []
+        for pc in allowed_pcs:
+            cand = _closest_pc_in_range(target_midi, pc % 12, min_midi, max_midi, prefer_down=True)
+            if cand is not None and cand <= target_midi:
+                below.append(cand)
+        if below:
+            return max(below)
+
+    best_cand: int | None = None
+    best_key: tuple[int, int, int] | None = None
+    pref_set = frozenset(preferred_pcs) if preferred_pcs else frozenset()
+    for pc in allowed_pcs:
+        cand = _closest_pc_in_range(target_midi, pc % 12, min_midi, max_midi)
+        if cand is None:
+            continue
+        key = (abs(cand - target_midi), 0 if (cand % 12) in pref_set else 1, cand)
+        if best_key is None or key < best_key:
+            best_key = key
+            best_cand = cand
+    return best_cand
+
+
+def clamp_midi_by_octave(midi: int, min_midi: int, max_midi: int) -> int:
+    """Move `midi` into `[min_midi, max_midi]` by octaves when possible, else hard-clamp."""
+    if min_midi <= midi <= max_midi:
+        return midi
+    snapped = nearest_midi_for_pcs(midi, (midi % 12,), min_midi, max_midi)
+    return snapped if snapped is not None else max(min_midi, min(max_midi, midi))
+
+
+def notes_inter_track_clash(midi: int, other_midi: int, root_pc: int | None) -> bool:
+    """Return True if two simultaneous pitches form a m2/m9 rub or minor-vs-major 3rd clash."""
+    if abs(midi - other_midi) in (1, 13):
+        return True
+    if root_pc is not None:
+        m3_pc = (root_pc + 3) % 12
+        maj3_pc = (root_pc + 4) % 12
+        if {midi % 12, other_midi % 12} == {m3_pc, maj3_pc}:
+            return True
+    return False
+
+
+def nearest_non_clashing_midi(
+    midi: int,
+    chord_tones: Collection[int],
+    allowed_pcs: Collection[int],
+    overlapping_others: Sequence[NoteEvent],
+    root_pc: int | None,
+    min_midi: int,
+    max_midi: int,
+) -> int | None:
+    """Find nearest in-range MIDI note in `chord_tones` or `allowed_pcs` without clash."""
+    for pool in (chord_tones, allowed_pcs):
+        if not pool:
+            continue
+        candidates: list[int] = []
+        for pc in pool:
+            first = min_midi + ((pc % 12 - min_midi) % 12)
+            for cand in range(first, max_midi + 1, 12):
+                if not any(
+                    notes_inter_track_clash(cand, other.midi, root_pc)
+                    for other in overlapping_others
+                ):
+                    candidates.append(cand)
+        if candidates:
+            return min(
+                candidates,
+                key=lambda cand: (
+                    abs(cand - midi),
+                    0 if (cand % 12) in chord_tones else 1,
+                    cand,
+                ),
+            )
+    return None
+
+
+def group_onset_clusters[T](
+    items: Sequence[T],
+    window_beats: float,
+    start_key: Callable[[T], float],
+) -> list[list[T]]:
+    """Group onset-sorted items whose start times fall within `window_beats` of cluster start."""
+    clusters: list[list[T]] = []
+    for item in items:
+        if clusters and start_key(item) - start_key(clusters[-1][0]) <= window_beats + 1e-9:
+            clusters[-1].append(item)
+        else:
+            clusters.append([item])
+    return clusters
+
+
+def transpose_bar_notes(
+    bars: Mapping[str, Sequence[Sequence[Any]]],
+    semitones: int,
+) -> dict[str, list[list[str | float | int]]]:
+    """Transpose bar-indexed `[pitch, start, dur, vel]` tuples by `semitones`."""
+    out: dict[str, list[list[str | float | int]]] = {}
+    for bar_key, items in bars.items():
+        out[bar_key] = [
+            [
+                transpose_pitch_name(str(item[0]), semitones) if semitones != 0 else str(item[0]),
+                item[1],
+                item[2],
+                item[3],
+            ]
+            for item in items
+        ]
+    return out

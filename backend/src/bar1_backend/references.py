@@ -7,7 +7,9 @@ import io
 import json
 import math
 import re
+import statistics
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -15,21 +17,23 @@ import mido
 
 from bar1_backend.catalog import (
     KEY_ROOTS,
-    MUSICAL_ROLES,
     KeyMode,
     ModeFamily,
     MusicalRole,
+    as_musical_role,
     mode_family_for_key_mode,
 )
 from bar1_backend.genres import GENRES_BY_ID
-from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS
+from bar1_backend.midi_compiler import build_starter_midi_bytes
+from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS, StarterSpec
 from bar1_backend.schemas import ReferenceClipMeta
 from bar1_backend.theory import (
     BEATS_PER_BAR,
     LOOP_BARS,
+    group_onset_clusters,
     midi_to_pitch,
     root_semitone,
-    transpose_pitch_name,
+    transpose_bar_notes,
 )
 
 MAX_REFERENCE_BYTES = 256 * 1024
@@ -84,14 +88,6 @@ _KS_OVERRIDE_MARGIN = 0.20
 
 def _quantize_quarter(value: float, step: float = 0.25) -> float:
     return round(round(value / step) * step, 4)
-
-
-def _median(values: list[float]) -> float:
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2 == 1:
-        return ordered[mid]
-    return (ordered[mid - 1] + ordered[mid]) / 2.0
 
 
 def _pearson_corr(xs: list[float], ys: tuple[float, ...]) -> float:
@@ -200,12 +196,7 @@ def detect_midi_key_and_mode(
         return meta_root, ("minor" if meta_is_minor else "major")
 
     ordered = sorted(events, key=lambda item: (item[0], item[1]))
-    clusters: list[list[tuple[float, int, float, int]]] = []
-    for event in ordered:
-        if clusters and event[0] - clusters[-1][0][0] <= 0.08 + 1e-9:
-            clusters[-1].append(event)
-        else:
-            clusters.append([event])
+    clusters = group_onset_clusters(ordered, 0.08, lambda item: item[0])
 
     global_min_midi = min(midi for _start, midi, _dur, _vel in ordered)
     hist = [0.0] * 12
@@ -275,20 +266,9 @@ def detect_midi_key_and_mode(
     return meta_root, mode_family
 
 
-def parse_midi_reference_bytes(
-    raw_bytes: bytes,
-    max_bars: int = MAX_REFERENCE_BARS,
-) -> tuple[dict[str, list[list[Any]]], str, int]:
-    """Parse raw .mid bytes into compact bar tuples (up to max_bars), root key, and count."""
-    extracted, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(
-        raw_bytes, max_bars=max_bars
-    )
-    resolved_root, _mode_family = detect_midi_key_and_mode(
-        extracted,
-        meta_root=detected_root,
-        has_key_sig=has_key_sig,
-        meta_is_minor=key_sig_is_minor,
-    )
+def _events_to_bars(
+    extracted: list[tuple[float, int, float, int]],
+) -> tuple[dict[str, list[list[Any]]], int]:
     quantized = [
         (
             _quantize_quarter(start_beat),
@@ -308,32 +288,21 @@ def parse_midi_reference_bytes(
         bars.setdefault(str(bar_num), []).append(
             [midi_to_pitch(midi_note), beat_in_bar, dur_beats, velocity]
         )
-    return bars, resolved_root, len(trimmed)
+    return bars, len(trimmed)
 
 
-def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily]:
-    """Heuristically classify a MIDI clip's musical role and minor/major mode family."""
-    events, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(raw_bytes)
-    _resolved_root, mode_family = detect_midi_key_and_mode(
-        events,
-        meta_root=detected_root,
-        has_key_sig=has_key_sig,
-        meta_is_minor=key_sig_is_minor,
-    )
-
-    clusters: list[list[tuple[float, int, float, int]]] = []
-    for event in events:
-        if clusters and event[0] - clusters[-1][0][0] <= 0.08 + 1e-9:
-            clusters[-1].append(event)
-        else:
-            clusters.append([event])
+def _classify_midi_role(
+    events: list[tuple[float, int, float, int]],
+    mode_family: ModeFamily,
+) -> tuple[MusicalRole, ModeFamily]:
+    clusters = group_onset_clusters(events, 0.08, lambda item: item[0])
 
     poly_notes = sum(len(cluster) for cluster in clusters if len(cluster) >= 2)
     poly_note_ratio = poly_notes / len(events)
     poly_cluster_ratio = sum(1 for cluster in clusters if len(cluster) >= 2) / len(clusters)
 
     durations = [dur for _start, _midi, dur, _vel in events]
-    median_dur = _median(durations)
+    median_dur = statistics.median(durations)
     mean_dur = sum(durations) / len(durations)
 
     if poly_note_ratio >= 0.40 or poly_cluster_ratio >= 0.35:
@@ -341,7 +310,7 @@ def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily
         return role, mode_family
 
     pitches = [float(midi) for _start, midi, _dur, _vel in events]
-    median_midi = _median(pitches)
+    median_midi = statistics.median(pitches)
     max_midi = max(pitches)
     if median_midi <= 53.0 and max_midi <= 58.0:
         return "bass", mode_family
@@ -361,6 +330,54 @@ def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily
     return "melody", mode_family
 
 
+def _analyze_midi_reference_bytes(
+    raw_bytes: bytes,
+    max_bars: int = MAX_REFERENCE_BARS,
+) -> tuple[dict[str, list[list[Any]]], str, int, MusicalRole, ModeFamily]:
+    extracted, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(
+        raw_bytes, max_bars=max_bars
+    )
+    resolved_root, mode_family = detect_midi_key_and_mode(
+        extracted,
+        meta_root=detected_root,
+        has_key_sig=has_key_sig,
+        meta_is_minor=key_sig_is_minor,
+    )
+    bars, note_count = _events_to_bars(extracted)
+    role, detected_mode_family = _classify_midi_role(extracted, mode_family)
+    return bars, resolved_root, note_count, role, detected_mode_family
+
+
+def parse_midi_reference_bytes(
+    raw_bytes: bytes,
+    max_bars: int = MAX_REFERENCE_BARS,
+) -> tuple[dict[str, list[list[Any]]], str, int]:
+    """Parse raw .mid bytes into compact bar tuples (up to max_bars), root key, and count."""
+    extracted, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(
+        raw_bytes, max_bars=max_bars
+    )
+    resolved_root, _mode_family = detect_midi_key_and_mode(
+        extracted,
+        meta_root=detected_root,
+        has_key_sig=has_key_sig,
+        meta_is_minor=key_sig_is_minor,
+    )
+    bars, note_count = _events_to_bars(extracted)
+    return bars, resolved_root, note_count
+
+
+def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily]:
+    """Heuristically classify a MIDI clip's musical role and minor/major mode family."""
+    events, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(raw_bytes)
+    _resolved_root, mode_family = detect_midi_key_and_mode(
+        events,
+        meta_root=detected_root,
+        has_key_sig=has_key_sig,
+        meta_is_minor=key_sig_is_minor,
+    )
+    return _classify_midi_role(events, mode_family)
+
+
 def _transpose_reference_bars(
     bars: dict[str, list[list[Any]]],
     source_root: str,
@@ -374,19 +391,7 @@ def _transpose_reference_bars(
         semitones -= 12
     elif semitones < -6:
         semitones += 12
-
-    out: dict[str, list[list[Any]]] = {}
-    for bar_key, items in bars.items():
-        out[bar_key] = [
-            [
-                transpose_pitch_name(str(item[0]), semitones) if semitones != 0 else str(item[0]),
-                item[1],
-                item[2],
-                item[3],
-            ]
-            for item in items
-        ]
-    return out
+    return transpose_bar_notes(bars, semitones)
 
 
 def _compile_starter_midi(
@@ -394,40 +399,52 @@ def _compile_starter_midi(
     program: int,
     key_sig: str = "Cm",
 ) -> bytes:
-    tpb = 480
-    mid = mido.MidiFile(type=1, ticks_per_beat=tpb)
-    meta = mido.MidiTrack()
-    meta.append(mido.MetaMessage("key_signature", key=key_sig, time=0))
-    meta.append(mido.MetaMessage("end_of_track", time=0))
-    mid.tracks.append(meta)
+    return build_starter_midi_bytes(notes, program=program, key_sig=key_sig)
 
-    tr = mido.MidiTrack()
-    tr.append(mido.Message("program_change", program=program, channel=0, time=0))
-    edges: list[tuple[int, int, int, int]] = []
-    for pitch, start, dur, vel in notes:
+
+_BUILTIN_CLIPS: tuple[ReferenceClipMeta, ...] = tuple(
+    ReferenceClipMeta(
+        id=spec.id,
+        name=spec.name,
+        genre_id=spec.genre_id,
+        key_root=spec.key_sig.rstrip("m"),
+        note_count=len(spec.notes),
+        source="builtin",
+        role=spec.role,
+        mode_family=spec.mode_family,
+    )
+    for spec in STARTER_SPECS
+)
+_STARTER_SPECS_BY_ID: dict[str, StarterSpec] = {spec.id: spec for spec in STARTER_SPECS}
+
+
+@lru_cache(maxsize=64)
+def _builtin_starter_bars(spec_id: str) -> tuple[dict[str, list[list[Any]]], str]:
+    spec = _STARTER_SPECS_BY_ID[spec_id]
+    tpb = 480
+    max_beats = float(MAX_REFERENCE_BARS * BEATS_PER_BAR)
+    extracted: list[tuple[float, int, float, int]] = []
+    for midi_note, start, dur, vel in spec.notes:
         s_tick = round(start * tpb)
         e_tick = max(s_tick + 60, round((start + dur) * tpb))
-        edges.append((s_tick, 1, pitch, vel))
-        edges.append((e_tick, 0, pitch, 0))
-    edges.sort(key=lambda e: (e[0], e[1], e[2]))
-    cursor = 0
-    for tick, is_on, pitch, vel in edges:
-        delta = tick - cursor
-        cursor = tick
-        tr.append(
-            mido.Message(
-                "note_on" if is_on else "note_off",
-                note=pitch,
-                velocity=vel,
-                channel=0,
-                time=delta,
-            )
-        )
-    tr.append(mido.MetaMessage("end_of_track", time=0))
-    mid.tracks.append(tr)
-    buf = io.BytesIO()
-    mid.save(file=buf)
-    return buf.getvalue()
+        start_beat = s_tick / tpb
+        if _quantize_quarter(start_beat) >= max_beats:
+            continue
+        dur_beats = max(0.0625, (e_tick - s_tick) / tpb)
+        extracted.append((start_beat, midi_note, dur_beats, vel))
+    extracted.sort(key=lambda item: (item[0], item[1]))
+
+    match = _KEY_ROOT_PREFIX_RE.match(spec.key_sig)
+    meta_root = match.group(1) if match else "C"
+    meta_is_minor = spec.key_sig.endswith("m")
+    resolved_root, _mode_family = detect_midi_key_and_mode(
+        extracted,
+        meta_root=meta_root,
+        has_key_sig=match is not None,
+        meta_is_minor=meta_is_minor,
+    )
+    bars, _count = _events_to_bars(extracted)
+    return bars, resolved_root
 
 
 class ReferenceLibrary:
@@ -470,19 +487,7 @@ class ReferenceLibrary:
 
     def list_references(self) -> list[ReferenceClipMeta]:
         """List all bundled starter and user-uploaded reference MIDI clips."""
-        clips: list[ReferenceClipMeta] = [
-            ReferenceClipMeta(
-                id=spec.id,
-                name=spec.name,
-                genre_id=spec.genre_id,
-                key_root=spec.key_sig.rstrip("m"),
-                note_count=len(spec.notes),
-                source="builtin",
-                role=spec.role,
-                mode_family=spec.mode_family,
-            )
-            for spec in STARTER_SPECS
-        ]
+        clips: list[ReferenceClipMeta] = list(_BUILTIN_CLIPS)
         for entry in self._read_upload_index():
             try:
                 clips.append(ReferenceClipMeta.model_validate(entry))
@@ -506,11 +511,12 @@ class ReferenceLibrary:
             raise ValueError("Reference MIDI file must be between 1 byte and 256 KB.")
         if genre_id and genre_id not in GENRES_BY_ID:
             genre_id = None
-        if role is not None and role not in MUSICAL_ROLES:
+        if role is not None and as_musical_role(role) is None:
             raise ValueError(f"Unsupported musical role: {role!r}")
 
-        _bars, key_root, note_count = parse_midi_reference_bytes(raw_bytes)
-        detected_role, mode_family = detect_midi_role_and_mode(raw_bytes)
+        _bars, key_root, note_count, detected_role, mode_family = _analyze_midi_reference_bytes(
+            raw_bytes
+        )
         resolved_role: MusicalRole = role if role is not None else detected_role
 
         ref_id = f"up-{uuid.uuid4().hex[:10]}"
@@ -611,11 +617,14 @@ class ReferenceLibrary:
         if selected is None:
             return None, None
 
-        raw_bytes = self._load_clip_bytes(selected.id)
-        if raw_bytes is None:
-            return None, None
+        if selected.source == "builtin" and selected.id in _STARTER_SPECS_BY_ID:
+            bars, source_root = _builtin_starter_bars(selected.id)
+        else:
+            raw_bytes = self._load_clip_bytes(selected.id)
+            if raw_bytes is None:
+                return None, None
+            bars, source_root, _count = parse_midi_reference_bytes(raw_bytes)
 
-        bars, source_root, _count = parse_midi_reference_bytes(raw_bytes)
         transposed = _transpose_reference_bars(
             bars, source_root=source_root, target_root=target_key_root
         )

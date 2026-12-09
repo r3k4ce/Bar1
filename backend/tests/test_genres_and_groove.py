@@ -1,8 +1,10 @@
 import io
 import statistics
+import time
 
 import mido
 import pytest
+from helpers import tile_two_bar_bars
 from pydantic import ValidationError
 
 from bar1_backend.catalog import (
@@ -16,9 +18,6 @@ from bar1_backend.catalog import (
 )
 from bar1_backend.critic import (
     critique_track,
-)
-from bar1_backend.critic import (
-    infer_role_from_instrument as critic_infer_role_from_instrument,
 )
 from bar1_backend.genres import (
     GENRES,
@@ -39,7 +38,7 @@ from bar1_backend.midi_compiler import compile_loop_midi
 from bar1_backend.prompts import build_generate_user_prompt
 from bar1_backend.reference_starters import STARTER_SPECS
 from bar1_backend.schemas import LoopSettings, NoteEvent, ReferenceClipMeta, TrackData
-from bar1_backend.theory import parse_octave_range, pitch_to_midi
+from bar1_backend.theory import parse_octave_range
 
 
 def test_all_13_genre_packs_and_transposition() -> None:
@@ -64,7 +63,6 @@ def test_all_13_genre_packs_and_transposition() -> None:
         pack = get_genre(genre.id)
         assert pack.bpm_range[0] <= pack.default_bpm <= pack.bpm_range[1]
         assert pack.default_bpm == expected_default_bpms[pack.id]
-        assert len(pack.chord_templates) >= 2
         chords_4, used = suggest_chord_progression(pack.id, "D", "dorian", variation=0)
         assert used == pack.id
         assert len(chords_4) == 4
@@ -252,37 +250,6 @@ def test_genre_packs_critic_metadata() -> None:
     assert {g.id for g in GENRES if g.offbeat_chords_only} == {"reggae_dub"}
 
 
-def _tile_two_bar_fixture(
-    bars_dict: dict[str, list[list[str | float | int]]],
-    instrument_id: str,
-    name: str,
-) -> TrackData:
-    notes: list[NoteEvent] = []
-    for cycle in range(2):
-        bar_offset = cycle * 8.0
-        for bar_key, tuples in bars_dict.items():
-            bar_idx = int(bar_key) - 1
-            for raw_pitch, beat_in_bar, dur, vel in tuples:
-                pitch = str(raw_pitch)
-                notes.append(
-                    NoteEvent(
-                        midi=pitch_to_midi(pitch),
-                        pitch=pitch,
-                        start_beat=round(bar_offset + bar_idx * 4.0 + float(beat_in_bar), 4),
-                        duration_beats=float(dur),
-                        velocity=int(vel),
-                    )
-                )
-    notes.sort(key=lambda item: (item.start_beat, item.midi))
-    return TrackData(
-        id="fixture",
-        name=name,
-        instrument_id=instrument_id,
-        notes=notes,
-        bars=4,
-    )
-
-
 def test_mode_family_and_infer_role_from_instrument() -> None:
     assert MUSICAL_ROLES == ("chords", "pad", "bass", "arp", "melody", "counter_melody")
     for minor_mode in ("minor", "dorian", "phrygian", "harmonic_minor", "pentatonic_minor"):
@@ -292,7 +259,6 @@ def test_mode_family_and_infer_role_from_instrument() -> None:
     with pytest.raises(ValueError, match="Unsupported key_mode"):
         mode_family_for_key_mode("locrian")  # type: ignore[arg-type]
 
-    assert critic_infer_role_from_instrument is infer_role_from_instrument
     assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_bass_finger"]) == "bass"
     assert infer_role_from_instrument(INSTRUMENTS_BY_ID["synth_bass_1"]) == "bass"
     assert infer_role_from_instrument(INSTRUMENTS_BY_ID["pad_2_warm"]) == "pad"
@@ -471,6 +437,8 @@ def test_resolve_musical_role_subject_position_and_companion_clauses() -> None:
 def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
     mode_overrides: dict[str, KeyMode] = {"deep_house": "minor"}
     checked = 0
+    evaluations = 0
+    started = time.perf_counter()
 
     for genre in GENRES:
         key_mode = mode_overrides.get(genre.id, genre.recommended_modes[0])
@@ -480,7 +448,7 @@ def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
         for role in ("chords", "pad", "bass", "arp", "melody"):
             for inst_id in genre.role_recipes[role].preferred_instruments:
                 inst = INSTRUMENTS_BY_ID[inst_id]
-                track = _tile_two_bar_fixture(
+                track = tile_two_bar_bars(
                     genre.few_shot_c_bars[role],
                     instrument_id=inst_id,
                     name=f"{genre.id}-{role}",
@@ -494,6 +462,7 @@ def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
                         genre=genre,
                         role=eval_role,
                     )
+                    evaluations += 1
                     assert report.hard_issues == [], (
                         f"{genre.id}.{role} ({key_mode}, inst={inst_id}, eval_role={eval_role}) "
                         f"had hard issues: {report.hard_issues}"
@@ -501,6 +470,8 @@ def test_all_65_role_few_shots_pass_critic_with_zero_hard_issues() -> None:
             checked += 1
 
     assert checked == 65
+    avg_ms = ((time.perf_counter() - started) / evaluations) * 1000.0
+    assert avg_ms < 5.0, f"Average critic evaluation took {avg_ms:.3f} ms (limit: 5.0 ms)"
 
 
 def test_describe_chord_tones_supports_half_bar_splits() -> None:

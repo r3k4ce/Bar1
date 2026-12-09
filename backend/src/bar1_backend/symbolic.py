@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection, Iterator, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -23,8 +24,10 @@ from bar1_backend.theory import (
     MIN_DURATION_BEATS,
     BarChordSegment,
     chord_pitch_classes,
+    clamp_midi_by_octave,
     loop_beats_for_bars,
     midi_to_pitch,
+    nearest_midi_for_pcs,
     parse_bar_chords,
     parse_octave_range,
     scale_pitch_classes,
@@ -78,6 +81,7 @@ _ROLE_LABELS: dict[SymbolicRole, str] = {
     "bass": "Bass",
     "arp": "Arp",
 }
+_VALID_SYMBOLIC_ROLES: dict[str, SymbolicRole] = {role: role for role in _ROLE_LABELS}
 _DEFAULT_GENRE_ID = "lofi_neosoul"
 _DEFAULT_STRUM_ROLL_GENRES: frozenset[str] = frozenset({"lofi_neosoul", "bossa_nova"})
 _DEFAULT_STRUM_ROLL = 0.02
@@ -555,6 +559,24 @@ def _coerce_optional_strum_roll(raw_val: Any) -> float | None:
     return round(val, 4) if 0.0 <= val <= _MAX_STRUM_ROLL else None
 
 
+def _iter_valid_custom_rows(
+    raw_rows: Sequence[Any] | list[list[Any]],
+) -> Iterator[tuple[float, float, list[Any]]]:
+    for row in raw_rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        raw_beat, raw_dur = row[0], row[1]
+        if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
+            continue
+        if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
+            continue
+        beat = float(raw_beat)
+        dur = float(raw_dur)
+        if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
+            continue
+        yield round(beat, 4), round(dur, 4), list(row)
+
+
 def _coerce_optional_bar_patterns(raw_val: Any) -> dict[str, list[list[Any]]] | None:
     if not isinstance(raw_val, dict):
         return None
@@ -566,20 +588,7 @@ def _coerce_optional_bar_patterns(raw_val: Any) -> dict[str, list[list[Any]]] | 
             continue
         if not 1 <= bar_num <= 8 or not isinstance(raw_rows, list):
             continue
-        valid_rows: list[list[Any]] = []
-        for row in raw_rows:
-            if not isinstance(row, (list, tuple)) or len(row) < 2:
-                continue
-            raw_beat, raw_dur = row[0], row[1]
-            if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
-                continue
-            if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
-                continue
-            beat = float(raw_beat)
-            dur = float(raw_dur)
-            if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
-                continue
-            valid_rows.append([round(beat, 4), round(dur, 4), *list(row[2:])])
+        valid_rows = [[beat, dur, *row[2:]] for beat, dur, row in _iter_valid_custom_rows(raw_rows)]
         if valid_rows:
             cleaned[str(bar_num)] = valid_rows
     return cleaned or None
@@ -617,10 +626,11 @@ def _accent_vel_delta(raw_val: Any) -> int:
     return 0
 
 
-def _select_bar_pattern_rows(
-    bar_patterns: dict[str, list[list[Any]]],
-    bar_idx: int,
-) -> list[list[Any]] | None:
+def _index_bar_patterns(
+    bar_patterns: dict[str, list[list[Any]]] | None,
+) -> dict[int, list[list[Any]]]:
+    if not bar_patterns:
+        return {}
     by_num: dict[int, list[list[Any]]] = {}
     for raw_key, rows in bar_patterns.items():
         try:
@@ -629,6 +639,13 @@ def _select_bar_pattern_rows(
             continue
         if 1 <= bar_num <= 8 and isinstance(rows, list) and rows:
             by_num[bar_num] = rows
+    return by_num
+
+
+def _select_bar_pattern_rows(
+    by_num: dict[int, list[list[Any]]],
+    bar_idx: int,
+) -> list[list[Any]] | None:
     if not by_num:
         return None
     direct_key = bar_idx + 1
@@ -651,14 +668,14 @@ def parse_symbolic_directive(raw: dict[str, Any]) -> SymbolicDirective:
     if not isinstance(raw_engine, str):
         raise ValueError("Symbolic directive is missing a valid 'engine' field.")
     engine_clean = raw_engine.strip().lower()
-    if engine_clean not in _ROLE_LABELS:
+    engine = _VALID_SYMBOLIC_ROLES.get(engine_clean)
+    if engine is None:
         raise ValueError(f"Unsupported symbolic engine: {raw_engine!r}")
-    engine: SymbolicRole = engine_clean  # type: ignore[assignment]
 
     rhythm_vocab = VALID_BASS_PATTERNS if engine == "bass" else VALID_CHORD_RHYTHMS
     raw_arp_rate = _coerce_choice(raw.get("arp_rate"), VALID_ARP_RATES)
     arp_rate: Literal["8th", "16th"] | None = (
-        raw_arp_rate if raw_arp_rate in ("8th", "16th") else None  # type: ignore[assignment]
+        "8th" if raw_arp_rate == "8th" else ("16th" if raw_arp_rate == "16th" else None)
     )
 
     raw_chords = raw.get("chords")
@@ -740,13 +757,14 @@ def _parse_bar_harmony(
     symbol: str,
     key_root: str,
     key_mode: KeyMode,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
 ) -> tuple[int, int | None, set[int]]:
-    root_pc, slash_bass_pc, tone_pcs = chord_pitch_classes(symbol)
-    if root_pc is None or not tone_pcs:
+    root_pc, slash_bass_pc, raw_tone_pcs = chord_pitch_classes(symbol)
+    if root_pc is None or not raw_tone_pcs:
         fallback = _fallback_tonic_triad(key_root, key_mode)
-        root_pc, slash_bass_pc, tone_pcs = chord_pitch_classes(fallback)
+        root_pc, slash_bass_pc, raw_tone_pcs = chord_pitch_classes(fallback)
     assert root_pc is not None
+    tone_pcs = set(raw_tone_pcs)
     if len(tone_pcs) == 1:
         # Unrecognized suffix (e.g. "Cxyz"): add diatonic triad tones inside key scale.
         ordered_scale = sorted((pc - root_pc) % 12 for pc in scale_pcs)
@@ -758,21 +776,11 @@ def _parse_bar_harmony(
     return root_pc, slash_bass_pc, tone_pcs
 
 
-def _clamp_midi_by_octave(midi: int, min_midi: int, max_midi: int) -> int:
-    if min_midi <= midi <= max_midi:
-        return midi
-    pc = midi % 12
-    candidates = [m for m in range(min_midi, max_midi + 1) if m % 12 == pc]
-    if candidates:
-        return min(candidates, key=lambda m: (abs(m - midi), m))
-    return max(min_midi, min(max_midi, midi))
-
-
 def _fit_pc_in_range(pc: int, target_midi: int, low_midi: int, high_midi: int) -> int:
-    candidates = [m for m in range(low_midi, high_midi + 1) if m % 12 == pc]
-    if candidates:
-        return min(candidates, key=lambda m: (abs(m - target_midi), m))
-    return _clamp_midi_by_octave(target_midi, low_midi, high_midi)
+    matched = nearest_midi_for_pcs(target_midi, (pc,), low_midi, high_midi)
+    if matched is not None:
+        return matched
+    return clamp_midi_by_octave(target_midi, low_midi, high_midi)
 
 
 def _make_note(
@@ -784,7 +792,7 @@ def _make_note(
     max_midi: int,
     loop_beats: float,
 ) -> NoteEvent:
-    clamped_midi = _clamp_midi_by_octave(midi, min_midi, max_midi)
+    clamped_midi = clamp_midi_by_octave(midi, min_midi, max_midi)
     clamped_start = round(max(0.0, min(loop_beats - MIN_DURATION_BEATS, start_beat)), 4)
     max_dur = max(MIN_DURATION_BEATS, loop_beats - clamped_start)
     clamped_dur = round(max(MIN_DURATION_BEATS, min(duration_beats, max_dur)), 4)
@@ -836,7 +844,7 @@ def _compute_chord_register(
 def _select_voicing_pcs(
     root_pc: int,
     slash_bass_pc: int | None,
-    tone_pcs: set[int],
+    tone_pcs: Collection[int],
     voicing: str,
 ) -> list[int]:
     """Order and filter chord pitch classes according to requested voicing color."""
@@ -1140,7 +1148,7 @@ def _chord_rhythm_slots(
 
 def _turnaround_top_shift(
     voicing_notes: list[int],
-    allowed_pcs: set[int],
+    allowed_pcs: Collection[int],
     reg_low: int,
     reg_high: int,
 ) -> list[int]:
@@ -1162,47 +1170,33 @@ def _segment_index_for_beat(segments: list[BarChordSegment], beat_in_bar: float)
 
 
 def _custom_chord_slots(rows: list[list[Any]]) -> list[tuple[float, float, int, bool]]:
-    slots: list[tuple[float, float, int, bool]] = []
-    for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
-        raw_beat, raw_dur = row[0], row[1]
-        if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
-            continue
-        if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
-            continue
-        beat = float(raw_beat)
-        dur = float(raw_dur)
-        if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
-            continue
-        vel_delta = _accent_vel_delta(row[2]) if len(row) >= 3 else 0
-        anticipate_next = bool(row[3]) if len(row) >= 4 and isinstance(row[3], bool) else False
-        slots.append((round(beat, 4), round(dur, 4), vel_delta, anticipate_next))
+    slots = [
+        (
+            beat,
+            dur,
+            _accent_vel_delta(row[2]) if len(row) >= 3 else 0,
+            bool(row[3]) if len(row) >= 4 and isinstance(row[3], bool) else False,
+        )
+        for beat, dur, row in _iter_valid_custom_rows(rows)
+    ]
     slots.sort(key=lambda item: item[0])
     return slots
 
 
 def _custom_bass_slots(rows: list[list[Any]]) -> list[tuple[float, float, str, int]]:
-    slots: list[tuple[float, float, str, int]] = []
-    for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
-        raw_beat, raw_dur = row[0], row[1]
-        if isinstance(raw_beat, bool) or not isinstance(raw_beat, (int, float)):
-            continue
-        if isinstance(raw_dur, bool) or not isinstance(raw_dur, (int, float)):
-            continue
-        beat = float(raw_beat)
-        dur = float(raw_dur)
-        if not (0.0 <= beat < float(BEATS_PER_BAR)) or dur <= 0.0:
-            continue
-        token = (
-            row[2].strip().lower()
-            if len(row) >= 3 and isinstance(row[2], str) and row[2].strip()
-            else "root"
+    slots = [
+        (
+            beat,
+            dur,
+            (
+                row[2].strip().lower()
+                if len(row) >= 3 and isinstance(row[2], str) and row[2].strip()
+                else "root"
+            ),
+            _accent_vel_delta(row[3]) if len(row) >= 4 else 0,
         )
-        vel_delta = _accent_vel_delta(row[3]) if len(row) >= 4 else 0
-        slots.append((round(beat, 4), round(dur, 4), token, vel_delta))
+        for beat, dur, row in _iter_valid_custom_rows(rows)
+    ]
     slots.sort(key=lambda item: item[0])
     return slots
 
@@ -1279,6 +1273,7 @@ def compose_chords(
     loop_beats = loop_beats_for_bars(loop_bars)
     notes: list[NoteEvent] = []
     phrase_arc = (0, -2, 2, 3, -1, -3, 2, 4)
+    indexed_patterns = _index_bar_patterns(bar_patterns)
 
     for bar_idx in range(loop_bars):
         bar_start = bar_idx * float(BEATS_PER_BAR)
@@ -1289,8 +1284,8 @@ def compose_chords(
 
         using_custom_slots = False
         slots: list[tuple[float, float, int, bool]] = []
-        if bar_patterns:
-            custom_rows = _select_bar_pattern_rows(bar_patterns, bar_idx)
+        if indexed_patterns:
+            custom_rows = _select_bar_pattern_rows(indexed_patterns, bar_idx)
             if custom_rows:
                 slots = _custom_chord_slots(custom_rows)
                 using_custom_slots = bool(slots)
@@ -1523,7 +1518,7 @@ def _bass_rhythm_slots(
 
 
 def _pick_chord_interval_pc(
-    root_pc: int, tone_pcs: set[int], intervals: tuple[int, ...]
+    root_pc: int, tone_pcs: Collection[int], intervals: tuple[int, ...]
 ) -> int | None:
     for interval in intervals:
         cand = (root_pc + interval) % 12
@@ -1535,7 +1530,7 @@ def _pick_chord_interval_pc(
 def _pick_diatonic_approach_midi(
     anchor_midi: int,
     next_anchor_midi: int,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     bass_low: int,
     bass_high: int,
 ) -> int:
@@ -1584,7 +1579,7 @@ def _enforce_strict_monophony(notes: list[NoteEvent], loop_beats: float) -> list
 def _pick_diatonic_passing_midi(
     anchor_midi: int,
     next_anchor_midi: int,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     bass_low: int,
     bass_high: int,
 ) -> int:
@@ -1670,6 +1665,16 @@ def compose_bass(
 
     loop_beats = loop_beats_for_bars(loop_bars)
     raw_notes: list[NoteEvent] = []
+    indexed_patterns = _index_bar_patterns(bar_patterns)
+
+    def _bass_fifth_or_octave(root_pc: int, tone_pcs: Collection[int], anchor_midi: int) -> int:
+        octave_midi = anchor_midi + 12 if anchor_midi + 12 <= bass_high else anchor_midi
+        fifth_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (7, 6, 8))
+        return (
+            _fit_pc_in_range(fifth_pc, anchor_midi + 5, bass_low, bass_high)
+            if fifth_pc is not None
+            else octave_midi
+        )
 
     for bar_idx in range(loop_bars):
         bar_start = bar_idx * float(BEATS_PER_BAR)
@@ -1678,8 +1683,8 @@ def compose_bass(
 
         using_custom_slots = False
         slots: list[tuple[float, float, str, int]] = []
-        if bar_patterns:
-            custom_rows = _select_bar_pattern_rows(bar_patterns, bar_idx)
+        if indexed_patterns:
+            custom_rows = _select_bar_pattern_rows(indexed_patterns, bar_idx)
             if custom_rows:
                 slots = _custom_bass_slots(custom_rows)
                 using_custom_slots = bool(slots)
@@ -1697,63 +1702,46 @@ def compose_bass(
                 "anchor" if (is_first_in_new_seg and not using_custom_slots) else token
             )
             _, (root_pc, _, tone_pcs), anchor_midi = entries[seg_idx]
-            if seg_idx + 1 < len(entries):
-                next_anchor_midi = entries[seg_idx + 1][2]
+
+            if effective_token in {"anchor", "root", "1"}:
+                midi = anchor_midi
+            elif effective_token in {"octave", "8"}:
+                midi = anchor_midi + 12 if anchor_midi + 12 <= bass_high else anchor_midi
+            elif effective_token in {"fifth", "5"}:
+                midi = _bass_fifth_or_octave(root_pc, tone_pcs, anchor_midi)
+            elif effective_token in {"third", "3"}:
+                third_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (3, 4, 2, 5))
+                midi = (
+                    _fit_pc_in_range(third_pc, anchor_midi + 3, bass_low, bass_high)
+                    if third_pc is not None
+                    else _bass_fifth_or_octave(root_pc, tone_pcs, anchor_midi)
+                )
+            elif effective_token in {"seventh", "7", "b7_or_fifth"}:
+                seventh_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (10, 11, 9))
+                midi = (
+                    _fit_pc_in_range(seventh_pc, anchor_midi + 8, bass_low, bass_high)
+                    if seventh_pc is not None
+                    else _bass_fifth_or_octave(root_pc, tone_pcs, anchor_midi)
+                )
+            elif effective_token in {"approach", "passing"}:
+                if seg_idx + 1 < len(entries):
+                    next_anchor_midi = entries[seg_idx + 1][2]
+                else:
+                    next_anchor_midi = bar_entries[(bar_idx + 1) % loop_bars][0][2]
+                picker = (
+                    _pick_diatonic_approach_midi
+                    if effective_token == "approach"
+                    else _pick_diatonic_passing_midi
+                )
+                midi = picker(
+                    anchor_midi=anchor_midi,
+                    next_anchor_midi=next_anchor_midi,
+                    scale_pcs=scale_pcs,
+                    bass_low=bass_low,
+                    bass_high=bass_high,
+                )
             else:
-                next_anchor_midi = bar_entries[(bar_idx + 1) % loop_bars][0][2]
-
-            fifth_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (7, 6, 8))
-            third_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (3, 4, 2, 5))
-            seventh_pc = _pick_chord_interval_pc(root_pc, tone_pcs, (10, 11, 9))
-
-            octave_midi = anchor_midi + 12 if anchor_midi + 12 <= bass_high else anchor_midi
-            fifth_midi = (
-                _fit_pc_in_range(fifth_pc, anchor_midi + 5, bass_low, bass_high)
-                if fifth_pc is not None
-                else octave_midi
-            )
-            third_midi = (
-                _fit_pc_in_range(third_pc, anchor_midi + 3, bass_low, bass_high)
-                if third_pc is not None
-                else fifth_midi
-            )
-            seventh_midi = (
-                _fit_pc_in_range(seventh_pc, anchor_midi + 8, bass_low, bass_high)
-                if seventh_pc is not None
-                else fifth_midi
-            )
-            approach_midi = _pick_diatonic_approach_midi(
-                anchor_midi=anchor_midi,
-                next_anchor_midi=next_anchor_midi,
-                scale_pcs=scale_pcs,
-                bass_low=bass_low,
-                bass_high=bass_high,
-            )
-            passing_midi = _pick_diatonic_passing_midi(
-                anchor_midi=anchor_midi,
-                next_anchor_midi=next_anchor_midi,
-                scale_pcs=scale_pcs,
-                bass_low=bass_low,
-                bass_high=bass_high,
-            )
-
-            token_map = {
-                "anchor": anchor_midi,
-                "root": anchor_midi,
-                "1": anchor_midi,
-                "octave": octave_midi,
-                "8": octave_midi,
-                "fifth": fifth_midi,
-                "5": fifth_midi,
-                "third": third_midi,
-                "3": third_midi,
-                "seventh": seventh_midi,
-                "7": seventh_midi,
-                "b7_or_fifth": seventh_midi,
-                "approach": approach_midi,
-                "passing": passing_midi,
-            }
-            midi = token_map.get(effective_token, anchor_midi)
+                midi = anchor_midi
             raw_notes.append(
                 _make_note(
                     midi=midi,
@@ -1770,7 +1758,7 @@ def compose_bass(
 
 
 def _build_arp_pool(
-    tone_pcs: set[int],
+    tone_pcs: Collection[int],
     min_midi: int,
     max_midi: int,
     octaves: Literal[1, 2],

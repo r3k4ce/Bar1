@@ -5,17 +5,16 @@ from __future__ import annotations
 import math
 import re
 import statistics
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal
 
 from bar1_backend.catalog import (
     INSTRUMENTS_BY_ID,
-    MUSICAL_ROLES,
     InstrumentSpec,
     MusicalRole,
-)
-from bar1_backend.catalog import (
-    infer_role_from_instrument as infer_role_from_instrument,
+    as_musical_role,
+    infer_role_from_instrument,
 )
 from bar1_backend.genres import (
     ChromaticTolerance,
@@ -28,7 +27,12 @@ from bar1_backend.theory import (
     BEATS_PER_BAR,
     MIN_DURATION_BEATS,
     chord_pitch_classes,
+    clamp_midi_by_octave,
+    group_onset_clusters,
     midi_to_pitch,
+    nearest_midi_for_pcs,
+    nearest_non_clashing_midi,
+    notes_inter_track_clash,
     parse_bar_chords,
     parse_octave_range,
     scale_pitch_classes,
@@ -125,12 +129,6 @@ def _harmony_at(
     return harmonies[bar_num].at(beat_in_bar)
 
 
-def _as_musical_role(role: str | None) -> MusicalRole | None:
-    if role is not None and role in MUSICAL_ROLES:
-        return cast(MusicalRole, role)
-    return None
-
-
 def _resolve_bar_window(
     track: TrackData, check_bar_range: tuple[int, int] | None
 ) -> tuple[int, int, int]:
@@ -199,14 +197,33 @@ def _build_bar_harmonies(
     return harmonies
 
 
-def _group_onset_clusters(notes: list[NoteEvent], window_beats: float) -> list[list[NoteEvent]]:
-    clusters: list[list[NoteEvent]] = []
-    for note in notes:
-        if clusters and note.start_beat - clusters[-1][0].start_beat <= window_beats + 1e-9:
-            clusters[-1].append(note)
-        else:
-            clusters.append([note])
-    return clusters
+def _bucket_notes_by_overlapped_bar(
+    notes: Sequence[NoteEvent],
+) -> dict[int, list[tuple[int, NoteEvent]]]:
+    buckets: dict[int, list[tuple[int, NoteEvent]]] = {}
+    for uid, note in enumerate(notes):
+        start_bar = int(note.start_beat // BEATS_PER_BAR)
+        end_beat = max(note.start_beat, note.start_beat + note.duration_beats - 1e-9)
+        end_bar = int(end_beat // BEATS_PER_BAR)
+        for bar_idx in range(start_bar, end_bar + 1):
+            buckets.setdefault(bar_idx, []).append((uid, note))
+    return buckets
+
+
+def _bucket_tracks_by_overlapped_bar(
+    tracks: Sequence[tuple[TrackData, list[NoteEvent]]],
+) -> dict[int, list[tuple[int, NoteEvent]]]:
+    buckets: dict[int, list[tuple[int, NoteEvent]]] = {}
+    uid = 0
+    for _, track_notes in tracks:
+        for note in track_notes:
+            start_bar = int(note.start_beat // BEATS_PER_BAR)
+            end_beat = max(note.start_beat, note.start_beat + note.duration_beats - 1e-9)
+            end_bar = int(end_beat // BEATS_PER_BAR)
+            for bar_idx in range(start_bar, end_bar + 1):
+                buckets.setdefault(bar_idx, []).append((uid, note))
+            uid += 1
+    return buckets
 
 
 def _first_strongest_early_bass_note(bar_notes: list[NoteEvent], bar_num: int) -> NoteEvent | None:
@@ -335,15 +352,12 @@ def _check_octave_range(
 
 
 def _check_bass_rules(
-    ordered_notes: list[NoteEvent],
+    notes_by_bar: dict[int, list[NoteEvent]],
     harmonies: dict[int, _BarHarmony],
     start_bar: int,
     end_bar: int,
 ) -> list[CriticIssue]:
     issues: list[CriticIssue] = []
-    notes_by_bar: dict[int, list[NoteEvent]] = {}
-    for note in ordered_notes:
-        notes_by_bar.setdefault(_note_bar(note), []).append(note)
 
     for bar_num in range(start_bar, end_bar + 1):
         bar_notes = notes_by_bar.get(bar_num, [])
@@ -352,7 +366,7 @@ def _check_bass_rules(
 
         poly_beats = [
             round(_beat_in_bar(cluster[0], bar_num), 2)
-            for cluster in _group_onset_clusters(bar_notes, 0.05)
+            for cluster in group_onset_clusters(bar_notes, 0.05, lambda item: item.start_beat)
             if len(cluster) > 1
         ]
         if poly_beats:
@@ -430,6 +444,7 @@ def _check_scale_clashes(
 
 def _check_genre_rhythm(
     ordered_notes: list[NoteEvent],
+    notes_by_bar: dict[int, list[NoteEvent]],
     instrument: InstrumentSpec,
     role: str | None,
     genre: GenrePack | None,
@@ -439,9 +454,6 @@ def _check_genre_rhythm(
 
     issues: list[CriticIssue] = []
     if genre.bass_avoid_downbeat and _is_bass_track(instrument, role):
-        notes_by_bar: dict[int, list[NoteEvent]] = {}
-        for note in ordered_notes:
-            notes_by_bar.setdefault(_note_bar(note), []).append(note)
         downbeat_bars = [
             bar_num
             for bar_num, bar_notes in sorted(notes_by_bar.items())
@@ -464,7 +476,7 @@ def _check_genre_rhythm(
     if genre.offbeat_chords_only and (
         role == "chords" or (role is None and instrument.category != "Bass")
     ):
-        onset_groups = _group_onset_clusters(ordered_notes, 0.06)
+        onset_groups = group_onset_clusters(ordered_notes, 0.06, lambda item: item.start_beat)
         chord_groups = [group for group in onset_groups if len(group) >= 2]
         evaluated_groups: list[list[NoteEvent]] = []
         if role == "chords":
@@ -503,7 +515,7 @@ def _prompt_allows_lead_harmony(prompt: str) -> bool:
 
 
 def _check_lead_monophony(
-    ordered_notes: list[NoteEvent],
+    notes_by_bar: dict[int, list[NoteEvent]],
     role: str | None,
     prompt: str,
     start_bar: int,
@@ -512,10 +524,6 @@ def _check_lead_monophony(
     if role not in _LEAD_MONOPHONIC_ROLES or _prompt_allows_lead_harmony(prompt):
         return []
 
-    notes_by_bar: dict[int, list[NoteEvent]] = {}
-    for note in ordered_notes:
-        notes_by_bar.setdefault(_note_bar(note), []).append(note)
-
     issues: list[CriticIssue] = []
     for bar_num in range(start_bar, end_bar + 1):
         bar_notes = notes_by_bar.get(bar_num, [])
@@ -523,7 +531,7 @@ def _check_lead_monophony(
             continue
         poly_beats = [
             round(_beat_in_bar(cluster[0], bar_num), 2)
-            for cluster in _group_onset_clusters(bar_notes, 0.05)
+            for cluster in group_onset_clusters(bar_notes, 0.05, lambda item: item.start_beat)
             if len(cluster) > 1
         ]
         if poly_beats:
@@ -563,21 +571,6 @@ def _tiled_existing_tracks(
     return tiled
 
 
-def _notes_inter_track_clash(
-    midi: int,
-    other_midi: int,
-    harmony: _ChordHarmony,
-) -> bool:
-    if abs(midi - other_midi) in (1, 13):
-        return True
-    if harmony.root_pc is not None:
-        m3_pc = (harmony.root_pc + 3) % 12
-        maj3_pc = (harmony.root_pc + 4) % 12
-        if {midi % 12, other_midi % 12} == {m3_pc, maj3_pc}:
-            return True
-    return False
-
-
 def _find_inter_track_clashes(
     ordered_notes: list[NoteEvent],
     existing_tracks: list[TrackData],
@@ -586,12 +579,10 @@ def _find_inter_track_clashes(
 ) -> dict[int, list[NoteEvent]]:
     if not ordered_notes or not existing_tracks:
         return {}
-    other_notes = [
-        note
-        for _, track_notes in _tiled_existing_tracks(existing_tracks, total_bars)
-        for note in track_notes
-    ]
-    if not other_notes:
+    others_by_bar = _bucket_tracks_by_overlapped_bar(
+        _tiled_existing_tracks(existing_tracks, total_bars)
+    )
+    if not others_by_bar:
         return {}
 
     clashes: dict[int, list[NoteEvent]] = {}
@@ -610,16 +601,24 @@ def _find_inter_track_clashes(
             continue
 
         note_end = note.start_beat + note.duration_beats
+        first_bar = int(note.start_beat // BEATS_PER_BAR)
+        last_bar = int(max(note.start_beat, note_end - 1e-9) // BEATS_PER_BAR)
+        seen_ids: set[int] | None = set() if last_bar > first_bar else None
         overlapping: list[NoteEvent] = []
         has_clash = False
-        for other in other_notes:
-            other_end = other.start_beat + other.duration_beats
-            overlap = min(note_end, other_end) - max(note.start_beat, other.start_beat)
-            if overlap < 0.25 - 1e-9:
-                continue
-            overlapping.append(other)
-            if _notes_inter_track_clash(note.midi, other.midi, harmony):
-                has_clash = True
+        for bar_idx in range(first_bar, last_bar + 1):
+            for other_id, other in others_by_bar.get(bar_idx, ()):
+                if seen_ids is not None:
+                    if other_id in seen_ids:
+                        continue
+                    seen_ids.add(other_id)
+                other_end = other.start_beat + other.duration_beats
+                overlap = min(note_end, other_end) - max(note.start_beat, other.start_beat)
+                if overlap < 0.25 - 1e-9:
+                    continue
+                overlapping.append(other)
+                if notes_inter_track_clash(note.midi, other.midi, harmony.root_pc):
+                    has_clash = True
         if has_clash:
             clashes[idx] = overlapping
     return clashes
@@ -654,7 +653,7 @@ def _check_inter_track_clashes(
 
 def _overlap_stats_against_track(
     notes: list[NoteEvent],
-    other_notes: list[NoteEvent],
+    other_buckets: dict[int, list[tuple[int, NoteEvent]]],
     shift: int = 0,
 ) -> tuple[int, float]:
     if not notes:
@@ -663,12 +662,21 @@ def _overlap_stats_against_track(
     for note in notes:
         shifted_midi = note.midi + shift
         note_end = note.start_beat + note.duration_beats
-        if any(
-            abs(shifted_midi - other.midi) <= 3
-            and note.start_beat < (other.start_beat + other.duration_beats) - 1e-6
-            and other.start_beat < note_end - 1e-6
-            for other in other_notes
-        ):
+        first_bar = int(note.start_beat // BEATS_PER_BAR)
+        last_bar = int(max(note.start_beat, note_end - 1e-9) // BEATS_PER_BAR)
+        matched = False
+        for bar_idx in range(first_bar, last_bar + 1):
+            for _, other in other_buckets.get(bar_idx, ()):
+                if (
+                    abs(shifted_midi - other.midi) <= 3
+                    and note.start_beat < (other.start_beat + other.duration_beats) - 1e-6
+                    and other.start_beat < note_end - 1e-6
+                ):
+                    matched = True
+                    break
+            if matched:
+                break
+        if matched:
             overlap_count += 1
     return overlap_count, overlap_count / len(notes)
 
@@ -691,7 +699,8 @@ def _check_register_overlap(
     for existing, other_notes in _tiled_existing_tracks(
         existing_tracks, total_bars, skip_bass=True
     ):
-        _, ratio = _overlap_stats_against_track(ordered_notes, other_notes)
+        other_buckets = _bucket_notes_by_overlapped_bar(other_notes)
+        _, ratio = _overlap_stats_against_track(ordered_notes, other_buckets)
         pct = round(ratio * 100)
         if ratio > 0.65 and can_promote_crowding:
             hard_issues.append(
@@ -733,23 +742,33 @@ def score_genre_fit(
     genre: GenrePack | None,
     role: MusicalRole | None,
     check_bar_range: tuple[int, int] | None = None,
+    *,
+    _ordered_notes: list[NoteEvent] | None = None,
+    _window: tuple[int, int] | None = None,
 ) -> float:
     """Return normalized [0.0, 1.0] fit of track metrics against the genre/role profile."""
     profile = get_genre_metrics_profile(genre, role)
     if profile is None:
         return 0.5
 
-    start_bar, end_bar, _ = _resolve_bar_window(track, check_bar_range)
-    ordered = sorted(
-        (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
-        key=lambda item: (item.start_beat, item.midi),
+    if _window is not None:
+        start_bar, end_bar = _window
+    else:
+        start_bar, end_bar, _ = _resolve_bar_window(track, check_bar_range)
+    ordered = (
+        _ordered_notes
+        if _ordered_notes is not None
+        else sorted(
+            (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
+            key=lambda item: (item.start_beat, item.midi),
+        )
     )
     if not ordered:
         return 0.0
 
     window_bars = max(1, end_bar - start_bar + 1)
     notes_per_bar = len(ordered) / float(window_bars)
-    clusters = _group_onset_clusters(ordered, 0.05)
+    clusters = group_onset_clusters(ordered, 0.05, lambda item: item.start_beat)
     syncopation = sum(
         1
         for cluster in clusters
@@ -796,14 +815,22 @@ def _check_genre_profile(
     genre: GenrePack | None,
     resolved_role: MusicalRole | None,
     check_bar_range: tuple[int, int] | None,
-) -> list[CriticIssue]:
+    window: tuple[int, int],
+) -> tuple[list[CriticIssue], float | None]:
     if genre is None or resolved_role is None or not ordered_notes:
-        return []
+        return [], None
     if get_genre_metrics_profile(genre, resolved_role) is None:
-        return []
-    fit = score_genre_fit(track, genre, resolved_role, check_bar_range=check_bar_range)
+        return [], None
+    fit = score_genre_fit(
+        track,
+        genre,
+        resolved_role,
+        check_bar_range=check_bar_range,
+        _ordered_notes=ordered_notes,
+        _window=window,
+    )
     if fit >= _GENRE_PROFILE_SOFT_THRESHOLD:
-        return []
+        return [], fit
     return [
         CriticIssue(
             severity="soft",
@@ -815,7 +842,7 @@ def _check_genre_profile(
                 "or note durations to match genre style."
             ),
         )
-    ]
+    ], fit
 
 
 def _check_sparse_bars(
@@ -870,6 +897,92 @@ def _compute_score_and_summary(
     return score, summary
 
 
+def _evaluate_track_core(
+    track: TrackData,
+    settings: LoopSettings,
+    instrument: InstrumentSpec,
+    existing_tracks: list[TrackData],
+    genre: GenrePack | None = None,
+    role: str | None = None,
+    effective_chords: list[str] | None = None,
+    check_bar_range: tuple[int, int] | None = None,
+    prompt: str = "",
+) -> tuple[
+    CriticReport,
+    list[NoteEvent],
+    dict[int, _BarHarmony],
+    tuple[int, int],
+    tuple[int, int],
+    MusicalRole | None,
+    float | None,
+]:
+    start_bar, end_bar, total_bars = _resolve_bar_window(track, check_bar_range)
+    min_midi, max_midi = parse_octave_range(instrument.octave_range)
+    harmonies = _build_bar_harmonies(settings, total_bars, effective_chords)
+    tolerance: ChromaticTolerance = genre.chromatic_tolerance if genre is not None else "moderate"
+    is_bass = _is_bass_track(instrument, role)
+    resolved_role = as_musical_role(role) or infer_role_from_instrument(instrument)
+
+    ordered_notes = sorted(
+        (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
+        key=lambda item: (item.start_beat, item.midi),
+    )
+    notes_by_bar: dict[int, list[NoteEvent]] = {}
+    for note in ordered_notes:
+        notes_by_bar.setdefault(_note_bar(note), []).append(note)
+
+    hard_issues: list[CriticIssue] = []
+    soft_issues: list[CriticIssue] = []
+
+    hard_issues.extend(_check_octave_range(ordered_notes, min_midi, max_midi, instrument))
+    if is_bass:
+        hard_issues.extend(_check_bass_rules(notes_by_bar, harmonies, start_bar, end_bar))
+    hard_issues.extend(_check_lead_monophony(notes_by_bar, role, prompt, start_bar, end_bar))
+
+    scale_hard, scale_soft = _check_scale_clashes(ordered_notes, harmonies, tolerance)
+    hard_issues.extend(scale_hard)
+    soft_issues.extend(scale_soft)
+
+    hard_issues.extend(
+        _check_inter_track_clashes(ordered_notes, existing_tracks, harmonies, total_bars)
+    )
+    hard_issues.extend(_check_genre_rhythm(ordered_notes, notes_by_bar, instrument, role, genre))
+
+    reg_hard, reg_soft = _check_register_overlap(
+        ordered_notes, existing_tracks, total_bars, is_bass, min_midi, max_midi
+    )
+    hard_issues.extend(reg_hard)
+    soft_issues.extend(reg_soft)
+
+    soft_issues.extend(_check_sparse_bars(ordered_notes, start_bar, end_bar))
+    profile_soft, genre_fit = _check_genre_profile(
+        track,
+        ordered_notes,
+        genre,
+        resolved_role,
+        check_bar_range,
+        (start_bar, end_bar),
+    )
+    soft_issues.extend(profile_soft)
+
+    score, summary = _compute_score_and_summary(hard_issues, soft_issues)
+    report = CriticReport(
+        score=score,
+        hard_issues=hard_issues,
+        soft_issues=soft_issues,
+        summary=summary,
+    )
+    return (
+        report,
+        ordered_notes,
+        harmonies,
+        (start_bar, end_bar),
+        (min_midi, max_midi),
+        resolved_role,
+        genre_fit,
+    )
+
+
 def critique_track(
     track: TrackData,
     settings: LoopSettings,
@@ -882,83 +995,73 @@ def critique_track(
     prompt: str = "",
 ) -> CriticReport:
     """Evaluate a track for pitch, chord, range, polyphony, inter-track, and genre issues."""
-    start_bar, end_bar, total_bars = _resolve_bar_window(track, check_bar_range)
-    min_midi, max_midi = parse_octave_range(instrument.octave_range)
-    harmonies = _build_bar_harmonies(settings, total_bars, effective_chords)
-    tolerance: ChromaticTolerance = genre.chromatic_tolerance if genre is not None else "moderate"
-    is_bass = _is_bass_track(instrument, role)
-    resolved_role = _as_musical_role(role) or infer_role_from_instrument(instrument)
-
-    ordered_notes = sorted(
-        (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
-        key=lambda item: (item.start_beat, item.midi),
+    report, *_ = _evaluate_track_core(
+        track=track,
+        settings=settings,
+        instrument=instrument,
+        existing_tracks=existing_tracks,
+        genre=genre,
+        role=role,
+        effective_chords=effective_chords,
+        check_bar_range=check_bar_range,
+        prompt=prompt,
     )
+    return report
 
-    hard_issues: list[CriticIssue] = []
-    soft_issues: list[CriticIssue] = []
 
-    hard_issues.extend(_check_octave_range(ordered_notes, min_midi, max_midi, instrument))
-    if is_bass:
-        hard_issues.extend(_check_bass_rules(ordered_notes, harmonies, start_bar, end_bar))
-    hard_issues.extend(_check_lead_monophony(ordered_notes, role, prompt, start_bar, end_bar))
-
-    scale_hard, scale_soft = _check_scale_clashes(ordered_notes, harmonies, tolerance)
-    hard_issues.extend(scale_hard)
-    soft_issues.extend(scale_soft)
-
-    hard_issues.extend(
-        _check_inter_track_clashes(ordered_notes, existing_tracks, harmonies, total_bars)
+def evaluate_candidate_metrics(
+    track: TrackData,
+    settings: LoopSettings,
+    instrument: InstrumentSpec,
+    existing_tracks: list[TrackData],
+    genre: GenrePack | None = None,
+    role: str | None = None,
+    effective_chords: list[str] | None = None,
+    check_bar_range: tuple[int, int] | None = None,
+    prompt: str = "",
+) -> tuple[CriticReport, float]:
+    """Compute CriticReport and melodic craft score in a single shared pass."""
+    report, ordered_notes, harmonies, window, min_max_midi, resolved_role, genre_fit = (
+        _evaluate_track_core(
+            track=track,
+            settings=settings,
+            instrument=instrument,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=role,
+            effective_chords=effective_chords,
+            check_bar_range=check_bar_range,
+            prompt=prompt,
+        )
     )
-    hard_issues.extend(_check_genre_rhythm(ordered_notes, instrument, role, genre))
-
-    reg_hard, reg_soft = _check_register_overlap(
-        ordered_notes, existing_tracks, total_bars, is_bass, min_midi, max_midi
+    craft = score_melodic_craft(
+        track=track,
+        settings=settings,
+        instrument=instrument,
+        effective_chords=effective_chords,
+        check_bar_range=check_bar_range,
+        genre=genre,
+        role=resolved_role,
+        _ordered_notes=ordered_notes,
+        _harmonies=harmonies,
+        _min_max_midi=min_max_midi,
+        _genre_fit=genre_fit,
+        _window=window,
     )
-    hard_issues.extend(reg_hard)
-    soft_issues.extend(reg_soft)
-
-    soft_issues.extend(_check_sparse_bars(ordered_notes, start_bar, end_bar))
-    soft_issues.extend(
-        _check_genre_profile(track, ordered_notes, genre, resolved_role, check_bar_range)
-    )
-
-    score, summary = _compute_score_and_summary(hard_issues, soft_issues)
-    return CriticReport(
-        score=score,
-        hard_issues=hard_issues,
-        soft_issues=soft_issues,
-        summary=summary,
-    )
+    return report, craft
 
 
-def _shift_into_range_by_octaves(midi: int, min_midi: int, max_midi: int) -> int:
-    if min_midi <= midi <= max_midi:
-        return midi
-    pc = midi % 12
-    candidates = [cand for cand in range(min_midi, max_midi + 1) if cand % 12 == pc]
-    if candidates:
-        return min(candidates, key=lambda cand: (abs(cand - midi), cand))
-    return max(min_midi, min(max_midi, midi))
-
-
-def _nearest_midi_for_pcs(
+def _snap_pcs_or_clamp(
     midi: int,
-    target_pcs: frozenset[int],
+    target_pcs: Collection[int],
     min_midi: int,
     max_midi: int,
-    preferred_pcs: frozenset[int] = frozenset(),
+    preferred_pcs: Collection[int] = (),
 ) -> int:
-    candidates = [cand for cand in range(min_midi, max_midi + 1) if (cand % 12) in target_pcs]
-    if not candidates:
-        return max(min_midi, min(max_midi, midi))
-    return min(
-        candidates,
-        key=lambda cand: (
-            abs(cand - midi),
-            0 if (cand % 12) in preferred_pcs else 1,
-            cand,
-        ),
+    snapped = nearest_midi_for_pcs(
+        midi, target_pcs, min_midi, max_midi, preferred_pcs=preferred_pcs
     )
+    return snapped if snapped is not None else max(min_midi, min(max_midi, midi))
 
 
 def _pick_bass_cluster_winner(
@@ -1044,11 +1147,9 @@ def _clamp_bass_early_chords(
         )
         preferred = frozenset({preferred_pc}) if preferred_pc is not None else harmony.chord_tones
 
-        new_midi = _nearest_midi_for_pcs(anchor_note.midi, preferred, min_midi, max_midi)
+        new_midi = _snap_pcs_or_clamp(anchor_note.midi, preferred, min_midi, max_midi)
         if (new_midi % 12) not in harmony.chord_tones:
-            new_midi = _nearest_midi_for_pcs(
-                anchor_note.midi, harmony.chord_tones, min_midi, max_midi
-            )
+            new_midi = _snap_pcs_or_clamp(anchor_note.midi, harmony.chord_tones, min_midi, max_midi)
 
         if new_midi != anchor_note.midi:
             working[anchor_pos] = (
@@ -1096,28 +1197,19 @@ def _nearest_non_clashing_midi(
     min_midi: int,
     max_midi: int,
 ) -> int:
-    for pool in (harmony.chord_tones, harmony.allowed_pcs):
-        if not pool:
-            continue
-        candidates = [
-            cand
-            for cand in range(min_midi, max_midi + 1)
-            if (cand % 12) in pool
-            and not any(
-                _notes_inter_track_clash(cand, other.midi, harmony) for other in overlapping_others
-            )
-        ]
-        if candidates:
-            return min(
-                candidates,
-                key=lambda cand: (
-                    abs(cand - midi),
-                    0 if (cand % 12) in harmony.chord_tones else 1,
-                    cand,
-                ),
-            )
+    replacement = nearest_non_clashing_midi(
+        midi,
+        harmony.chord_tones,
+        harmony.allowed_pcs,
+        overlapping_others,
+        harmony.root_pc,
+        min_midi,
+        max_midi,
+    )
+    if replacement is not None:
+        return replacement
     fallback_pool = harmony.chord_tones or harmony.allowed_pcs
-    return _nearest_midi_for_pcs(midi, fallback_pool, min_midi, max_midi)
+    return _snap_pcs_or_clamp(midi, fallback_pool, min_midi, max_midi)
 
 
 def _clamp_register_crowding(
@@ -1135,10 +1227,13 @@ def _clamp_register_crowding(
     if not non_bass_existing:
         return
 
+    other_bucket_list = [
+        _bucket_notes_by_overlapped_bar(other_notes) for _, other_notes in non_bass_existing
+    ]
     notes = [note for _, note in working]
     base_stats = [
-        _overlap_stats_against_track(notes, other_notes, shift=0)
-        for _, other_notes in non_bass_existing
+        _overlap_stats_against_track(notes, other_buckets, shift=0)
+        for other_buckets in other_bucket_list
     ]
     current_max_ratio = max(ratio for _, ratio in base_stats)
     if current_max_ratio <= 0.65:
@@ -1152,8 +1247,8 @@ def _clamp_register_crowding(
         if not all(min_midi <= note.midi + delta <= max_midi for note in notes):
             continue
         shifted_stats = [
-            _overlap_stats_against_track(notes, other_notes, shift=delta)
-            for _, other_notes in non_bass_existing
+            _overlap_stats_against_track(notes, other_buckets, shift=delta)
+            for other_buckets in other_bucket_list
         ]
         new_max_ratio = max(ratio for _, ratio in shifted_stats)
         new_total_overlap = sum(count for count, _ in shifted_stats)
@@ -1224,7 +1319,7 @@ def clamp_track_violations(
 
     # 1. Shift out-of-range notes by whole octaves into [min_midi, max_midi].
     for pos, (orig_idx, note) in enumerate(working):
-        shifted = _shift_into_range_by_octaves(note.midi, min_midi, max_midi)
+        shifted = clamp_midi_by_octave(note.midi, min_midi, max_midi)
         if shifted != note.midi:
             working[pos] = (
                 orig_idx,
@@ -1254,7 +1349,7 @@ def clamp_track_violations(
         orig_idx, note = working[pos]
         bar_num = _note_bar(note)
         harmony = _harmony_at(harmonies, bar_num, _beat_in_bar(note, bar_num))
-        snapped = _nearest_midi_for_pcs(
+        snapped = _snap_pcs_or_clamp(
             note.midi,
             harmony.allowed_pcs,
             min_midi,
@@ -1489,18 +1584,38 @@ def score_melodic_craft(
     check_bar_range: tuple[int, int] | None = None,
     genre: GenrePack | None = None,
     role: MusicalRole | None = None,
+    *,
+    _ordered_notes: list[NoteEvent] | None = None,
+    _harmonies: dict[int, _BarHarmony] | None = None,
+    _min_max_midi: tuple[int, int] | None = None,
+    _genre_fit: float | None = None,
+    _window: tuple[int, int] | None = None,
 ) -> float:
     """Return normalized [0.0, 1.0] melodic craft score for Best-of-N tie-breaking."""
-    start_bar, end_bar, total_bars = _resolve_bar_window(track, check_bar_range)
-    ordered = sorted(
-        (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
-        key=lambda item: (item.start_beat, item.midi),
+    if _window is not None:
+        start_bar, end_bar = _window
+        total_bars = 8 if max(track.bars, end_bar) > 4 else 4
+    else:
+        start_bar, end_bar, total_bars = _resolve_bar_window(track, check_bar_range)
+    ordered = (
+        _ordered_notes
+        if _ordered_notes is not None
+        else sorted(
+            (note for note in track.notes if start_bar <= _note_bar(note) <= end_bar),
+            key=lambda item: (item.start_beat, item.midi),
+        )
     )
     if not ordered:
         return 0.0
 
-    min_midi, max_midi = parse_octave_range(instrument.octave_range)
-    harmonies = _build_bar_harmonies(settings, total_bars, effective_chords)
+    min_midi, max_midi = (
+        _min_max_midi if _min_max_midi is not None else parse_octave_range(instrument.octave_range)
+    )
+    harmonies = (
+        _harmonies
+        if _harmonies is not None
+        else _build_bar_harmonies(settings, total_bars, effective_chords)
+    )
 
     motif = _score_motif_coherence(ordered, start_bar, end_bar)
     contour = _score_melody_contour(ordered)
@@ -1511,7 +1626,18 @@ def score_melodic_craft(
     vel_spread = max(velocities) - min(velocities)
     velocity_expr = min(1.0, vel_spread / 16.0)
     resolved_role = role or infer_role_from_instrument(instrument)
-    genre_fit = score_genre_fit(track, genre, resolved_role, check_bar_range=check_bar_range)
+    genre_fit = (
+        _genre_fit
+        if _genre_fit is not None
+        else score_genre_fit(
+            track,
+            genre,
+            resolved_role,
+            check_bar_range=check_bar_range,
+            _ordered_notes=ordered,
+            _window=(start_bar, end_bar),
+        )
+    )
     in_range_ratio = sum(1 for note in ordered if min_midi <= note.midi <= max_midi) / len(ordered)
     expr_and_genre = (0.50 * velocity_expr + 0.50 * genre_fit) * in_range_ratio
 

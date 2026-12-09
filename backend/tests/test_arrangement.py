@@ -1,5 +1,7 @@
 """Tests for arrangement occupancy analysis and prompt formatting."""
 
+from helpers import make_note as _note
+
 from bar1_backend.arrangement import (
     ArrangementContext,
     TrackOccupancy,
@@ -10,18 +12,6 @@ from bar1_backend.catalog import INSTRUMENTS_BY_ID
 from bar1_backend.genres import get_genre
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 from bar1_backend.theory import midi_to_pitch
-
-
-def _note(
-    midi: int, start_beat: float, duration_beats: float = 1.0, velocity: int = 80
-) -> NoteEvent:
-    return NoteEvent(
-        midi=midi,
-        pitch=midi_to_pitch(midi),
-        start_beat=start_beat,
-        duration_beats=duration_beats,
-        velocity=velocity,
-    )
 
 
 def _chord_track_c3_e4(
@@ -173,8 +163,6 @@ def test_analyze_arrangement_excludes_bass_from_non_bass_range_and_handles_tilin
     assert occ.active_quarter_slots == (0.0, 2.0)
     # 2 notes per 4-bar source tiled across 8 bars -> 4 notes total -> 0.5 notes/bar
     assert occ.notes_per_bar == 0.5
-    assert ctx.bar_active_pcs[1] == frozenset({0, 7})
-    assert ctx.bar_active_pcs[5] == frozenset({0, 7})
 
 
 def test_analyze_arrangement_muted_tracks_and_chords_shift_below() -> None:

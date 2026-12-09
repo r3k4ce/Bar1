@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -13,12 +14,13 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from bar1_backend.catalog import LoopBars
+from bar1_backend.catalog import KEY_ROOTS, LoopBars
 from bar1_backend.schemas import (
     LoopSettings,
     SavedArrangement,
     SavedArrangementSummary,
     TrackData,
+    sanitize_arrangement_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -99,15 +101,72 @@ class ArrangementLibrary:
                 tmp_path.unlink(missing_ok=True)
             raise
 
+    def _read_summary(self, path: Path) -> SavedArrangementSummary | None:
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Arrangement payload must be a JSON object.")
+            settings_raw = data.get("settings")
+            tracks_raw = data.get("tracks")
+            if not isinstance(settings_raw, dict) or not isinstance(tracks_raw, list):
+                raise ValueError("Arrangement JSON is missing valid settings or tracks.")
+
+            key_root = settings_raw.get("key_root", "A")
+            if key_root not in KEY_ROOTS:
+                raise ValueError(f"Unsupported key_root {key_root!r}")
+
+            settings_bars = settings_raw.get("bars", 4)
+            master_bars: LoopBars = 8 if settings_bars == 8 else 4
+            if master_bars != 8:
+                for track in tracks_raw:
+                    if not isinstance(track, dict):
+                        raise ValueError("Track entry must be a JSON object.")
+                    track_bars = track.get("bars")
+                    if track_bars == 8:
+                        master_bars = 8
+                        break
+                    if track_bars is None:
+                        raw_notes = track.get("notes")
+                        if isinstance(raw_notes, list) and any(
+                            isinstance(n, dict)
+                            and isinstance(n.get("start_beat"), (int, float))
+                            and float(n["start_beat"]) >= 16.0
+                            for n in raw_notes
+                        ):
+                            master_bars = 8
+                            break
+
+            genre_val = settings_raw.get("genre", "auto")
+            genre = genre_val.strip() or "auto" if isinstance(genre_val, str) else "auto"
+            return SavedArrangementSummary.model_validate(
+                {
+                    "id": data["id"],
+                    "name": data["name"],
+                    "created_at": data["created_at"],
+                    "updated_at": data["updated_at"],
+                    "key_root": key_root,
+                    "key_mode": settings_raw.get("key_mode", "minor"),
+                    "bpm": settings_raw.get("bpm", 110),
+                    "bars": master_bars,
+                    "genre": genre,
+                    "track_count": len(tracks_raw),
+                }
+            )
+        except (OSError, ValidationError, ValueError, TypeError, KeyError) as exc:
+            logger.warning("Skipping unreadable arrangement file %s: %s", path.name, exc)
+            return None
+
     def list_arrangements(self) -> list[SavedArrangementSummary]:
         """Return summaries for all readable arrangements sorted newest-updated first."""
         if not self._storage_dir.exists():
             return []
         summaries: list[SavedArrangementSummary] = []
         for path in self._storage_dir.glob("*.json"):
-            arrangement = self._read_file(path)
-            if arrangement is not None:
-                summaries.append(_to_summary(arrangement))
+            summary = self._read_summary(path)
+            if summary is not None:
+                summaries.append(summary)
         summaries.sort(key=lambda item: item.updated_at, reverse=True)
         return summaries
 
@@ -127,13 +186,11 @@ class ArrangementLibrary:
         drum_volume: float = 0.75,
     ) -> SavedArrangement:
         """Persist a brand-new saved arrangement and return it."""
-        clean_name = name.strip()
-        if not clean_name:
-            raise ValueError("Arrangement name cannot be blank.")
+        clean_name = sanitize_arrangement_name(name, truncate=True)
         now = _utc_now_iso()
         arrangement = SavedArrangement(
             id=f"arr-{uuid.uuid4().hex[:12]}",
-            name=clean_name[:120],
+            name=clean_name,
             created_at=now,
             updated_at=now,
             settings=settings,
@@ -161,12 +218,10 @@ class ArrangementLibrary:
         existing = self.get_arrangement(arrangement_id)
         if existing is None:
             return None
-        clean_name = name.strip()
-        if not clean_name:
-            raise ValueError("Arrangement name cannot be blank.")
+        clean_name = sanitize_arrangement_name(name, truncate=True)
         updated = existing.model_copy(
             update={
-                "name": clean_name[:120],
+                "name": clean_name,
                 "updated_at": _utc_now_iso(),
                 "settings": settings,
                 "tracks": tracks,
@@ -188,12 +243,10 @@ class ArrangementLibrary:
         existing = self.get_arrangement(arrangement_id)
         if existing is None:
             return None
-        clean_name = name.strip()
-        if not clean_name:
-            raise ValueError("Arrangement name cannot be blank.")
+        clean_name = sanitize_arrangement_name(name, truncate=True)
         renamed = existing.model_copy(
             update={
-                "name": clean_name[:120],
+                "name": clean_name,
                 "updated_at": _utc_now_iso(),
             }
         )

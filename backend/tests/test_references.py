@@ -1,8 +1,10 @@
 import io
 import json
+from pathlib import Path
 
 import mido
 import pytest
+from helpers import make_test_midi
 
 from bar1_backend.catalog import GENRE_IDS, INSTRUMENTS, KeyMode
 from bar1_backend.critic import critique_track
@@ -15,25 +17,12 @@ from bar1_backend.references import (
     parse_midi_reference_bytes,
 )
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
-from bar1_backend.theory import pitch_to_midi, tile_notes_to_bars
-
-
-def _make_test_midi(key: str = "D", notes: list[tuple[int, int, int]] | None = None) -> bytes:
-    mid = mido.MidiFile(type=1, ticks_per_beat=480)
-    meta = mido.MidiTrack()
-    meta.append(mido.MetaMessage("key_signature", key=key, time=0))
-    meta.append(mido.MetaMessage("end_of_track", time=0))
-    mid.tracks.append(meta)
-
-    tr = mido.MidiTrack()
-    for pitch, start_tick, dur_tick in notes or [(62, 0, 240), (66, 240, 240)]:
-        tr.append(mido.Message("note_on", note=pitch, velocity=85, channel=0, time=start_tick))
-        tr.append(mido.Message("note_off", note=pitch, velocity=0, channel=0, time=dur_tick))
-    tr.append(mido.MetaMessage("end_of_track", time=0))
-    mid.tracks.append(tr)
-    buf = io.BytesIO()
-    mid.save(file=buf)
-    return buf.getvalue()
+from bar1_backend.theory import (
+    pitch_to_midi,
+    root_semitone,
+    tile_notes_to_bars,
+    transpose_bar_notes,
+)
 
 
 def _make_poly_midi(
@@ -79,7 +68,7 @@ def _make_poly_midi(
 
 
 def test_parse_midi_reference_bytes_and_errors() -> None:
-    raw = _make_test_midi(key="Dm", notes=[(62, 0, 240), (65, 240, 240)])
+    raw = make_test_midi(key="Dm", notes=[(62, 0, 240), (65, 240, 240)])
     bars, root, count = parse_midi_reference_bytes(raw)
     assert root == "D"
     assert count == 2
@@ -88,19 +77,15 @@ def test_parse_midi_reference_bytes_and_errors() -> None:
     with pytest.raises(ValueError, match="Could not parse"):
         parse_midi_reference_bytes(b"not-a-midi")
 
-    empty_raw = _make_test_midi(key="C", notes=[])
-    mid = mido.MidiFile(type=1, ticks_per_beat=480)
-    tr = mido.MidiTrack([mido.MetaMessage("end_of_track", time=0)])
-    mid.tracks.append(tr)
-    buf = io.BytesIO()
-    mid.save(file=buf)
-    assert empty_raw
+    empty_raw = make_test_midi(key="C", notes=[])
     with pytest.raises(ValueError, match="no pitched notes"):
-        parse_midi_reference_bytes(buf.getvalue())
+        parse_midi_reference_bytes(empty_raw)
 
 
-def test_reference_library_52_starters_and_protected_builtins(tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+def test_reference_library_52_starters_and_protected_builtins(
+    ref_library: ReferenceLibrary,
+) -> None:
+    lib = ref_library
     starters = [c for c in lib.list_references() if c.source == "builtin"]
     assert len(starters) == 52
 
@@ -117,7 +102,7 @@ def test_reference_library_52_starters_and_protected_builtins(tmp_path) -> None:
     assert lib.delete_uploaded_reference("builtin-lofi-chords") is False
     assert lib.delete_uploaded_reference("builtin-classic-trance-arp") is False
 
-    raw = _make_test_midi(key="D", notes=[(62, 0, 480), (66, 480, 480)])
+    raw = make_test_midi(key="D", notes=[(62, 0, 480), (66, 480, 480)])
     uploaded = lib.save_uploaded_reference(
         "groove.mid", raw, genre_id="funk", custom_name="My Funk"
     )
@@ -141,8 +126,10 @@ def test_reference_library_52_starters_and_protected_builtins(tmp_path) -> None:
         lib.save_uploaded_reference("bad.txt", raw)
 
 
-def test_legacy_starter_aliases_retrieve_transposed_context(tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+def test_legacy_starter_aliases_retrieve_transposed_context(
+    ref_library: ReferenceLibrary,
+) -> None:
+    lib = ref_library
     assert len(LEGACY_STARTER_ALIASES) == 7
     clips_by_id = {c.id: c for c in lib.list_references()}
 
@@ -233,8 +220,10 @@ def test_detect_midi_role_and_mode() -> None:
     assert detect_midi_role_and_mode(melody_major_raw) == ("melody", "major")
 
 
-def test_upload_auto_tags_role_and_honors_override_and_legacy_index(tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+def test_upload_auto_tags_role_and_honors_override_and_legacy_index(
+    ref_library: ReferenceLibrary, tmp_path
+) -> None:
+    lib = ref_library
 
     legacy_raw = _make_poly_midi(key="C", events=[(60, 0.0, 1.0), (64, 0.0, 1.0), (67, 0.0, 1.0)])
     (tmp_path / "uploads").mkdir(parents=True, exist_ok=True)
@@ -285,8 +274,10 @@ def test_upload_auto_tags_role_and_honors_override_and_legacy_index(tmp_path) ->
         lib.save_uploaded_reference("bad_role.mid", bass_raw, genre_id="funk", role="invalid")  # type: ignore[arg-type]
 
 
-def test_role_safe_auto_retrieval_never_leaks_mismatched_role(tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+def test_role_safe_auto_retrieval_never_leaks_mismatched_role(
+    ref_library: ReferenceLibrary,
+) -> None:
+    lib = ref_library
 
     bass_name, bass_json = lib.retrieve_reference_context(
         genre_id="classic_trance",
@@ -626,8 +617,10 @@ def test_extract_midi_notes_selects_primary_pitched_track_on_multitrack_upload()
     assert all(pitch_to_midi(str(p)) < 80 for p in all_pitches)
 
 
-def test_retrieve_reference_context_diversifies_across_multiple_matching_clips(tmp_path) -> None:
-    lib = ReferenceLibrary(builtin_dir=tmp_path / "builtin", uploads_dir=tmp_path / "uploads")
+def test_retrieve_reference_context_diversifies_across_multiple_matching_clips(
+    ref_library: ReferenceLibrary,
+) -> None:
+    lib = ref_library
 
     sparse_chords = _make_poly_midi(
         key="Cm",
@@ -710,3 +703,29 @@ def test_retrieve_reference_context_diversifies_across_multiple_matching_clips(t
         for idx in range(12)
     }
     assert picks == {"Funk Chords A", "Funk Chords B"}
+
+
+def test_all_52_builtin_starters_match_disk_midi_transposition(
+    builtin_ref_dir: Path,
+    ref_library: ReferenceLibrary,
+) -> None:
+    assert len(STARTER_SPECS) == 52
+    for spec in STARTER_SPECS:
+        raw_bytes = (builtin_ref_dir / f"{spec.id}.mid").read_bytes()
+        expected_bars, expected_root, _ = parse_midi_reference_bytes(raw_bytes)
+        semitones = root_semitone("D") - root_semitone(expected_root)
+        if semitones > 6:
+            semitones -= 12
+        elif semitones < -6:
+            semitones += 12
+        expected_json = json.dumps(
+            transpose_bar_notes(expected_bars, semitones), separators=(",", ":")
+        )
+        name, actual_json = ref_library.retrieve_reference_context(
+            genre_id=spec.genre_id,
+            reference_id=spec.id,
+            target_key_root="D",
+            role=spec.role,
+        )
+        assert name == spec.name
+        assert actual_json == expected_json

@@ -41,7 +41,6 @@ class TrackOccupancy:
     is_bass: bool
     min_midi: int
     max_midi: int
-    median_midi: float
     notes_per_bar: float
     active_quarter_slots: tuple[float, ...]
 
@@ -56,7 +55,6 @@ class ArrangementContext:
     open_pockets: tuple[float, ...]
     target_low_midi: int
     target_high_midi: int
-    bar_active_pcs: dict[int, frozenset[int]]
 
 
 def _select_active_tracks(existing_tracks: list[TrackData]) -> list[TrackData]:
@@ -209,7 +207,6 @@ def analyze_arrangement(
     active_tracks = _select_active_tracks(existing_tracks)
 
     slot_counts: dict[float, int] = dict.fromkeys(_EIGHTH_SLOTS, 0)
-    raw_bar_pcs: dict[int, set[int]] = {}
     occupancies: list[TrackOccupancy] = []
     non_bass_lows: list[int] = []
     non_bass_highs: list[int] = []
@@ -233,8 +230,6 @@ def analyze_arrangement(
             if (onset_cluster, slot) not in seen_onsets:
                 seen_onsets.add((onset_cluster, slot))
                 slot_counts[slot] += 1
-            bar_num = min(resolved_bars, max(1, int(note.start_beat // BEATS_PER_BAR) + 1))
-            raw_bar_pcs.setdefault(bar_num, set()).add(note.midi % 12)
 
         occupancies.append(
             TrackOccupancy(
@@ -243,7 +238,6 @@ def analyze_arrangement(
                 is_bass=is_bass,
                 min_midi=min_midi,
                 max_midi=max_midi,
-                median_midi=median_midi,
                 notes_per_bar=round(len(notes) / resolved_bars, 2),
                 active_quarter_slots=tuple(sorted(track_slots)),
             )
@@ -262,9 +256,6 @@ def analyze_arrangement(
         role=role,
         occupied_non_bass_range=occupied_non_bass_range,
     )
-    bar_active_pcs = {
-        bar_num: frozenset(pcs) for bar_num, pcs in sorted(raw_bar_pcs.items()) if pcs
-    }
     return ArrangementContext(
         loop_bars=resolved_bars,
         track_occupancies=tuple(occupancies),
@@ -272,7 +263,6 @@ def analyze_arrangement(
         open_pockets=open_pockets,
         target_low_midi=target_low_midi,
         target_high_midi=target_high_midi,
-        bar_active_pcs=bar_active_pcs,
     )
 
 

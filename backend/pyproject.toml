@@ -1,8 +1,7 @@
 [project]
 name = "bar1-backend"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
+description = "FastAPI backend and symbolic/AI MIDI composition engine for Bar1."
 authors = [
     { name = "adrian", email = "44225495+r3k4ce@users.noreply.github.com" }
 ]
@@ -16,9 +15,6 @@ dependencies = [
     "python-multipart>=0.0.34",
     "uvicorn==0.54.0",
 ]
-
-[project.scripts]
-bar1-backend = "bar1_backend:main"
 
 [build-system]
 requires = ["uv_build>=0.13.3,<0.14.0"]

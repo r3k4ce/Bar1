@@ -1,17 +1,17 @@
 import httpx
 import pytest
+from helpers import make_note, make_track, mock_jev_client
 
 from bar1_backend.jev import JevClient, JevConfig
-from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
+from bar1_backend.schemas import LoopSettings, TrackData
 
 
 def _track() -> TrackData:
-    return TrackData(
-        id="t1",
+    return make_track(
+        [make_note(45, 0.0, 1.0, 85)],
         name="Bass",
         instrument_id="electric_bass_finger",
         musical_summary="Root pulse",
-        notes=[NoteEvent(midi=45, pitch="A2", start_beat=0.0, duration_beats=1.0, velocity=85)],
     )
 
 
@@ -32,11 +32,7 @@ async def test_jev_plan_track_intent_success() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        jev = JevClient(
-            config=JevConfig(api_key="sk-test", enabled=True),
-            http_client=client,
-        )
+    async with mock_jev_client(handler) as jev:
         result = await jev.plan_track_intent(
             settings=LoopSettings(key_root="A", key_mode="minor", bpm=120),
             prompt="driving electronic sub bass",
@@ -71,8 +67,7 @@ async def test_jev_classify_refinement_deterministic_and_creative() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_det)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_det) as jev:
         decision = await jev.classify_refinement(_track(), "drop it an octave")
 
     assert decision is not None
@@ -90,8 +85,7 @@ async def test_jev_classify_refinement_deterministic_and_creative() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_low_conf)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_low_conf) as jev:
         low = await jev.classify_refinement(_track(), "make bars 5-8 gentler and sparser")
 
     assert low is not None
@@ -111,8 +105,7 @@ async def test_jev_fails_open_when_disabled_or_http_errors() -> None:
     def error_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="upstream down")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(error_handler)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test", enabled=True), http_client=client)
+    async with mock_jev_client(error_handler) as jev:
         assert await jev.classify_refinement(_track(), "softer") is None
 
 
@@ -139,8 +132,7 @@ async def test_jev_plan_chord_assist_routes_curated_transform_and_llm() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_curated)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_curated) as jev:
         decision = await jev.plan_chord_assist(
             settings=LoopSettings(genre="lofi_neosoul", key_root="A", key_mode="minor"),
             prompt="warm bittersweet late night lo-fi",
@@ -154,8 +146,7 @@ async def test_jev_plan_chord_assist_routes_curated_transform_and_llm() -> None:
     assert decision.preset_id == lofi_presets[0].id
 
     # Locked bars disallow pick_curated -> escalates to llm_compose
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_curated)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_curated) as jev:
         locked = await jev.plan_chord_assist(
             settings=LoopSettings(genre="lofi_neosoul", chords=["Am9", "Fmaj7", "Dm9", "E7"]),
             prompt="warm bittersweet late night lo-fi",
@@ -190,8 +181,7 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_tx)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_tx) as jev:
         decision = await jev.plan_chord_assist(
             settings=LoopSettings(
                 genre="lofi_neosoul",
@@ -210,8 +200,7 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
     assert decision.genre_id == "lofi_neosoul"
 
     # Empty current_chords disallows deterministic_transform -> llm_compose
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_tx)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_tx) as jev:
         empty_chords = await jev.plan_chord_assist(
             settings=LoopSettings(genre="lofi_neosoul", bars=4, chords=[]),
             prompt="make the chords lusher with 9ths",
@@ -243,8 +232,7 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_low_tx)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_low_tx) as jev:
         low_tx = await jev.plan_chord_assist(
             settings=LoopSettings(genre="lofi_neosoul", bars=4, chords=["Am", "F", "Dm", "E"]),
             prompt="spicier maybe",
@@ -268,8 +256,7 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler_low_curated)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler_low_curated) as jev:
         low_curated = await jev.plan_chord_assist(
             settings=LoopSettings(genre="lofi_neosoul", bars=4),
             prompt="something unusual",
@@ -288,7 +275,7 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
         {"type": "choice", "choice": "add_extensions", "confidence": 0.65},
     )
 
-    def make_bad_tx_handler(tx_ans: dict[str, object]) -> httpx.MockTransport:
+    def make_bad_tx_handler(tx_ans: dict[str, object]):
         def handler(_request: httpx.Request) -> httpx.Response:
             return httpx.Response(
                 200,
@@ -304,11 +291,10 @@ async def test_jev_plan_chord_assist_deterministic_transform_and_thresholds() ->
                 },
             )
 
-        return httpx.MockTransport(handler)
+        return handler
 
     for bad_tx_answer in bad_tx_answers:
-        async with httpx.AsyncClient(transport=make_bad_tx_handler(bad_tx_answer)) as client:
-            jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+        async with mock_jev_client(make_bad_tx_handler(bad_tx_answer)) as jev:
             escalated = await jev.plan_chord_assist(
                 settings=LoopSettings(genre="lofi_neosoul", bars=4, chords=["Am", "F", "Dm", "E"]),
                 prompt="make the chords lusher",
@@ -359,8 +345,7 @@ async def test_jev_auto_genre_and_pick_chord_preset() -> None:
             },
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        jev = JevClient(config=JevConfig(api_key="sk-test"), http_client=client)
+    async with mock_jev_client(handler) as jev:
         decision = await jev.plan_chord_assist(
             settings=LoopSettings(genre="auto", key_root="F", key_mode="minor", bpm=122),
             prompt="warm soulful club chords",

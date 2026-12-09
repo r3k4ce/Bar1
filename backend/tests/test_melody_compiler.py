@@ -5,6 +5,7 @@ from __future__ import annotations
 from itertools import pairwise
 
 import pytest
+from helpers import make_note as _note
 
 from bar1_backend.arrangement import ArrangementContext, analyze_arrangement
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
@@ -17,19 +18,7 @@ from bar1_backend.melody_compiler import (
     parse_melody_blueprint,
 )
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
-from bar1_backend.theory import midi_to_pitch, parse_octave_range
-
-
-def _note(
-    midi: int, start_beat: float, duration_beats: float = 1.0, velocity: int = 80
-) -> NoteEvent:
-    return NoteEvent(
-        midi=midi,
-        pitch=midi_to_pitch(midi),
-        start_beat=start_beat,
-        duration_beats=duration_beats,
-        velocity=velocity,
-    )
+from bar1_backend.theory import parse_octave_range
 
 
 def _assert_strictly_monophonic(notes: list[NoteEvent]) -> None:
@@ -599,7 +588,6 @@ def test_low_register_melody_never_slides_into_occupied_chord_band() -> None:
         open_pockets=(0.5, 2.5),
         target_low_midi=67,
         target_high_midi=79,
-        bar_active_pcs={},
     )
     blueprint = MelodyBlueprint(
         register="low",

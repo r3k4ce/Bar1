@@ -1,17 +1,13 @@
-import time
+from helpers import make_note, make_track
 
-from bar1_backend.catalog import INSTRUMENTS_BY_ID, KeyMode
+from bar1_backend.catalog import INSTRUMENTS_BY_ID
 from bar1_backend.critic import (
-    CLAMPABLE_CATEGORIES,
-    CriticIssue,
-    CriticReport,
     clamp_track_violations,
     critique_track,
-    infer_role_from_instrument,
     score_genre_fit,
     score_melodic_craft,
 )
-from bar1_backend.genres import GENRES, get_genre
+from bar1_backend.genres import get_genre
 from bar1_backend.reference_starters import STARTER_SPECS
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
 from bar1_backend.theory import midi_to_pitch, parse_octave_range, pitch_to_midi, tile_notes_to_bars
@@ -23,13 +19,7 @@ def _note(
     duration_beats: float = 0.5,
     velocity: int = 84,
 ) -> NoteEvent:
-    return NoteEvent(
-        midi=pitch_to_midi(pitch),
-        pitch=pitch,
-        start_beat=start_beat,
-        duration_beats=duration_beats,
-        velocity=velocity,
-    )
+    return make_note(pitch, start_beat, duration_beats=duration_beats, velocity=velocity)
 
 
 def _track(
@@ -39,67 +29,13 @@ def _track(
     track_id: str = "t1",
     name: str = "Test Track",
 ) -> TrackData:
-    return TrackData(
-        id=track_id,
+    return make_track(
+        notes,
+        track_id=track_id,
         name=name,
         instrument_id=instrument_id,
-        notes=notes,
         bars=bars,  # type: ignore[arg-type]
     )
-
-
-def _few_shot_track(
-    bars_dict: dict[str, list[list[str | float | int]]],
-    instrument_id: str,
-    name: str,
-) -> TrackData:
-    notes: list[NoteEvent] = []
-    # Tile 2-bar few-shot examples across 4 bars so bar coverage and cross-bar checks apply cleanly.
-    for cycle in range(2):
-        bar_offset = cycle * 8.0
-        for bar_key, tuples in bars_dict.items():
-            bar_idx = int(bar_key) - 1
-            for raw_pitch, beat_in_bar, dur, vel in tuples:
-                pitch = str(raw_pitch)
-                notes.append(
-                    NoteEvent(
-                        midi=pitch_to_midi(pitch),
-                        pitch=pitch,
-                        start_beat=round(bar_offset + bar_idx * 4.0 + float(beat_in_bar), 4),
-                        duration_beats=float(dur),
-                        velocity=int(vel),
-                    )
-                )
-    notes.sort(key=lambda item: (item.start_beat, item.midi))
-    return _track(notes, instrument_id=instrument_id, bars=4, name=name)
-
-
-def test_constants_types_and_infer_role_from_instrument() -> None:
-    assert (
-        frozenset(
-            {
-                "octave_range",
-                "bass_polyphony",
-                "lead_polyphony",
-                "scale_clash",
-                "chord_clash",
-                "inter_track_clash",
-                "register_crowding",
-            }
-        )
-        == CLAMPABLE_CATEGORIES
-    )
-    issue = CriticIssue(severity="hard", bar=1, category="octave_range", message="out of range")
-    report = CriticReport(score=0.7, hard_issues=[issue], soft_issues=[], summary="Bar 1 issue")
-    assert report.score == 0.7
-    assert report.hard_issues == [issue]
-
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_bass_finger"]) == "bass"
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["synth_bass_1"]) == "bass"
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["pad_2_warm"]) == "pad"
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["lead_2_sawtooth"]) == "melody"
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_piano_1"]) is None
-    assert infer_role_from_instrument(INSTRUMENTS_BY_ID["electric_guitar_clean"]) is None
 
 
 def test_octave_range_flags_out_of_range_and_clamps_by_octaves() -> None:
@@ -689,55 +625,6 @@ def test_clamp_deduplicates_snapped_collisions_and_sorts() -> None:
     assert clamped.notes == sorted(clamped.notes, key=lambda n: (n.start_beat, n.midi))
 
 
-def test_all_13_genres_few_shot_calibration_zero_hard_issues_and_latency() -> None:
-    assert len(GENRES) == 13
-    # deep_house's bar-2 few-shot uses Fm (Ab), which matches its second recommended mode ("minor").
-    mode_overrides: dict[str, KeyMode] = {"deep_house": "minor"}
-    chords_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
-    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
-
-    evaluations = 0
-    started = time.perf_counter()
-
-    for genre in GENRES:
-        key_mode = mode_overrides.get(genre.id, genre.recommended_modes[0])
-        settings = LoopSettings(key_root="C", key_mode=key_mode, bars=4, genre=genre.id)
-        bass_inst = (
-            INSTRUMENTS_BY_ID["synth_bass_1"]
-            if genre.id == "trap_dark_rnb"
-            else INSTRUMENTS_BY_ID["electric_bass_finger"]
-        )
-
-        chords_track = _few_shot_track(genre.few_shot_c_bars["chords"], chords_inst.id, "Chords")
-        bass_track = _few_shot_track(genre.few_shot_c_bars["bass"], bass_inst.id, "Bass")
-        melody_track = _few_shot_track(genre.few_shot_c_bars["melody"], lead_inst.id, "Melody")
-
-        for track, inst, role_opt in (
-            (chords_track, chords_inst, "chords"),
-            (chords_track, chords_inst, None),
-            (bass_track, bass_inst, "bass"),
-            (melody_track, lead_inst, "melody"),
-            (melody_track, lead_inst, None),
-        ):
-            report = critique_track(
-                track,
-                settings,
-                inst,
-                existing_tracks=[],
-                genre=genre,
-                role=role_opt,
-            )
-            evaluations += 1
-            assert report.hard_issues == [], (
-                f"{genre.id} ({key_mode}, inst={inst.id}, role={role_opt}) had hard issues: "
-                f"{report.hard_issues}"
-            )
-
-    elapsed = time.perf_counter() - started
-    avg_ms = (elapsed / evaluations) * 1000.0
-    assert avg_ms < 5.0, f"Average critic evaluation took {avg_ms:.3f} ms (limit: 5.0 ms)"
-
-
 def test_edge_cases_empty_tracks_slash_chords_polyphony_tiers_and_extreme_score() -> None:
     bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
     lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
@@ -1274,3 +1161,26 @@ def test_bundled_starter_clips_score_well_on_genre_fit() -> None:
         track = _track(tiled, instrument_id="electric_piano_1", bars=4, name=spec.name)
         fit = score_genre_fit(track, genre, spec.role)
         assert fit >= 0.55, f"{spec.id} ({spec.genre_id}/{spec.role}) scored {fit} < 0.55"
+
+
+def test_critic_detects_inter_track_clash_from_sustained_barline_crossing_note() -> None:
+    keys_inst = INSTRUMENTS_BY_ID["electric_piano_1"]
+    settings = LoopSettings(key_root="C", key_mode="major", bars=4, chords=["C", "F", "G", "C"])
+    existing_pad = _track(
+        [_note("C5", 3.5, 1.5)],  # starts in bar 1 beat 3.5, crosses into bar 2 until beat 5.0
+        instrument_id="pad_2_warm",
+        track_id="pad-1",
+    )
+    candidate_melody = _track(
+        [
+            _note("B4", 4.0, 1.0),  # bar 2 beat 1: non-chord tone rubbing m2 against C5
+            _note("A4", 8.0, 1.0),
+            _note("C5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+        track_id="lead-1",
+    )
+    report = critique_track(candidate_melody, settings, keys_inst, [existing_pad], role="melody")
+    assert any(
+        issue.category == "inter_track_clash" and issue.bar == 2 for issue in report.hard_issues
+    )

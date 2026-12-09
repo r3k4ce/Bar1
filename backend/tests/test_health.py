@@ -1,21 +1,18 @@
 from fastapi.testclient import TestClient
 
-from bar1_backend import project_name
 from bar1_backend.catalog import DEFAULT_JEV_MODEL, DEFAULT_MODEL
 from bar1_backend.main import app, health
 
 
 def test_health() -> None:
-    assert project_name() == "bar1"
     assert app.title == "Bar1"
     assert health() == {"status": "ok", "project": "bar1"}
 
 
-def test_config_endpoint(monkeypatch) -> None:
+def test_config_endpoint(monkeypatch, api_client: TestClient) -> None:
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_DEFAULT_MODEL", raising=False)
-    client = TestClient(app)
-    res = client.get("/api/config")
+    res = api_client.get("/api/config")
     assert res.status_code == 200
     data = res.json()
     assert len(data["instruments"]) == 14
@@ -43,11 +40,10 @@ def test_config_endpoint(monkeypatch) -> None:
     assert data["api_key_configured"] is False
 
 
-def test_config_endpoint_detects_key(monkeypatch) -> None:
+def test_config_endpoint_detects_key(monkeypatch, api_client: TestClient) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     monkeypatch.setenv("OPENROUTER_JEV_ENABLED", "false")
-    client = TestClient(app)
-    res = client.get("/api/config")
+    res = api_client.get("/api/config")
     assert res.status_code == 200
     data = res.json()
     assert data["api_key_configured"] is True

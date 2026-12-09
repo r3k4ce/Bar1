@@ -1,6 +1,6 @@
 """Static catalogs for curated GM instruments, OpenRouter models, and musical keys."""
 
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, Field
 
@@ -29,7 +29,7 @@ ModeFamily = Literal["minor", "major"]
 SwingGrid = Literal["8th", "16th"]
 LoopBars = Literal[4, 8]
 DEFAULT_LOOP_BARS: LoopBars = 4
-MAX_LOOP_BARS = 8
+_MUSICAL_ROLES_SET: frozenset[str] = frozenset(MUSICAL_ROLES)
 _MINOR_FAMILY_MODES: frozenset[KeyMode] = frozenset(
     {"minor", "dorian", "phrygian", "harmonic_minor", "pentatonic_minor"}
 )
@@ -279,6 +279,13 @@ def mode_family_for_key_mode(key_mode: KeyMode) -> ModeFamily:
     if key_mode in _MAJOR_FAMILY_MODES:
         return "major"
     raise ValueError(f"Unsupported key_mode: {key_mode!r}")
+
+
+def as_musical_role(role: str | None) -> MusicalRole | None:
+    """Return `role` narrowed to `MusicalRole` when valid, otherwise None."""
+    if role in _MUSICAL_ROLES_SET:
+        return cast(MusicalRole, role)
+    return None
 
 
 def infer_role_from_instrument(instrument: InstrumentSpec) -> MusicalRole | None:

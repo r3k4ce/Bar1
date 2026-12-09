@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -17,6 +19,9 @@ from bar1_backend.theory import (
     chord_pitch_classes,
     loop_beats_for_bars,
     midi_to_pitch,
+    nearest_midi_for_pcs,
+    nearest_non_clashing_midi,
+    notes_inter_track_clash,
     parse_octave_range,
     root_semitone,
     scale_pitch_classes,
@@ -94,7 +99,6 @@ class _CompiledSlot:
     beat_in_bar: float
     start_beat: float
     duration_beats: float
-    token: str
     accent: str
     chord_symbol: str
     midi: int | None
@@ -326,7 +330,7 @@ def _resolve_target_band(
 
 
 def _build_scale_ladder(
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     target_low: int,
     target_high: int,
     inst_low: int,
@@ -340,31 +344,20 @@ def _build_scale_ladder(
 
 
 def _nearest_ladder_index(ladder: list[int], midi: int) -> int:
-    return min(range(len(ladder)), key=lambda idx: (abs(ladder[idx] - midi), ladder[idx]))
-
-
-def _nearest_midi_for_pcs(
-    anchor: int,
-    target_pcs: set[int] | frozenset[int],
-    low_midi: int,
-    high_midi: int,
-    *,
-    prefer_down: bool = False,
-) -> int | None:
-    candidates = [m for m in range(low_midi, high_midi + 1) if (m % 12) in target_pcs]
-    if not candidates:
-        return None
-    if prefer_down:
-        below_or_eq = [m for m in candidates if m <= anchor]
-        if below_or_eq:
-            return max(below_or_eq)
-    return min(candidates, key=lambda m: (abs(m - anchor), m))
+    pos = bisect_left(ladder, midi)
+    if pos == 0:
+        return 0
+    if pos == len(ladder):
+        return pos - 1
+    left = ladder[pos - 1]
+    right = ladder[pos]
+    return pos - 1 if midi - left <= right - midi else pos
 
 
 def _resolve_chord_degree_pc(
     chord_symbol: str,
     degree: str,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     key_root_pc: int,
 ) -> int:
     root_pc, _, tone_pcs = chord_pitch_classes(chord_symbol)
@@ -407,13 +400,13 @@ def _snap_to_chord_tone(
     _, _, tone_pcs = chord_pitch_classes(chord_symbol)
     if not tone_pcs or (midi % 12) in tone_pcs:
         return midi
-    snapped = _nearest_midi_for_pcs(midi, tone_pcs, target_low, target_high)
+    snapped = nearest_midi_for_pcs(midi, tone_pcs, target_low, target_high)
     return snapped if snapped is not None else midi
 
 
 def _apply_answer_op(
     bar_slots: list[_CompiledSlot],
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     key_root_pc: int,
     target_low: int,
     target_high: int,
@@ -427,9 +420,7 @@ def _apply_answer_op(
         _resolve_chord_degree_pc(last.chord_symbol, deg, scale_pcs, key_root_pc)
         for deg in ("1", "3", "5")
     }
-    snapped = _nearest_midi_for_pcs(
-        last.midi, answer_pcs, target_low, target_high, prefer_down=True
-    )
+    snapped = nearest_midi_for_pcs(last.midi, answer_pcs, target_low, target_high, prefer_down=True)
     if snapped is not None:
         last.midi = snapped
 
@@ -444,7 +435,7 @@ def _apply_turnaround_op(
     bar_slots: list[_CompiledSlot],
     resolve: str | None,
     bar1_chord: str,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     key_root_pc: int,
     target_low: int,
     target_high: int,
@@ -472,7 +463,7 @@ def _apply_turnaround_op(
                 last.chord_symbol or bar1_chord, "5", scale_pcs, key_root_pc
             )
 
-    snapped = _nearest_midi_for_pcs(last.midi, {target_pc}, target_low, target_high)
+    snapped = nearest_midi_for_pcs(last.midi, {target_pc}, target_low, target_high)
     if snapped is not None:
         last.midi = snapped
 
@@ -519,7 +510,6 @@ def _apply_embellish_op(
             beat_in_bar=pickup_beat,
             start_beat=pickup_start,
             duration_beats=pickup_dur,
-            token="step-1",
             accent="soft",
             chord_symbol=chord_for_beat_in_bar(bar_chord, pickup_beat),
             midi=pickup_midi,
@@ -534,7 +524,7 @@ def _resolve_approach_slots(
     ladder: list[int],
     target_low: int,
     target_high: int,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     key_root_pc: int,
 ) -> None:
     for idx, slot in enumerate(slots):
@@ -556,7 +546,7 @@ def _resolve_approach_slots(
         if next_midi is None:
             fallback_pc = _resolve_chord_degree_pc(slot.chord_symbol, "5", scale_pcs, key_root_pc)
             anchor = prev_midi if prev_midi is not None else ladder[len(ladder) // 2]
-            resolved = _nearest_midi_for_pcs(anchor, {fallback_pc}, target_low, target_high)
+            resolved = nearest_midi_for_pcs(anchor, {fallback_pc}, target_low, target_high)
             slot.midi = resolved if resolved is not None else anchor
             continue
 
@@ -584,28 +574,18 @@ def _resolve_approach_slots(
                 slot.midi = max(target_low, min(target_high, next_midi))
 
 
-def _notes_clash(midi: int, other_midi: int, root_pc: int | None) -> bool:
-    if abs(midi - other_midi) in (1, 13):
-        return True
-    if root_pc is not None:
-        m3_pc = (root_pc + 3) % 12
-        maj3_pc = (root_pc + 4) % 12
-        if {midi % 12, other_midi % 12} == {m3_pc, maj3_pc}:
-            return True
-    return False
-
-
 def _guard_inter_track_clashes(
     slots: list[_CompiledSlot],
     existing_tracks: list[TrackData] | None,
     loop_bars: LoopBars,
-    scale_pcs: set[int],
+    scale_pcs: Collection[int],
     target_low: int,
     target_high: int,
 ) -> None:
     if not existing_tracks:
         return
-    other_notes: list[NoteEvent] = []
+    others_by_bar: dict[int, list[tuple[int, NoteEvent]]] = {}
+    uid = 0
     for track in existing_tracks:
         if track.muted or not track.notes:
             continue
@@ -614,8 +594,14 @@ def _guard_inter_track_clashes(
             if track.bars < loop_bars
             else track.notes
         )
-        other_notes.extend(tiled)
-    if not other_notes:
+        for other in tiled:
+            start_bar = int(other.start_beat // BEATS_PER_BAR)
+            end_beat = max(other.start_beat, other.start_beat + other.duration_beats - 1e-9)
+            end_bar = int(end_beat // BEATS_PER_BAR)
+            for bar_idx in range(start_bar, end_bar + 1):
+                others_by_bar.setdefault(bar_idx, []).append((uid, other))
+            uid += 1
+    if not others_by_bar:
         return
 
     for slot in slots:
@@ -623,40 +609,43 @@ def _guard_inter_track_clashes(
             continue
         current_midi = slot.midi
         slot_end = slot.start_beat + slot.duration_beats
-        overlapping = [
-            other
-            for other in other_notes
-            if min(slot_end, other.start_beat + other.duration_beats)
-            - max(slot.start_beat, other.start_beat)
-            >= 0.25 - 1e-9
-        ]
+        first_bar = int(slot.start_beat // BEATS_PER_BAR)
+        last_bar = int(max(slot.start_beat, slot_end - 1e-9) // BEATS_PER_BAR)
+
+        seen_ids: set[int] | None = set() if last_bar > first_bar else None
+        overlapping: list[NoteEvent] = []
+        for bar_idx in range(first_bar, last_bar + 1):
+            for other_id, other in others_by_bar.get(bar_idx, ()):
+                if seen_ids is not None:
+                    if other_id in seen_ids:
+                        continue
+                    seen_ids.add(other_id)
+                overlap = min(slot_end, other.start_beat + other.duration_beats) - max(
+                    slot.start_beat, other.start_beat
+                )
+                if overlap >= 0.25 - 1e-9:
+                    overlapping.append(other)
         if not overlapping:
             continue
 
         root_pc, _, chord_tones = chord_pitch_classes(slot.chord_symbol)
-        if not any(_notes_clash(current_midi, other.midi, root_pc) for other in overlapping):
+        if not any(
+            notes_inter_track_clash(current_midi, other.midi, root_pc) for other in overlapping
+        ):
             continue
 
-        allowed_pcs = scale_pcs | chord_tones
-        for pool in (chord_tones, allowed_pcs):
-            if not pool:
-                continue
-            candidates = [
-                cand
-                for cand in range(target_low, target_high + 1)
-                if (cand % 12) in pool
-                and not any(_notes_clash(cand, other.midi, root_pc) for other in overlapping)
-            ]
-            if candidates:
-                slot.midi = min(
-                    candidates,
-                    key=lambda cand: (
-                        abs(cand - current_midi),
-                        0 if (cand % 12) in chord_tones else 1,
-                        cand,
-                    ),
-                )
-                break
+        allowed_pcs = frozenset(scale_pcs) | chord_tones
+        replacement = nearest_non_clashing_midi(
+            current_midi,
+            chord_tones,
+            allowed_pcs,
+            overlapping,
+            root_pc,
+            target_low,
+            target_high,
+        )
+        if replacement is not None:
+            slot.midi = replacement
 
 
 def _shape_velocity(
@@ -789,7 +778,6 @@ def compile_melody_blueprint(
                         beat_in_bar=beat_in_bar,
                         start_beat=start_beat,
                         duration_beats=duration,
-                        token=token,
                         accent=accent,
                         chord_symbol=chord_symbol,
                         midi=None,
@@ -801,9 +789,9 @@ def compile_melody_blueprint(
             anchor = prev_midi if prev_midi is not None else target_center
             if token in _CHORD_DEGREE_OFFSETS:
                 degree_pc = _resolve_chord_degree_pc(chord_symbol, token, scale_pcs, key_root_pc)
-                resolved = _nearest_midi_for_pcs(anchor, {degree_pc}, target_low, target_high)
+                resolved = nearest_midi_for_pcs(anchor, {degree_pc}, target_low, target_high)
                 if resolved is None:
-                    resolved = _nearest_midi_for_pcs(anchor, {degree_pc}, inst_low, inst_high)
+                    resolved = nearest_midi_for_pcs(anchor, {degree_pc}, inst_low, inst_high)
                 midi = (
                     resolved
                     if resolved is not None
@@ -831,7 +819,6 @@ def compile_melody_blueprint(
                     beat_in_bar=beat_in_bar,
                     start_beat=start_beat,
                     duration_beats=duration,
-                    token=token,
                     accent=accent,
                     chord_symbol=chord_symbol,
                     midi=midi,

@@ -28,15 +28,14 @@ from bar1_backend.catalog import (
     QuickIdea,
     SymbolicRole,
     get_instrument,
+    infer_role_from_instrument,
 )
-from bar1_backend.chord_engine import ChordSpice, validate_chord_bar
+from bar1_backend.chord_engine import validate_chord_bar
 from bar1_backend.critic import (
     CLAMPABLE_CATEGORIES,
     CriticReport,
     clamp_track_violations,
-    critique_track,
-    infer_role_from_instrument,
-    score_melodic_craft,
+    evaluate_candidate_metrics,
 )
 from bar1_backend.genres import (
     GENRES_BY_ID,
@@ -57,7 +56,7 @@ from bar1_backend.prompts import (
     build_suggestions_user_prompt,
     resolve_refine_musical_role,
 )
-from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData, UsageStats
+from bar1_backend.schemas import ChordSpice, LoopSettings, NoteEvent, TrackData, UsageStats
 from bar1_backend.symbolic import (
     SymbolicDirective,
     compile_symbolic_directive,
@@ -86,7 +85,7 @@ class OpenRouterRequestError(RuntimeError):
 
 
 class GenerationParseError(ValueError):
-    """Raised when the model output cannot be parsed into valid 8-bar MIDI notes."""
+    """Raised when the model output cannot be parsed into valid 4-bar or 8-bar MIDI notes."""
 
 
 BlueprintMode = Literal["symbolic", "melody_blueprint", "raw_bars"]
@@ -192,6 +191,46 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def build_openrouter_headers(api_key: str) -> dict[str, str]:
+    """Build standard JSON headers for OpenRouter HTTP endpoints."""
+    return {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://localhost:5173",
+        "X-Title": "Bar1",
+    }
+
+
+async def post_openrouter_json(
+    url: str,
+    headers: dict[str, str],
+    body: dict[str, Any],
+    timeout_seconds: float,
+    http_client: httpx.AsyncClient | None = None,
+) -> httpx.Response:
+    """POST JSON to an OpenRouter endpoint, reusing a pooled client when supplied."""
+    if http_client is not None:
+        return await http_client.post(
+            url,
+            headers=headers,
+            json=body,
+            timeout=timeout_seconds,
+        )
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        return await client.post(url, headers=headers, json=body)
+
+
+def extract_tokens_and_cost(payload: dict[str, Any]) -> tuple[int, float | None]:
+    """Extract (prompt_or_total_tokens, cost_usd) from an OpenRouter/Jev JSON payload."""
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return 0, None
+    tokens = int(usage.get("prompt_tokens") or usage.get("total_tokens") or 0)
+    raw_cost = usage.get("cost")
+    cost = float(raw_cost) if isinstance(raw_cost, (int, float)) else None
+    return tokens, cost
+
+
 def _parse_usage(model: str, payload: dict[str, Any]) -> UsageStats:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
@@ -211,7 +250,8 @@ def _parse_usage(model: str, payload: dict[str, Any]) -> UsageStats:
     )
 
 
-def _merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
+def merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
+    """Merge usage counters, cost, and metadata from an extra LLM/repair call onto base."""
     total_cost: float | None = None
     if base.cost_usd is not None or extra.cost_usd is not None:
         total_cost = round((base.cost_usd or 0.0) + (extra.cost_usd or 0.0), 8)
@@ -230,6 +270,9 @@ def _merge_usage(base: UsageStats, extra: UsageStats) -> UsageStats:
         reasoning_effort=extra.reasoning_effort or base.reasoning_effort,
         blueprint_mode=extra.blueprint_mode or base.blueprint_mode,
     )
+
+
+_merge_usage = merge_usage
 
 
 def _select_sampling_policy(
@@ -327,7 +370,7 @@ def _resolve_directive_chords(
     )
 
 
-def _resolve_effective_chords(
+def resolve_effective_chords(
     settings: LoopSettings,
     source_tracks: list[TrackData],
     loop_bars: int,
@@ -345,6 +388,29 @@ def _resolve_effective_chords(
         loop_bars=loop_bars,
     )
     return inferred, any(symbol.strip() for symbol in inferred)
+
+
+def splice_track_locked_bars(
+    track: TrackData,
+    original_notes: list[NoteEvent],
+    locked_bars: list[int],
+    loop_bars: int,
+) -> TrackData:
+    """Splice preserved locked bars back onto track while retaining locked_bars metadata."""
+    if not locked_bars:
+        return track
+    spliced_notes = splice_locked_bars(
+        original_notes,
+        track.notes,
+        locked_bars,
+        loop_bars=loop_bars,
+    )
+    return track.model_copy(
+        update={
+            "notes": spliced_notes,
+            "locked_bars": list(locked_bars),
+        }
+    )
 
 
 def _build_critic_repair_prompt(
@@ -414,12 +480,7 @@ class OpenRouterClient:
             )
 
         url = f"{self._config.base_url.rstrip('/')}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self._config.api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "Bar1",
-        }
+        headers = build_openrouter_headers(self._config.api_key)
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -431,16 +492,13 @@ class OpenRouterClient:
             body["reasoning"] = {"effort": reasoning_effort, "exclude": True}
 
         try:
-            if self._http_client is not None:
-                response = await self._http_client.post(
-                    url,
-                    headers=headers,
-                    json=body,
-                    timeout=self._config.timeout_seconds,
-                )
-            else:
-                async with httpx.AsyncClient(timeout=self._config.timeout_seconds) as client:
-                    response = await client.post(url, headers=headers, json=body)
+            response = await post_openrouter_json(
+                url,
+                headers,
+                body,
+                self._config.timeout_seconds,
+                self._http_client,
+            )
         except httpx.HTTPError as exc:
             raise OpenRouterRequestError(f"OpenRouter network request failed: {exc}") from exc
 
@@ -741,7 +799,7 @@ class OpenRouterClient:
         track_instrument = get_instrument(track.instrument_id)
         resolved_role = role or infer_role_from_instrument(track_instrument)
         cand_chords = candidate_chords if candidate_chords is not None else effective_chords
-        report = critique_track(
+        report, craft = evaluate_candidate_metrics(
             track=track,
             settings=settings,
             instrument=track_instrument,
@@ -751,15 +809,6 @@ class OpenRouterClient:
             effective_chords=cand_chords,
             check_bar_range=check_bar_range,
             prompt=prompt,
-        )
-        craft = score_melodic_craft(
-            track=track,
-            settings=settings,
-            instrument=track_instrument,
-            effective_chords=cand_chords,
-            check_bar_range=check_bar_range,
-            genre=genre,
-            role=resolved_role,
         )
         return _ParsedCandidate(
             index=index,
@@ -1031,7 +1080,7 @@ class OpenRouterClient:
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(instrument_id) if instrument_id else None
         resolved_role = resolve_musical_role(jev_role, prompt, instrument)
-        effective_chords, chords_inferred = _resolve_effective_chords(
+        effective_chords, chords_inferred = resolve_effective_chords(
             settings=settings,
             source_tracks=existing_tracks,
             loop_bars=settings.bars,
@@ -1096,7 +1145,7 @@ class OpenRouterClient:
             instrument,
             requested_instrument_id=instrument_id,
         )
-        effective_chords, chords_inferred = _resolve_effective_chords(
+        effective_chords, chords_inferred = resolve_effective_chords(
             settings=settings,
             source_tracks=other_tracks,
             loop_bars=target_track.bars,
@@ -1142,19 +1191,12 @@ class OpenRouterClient:
             arrangement=arrangement,
             critic_prompt=f"{target_track.prompt} {refinement_prompt}".strip(),
         )
-        if target_track.locked_bars:
-            spliced_notes = splice_locked_bars(
-                target_track.notes,
-                updated_track.notes,
-                target_track.locked_bars,
-                loop_bars=target_track.bars,
-            )
-            updated_track = updated_track.model_copy(
-                update={
-                    "notes": spliced_notes,
-                    "locked_bars": list(target_track.locked_bars),
-                }
-            )
+        updated_track = splice_track_locked_bars(
+            updated_track,
+            target_track.notes,
+            target_track.locked_bars,
+            loop_bars=target_track.bars,
+        )
         return updated_track, usage
 
     async def extend_track(
@@ -1176,7 +1218,7 @@ class OpenRouterClient:
         source_tracks = (
             other_tracks if any(track.notes for track in other_tracks) else [target_track]
         )
-        effective_chords, chords_inferred = _resolve_effective_chords(
+        effective_chords, chords_inferred = resolve_effective_chords(
             settings=settings,
             source_tracks=source_tracks,
             loop_bars=8,

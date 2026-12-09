@@ -2,6 +2,7 @@ import json
 
 import mido
 import pytest
+from helpers import make_note, make_track
 
 from bar1_backend.catalog import INSTRUMENTS, KEY_MODES, KEY_ROOTS
 from bar1_backend.schemas import NoteEvent, TrackData
@@ -10,9 +11,11 @@ from bar1_backend.theory import (
     apply_deterministic_transform,
     chord_for_beat_in_bar,
     chord_pitch_classes,
+    clamp_midi_by_octave,
     format_mido_key_signature,
     infer_chords_from_tracks,
     midi_to_pitch,
+    nearest_midi_for_pcs,
     normalize_extend_bars,
     normalize_llm_bars,
     notes_to_compact_bars,
@@ -247,13 +250,7 @@ def test_tile_notes_to_bars_and_compact_context_expansion() -> None:
 def _note(
     pitch: str, start_beat: float, duration_beats: float = 1.0, velocity: int = 84
 ) -> NoteEvent:
-    return NoteEvent(
-        midi=pitch_to_midi(pitch),
-        pitch=pitch,
-        start_beat=start_beat,
-        duration_beats=duration_beats,
-        velocity=velocity,
-    )
+    return make_note(pitch, start_beat, duration_beats=duration_beats, velocity=velocity)
 
 
 def test_scale_pitch_classes_all_modes_and_transposition() -> None:
@@ -516,3 +513,41 @@ def test_parse_bar_chords_handles_malformed_pipes() -> None:
     assert parse_bar_chords("   ") == []
     assert parse_bar_chords(" | ") == []
     assert chord_for_beat_in_bar("   ", 0.0) == ""
+
+
+def test_cached_theory_sets_are_immutable() -> None:
+    scale = scale_pitch_classes("C", "major")
+    _, _, chord_tones = chord_pitch_classes("Cmaj7")
+    assert isinstance(scale, frozenset)
+    assert isinstance(chord_tones, frozenset)
+
+
+def test_modular_clamp_and_nearest_midi_match_brute_force_at_boundaries() -> None:
+    assert clamp_midi_by_octave(0, 12, 36) == 12
+    assert clamp_midi_by_octave(127, 48, 72) == 67
+    assert clamp_midi_by_octave(60, 62, 65) == 62  # narrow range without C (pc=0)
+    assert clamp_midi_by_octave(67, 62, 65) == 65
+
+    for lo, hi in ((0, 12), (60, 64), (48, 72), (115, 127)):
+        for target in (0, 60, 62, 66, 127):
+            for pcs in (frozenset({0, 4, 7}), frozenset({1}), frozenset({11})):
+                brute = [m for m in range(lo, hi + 1) if (m % 12) in pcs]
+                expected = min(brute, key=lambda m: (abs(m - target), m)) if brute else None
+                assert nearest_midi_for_pcs(target, pcs, lo, hi) == expected
+
+
+def test_duration_stretch_respects_duplicate_onsets() -> None:
+    track = make_track(
+        [_note("C4", 0.0, 0.5), _note("C4", 0.0, 0.5), _note("C4", 2.0, 0.5)],
+        bars=4,
+    )
+    stretched = apply_deterministic_transform(track, "more_legato", "longer notes", loop_bars=4)
+    assert [n.duration_beats for n in stretched.notes] == pytest.approx([0.675, 0.675, 0.675])
+    track_tight = make_track(
+        [_note("C4", 0.0, 0.75), _note("C4", 0.0, 0.75), _note("C4", 1.0, 0.5)],
+        bars=4,
+    )
+    clamped = apply_deterministic_transform(track_tight, "more_legato", "legato", loop_bars=4)
+    assert clamped.notes[0].duration_beats == pytest.approx(0.98)
+    assert clamped.notes[1].duration_beats == pytest.approx(0.98)
+    assert clamped.notes[2].duration_beats == pytest.approx(0.675)

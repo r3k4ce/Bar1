@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from helpers import make_note
 
 from bar1_backend.catalog import get_instrument
 from bar1_backend.jev import JevClient, JevRefineDecision
-from bar1_backend.main import app
 from bar1_backend.openrouter import OpenRouterClient
 from bar1_backend.prompts import build_refine_user_prompt
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData, UsageStats
@@ -19,16 +19,7 @@ def _note(
     duration_beats: float = 1.0,
     velocity: int = 90,
 ) -> NoteEvent:
-    pitch_names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-    octave = (midi // 12) - 1
-    pitch = f"{pitch_names[midi % 12]}{octave}"
-    return NoteEvent(
-        midi=midi,
-        pitch=pitch,
-        start_beat=start_beat,
-        duration_beats=duration_beats,
-        velocity=velocity,
-    )
+    return make_note(midi, start_beat, duration_beats=duration_beats, velocity=velocity)
 
 
 def _ai_melody_track(
@@ -181,10 +172,11 @@ def test_build_refine_user_prompt_includes_and_omits_locked_bars() -> None:
     assert "UNLOCKED BARS (EDIT FREELY): bars 2, 4" in locked_prompt
 
 
-def test_refine_endpoint_rejects_all_locked_and_splices_jev_and_llm(monkeypatch) -> None:
-    client = TestClient(app)
+def test_refine_endpoint_rejects_all_locked_and_splices_jev_and_llm(
+    monkeypatch, api_client: TestClient
+) -> None:
     all_locked = _ai_melody_track(bars=4, locked_bars=[0, 1, 2, 3])
-    res_all_locked = client.post(
+    res_all_locked = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -209,7 +201,7 @@ def test_refine_endpoint_rejects_all_locked_and_splices_jev_and_llm(monkeypatch)
         )
 
     monkeypatch.setattr(JevClient, "classify_refinement", fake_jev_octave)
-    res_jev = client.post(
+    res_jev = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -250,7 +242,7 @@ def test_refine_endpoint_rejects_all_locked_and_splices_jev_and_llm(monkeypatch)
     monkeypatch.setattr(JevClient, "classify_refinement", fake_classify_none)
     monkeypatch.setattr(OpenRouterClient, "_complete_with_repair", fake_complete_with_repair)
 
-    res_llm = client.post(
+    res_llm = api_client.post(
         "/api/tracks/refine",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -270,7 +262,9 @@ def test_refine_endpoint_rejects_all_locked_and_splices_jev_and_llm(monkeypatch)
     ]
 
 
-def test_resync_skips_fully_locked_and_splices_partially_locked(monkeypatch) -> None:
+def test_resync_skips_fully_locked_and_splices_partially_locked(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
     locked_chords = TrackData(
@@ -313,8 +307,7 @@ def test_resync_skips_fully_locked_and_splices_partially_locked(monkeypatch) -> 
 
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
 
-    client = TestClient(app)
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/resync",
         json={
             "settings": {
@@ -346,11 +339,12 @@ def test_resync_skips_fully_locked_and_splices_partially_locked(monkeypatch) -> 
     assert by_id["t-melody-partial"]["locked_bars"] == [0, 1]
 
 
-def test_regenerate_unlocked_endpoint_rack_and_single_track(monkeypatch) -> None:
+def test_regenerate_unlocked_endpoint_rack_and_single_track(
+    monkeypatch, api_client: TestClient
+) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    client = TestClient(app)
 
-    empty_res = client.post(
+    empty_res = api_client.post(
         "/api/tracks/regenerate-unlocked",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -419,7 +413,7 @@ def test_regenerate_unlocked_endpoint_rack_and_single_track(monkeypatch) -> None
     monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
     monkeypatch.setattr(OpenRouterClient, "generate_track", fake_generate)
 
-    res = client.post(
+    res = api_client.post(
         "/api/tracks/regenerate-unlocked",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
@@ -451,7 +445,7 @@ def test_regenerate_unlocked_endpoint_rack_and_single_track(monkeypatch) -> None
 
     # Single-track targeted regeneration leaves all other tracks untouched
     calls.clear()
-    single_res = client.post(
+    single_res = api_client.post(
         "/api/tracks/regenerate-unlocked",
         json={
             "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},

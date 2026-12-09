@@ -15,9 +15,14 @@ from bar1_backend.catalog import (
     INSTRUMENTS,
     INSTRUMENTS_BY_ID,
 )
-from bar1_backend.chord_engine import ChordProgressionPreset, ChordSpice, ChordTransform
+from bar1_backend.chord_engine import ChordProgressionPreset
 from bar1_backend.genres import GENRES, GENRES_BY_ID
-from bar1_backend.schemas import LoopSettings, TrackData
+from bar1_backend.openrouter import (
+    build_openrouter_headers,
+    extract_tokens_and_cost,
+    post_openrouter_json,
+)
+from bar1_backend.schemas import ChordSpice, ChordTransform, LoopSettings, TrackData
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +68,17 @@ _REFINE_TRANSFORMS: dict[str, str] = {
 DETERMINISTIC_NOUL_THRESHOLD = 0.80
 DETERMINISTIC_CONFIDENCE_THRESHOLD = 0.75
 CHORD_CURATED_CONFIDENCE_THRESHOLD = 0.70
+
+_GENRE_CRITERIA: dict[str, str] = {
+    genre.id: f"{genre.label}: {genre.description}" for genre in GENRES
+}
+_GENRE_WITH_GENERAL_CRITERIA: dict[str, str] = {
+    **_GENRE_CRITERIA,
+    "general": "General or hybrid style not tied to a single listed genre",
+}
+_INSTRUMENT_CRITERIA: dict[str, str] = {
+    inst.id: f"{inst.label}: {inst.role_hint}" for inst in INSTRUMENTS
+}
 CHORD_TRANSFORM_CONFIDENCE_THRESHOLD = 0.75
 
 _VALID_CHORD_TRANSFORMS: frozenset[str] = frozenset(
@@ -203,13 +219,7 @@ def _coerce_confidence(raw: Any) -> float:
 
 
 def _extract_usage(payload: dict[str, Any]) -> tuple[int, float | None]:
-    usage = payload.get("usage")
-    if not isinstance(usage, dict):
-        return 0, None
-    tokens = int(usage.get("prompt_tokens") or usage.get("total_tokens") or 0)
-    raw_cost = usage.get("cost")
-    cost = float(raw_cost) if isinstance(raw_cost, (int, float)) else None
-    return tokens, cost
+    return extract_tokens_and_cost(payload)
 
 
 class JevClient:
@@ -223,18 +233,18 @@ class JevClient:
         self._config = config or JevConfig.from_env()
         self._http_client = http_client
 
+    @property
+    def model(self) -> str:
+        """Return the configured Jev model identifier."""
+        return self._config.model
+
     async def _post_decisions(
         self, state: dict[str, Any], questions: dict[str, Any]
     ) -> dict[str, Any] | None:
         if not self._config.enabled or not self._config.api_key:
             return None
 
-        headers = {
-            "Authorization": f"Bearer {self._config.api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "http://localhost:5173",
-            "X-Title": "Bar1",
-        }
+        headers = build_openrouter_headers(self._config.api_key)
         body = {
             "model": self._config.model,
             "state": state,
@@ -242,20 +252,13 @@ class JevClient:
         }
 
         try:
-            if self._http_client is not None:
-                response = await self._http_client.post(
-                    self._config.decisions_url,
-                    headers=headers,
-                    json=body,
-                    timeout=self._config.timeout_seconds,
-                )
-            else:
-                async with httpx.AsyncClient(timeout=self._config.timeout_seconds) as client:
-                    response = await client.post(
-                        self._config.decisions_url,
-                        headers=headers,
-                        json=body,
-                    )
+            response = await post_openrouter_json(
+                self._config.decisions_url,
+                headers,
+                body,
+                self._config.timeout_seconds,
+                self._http_client,
+            )
             if response.status_code >= 400:
                 logger.warning("Jev decisions endpoint returned HTTP %s", response.status_code)
                 return None
@@ -297,14 +300,12 @@ class JevClient:
             },
         }
         if settings.genre == "auto":
-            genre_criteria = {genre.id: f"{genre.label}: {genre.description}" for genre in GENRES}
-            genre_criteria["general"] = "General or hybrid style not tied to a single listed genre"
             questions["genre"] = {
                 "type": "choice",
                 "instructions": (
                     "Identify the closest musical genre from the prompt, BPM, and key."
                 ),
-                "criteria": genre_criteria,
+                "criteria": _GENRE_WITH_GENERAL_CRITERIA,
             }
         if requested_instrument_id is None:
             questions["instrument"] = {
@@ -313,7 +314,7 @@ class JevClient:
                     "Choose the best pitched General MIDI instrument from the catalog "
                     "for the user's prompt while complementing existing layers."
                 ),
-                "criteria": {inst.id: f"{inst.label}: {inst.role_hint}" for inst in INSTRUMENTS},
+                "criteria": _INSTRUMENT_CRITERIA,
             }
 
         payload = await self._post_decisions(state, questions)
@@ -416,10 +417,10 @@ class JevClient:
         if not isinstance(noul_answer, dict) or not isinstance(transform_answer, dict):
             return None
 
-        noul_prob = float(noul_answer.get("noul") or 0.0)
+        noul_prob = _coerce_confidence(noul_answer.get("noul"))
         transform = str(transform_answer.get("choice") or "llm_rewrite")
-        confidence = float(transform_answer.get("confidence") or 0.0)
-        tokens, cost = _extract_usage(payload)
+        confidence = _coerce_confidence(transform_answer.get("confidence"))
+        tokens, cost = extract_tokens_and_cost(payload)
         return JevRefineDecision(
             is_deterministic=noul_prob >= DETERMINISTIC_NOUL_THRESHOLD,
             transform=transform,
@@ -487,7 +488,7 @@ class JevClient:
             questions["genre"] = {
                 "type": "choice",
                 "instructions": "Identify the closest musical genre from the prompt, BPM, and key.",
-                "criteria": {genre.id: f"{genre.label}: {genre.description}" for genre in GENRES},
+                "criteria": _GENRE_CRITERIA,
             }
         if candidate_presets:
             questions["preset_id"] = {

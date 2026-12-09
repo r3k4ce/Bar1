@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from bar1_backend.catalog import (
     DEFAULT_LOOP_BARS,
@@ -35,14 +42,40 @@ ChordAlternativeCategory = Literal["color", "substitute", "borrowed", "leading"]
 ResyncMode = Literal["backing_only", "all"]
 
 
+def _coerce_locked_bars(value: Any) -> Any:
+    return [] if value is None else value
+
+
 def _validate_supported_key_root(value: str) -> str:
     if value not in KEY_ROOTS:
         raise ValueError(f"Unsupported key_root {value!r}; expected one of {KEY_ROOTS}")
     return value
 
 
+def sanitize_arrangement_name(
+    value: str,
+    *,
+    max_length: int = 120,
+    truncate: bool = False,
+) -> str:
+    """Strip, require non-blank, and enforce or truncate to `max_length` characters."""
+    clean = value.strip()
+    if not clean:
+        raise ValueError("Arrangement name cannot be blank.")
+    if len(clean) > max_length:
+        if truncate:
+            return clean[:max_length]
+        raise ValueError(f"Arrangement name must be {max_length} characters or fewer.")
+    return clean
+
+
+LockedBars = Annotated[list[int], BeforeValidator(_coerce_locked_bars)]
+KeyRoot = Annotated[str, AfterValidator(_validate_supported_key_root)]
+ArrangementName = Annotated[str, AfterValidator(sanitize_arrangement_name)]
+
+
 class NoteEvent(BaseModel):
-    """Single MIDI note positioned inside an 8-bar 4/4 loop (beats 0.0 to <32.0)."""
+    """Single MIDI note positioned inside a 4-bar or 8-bar 4/4 loop (beats 0.0 to <32.0)."""
 
     midi: int = Field(ge=0, le=127)
     pitch: str
@@ -65,13 +98,8 @@ class TrackData(BaseModel):
     muted: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=1.0)
-    locked_bars: list[int] = Field(default_factory=list)
+    locked_bars: LockedBars = Field(default_factory=list)
     is_starter: bool = False
-
-    @field_validator("locked_bars", mode="before")
-    @classmethod
-    def coerce_locked_bars(cls, value: Any) -> Any:
-        return [] if value is None else value
 
     @model_validator(mode="after")
     def normalize_locked_bars(self) -> TrackData:
@@ -101,7 +129,7 @@ class TrackData(BaseModel):
 class LoopSettings(BaseModel):
     """Global musical parameters for the 4-bar or 8-bar 4/4 loop."""
 
-    key_root: str = "A"
+    key_root: KeyRoot = "A"
     key_mode: KeyMode = "minor"
     bpm: int = Field(default=110, ge=60, le=200)
     bars: LoopBars = DEFAULT_LOOP_BARS
@@ -110,11 +138,6 @@ class LoopSettings(BaseModel):
     swing_grid: SwingGrid = "16th"
     humanize: float = Field(default=0.0, ge=0.0, le=0.04)
     chords: list[str] = Field(default_factory=list, max_length=8)
-
-    @field_validator("key_root")
-    @classmethod
-    def validate_key_root(cls, value: str) -> str:
-        return _validate_supported_key_root(value)
 
     @field_validator("genre")
     @classmethod
@@ -126,7 +149,7 @@ class LoopSettings(BaseModel):
 
 
 class GenerateTrackRequest(BaseModel):
-    """Request to compose a new 8-bar track via Jev + OpenRouter LLM."""
+    """Request to compose a new 4-bar or 8-bar track via Jev + OpenRouter LLM."""
 
     settings: LoopSettings
     prompt: str = Field(min_length=1, max_length=1000)
@@ -256,24 +279,14 @@ class SuggestChordsRequest(BaseModel):
     """Request a 4-bar or 8-bar chord progression tailored to genre, key, mode, and locks."""
 
     genre: str = "lofi_neosoul"
-    key_root: str = "A"
+    key_root: KeyRoot = "A"
     key_mode: KeyMode = "minor"
     bars: LoopBars = DEFAULT_LOOP_BARS
     bpm: int = Field(default=110, ge=60, le=200)
     variation: int = Field(default=0, ge=0)
     spice: ChordSpice | None = None
     current_chords: list[str] | None = None
-    locked_bars: list[int] = Field(default_factory=list)
-
-    @field_validator("key_root")
-    @classmethod
-    def validate_key_root(cls, value: str) -> str:
-        return _validate_supported_key_root(value)
-
-    @field_validator("locked_bars", mode="before")
-    @classmethod
-    def coerce_locked_bars(cls, value: Any) -> Any:
-        return [] if value is None else value
+    locked_bars: LockedBars = Field(default_factory=list)
 
 
 class SuggestChordsResponse(BaseModel):
@@ -315,24 +328,14 @@ class TransformChordsRequest(BaseModel):
     """Request a deterministic $0 spice restyling or transform across unlocked bars."""
 
     genre: str = "auto"
-    key_root: str = "A"
+    key_root: KeyRoot = "A"
     key_mode: KeyMode = "minor"
     bars: LoopBars = DEFAULT_LOOP_BARS
     bpm: int = Field(default=110, ge=60, le=200)
     chords: list[str]
-    locked_bars: list[int] = Field(default_factory=list)
+    locked_bars: LockedBars = Field(default_factory=list)
     spice: ChordSpice | None = None
     transform: ChordTransform | None = None
-
-    @field_validator("key_root")
-    @classmethod
-    def validate_key_root(cls, value: str) -> str:
-        return _validate_supported_key_root(value)
-
-    @field_validator("locked_bars", mode="before")
-    @classmethod
-    def coerce_locked_bars(cls, value: Any) -> Any:
-        return [] if value is None else value
 
     @model_validator(mode="after")
     def validate_transform_or_spice(self) -> TransformChordsRequest:
@@ -354,18 +357,13 @@ class ChordAlternativesRequest(BaseModel):
     """Request context-aware per-bar harmonic substitution options."""
 
     genre: str = "auto"
-    key_root: str = "A"
+    key_root: KeyRoot = "A"
     key_mode: KeyMode = "minor"
     bars: LoopBars = DEFAULT_LOOP_BARS
     bpm: int = Field(default=110, ge=60, le=200)
     spice: ChordSpice = "lush"
     chords: list[str]
     bar_index: int = Field(ge=0, lt=8)
-
-    @field_validator("key_root")
-    @classmethod
-    def validate_key_root(cls, value: str) -> str:
-        return _validate_supported_key_root(value)
 
     @model_validator(mode="after")
     def validate_bar_index_within_bars(self) -> ChordAlternativesRequest:
@@ -396,15 +394,10 @@ class ChordAssistRequest(BaseModel):
     settings: LoopSettings
     prompt: str = Field(min_length=1, max_length=1000)
     spice: ChordSpice = "lush"
-    locked_bars: list[int] = Field(default_factory=list)
+    locked_bars: LockedBars = Field(default_factory=list)
     existing_tracks: list[TrackData] = Field(default_factory=list)
     model: str | None = None
     force_llm: bool = False
-
-    @field_validator("locked_bars", mode="before")
-    @classmethod
-    def coerce_locked_bars(cls, value: Any) -> Any:
-        return [] if value is None else value
 
 
 class ChordAssistResponse(BaseModel):
@@ -507,15 +500,6 @@ class ReferenceClipMeta(BaseModel):
     mode_family: ModeFamily | None = None
 
 
-def _validate_clean_name(value: str) -> str:
-    clean = value.strip()
-    if not clean:
-        raise ValueError("Arrangement name cannot be blank.")
-    if len(clean) > 120:
-        raise ValueError("Arrangement name must be 120 characters or fewer.")
-    return clean
-
-
 class SavedArrangementSummary(BaseModel):
     """Library listing summary for a saved arrangement."""
 
@@ -531,47 +515,34 @@ class SavedArrangementSummary(BaseModel):
     track_count: int
 
 
-class SavedArrangement(BaseModel):
+class _ArrangementPayloadBase(BaseModel):
+    settings: LoopSettings
+    tracks: list[TrackData]
+    metronome_enabled: bool = False
+    drums_enabled: bool = False
+    drum_variation: Literal["A", "B"] = "A"
+    drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+
+
+class SavedArrangement(_ArrangementPayloadBase):
     """Full persisted arrangement payload stored on disk and returned on load."""
 
     id: str
     name: str
     created_at: str
     updated_at: str
-    settings: LoopSettings
-    tracks: list[TrackData]
-    metronome_enabled: bool = False
-    drums_enabled: bool = False
-    drum_variation: Literal["A", "B"] = "A"
-    drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
-class SaveArrangementRequest(BaseModel):
+class SaveArrangementRequest(_ArrangementPayloadBase):
     """Request to create or overwrite a saved arrangement."""
 
-    name: str = Field(min_length=1, max_length=120)
-    settings: LoopSettings
-    tracks: list[TrackData]
-    metronome_enabled: bool = False
-    drums_enabled: bool = False
-    drum_variation: Literal["A", "B"] = "A"
-    drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        return _validate_clean_name(value)
+    name: ArrangementName
 
 
 class RenameArrangementRequest(BaseModel):
     """Request to rename an existing saved arrangement."""
 
-    name: str = Field(min_length=1, max_length=120)
-
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, value: str) -> str:
-        return _validate_clean_name(value)
+    name: ArrangementName
 
 
 class AppConfigResponse(BaseModel):
