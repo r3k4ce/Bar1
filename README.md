@@ -22,18 +22,12 @@ Describe a vibe in plain English, lock in your key, scale, BPM, and chord progre
   <img src="https://img.shields.io/badge/uv-Package_Manager-DE5FE9?style=for-the-badge&logo=uv&logoColor=white" alt="uv" />
 </p>
 
-<br />
+</div>
 
-<img src="docs/assets/bar1-demo.gif" alt="Bar1 building a 4-bar 97 BPM E minor loop with spooky trap keys, an atmospheric pad, and a smooth bassline" width="100%" />
+https://github.com/user-attachments/assets/af890d65-fcc2-482c-8d75-11cfaddd85ec
 
-<p>
-  <strong>▶ <a href="docs/assets/bar1-demo.mp4">Watch / download the demo with audio (MP4, 97 BPM · E Minor)</a></strong>
-  &nbsp;·&nbsp;
-  <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a>
-</p>
-
-<sub>GitHub does not render inline <code>&lt;video&gt;</code> tags from repo files — open <a href="docs/assets/bar1-demo.mp4"><code>docs/assets/bar1-demo.mp4</code></a> to hear the WebAudio SoundFont playback of the 4-bar E minor loop above.</sub>
-
+<div align="center">
+  <sub>Narrated walkthrough (2:17 · 140 BPM · F Minor · 20% swing) &nbsp;·&nbsp; <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a></sub>
 </div>
 
 ---
@@ -62,9 +56,9 @@ Bar1 gives you an FL-inspired **Channel Rack**, **Chord Chart**, and **AI Compos
 - **Saved Arrangements & DAW Export** — Save, reload, rename, or update arrangements in your local library (`saved_arrangements/`), and export either a single track or the entire multi-track arrangement as a standard `.mid` file ready for Ableton Live, FL Studio, Logic Pro, or any DAW.
 
 <details>
-<summary>Preview: completed 4-bar E minor studio view</summary>
+<summary>Preview: completed 4-bar F minor studio view</summary>
 <br />
-<img src="docs/assets/bar1-studio.png" alt="Bar1 studio with 4-bar E minor chord chart and 3 MIDI tracks" width="100%" />
+<img src="docs/assets/bar1-studio.png" alt="Bar1 studio with 4-bar F minor chord chart, 140 BPM, 20% swing, and 3 MIDI tracks with TR-808 drums" width="100%" />
 </details>
 
 ---
@@ -190,5 +184,5 @@ Bar1/
 │   ├── dev.py                          # Unified dev server launcher (foreground & background)
 │   ├── check.py                        # Full backend + frontend test/lint/typecheck/build suite
 │   └── fix.py                          # Auto-fix formatting and lint issues
-└── docs/assets/                        # Demo video (MP4 with audio), autoplaying GIF, and studio screenshot
+└── docs/assets/                        # Logo SVGs, demo video (MP4 with audio), and studio screenshot
 ```
