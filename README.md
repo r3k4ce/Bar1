@@ -27,7 +27,7 @@ Compose multi-track ideas from plain-English prompts or deterministic symbolic g
 https://github.com/user-attachments/assets/af890d65-fcc2-482c-8d75-11cfaddd85ec
 
 <div align="center">
-  <sub>Walkthrough demo &nbsp;·&nbsp; <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a></sub>
+  <sub>Narrated walkthrough (unmute for audio) &nbsp;·&nbsp; <a href="docs/assets/bar1-studio.png">Full-resolution studio screenshot (PNG)</a></sub>
 </div>
 
 ---
