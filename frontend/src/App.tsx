@@ -7,6 +7,7 @@ import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
+import { IconButton } from "./components/IconButton";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -463,7 +464,7 @@ export default function App() {
                 type="button"
                 disabled={transport.isRetryingAudio}
                 onClick={() => void transport.handleRetryFailedAudio()}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-rose-400/50 bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                className="mc-hit-target inline-flex items-center gap-1 rounded-[2px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <RotateCw
                   className={`h-2.5 w-2.5 ${transport.isRetryingAudio ? "animate-spin" : ""}`}
@@ -472,14 +473,13 @@ export default function App() {
                 <span>{transport.isRetryingAudio ? "Retrying…" : "Retry"}</span>
               </button>
             )}
-            <button
-              type="button"
+            <IconButton
               aria-label="Dismiss error"
               onClick={handleDismissAlert}
-              className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+              className="rounded-[2px] text-rose-300 hover:bg-rose-500/20"
             >
               <X className="h-3 w-3" aria-hidden="true" />
-            </button>
+            </IconButton>
           </div>
         </div>
       )}

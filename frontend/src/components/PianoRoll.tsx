@@ -47,6 +47,7 @@ import { getScalePitchClasses, isBlackKey, rootToPitchClass } from "../music/sca
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
 import type { InstrumentOption, KeyMode, NoteEvent, TrackData } from "../types/music";
 import { isEditableEventTarget } from "../utils/dom";
+import { IconButton } from "./IconButton";
 
 export interface PianoRollProps {
   track: TrackData;
@@ -82,7 +83,7 @@ interface MarqueeRect {
   currentMidi: number;
 }
 
-const ROW_HEIGHT = 16;
+const ROW_HEIGHT = 24;
 
 function clientToGridCoords(
   clientX: number,
@@ -127,7 +128,7 @@ function remapSelectionToFinalized(
 }
 
 const TOOL_BUTTON_BASE =
-  "inline-flex h-[22px] items-center gap-1 rounded-[3px] border px-2 text-[10px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex h-6 items-center gap-1 rounded-[3px] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function PianoRoll({
   track,
@@ -776,7 +777,7 @@ export function PianoRoll({
                 aria-label="Edit track"
                 value={track.id}
                 onChange={(event) => onSelectEditTrack(event.target.value)}
-                className="mc-select h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none"
+                className="mc-select h-6 max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none"
               >
                 {tracks.map((item) => {
                   const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
@@ -809,7 +810,7 @@ export function PianoRoll({
               aria-label="Quantize grid"
               value={grid}
               onChange={(event) => setGrid(event.target.value as QuantizeGrid)}
-              className="mc-select mc-mono h-[22px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none"
+              className="mc-select mc-mono h-6 appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none"
             >
               {QUANTIZE_GRIDS.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -885,7 +886,7 @@ export function PianoRoll({
           )}
 
           {selectedAvgVelocity !== null && (
-            <div className="inline-flex h-[22px] items-center gap-1.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
+            <div className="inline-flex h-6 items-center gap-1.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
               <label
                 htmlFor="piano-roll-velocity"
                 className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[#9e9ea6]"
@@ -931,7 +932,7 @@ export function PianoRoll({
                   velLatestNotesRef.current = null;
                   setDraftState(null);
                 }}
-                className="h-1 w-16 cursor-pointer accent-[var(--mc-orange)]"
+                className="h-6 w-16 cursor-pointer accent-[var(--mc-orange)]"
               />
               <span className="mc-mono w-6 text-right text-[9.5px] font-semibold text-[#e8c47a]">
                 {selectedAvgVelocity}
@@ -974,15 +975,14 @@ export function PianoRoll({
             )}
           </button>
 
-          <button
-            type="button"
+          <IconButton
             aria-label="Close piano roll"
             title="Close piano roll (Esc)"
             onClick={onClose}
-            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[3px] border border-[#2e2e34] bg-[#232327] text-[#a1a1aa] transition hover:border-[#4b4b54] hover:text-white"
+            className="border-[#2e2e34] bg-[#232327] text-[#a1a1aa] hover:border-[#4b4b54] hover:bg-[#232327] hover:text-white"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -993,7 +993,7 @@ export function PianoRoll({
       >
         <div className="min-w-[640px]">
           {/* Sticky Bar/Beat Ruler */}
-          <div className="sticky top-0 z-20 flex h-[22px] border-b border-[#2c2c32] bg-[#202024]">
+          <div className="sticky top-0 z-20 flex h-6 border-b border-[#2c2c32] bg-[#202024]">
             <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[#2c2c32] bg-[#1c1c20] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[#7a7a84]">
               Pitch
             </div>
@@ -1009,7 +1009,7 @@ export function PianoRoll({
                     <div
                       key={beat}
                       style={{ left: `${leftPct}%`, width: `${(4 / trackBeats) * 100}%` }}
-                      className={`mc-mono absolute top-0 bottom-0 flex items-center justify-between border-l border-[#44444d] pr-1 text-[9px] leading-[22px] ${
+                      className={`mc-mono absolute top-0 bottom-0 flex items-center justify-between border-l border-[#44444d] text-[9px] leading-[24px] ${
                         isLocked ? "bg-[#2f2618]" : ""
                       }`}
                     >
@@ -1022,7 +1022,7 @@ export function PianoRoll({
                             : `Play from Bar ${barIndex + 1}`
                         }
                         onClick={() => onSeekToBeat?.(beat)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
+                        className="flex h-6 min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
                       >
                         <span>Bar {barIndex + 1}</span>
                         {barChord && (
@@ -1030,8 +1030,7 @@ export function PianoRoll({
                         )}
                       </button>
                       {onToggleBarLock && (
-                        <button
-                          type="button"
+                        <IconButton
                           aria-pressed={isLocked}
                           aria-label={`${isLocked ? "Unlock" : "Lock"} Bar ${barIndex + 1} of ${track.name}`}
                           title={
@@ -1043,14 +1042,19 @@ export function PianoRoll({
                             event.stopPropagation();
                             onToggleBarLock(track.id, barIndex);
                           }}
-                          className={`inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border transition ${
-                            isLocked
-                              ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
-                              : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] hover:border-[#6a6a75] hover:text-[#e4e4e7]"
-                          }`}
+                          className="group/lock"
                         >
-                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                        </button>
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex h-[15px] w-[15px] items-center justify-center rounded-[2px] border transition ${
+                              isLocked
+                                ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] group-hover/lock:border-amber-400"
+                                : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] group-hover/lock:border-[#6a6a75] group-hover/lock:text-[#e4e4e7]"
+                            }`}
+                          >
+                            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                          </span>
+                        </IconButton>
                       )}
                     </div>
                   );
@@ -1059,7 +1063,7 @@ export function PianoRoll({
                   <div
                     key={beat}
                     style={{ left: `${leftPct}%` }}
-                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[22px] text-[#6d6d76]"
+                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[24px] text-[#6d6d76]"
                   >
                     {(beat % 4) + 1}
                   </div>
