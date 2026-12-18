@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, cast
+from urllib.parse import urlsplit
 
 import httpx
 from dotenv import load_dotenv
@@ -142,6 +144,84 @@ async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Bar1", lifespan=_lifespan)
 logger = logging.getLogger(__name__)
+
+_STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_ALLOWED_FETCH_SITES: frozenset[str] = frozenset({"same-origin", "none"})
+_DEFAULT_ALLOWED_ORIGINS: frozenset[str] = frozenset(
+    {
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    }
+)
+
+
+def _normalize_origin(raw: str, *, allow_path: bool = False) -> str | None:
+    value = raw.strip()
+    if not value or value.lower() == "null":
+        return None
+    parsed = urlsplit(value)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    if not allow_path and (parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        return None
+    return f"{scheme}://{parsed.netloc.lower()}"
+
+
+def _allowed_origins_for_request(request: Request) -> set[str]:
+    allowed = set(_DEFAULT_ALLOWED_ORIGINS)
+    host = request.headers.get("host", "").strip()
+    if host:
+        scheme = request.url.scheme.lower() if request.url.scheme else "http"
+        host_origin = _normalize_origin(f"{scheme}://{host}")
+        if host_origin is not None:
+            allowed.add(host_origin)
+
+    extra_origins = os.getenv("BAR1_ALLOWED_ORIGINS", "")
+    for raw_origin in extra_origins.split(","):
+        normalized = _normalize_origin(raw_origin)
+        if normalized is not None:
+            allowed.add(normalized)
+    return allowed
+
+
+@app.middleware("http")
+async def _enforce_origin_and_fetch_metadata(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    if request.method.upper() not in _STATE_CHANGING_METHODS:
+        return await call_next(request)
+
+    sec_fetch_site = request.headers.get("sec-fetch-site")
+    if sec_fetch_site is not None and sec_fetch_site.strip().lower() not in _ALLOWED_FETCH_SITES:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Cross-site state-changing requests are not allowed."},
+        )
+
+    allowed_origins = _allowed_origins_for_request(request)
+
+    if "origin" in request.headers:
+        origin = _normalize_origin(request.headers["origin"])
+        if origin is None or origin not in allowed_origins:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Cross-origin state-changing requests are not allowed."},
+            )
+    elif "referer" in request.headers:
+        raw_referer = request.headers["referer"].strip()
+        if raw_referer:
+            referer_origin = _normalize_origin(raw_referer, allow_path=True)
+            if referer_origin is None or referer_origin not in allowed_origins:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Cross-origin state-changing requests are not allowed."},
+                )
+
+    return await call_next(request)
 
 
 @app.exception_handler(MissingApiKeyError)

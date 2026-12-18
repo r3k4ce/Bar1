@@ -8,6 +8,7 @@ import json
 import math
 import re
 import statistics
+import unicodedata
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -39,6 +40,17 @@ from bar1_backend.theory import (
 MAX_REFERENCE_BYTES = 256 * 1024
 MAX_REFERENCE_BARS = 4
 MAX_REFERENCE_NOTES = 48
+MAX_REFERENCE_NAME_LENGTH = 80
+
+
+def _sanitize_reference_name(value: str | None) -> str:
+    """Strip control/newline characters, normalize whitespace, and cap reference name length."""
+    if not value:
+        return ""
+    cleaned = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in value)
+    normalized = " ".join(cleaned.split())
+    return normalized[:MAX_REFERENCE_NAME_LENGTH]
+
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _DEFAULT_BUILTIN_DIR = _PACKAGE_DIR / "reference_midis"
@@ -523,9 +535,14 @@ class ReferenceLibrary:
         self._uploads_dir.mkdir(parents=True, exist_ok=True)
         (self._uploads_dir / f"{ref_id}.mid").write_bytes(raw_bytes)
 
+        safe_name = (
+            _sanitize_reference_name(custom_name)
+            or _sanitize_reference_name(Path(clean_name).stem)
+            or "Uploaded MIDI"
+        )
         meta = ReferenceClipMeta(
             id=ref_id,
-            name=(custom_name or "").strip() or Path(clean_name).stem[:80] or "Uploaded MIDI",
+            name=safe_name,
             genre_id=genre_id,
             key_root=key_root,
             note_count=note_count,

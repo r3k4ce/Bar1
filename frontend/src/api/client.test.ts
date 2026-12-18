@@ -216,6 +216,13 @@ describe("api client", () => {
     const file = new File([new Uint8Array([77, 84, 104, 100])], "clip.mid", { type: "audio/midi" });
     const uploaded = await uploadReferenceMidi({ file, genre_id: "funk", name: "Clip" });
     expect(uploaded.id).toBe("up-1");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/references/upload",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "X-Bar1-Request": "1" },
+      }),
+    );
 
     const errFetch = vi
       .fn()
