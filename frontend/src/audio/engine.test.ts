@@ -817,4 +817,227 @@ describe("LoopAudioEngine", () => {
       compileDrumSpy.mockRestore();
     }
   });
+
+  it("caps SoundFont retries with backoff, stops 25ms tick retries, keeps healthy tracks playing, and recovers via retryFailedAudio", async () => {
+    let failPiano = true;
+    const pianoAttempts: Array<ReturnType<typeof createMockSoundfont>> = [];
+    const healthyRhodes = createMockSoundfont();
+    const loadingStates: number[] = [];
+    const loadErrors: Array<{ kind: string; id: string; message: string }> = [];
+    const loadSuccesses: Array<{ kind: string; id: string }> = [];
+
+    const engine = new LoopAudioEngine({
+      onLoadingChange: (count) => loadingStates.push(count),
+      onLoadError: (err) => loadErrors.push(err),
+      onLoadSuccess: (asset) => loadSuccesses.push(asset),
+      createSoundfont: (_ctx, instrumentName) => {
+        if (instrumentName === "electric_piano_1") {
+          return healthyRhodes;
+        }
+        const sf = createMockSoundfont();
+        if (failPiano) {
+          (sf as unknown as { ready: Promise<void> }).ready = Promise.reject(
+            new Error("CDN 503"),
+          );
+        }
+        pianoAttempts.push(sf);
+        return sf;
+      },
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const healthyTrack: TrackData = makeTrack({
+      id: "t2",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      notes: [
+        { midi: 64, pitch: "E4", start_beat: 0, duration_beats: 1, velocity: 90 },
+        { midi: 67, pitch: "G4", start_beat: 2, duration_beats: 1, velocity: 90 },
+      ],
+    });
+    const failingTrack: TrackData = makeTrack({
+      id: "t1",
+      name: "Piano",
+      instrument_id: "acoustic_grand_piano",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.25, velocity: 100 },
+        { midi: 62, pitch: "D4", start_beat: 0.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 64, pitch: "E4", start_beat: 1.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 65, pitch: "F4", start_beat: 1.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 67, pitch: "G4", start_beat: 2.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 69, pitch: "A4", start_beat: 2.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 71, pitch: "B4", start_beat: 3.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 72, pitch: "C5", start_beat: 3.5, duration_beats: 0.25, velocity: 100 },
+      ],
+    });
+
+    engine.updateState({
+      tracks: [failingTrack, healthyTrack],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Attempt 1 fails during start(); healthy track still plays without blocking start()
+    await engine.start();
+    expect(pianoAttempts).toHaveLength(1);
+    expect(loadErrors).toEqual([
+      { kind: "instrument", id: "acoustic_grand_piano", message: "CDN 503" },
+    ]);
+    expect(healthyRhodes.start).toHaveBeenCalled();
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // During the 500ms backoff window, 25ms ticks must NOT retry the failed instrument
+    for (let i = 0; i < 16; i += 1) {
+      mockContext.currentTime += 0.025;
+      vi.advanceTimersByTime(25);
+    }
+    await Promise.resolve();
+    expect(pianoAttempts).toHaveLength(1);
+
+    // After 500ms backoff elapses, attempt 2 runs on the next scheduled note and fails
+    vi.advanceTimersByTime(150);
+    mockContext.currentTime += 0.35;
+    await vi.advanceTimersByTimeAsync(25);
+    expect(pianoAttempts).toHaveLength(2);
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // After 1500ms backoff elapses, attempt 3 runs and exhausts automatic retries
+    vi.advanceTimersByTime(1550);
+    mockContext.currentTime += 0.5;
+    await vi.advanceTimersByTimeAsync(25);
+    expect(pianoAttempts).toHaveLength(3);
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // Advancing far past any backoff must NOT trigger further automatic retries
+    for (let i = 0; i < 20; i += 1) {
+      mockContext.currentTime += 0.5;
+      vi.advanceTimersByTime(500);
+    }
+    await Promise.resolve();
+    expect(pianoAttempts).toHaveLength(3);
+
+    // Manual retry recovers once CDN is healthy again
+    failPiano = false;
+    const recovered = await engine.retryFailedAudio();
+    expect(recovered).toBe(true);
+    expect(pianoAttempts).toHaveLength(4);
+    expect(loadSuccesses).toContainEqual({ kind: "instrument", id: "acoustic_grand_piano" });
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // Subsequent tick schedules notes on the recovered SoundFont
+    engine.seekToBeat(0);
+    expect(pianoAttempts[3]?.start).toHaveBeenCalled();
+
+    engine.dispose();
+  });
+
+  it("forwards drum kit load errors, recovers via retryFailedAudio, and suppresses late callbacks after dispose", async () => {
+    let drumShouldFail = true;
+    const loadErrors: Array<{ kind: string; id: string; message: string }> = [];
+    const loadSuccesses: Array<{ kind: string; id: string }> = [];
+    const loadingStates: number[] = [];
+
+    let drumReady = false;
+    const drumEngine: DrumEngineInterface = {
+      preloadKit: vi.fn(async (kitId) => {
+        if (drumShouldFail) {
+          drumReady = false;
+          capturedDrumOnLoadError?.(kitId, new Error("kit 404"));
+          return;
+        }
+        drumReady = true;
+      }),
+      isKitReady: vi.fn(() => drumReady),
+      triggerHit: vi.fn(),
+      setVolume: vi.fn(),
+      stopAll: vi.fn(),
+      dispose: vi.fn(),
+    };
+    let capturedDrumOnLoadError: ((kitId: "tr909" | "tr808" | "linndrum" | "acoustic_studio" | "jazz_brush" | "world_cinematic", error: unknown) => void) | null = null;
+
+    const engine = new LoopAudioEngine({
+      onLoadingChange: (count) => loadingStates.push(count),
+      onLoadError: (err) => loadErrors.push(err),
+      onLoadSuccess: (asset) => loadSuccesses.push(asset),
+      createSoundfont: () => createMockSoundfont(),
+      createDrumEngine: (_ctx, _onDelta, onLoadError) => {
+        capturedDrumOnLoadError = onLoadError;
+        return drumEngine;
+      },
+    });
+
+    engine.updateState({
+      tracks: [],
+      bpm: 120,
+      bars: 4,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.8,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    expect(loadErrors).toEqual([
+      { kind: "drum_kit", id: "tr909", message: "kit 404" },
+    ]);
+
+    // Subsequent updateState while kit is failed does not spam preloadKit
+    const callsBeforeUpdate = (drumEngine.preloadKit as ReturnType<typeof vi.fn>).mock.calls.length;
+    engine.updateState({
+      tracks: [],
+      bpm: 124,
+      bars: 4,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.7,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    expect(drumEngine.preloadKit).toHaveBeenCalledTimes(callsBeforeUpdate);
+
+    // Retry while still failing returns false
+    expect(await engine.retryFailedAudio()).toBe(false);
+
+    // Retry after recovery succeeds and emits onLoadSuccess
+    drumShouldFail = false;
+    expect(await engine.retryFailedAudio()).toBe(true);
+    expect(loadSuccesses).toContainEqual({ kind: "drum_kit", id: "tr909" });
+
+    engine.dispose();
+
+    // Disposing while an instrument load is in-flight suppresses late error & loading callbacks
+    let rejectInFlight!: (err: Error) => void;
+    const lateOnLoadError = vi.fn();
+    const lateLoadingChanges: number[] = [];
+    const engine2 = new LoopAudioEngine({
+      onLoadingChange: (count) => lateLoadingChanges.push(count),
+      onLoadError: lateOnLoadError,
+      createSoundfont: () => {
+        const sf = createMockSoundfont();
+        (sf as unknown as { ready: Promise<void> }).ready = new Promise<void>((_resolve, reject) => {
+          rejectInFlight = reject;
+        });
+        return sf;
+      },
+    });
+
+    const preloadPromise = engine2.preloadInstruments(["acoustic_grand_piano"]);
+    expect(lateLoadingChanges).toEqual([1]);
+    engine2.dispose();
+    rejectInFlight(new Error("late failure"));
+    await preloadPromise;
+
+    expect(lateOnLoadError).not.toHaveBeenCalled();
+    expect(lateLoadingChanges).toEqual([1]);
+    expect(await engine2.retryFailedAudio()).toBe(false);
+  });
 });
