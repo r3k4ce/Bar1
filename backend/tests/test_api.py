@@ -2345,3 +2345,109 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
 
     assert pooled.is_closed
     assert _get_http_client() is None
+
+
+def test_upload_reference_rejects_oversized_payload_with_413(
+    monkeypatch,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from bar1_backend.main import _read_bounded_upload
+    from bar1_backend.references import MAX_REFERENCE_BYTES
+
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+
+    # 1. Payload exceeding the multipart Content-Length ceiling is rejected early with 413.
+    big_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("oversized.mid", b"A" * (1024 * 1024), "audio/midi")},
+    )
+    assert big_res.status_code == 413
+    assert "256 KB" in big_res.json()["detail"]
+
+    # 2. Payload just over MAX_REFERENCE_BYTES (under the multipart Content-Length ceiling)
+    # is caught by the bounded chunk reader and rejected with 413.
+    edge_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("edge.mid", b"A" * (MAX_REFERENCE_BYTES + 1), "audio/midi")},
+    )
+    assert edge_res.status_code == 413
+    assert "256 KB" in edge_res.json()["detail"]
+
+    # 3. Verify _read_bounded_upload never reads more than MAX_REFERENCE_BYTES + 1 bytes
+    # from a large stream and always closes the UploadFile.
+    class _TrackingUploadFile:
+        def __init__(self, total_size: int) -> None:
+            self.remaining = total_size
+            self.bytes_read = 0
+            self.closed = False
+
+        async def read(self, size: int = -1) -> bytes:
+            if size < 0:
+                raise AssertionError("Unbounded read() must not be called")
+            if self.remaining <= 0:
+                return b""
+            n = min(size, self.remaining)
+            self.remaining -= n
+            self.bytes_read += n
+            return b"A" * n
+
+        async def close(self) -> None:
+            self.closed = True
+
+    fake_file = _TrackingUploadFile(32 * 1024 * 1024)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(_read_bounded_upload(fake_file, MAX_REFERENCE_BYTES))  # type: ignore[arg-type]
+    assert exc_info.value.status_code == 413
+    assert fake_file.bytes_read == MAX_REFERENCE_BYTES + 1
+    assert fake_file.closed is True
+
+
+def test_upload_reference_enforces_custom_name_length_cap(
+    monkeypatch,
+    tmp_path,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    from bar1_backend.references import MAX_REFERENCE_NAME_LENGTH
+
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+
+    mid = mido.MidiFile(type=1, ticks_per_beat=480)
+    tr = mido.MidiTrack(
+        [
+            mido.Message("note_on", note=60, velocity=85, channel=0, time=0),
+            mido.Message("note_off", note=60, velocity=0, channel=0, time=240),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    mid.tracks.append(tr)
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    raw_mid = buf.getvalue()
+
+    for bad_len in (MAX_REFERENCE_NAME_LENGTH + 1, 100_000):
+        bad_res = api_client.post(
+            "/api/references/upload",
+            files={"file": ("tiny.mid", raw_mid, "audio/midi")},
+            data={"name": "X" * bad_len},
+        )
+        assert bad_res.status_code == 422
+
+    # Nothing should have been persisted to index.json for rejected names.
+    assert not (tmp_path / "uploads" / "index.json").exists()
+
+    # Exact boundary (80 chars) is accepted.
+    max_name = "X" * MAX_REFERENCE_NAME_LENGTH
+    ok_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("tiny.mid", raw_mid, "audio/midi")},
+        data={"name": max_name},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["name"] == max_name
