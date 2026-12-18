@@ -5,6 +5,7 @@ import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
+import { IconButton } from "./components/IconButton";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -433,14 +434,13 @@ export default function App() {
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
-          <button
-            type="button"
+          <IconButton
             aria-label="Dismiss error"
             onClick={() => setErrorMessage(null)}
-            className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+            className="rounded-[2px] text-rose-300 hover:bg-rose-500/20"
           >
             <X className="h-3 w-3" aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       )}
 
