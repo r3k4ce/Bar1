@@ -1,6 +1,8 @@
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fetchConfig } from "./api/client";
+import { DRUM_KITS } from "./audio/drums/kits";
+import type { DrumKitId } from "./audio/drums/types";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
@@ -200,6 +202,7 @@ export default function App() {
       chordStudio.stopChordPreview();
       transport.handleStop();
       setErrorMessage(null);
+      transport.handleDismissAudioLoadError();
       chordStudio.resetChordUiState({ resetSpice: true });
     },
     [chordStudio, trackOps, transport],
@@ -295,6 +298,26 @@ export default function App() {
     },
     [chordStudio, masterBars, store],
   );
+
+  const audioLoadErrorMessage = useMemo(() => {
+    if (transport.failedAudioAssets.length === 0) {
+      return null;
+    }
+    const labels = transport.failedAudioAssets.map((asset) => {
+      if (asset.kind === "drum_kit") {
+        return DRUM_KITS[asset.id as DrumKitId]?.label ?? asset.id;
+      }
+      return instrumentById(asset.id)?.label ?? asset.id.replace(/_/g, " ");
+    });
+    return `Failed to load audio: ${labels.join(", ")}.`;
+  }, [instrumentById, transport.failedAudioAssets]);
+
+  const hasAlert = Boolean(errorMessage || audioLoadErrorMessage);
+
+  const handleDismissAlert = useCallback(() => {
+    setErrorMessage(null);
+    transport.handleDismissAudioLoadError();
+  }, [transport]);
 
   const channelRackNode = (
     <ChannelRack
@@ -424,23 +447,40 @@ export default function App() {
         </div>
       )}
 
-      {errorMessage && (
+      {hasAlert && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+          className="flex items-center justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{errorMessage}</span>
+            {errorMessage && <span>{errorMessage}</span>}
+            {audioLoadErrorMessage && <span>{audioLoadErrorMessage}</span>}
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss error"
-            onClick={() => setErrorMessage(null)}
-            className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {transport.failedAudioAssets.length > 0 && (
+              <button
+                type="button"
+                disabled={transport.isRetryingAudio}
+                onClick={() => void transport.handleRetryFailedAudio()}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-rose-400/50 bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RotateCw
+                  className={`h-2.5 w-2.5 ${transport.isRetryingAudio ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>{transport.isRetryingAudio ? "Retrying…" : "Retry"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={handleDismissAlert}
+              className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
