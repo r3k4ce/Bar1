@@ -4,6 +4,7 @@ from pathlib import Path
 
 import mido
 import pytest
+from fastapi.testclient import TestClient
 from helpers import make_test_midi
 
 from bar1_backend.catalog import GENRE_IDS, INSTRUMENTS, KeyMode
@@ -742,13 +743,6 @@ def test_reference_name_length_cap_and_legacy_index_truncation(
 
     raw = make_test_midi(key="C", notes=[(60, 0, 480)])
 
-    with pytest.raises(ValueError, match="80 characters or fewer"):
-        ref_library.save_uploaded_reference(
-            "clip.mid",
-            raw,
-            custom_name="A" * (MAX_REFERENCE_NAME_LENGTH + 1),
-        )
-
     ok_meta = ref_library.save_uploaded_reference(
         "clip.mid",
         raw,
@@ -786,3 +780,122 @@ def test_reference_name_length_cap_and_legacy_index_truncation(
     legacy = next((c for c in loaded if c.id == "up-legacy-long"), None)
     assert legacy is not None
     assert legacy.name == "L" * MAX_REFERENCE_NAME_LENGTH
+
+
+def test_save_uploaded_reference_sanitizes_and_bounds_name(
+    ref_library: ReferenceLibrary,
+) -> None:
+    raw = make_test_midi(key="C", notes=[(60, 0, 480), (64, 480, 480)])
+
+    long_and_dirty = "  My\r\nFunk\t\x00Clip\x1b " + ("X" * 120)
+    uploaded = ref_library.save_uploaded_reference(
+        "groove.mid", raw, genre_id="funk", custom_name=long_and_dirty
+    )
+    assert len(uploaded.name) == 80
+    assert "\n" not in uploaded.name
+    assert "\r" not in uploaded.name
+    assert "\x00" not in uploaded.name
+    assert "\x1b" not in uploaded.name
+    assert uploaded.name.startswith("My Funk Clip X")
+
+    persisted = json.loads((ref_library._uploads_dir / "index.json").read_text(encoding="utf-8"))
+    assert persisted[0]["name"] == uploaded.name
+
+    fallback = ref_library.save_uploaded_reference(
+        "clean_stem.mid", raw, genre_id="funk", custom_name="\r\n\t\x00   "
+    )
+    assert fallback.name == "clean_stem"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://untrusted.example"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Referer": "https://untrusted.example/csrf-test"},
+        {
+            "Origin": "https://untrusted.example",
+            "Referer": "https://untrusted.example/csrf-test",
+            "Sec-Fetch-Site": "cross-site",
+            "Sec-Fetch-Mode": "no-cors",
+        },
+    ],
+)
+def test_upload_reference_rejects_cross_origin_and_cross_site_requests(
+    monkeypatch: pytest.MonkeyPatch,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+    headers: dict[str, str],
+) -> None:
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+    raw = make_test_midi(key="C", notes=[(60, 0, 480), (64, 480, 480)])
+
+    resp = api_client.post(
+        "/api/references/upload",
+        headers=headers,
+        files={"file": ("csrf_test.mid", raw, "audio/midi")},
+        data={"genre_id": "lofi_neosoul", "name": "csrf-marker-test"},
+    )
+    assert resp.status_code == 403
+    assert not ref_library._uploads_dir.exists() or list(ref_library._uploads_dir.iterdir()) == []
+
+    # DELETE and other state-changing routes are also blocked cross-origin/cross-site
+    del_resp = api_client.delete("/api/references/up-nonexistent", headers=headers)
+    assert del_resp.status_code == 403
+
+    # Safe GET requests continue to succeed
+    get_resp = api_client.get("/api/references", headers=headers)
+    assert get_resp.status_code == 200
+
+
+def test_upload_reference_allows_same_origin_local_env_and_non_browser_requests(
+    monkeypatch: pytest.MonkeyPatch,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+    raw = make_test_midi(key="C", notes=[(60, 0, 480), (64, 480, 480)])
+
+    # Non-browser request without Origin / Referer / Sec-Fetch-Site
+    resp_non_browser = api_client.post(
+        "/api/references/upload",
+        files={"file": ("non_browser.mid", raw, "audio/midi")},
+        data={"genre_id": "lofi_neosoul", "name": "Non-Browser Upload"},
+    )
+    assert resp_non_browser.status_code == 200
+    assert resp_non_browser.json()["name"] == "Non-Browser Upload"
+
+    # Same-origin local Vite dev request
+    resp_same_origin = api_client.post(
+        "/api/references/upload",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Sec-Fetch-Site": "same-origin",
+            "X-Bar1-Request": "1",
+        },
+        files={"file": ("vite.mid", raw, "audio/midi")},
+        data={"genre_id": "lofi_neosoul", "name": "Same-Origin Upload"},
+    )
+    assert resp_same_origin.status_code == 200
+    assert resp_same_origin.json()["name"] == "Same-Origin Upload"
+
+    # Same-origin via Referer when Origin is absent
+    resp_referer = api_client.post(
+        "/api/references/upload",
+        headers={"Referer": "http://127.0.0.1:5173/studio", "Sec-Fetch-Site": "none"},
+        files={"file": ("referer.mid", raw, "audio/midi")},
+        data={"genre_id": "lofi_neosoul", "name": "Referer Upload"},
+    )
+    assert resp_referer.status_code == 200
+
+    # Custom origin allowed via BAR1_ALLOWED_ORIGINS
+    monkeypatch.setenv("BAR1_ALLOWED_ORIGINS", "https://bar1.local:8443")
+    resp_env = api_client.post(
+        "/api/references/upload",
+        headers={"Origin": "https://bar1.local:8443", "Sec-Fetch-Site": "same-origin"},
+        files={"file": ("env.mid", raw, "audio/midi")},
+        data={"genre_id": "lofi_neosoul", "name": "Env Origin Upload"},
+    )
+    assert resp_env.status_code == 200

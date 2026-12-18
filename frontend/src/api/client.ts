@@ -331,6 +331,7 @@ export function uploadReferenceMidi(params: {
   }
   return requestJson<ReferenceClip>("/api/references/upload", {
     method: "POST",
+    headers: { "X-Bar1-Request": "1" },
     body: form,
   });
 }

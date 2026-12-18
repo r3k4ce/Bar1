@@ -8,6 +8,7 @@ import json
 import math
 import re
 import statistics
+import unicodedata
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -39,6 +40,16 @@ from bar1_backend.theory import (
 MAX_REFERENCE_BYTES = 256 * 1024
 MAX_REFERENCE_BARS = 4
 MAX_REFERENCE_NOTES = 48
+
+
+def _sanitize_reference_name(value: str | None) -> str:
+    """Strip control/newline characters, normalize whitespace, and cap reference name length."""
+    if not value:
+        return ""
+    cleaned = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in value)
+    normalized = " ".join(cleaned.split())
+    return normalized[:MAX_REFERENCE_NAME_LENGTH]
+
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _DEFAULT_BUILTIN_DIR = _PACKAGE_DIR / "reference_midis"
@@ -491,11 +502,11 @@ class ReferenceLibrary:
         for entry in self._read_upload_index():
             try:
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str):
-                    raw_name = entry["name"].strip()
-                    if not raw_name or len(entry["name"]) > MAX_REFERENCE_NAME_LENGTH:
+                    sanitized_name = _sanitize_reference_name(entry["name"])
+                    if sanitized_name != entry["name"]:
                         entry = {
                             **entry,
-                            "name": raw_name[:MAX_REFERENCE_NAME_LENGTH] or "Uploaded MIDI",
+                            "name": sanitized_name or "Uploaded MIDI",
                         }
                 clips.append(ReferenceClipMeta.model_validate(entry))
             except Exception:
@@ -516,11 +527,6 @@ class ReferenceLibrary:
             raise ValueError("Reference file must have a .mid or .midi extension.")
         if not raw_bytes or len(raw_bytes) > MAX_REFERENCE_BYTES:
             raise ValueError("Reference MIDI file must be between 1 byte and 256 KB.")
-        normalized_custom_name = (custom_name or "").strip()
-        if len(normalized_custom_name) > MAX_REFERENCE_NAME_LENGTH:
-            raise ValueError(
-                f"Reference name must be {MAX_REFERENCE_NAME_LENGTH} characters or fewer."
-            )
         if genre_id and genre_id not in GENRES_BY_ID:
             genre_id = None
         if role is not None and as_musical_role(role) is None:
@@ -535,14 +541,14 @@ class ReferenceLibrary:
         self._uploads_dir.mkdir(parents=True, exist_ok=True)
         (self._uploads_dir / f"{ref_id}.mid").write_bytes(raw_bytes)
 
-        resolved_name = (
-            normalized_custom_name
-            or Path(clean_name).stem.strip()[:MAX_REFERENCE_NAME_LENGTH]
+        safe_name = (
+            _sanitize_reference_name(custom_name)
+            or _sanitize_reference_name(Path(clean_name).stem)
             or "Uploaded MIDI"
         )
         meta = ReferenceClipMeta(
             id=ref_id,
-            name=resolved_name,
+            name=safe_name,
             genre_id=genre_id,
             key_root=key_root,
             note_count=note_count,
