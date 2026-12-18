@@ -28,8 +28,9 @@ export interface DrumEngineInterface {
   dispose(): void;
 }
 
-interface DrumEngineOptions {
+export interface DrumEngineOptions {
   onLoadingDelta?: (delta: number) => void;
+  onLoadError?: (kitId: DrumKitId, error: unknown) => void;
   fetchFn?: typeof fetch;
 }
 
@@ -223,6 +224,7 @@ export class DrumEngine implements DrumEngineInterface {
   private readonly context: AudioContext;
   private readonly fetchFn: typeof fetch;
   private readonly onLoadingDelta?: (delta: number) => void;
+  private readonly onLoadError?: (kitId: DrumKitId, error: unknown) => void;
   private readonly masterGain: GainNode;
   private readonly kits = new Map<DrumKitId, Map<string, AudioBuffer>>();
   private readonly loadingPromises = new Map<DrumKitId, Promise<void>>();
@@ -235,6 +237,7 @@ export class DrumEngine implements DrumEngineInterface {
     this.context = context;
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
     this.onLoadingDelta = options.onLoadingDelta;
+    this.onLoadError = options.onLoadError;
     this.masterGain = context.createGain();
     this.masterGain.gain.value = 0.75;
     this.masterGain.connect(context.destination);
@@ -286,7 +289,10 @@ export class DrumEngine implements DrumEngineInterface {
         bufferMap.set(voice, buffer);
       }
       this.kits.set(kitId, bufferMap);
-    } catch {
+    } catch (err: unknown) {
+      if (!this.disposed) {
+        this.onLoadError?.(kitId, err);
+      }
       // Degrade gracefully: keep kit unloaded rather than rejecting playback.
     }
   }
