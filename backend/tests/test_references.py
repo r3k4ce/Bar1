@@ -729,3 +729,60 @@ def test_all_52_builtin_starters_match_disk_midi_transposition(
         )
         assert name == spec.name
         assert actual_json == expected_json
+
+
+def test_reference_name_length_cap_and_legacy_index_truncation(
+    ref_library: ReferenceLibrary,
+    tmp_path: Path,
+) -> None:
+    from pydantic import ValidationError
+
+    from bar1_backend.references import MAX_REFERENCE_NAME_LENGTH
+    from bar1_backend.schemas import ReferenceClipMeta
+
+    raw = make_test_midi(key="C", notes=[(60, 0, 480)])
+
+    with pytest.raises(ValueError, match="80 characters or fewer"):
+        ref_library.save_uploaded_reference(
+            "clip.mid",
+            raw,
+            custom_name="A" * (MAX_REFERENCE_NAME_LENGTH + 1),
+        )
+
+    ok_meta = ref_library.save_uploaded_reference(
+        "clip.mid",
+        raw,
+        custom_name="A" * MAX_REFERENCE_NAME_LENGTH,
+    )
+    assert len(ok_meta.name) == MAX_REFERENCE_NAME_LENGTH
+
+    with pytest.raises(ValidationError):
+        ReferenceClipMeta(
+            id="up-bad",
+            name="B" * (MAX_REFERENCE_NAME_LENGTH + 1),
+            note_count=1,
+            source="upload",
+        )
+
+    # Legacy index.json entries with >80-char names are safely truncated on read.
+    uploads_dir = tmp_path / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    (uploads_dir / "up-legacy-long.mid").write_bytes(raw)
+    index_path = uploads_dir / "index.json"
+    entries = json.loads(index_path.read_text(encoding="utf-8"))
+    entries.append(
+        {
+            "id": "up-legacy-long",
+            "name": "L" * 250,
+            "genre_id": "funk",
+            "key_root": "C",
+            "note_count": 1,
+            "source": "upload",
+        }
+    )
+    index_path.write_text(json.dumps(entries), encoding="utf-8")
+
+    loaded = ref_library.list_references()
+    legacy = next((c for c in loaded if c.id == "up-legacy-long"), None)
+    assert legacy is not None
+    assert legacy.name == "L" * MAX_REFERENCE_NAME_LENGTH

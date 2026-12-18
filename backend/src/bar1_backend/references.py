@@ -26,7 +26,7 @@ from bar1_backend.catalog import (
 from bar1_backend.genres import GENRES_BY_ID
 from bar1_backend.midi_compiler import build_starter_midi_bytes
 from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS, StarterSpec
-from bar1_backend.schemas import ReferenceClipMeta
+from bar1_backend.schemas import MAX_REFERENCE_NAME_LENGTH, ReferenceClipMeta
 from bar1_backend.theory import (
     BEATS_PER_BAR,
     LOOP_BARS,
@@ -490,6 +490,13 @@ class ReferenceLibrary:
         clips: list[ReferenceClipMeta] = list(_BUILTIN_CLIPS)
         for entry in self._read_upload_index():
             try:
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    raw_name = entry["name"].strip()
+                    if not raw_name or len(entry["name"]) > MAX_REFERENCE_NAME_LENGTH:
+                        entry = {
+                            **entry,
+                            "name": raw_name[:MAX_REFERENCE_NAME_LENGTH] or "Uploaded MIDI",
+                        }
                 clips.append(ReferenceClipMeta.model_validate(entry))
             except Exception:
                 continue
@@ -509,6 +516,11 @@ class ReferenceLibrary:
             raise ValueError("Reference file must have a .mid or .midi extension.")
         if not raw_bytes or len(raw_bytes) > MAX_REFERENCE_BYTES:
             raise ValueError("Reference MIDI file must be between 1 byte and 256 KB.")
+        normalized_custom_name = (custom_name or "").strip()
+        if len(normalized_custom_name) > MAX_REFERENCE_NAME_LENGTH:
+            raise ValueError(
+                f"Reference name must be {MAX_REFERENCE_NAME_LENGTH} characters or fewer."
+            )
         if genre_id and genre_id not in GENRES_BY_ID:
             genre_id = None
         if role is not None and as_musical_role(role) is None:
@@ -523,9 +535,14 @@ class ReferenceLibrary:
         self._uploads_dir.mkdir(parents=True, exist_ok=True)
         (self._uploads_dir / f"{ref_id}.mid").write_bytes(raw_bytes)
 
+        resolved_name = (
+            normalized_custom_name
+            or Path(clean_name).stem.strip()[:MAX_REFERENCE_NAME_LENGTH]
+            or "Uploaded MIDI"
+        )
         meta = ReferenceClipMeta(
             id=ref_id,
-            name=(custom_name or "").strip() or Path(clean_name).stem[:80] or "Uploaded MIDI",
+            name=resolved_name,
             genre_id=genre_id,
             key_root=key_root,
             note_count=note_count,
