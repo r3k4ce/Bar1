@@ -7,7 +7,6 @@ import re
 import statistics
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from bar1_backend.catalog import (
     INSTRUMENTS_BY_ID,
@@ -83,7 +82,6 @@ _GENRE_PROFILE_SOFT_THRESHOLD = 0.55
 class CriticIssue:
     """Single music-theory or stylistic diagnostic produced by the critic."""
 
-    severity: Literal["hard", "soft"]
     bar: int | None
     category: str
     message: str
@@ -339,7 +337,6 @@ def _check_octave_range(
 
     return [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="octave_range",
             message=(
@@ -373,7 +370,6 @@ def _check_bass_rules(
             beats_text = ", ".join(str(beat) for beat in poly_beats)
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=bar_num,
                     category="bass_polyphony",
                     message=(
@@ -389,7 +385,6 @@ def _check_bass_rules(
             if harmony.chord_tones and (anchor.midi % 12) not in harmony.chord_tones:
                 issues.append(
                     CriticIssue(
-                        severity="hard",
                         bar=bar_num,
                         category="chord_clash",
                         message=(
@@ -420,7 +415,6 @@ def _check_scale_clashes(
 
     hard_issues = [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="scale_clash",
             message=(
@@ -432,7 +426,6 @@ def _check_scale_clashes(
     ]
     soft_issues = [
         CriticIssue(
-            severity="soft",
             bar=bar_num,
             category="scale_clash",
             message=f"Bar {bar_num}: brief non-diatonic passing tone(s) {', '.join(pitches)}.",
@@ -463,7 +456,6 @@ def _check_genre_rhythm(
             bars_text = ", ".join(str(bar_num) for bar_num in downbeat_bars)
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=None,
                     category="genre_rhythm",
                     message=(
@@ -496,7 +488,6 @@ def _check_genre_rhythm(
                 bars_text = ", ".join(str(bar_num) for bar_num in affected_bars)
                 issues.append(
                     CriticIssue(
-                        severity="hard",
                         bar=None,
                         category="genre_rhythm",
                         message=(
@@ -538,7 +529,6 @@ def _check_lead_monophony(
             beats_text = ", ".join(str(beat) for beat in poly_beats)
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=bar_num,
                     category="lead_polyphony",
                     message=(
@@ -639,7 +629,6 @@ def _check_inter_track_clashes(
         by_bar.setdefault(_note_bar(note), []).append(note.pitch)
     return [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="inter_track_clash",
             message=(
@@ -705,7 +694,6 @@ def _check_register_overlap(
         if ratio > 0.65 and can_promote_crowding:
             hard_issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=None,
                     category="register_crowding",
                     message=(
@@ -717,7 +705,6 @@ def _check_register_overlap(
         elif ratio > 0.60:
             soft_issues.append(
                 CriticIssue(
-                    severity="soft",
                     bar=None,
                     category="register_masking",
                     message=(
@@ -833,7 +820,6 @@ def _check_genre_profile(
         return [], fit
     return [
         CriticIssue(
-            severity="soft",
             bar=None,
             category="genre_profile",
             message=(
@@ -857,7 +843,6 @@ def _check_sparse_bars(
     bars_text = ", ".join(str(bar_num) for bar_num in empty_bars)
     return [
         CriticIssue(
-            severity="soft",
             bar=empty_bars[0] if len(empty_bars) == 1 else None,
             category="sparse_bars",
             message=f"Empty bar(s) {bars_text} inside bars {start_bar}..{end_bar}.",

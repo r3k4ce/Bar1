@@ -1931,7 +1931,6 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
             genre_id=None,
             preset_id=None,
             transform=None,
-            route_confidence=0.88,
             prompt_tokens=120,
             cost_usd=0.000005,
         )
@@ -1993,7 +1992,6 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
             genre_id=None,
             preset_id=None,
             transform="add_turnaround",
-            route_confidence=0.92,
             prompt_tokens=95,
             cost_usd=0.000004,
         )

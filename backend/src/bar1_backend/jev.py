@@ -200,7 +200,6 @@ class JevChordDecision:
     genre_id: str | None
     preset_id: str | None
     transform: ChordTransform | None
-    route_confidence: float
     prompt_tokens: int
     cost_usd: float | None
 
@@ -572,7 +571,6 @@ class JevClient:
             genre_id=chosen_genre,
             preset_id=final_preset_id,
             transform=final_transform,
-            route_confidence=route_conf,
             prompt_tokens=tokens,
             cost_usd=cost,
         )
