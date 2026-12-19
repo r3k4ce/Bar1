@@ -8,7 +8,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
@@ -198,7 +198,7 @@ export function ComposerDock({
   const allSelectedBarsLocked =
     selectedTrack !== null && selectedLockedBars.length >= selectedTrack.bars;
 
-  const handleGenerateSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleGenerateSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = addPrompt.trim();
     if (!clean || isAddBusy) {
@@ -211,7 +211,7 @@ export function ComposerDock({
     }
   };
 
-  const handleRefineSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleRefineSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedTrack || allSelectedBarsLocked) {
       return;
