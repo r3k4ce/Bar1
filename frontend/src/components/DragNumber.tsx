@@ -141,7 +141,7 @@ export function DragNumber({
   };
 
   const sliderClasses = [
-    "mc-mono inline-flex h-[28px] w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] font-medium leading-none text-[#e4e4e7] transition hover:border-[#3f3f48] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]",
+    "mc-mono inline-flex h-[28px] w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] px-2 text-[11.5px] font-medium leading-none text-[#e4e4e7] transition hover:border-[var(--mc-text-secondary)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-control-border-focus)]",
     className,
   ]
     .filter(Boolean)
@@ -195,7 +195,7 @@ export function DragNumber({
   }
 
   const stepperClass =
-    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[var(--mc-text-muted)] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-35";
 
   return (
     <div className="inline-flex items-center gap-0.5">

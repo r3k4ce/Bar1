@@ -101,7 +101,7 @@ function SelectTrigger({
         {children}
       </select>
       <ChevronDown
-        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
+        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[var(--mc-text-placeholder)]"
         aria-hidden="true"
       />
     </span>
@@ -124,11 +124,11 @@ function ToolbarSelect({
     <div className="inline-flex items-center gap-1.5">
       <label
         htmlFor={id}
-        className="text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]"
+        className="text-[10px] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]"
       >
         {label}
       </label>
-      <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+      <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)]">
         <SelectTrigger
           id={id}
           name={name}
@@ -145,10 +145,11 @@ function ToolbarSelect({
   );
 }
 
-const SECTION_LABEL_CLASS = "text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]";
+const SECTION_LABEL_CLASS =
+  "text-[10px] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]";
 const ROW_DIVIDER_CLASS = "hidden h-4 w-px bg-[#2c2c32] sm:block";
 const SEGMENT_GROUP_CLASS =
-  "inline-flex h-[28px] items-center rounded-[6px] border border-[#2b2b30] bg-[#121214] p-[2px]";
+  "inline-flex h-[28px] items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[#121214] p-[2px]";
 
 interface PlaybackBeatDisplayProps {
   playheadStore?: PlayheadStore;
@@ -446,7 +447,7 @@ export function Toolbar({
                   className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {barCount} Bars
@@ -462,7 +463,7 @@ export function Toolbar({
           <label htmlFor="key-root" className={SECTION_LABEL_CLASS}>
             Key
           </label>
-          <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+          <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)]">
             <SelectTrigger
               id="key-root"
               name="key_root"
@@ -614,7 +615,7 @@ export function Toolbar({
                   className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {grid}

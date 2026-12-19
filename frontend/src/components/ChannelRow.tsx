@@ -47,7 +47,7 @@ export interface ChannelRowProps {
 }
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] transition hover:border-[#2a2a2a] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
+  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border border-transparent text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-control-border)] hover:bg-[#3a3a3a] hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-35";
 
 const OCTAVE_BUTTON_CLASS =
   "mc-mono inline-flex h-[18px] w-[18px] items-center justify-center text-[11px] leading-none text-[#bdbdbd] transition hover:bg-[#353535] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-30";
@@ -137,7 +137,7 @@ export const ChannelRow = memo(function ChannelRow({
       className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
-          : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
+          : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
       }`}
     >
       <div className="flex w-[212px] shrink-0 items-center gap-1.5">
@@ -193,7 +193,7 @@ export const ChannelRow = memo(function ChannelRow({
         className={`h-[14px] w-[14px] shrink-0 rounded-[2px] border text-[8.5px] font-bold leading-none transition ${
           track.solo
             ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
-            : "border-[#2a2a2a] bg-[#3a3a3a] text-[#8a8a8a] hover:text-[#d6d6d6]"
+            : "border-[var(--mc-control-border)] bg-[#3a3a3a] text-[var(--mc-text-secondary)] hover:text-white"
         }`}
       >
         S
@@ -254,7 +254,7 @@ export const ChannelRow = memo(function ChannelRow({
               {track.name}
             </b>
             {instruments && instruments.length > 0 && onChangeInstrument ? (
-              <span className="text-[#8a8a8a]">
+              <span className="text-[var(--mc-text-secondary)]">
                 {" · "}
                 <select
                   aria-label={`Instrument for ${track.name}`}
@@ -262,7 +262,7 @@ export const ChannelRow = memo(function ChannelRow({
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[var(--mc-text-secondary)] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -272,7 +272,7 @@ export const ChannelRow = memo(function ChannelRow({
                 </select>
               </span>
             ) : (
-              <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+              <span className="text-[var(--mc-text-secondary)]"> · {instrumentLabel}</span>
             )}
           </div>
         )}
@@ -333,7 +333,7 @@ export const ChannelRow = memo(function ChannelRow({
           <span
             aria-label="8-bar track"
             title="8-bar track"
-            className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[8.5px] font-semibold leading-none text-[#8a8a8a]"
+            className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[8.5px] font-semibold leading-none text-[var(--mc-text-muted)]"
           >
             8B
           </span>

@@ -105,8 +105,10 @@ export interface ChannelRackProps {
   onRegenerateUnlocked?: () => void;
 }
 
-const CAPTION_BUTTON_CLASS =
-  "inline-flex items-center gap-1 rounded-[2px] border border-[#2a2a2a] px-1.5 py-0.5 text-[8.5px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
+const CAPTION_BUTTON_BASE_CLASS =
+  "inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[8.5px] transition focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40";
+
+const CAPTION_BUTTON_CLASS = `${CAPTION_BUTTON_BASE_CLASS} border-[var(--mc-control-border-caption)] text-[var(--mc-text-on-caption)] hover:border-white hover:text-white`;
 
 const RESYNC_PRIMARY_BUTTON_CLASS =
   "inline-flex items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
@@ -115,7 +117,7 @@ const AI_RESYNC_DISABLED_TOOLTIP =
   "AI is not configured — melody re-sync unavailable";
 
 const CHORD_CELL_CLASS =
-  "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+  "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] outline-none transition focus-visible:border-[var(--mc-control-border-focus)]";
 
 const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
 const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
@@ -274,11 +276,11 @@ export function ChannelRack({
             aria-label="Chord drawer"
             aria-expanded={chordDrawerOpen}
             onClick={onToggleChordDrawer}
-            className={`${CAPTION_BUTTON_CLASS} ${
+            className={
               chordDrawerOpen
-                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                : ""
-            }`}
+                ? `${CAPTION_BUTTON_BASE_CLASS} border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]`
+                : CAPTION_BUTTON_CLASS
+            }
           >
             <ChevronDown
               className={`h-2.5 w-2.5 transition-transform ${
@@ -327,7 +329,7 @@ export function ChannelRack({
         </div>
       </div>
 
-      <div className="flex items-stretch gap-1 border-b border-[#2e2e2e] bg-[#2f2f2f] px-1.5 py-1">
+      <div className="flex items-stretch gap-1 border-b border-[var(--mc-seam-2)] bg-[#2f2f2f] px-1.5 py-1">
         <div className="flex w-[150px] shrink-0 items-center justify-between gap-1 rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
           <div className="flex min-w-0 flex-1 flex-col justify-center">
             <span className="leading-none">CHORDS</span>
@@ -349,7 +351,7 @@ export function ChannelRack({
             className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
               isPreviewingChords
                 ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
-                : "border-[#2a2a2a] bg-[#3b3b3b] text-[#d4d4d4] hover:border-[#6a6a6a] hover:text-white"
+                : "border-[var(--mc-control-border)] bg-[#3b3b3b] text-[#d4d4d4] hover:border-[var(--mc-text-secondary)] hover:text-white"
             }`}
           >
             {isPreviewingChords ? (
@@ -379,7 +381,7 @@ export function ChannelRack({
                 : "—";
             return (
               <div key={idx} className="group/bar relative min-w-0">
-                <div className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 flex items-center gap-1 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]">
+                <div className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 flex items-center gap-1 text-[7px] uppercase leading-none tracking-[0.06em] text-[var(--mc-text-muted)]">
                   <label htmlFor={`chord-bar-${idx + 1}`}>Bar {idx + 1}</label>
                   {roman && (
                     <span className="normal-case tracking-normal text-[#b59c6a]">{roman}</span>
@@ -395,7 +397,7 @@ export function ChannelRack({
                     className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
                       isLocked
                         ? "bg-[var(--mc-orange)]/20 text-[var(--mc-orange)]"
-                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                        : "text-[var(--mc-text-muted)] hover:text-[#e2e2e2]"
                     }`}
                   >
                     <Lock className="h-2 w-2" aria-hidden="true" />
@@ -409,7 +411,7 @@ export function ChannelRack({
                     className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
                       isAlternativesOpen
                         ? "bg-[#3a3a40] text-[var(--mc-orange)]"
-                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                        : "text-[var(--mc-text-muted)] hover:text-[#e2e2e2]"
                     }`}
                   >
                     <ChevronDown className="h-2.5 w-2.5" aria-hidden="true" />
@@ -433,7 +435,7 @@ export function ChannelRack({
                         ? "border-rose-500/75 text-rose-200"
                         : isLocked
                           ? "border-amber-500/60 bg-[#25211a]"
-                          : "border-[var(--mc-seam-2)]"
+                          : "border-[var(--mc-control-border)]"
                   }`}
                 />
                 {isAlternativesOpen && (
@@ -551,7 +553,7 @@ export function ChannelRack({
               type="button"
               aria-label="Dismiss re-sync banner"
               onClick={onDismissResyncBanner}
-              className="inline-flex items-center gap-0.5 rounded-[2px] border border-[#3e3e44] px-1.5 py-0.5 text-[9px] text-[#bdbdbd] transition hover:border-[#6a6a6a] hover:text-white"
+              className="inline-flex items-center gap-0.5 rounded-[2px] border border-[var(--mc-control-border)] px-1.5 py-0.5 text-[9px] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-white"
             >
               <X className="h-2.5 w-2.5" aria-hidden="true" />
               Dismiss
@@ -563,7 +565,7 @@ export function ChannelRack({
       {tracks.length === 0 ? (
         <div
           data-testid="ghost-row"
-          className="m-1 rounded-[2px] border border-dashed border-[#4a4a4a] px-3 py-2 text-center text-[10px] text-[#8b8b8b]"
+          className="m-1 rounded-[2px] border border-dashed border-[#4a4a4a] px-3 py-2 text-center text-[10px] text-[var(--mc-text-secondary)]"
         >
           Rack is empty — describe your first part in the composer below
         </div>
@@ -576,7 +578,7 @@ export function ChannelRack({
               className="flex items-center gap-1.5 border-b border-[#242424] bg-[#232326] px-1.5 py-1"
             >
               <div className="flex w-[212px] shrink-0 items-center justify-between gap-1">
-                <span className="text-[8.5px] font-bold uppercase tracking-[0.08em] text-[#8b8b8b]">
+                <span className="text-[8.5px] font-bold uppercase tracking-[0.08em] text-[var(--mc-text-muted)]">
                   LAYER BARS
                 </span>
                 {hasAnyLockedLayerBar && (
@@ -629,7 +631,7 @@ export function ChannelRack({
                           ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
                           : state === "mixed"
                             ? "border-dashed border-amber-500/60 bg-[#2d261a] text-[#e8be72] hover:border-amber-400"
-                            : "border-[#2f2f34] bg-[#1e1e22] text-[#8a8a93] hover:border-[#4b4b54] hover:text-[#e2e2e2]"
+                            : "border-[var(--mc-control-border)] bg-[#1e1e22] text-[var(--mc-text-muted)] hover:border-[var(--mc-text-secondary)] hover:text-[#e2e2e2]"
                       }`}
                     >
                       <Lock className="h-2.5 w-2.5" aria-hidden="true" />

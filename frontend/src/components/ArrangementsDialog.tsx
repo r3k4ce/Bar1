@@ -149,7 +149,7 @@ function ArrangementsDialogBody({
         <form onSubmit={(event) => void handleSaveNewSubmit(event)} className="mt-4">
           <label
             htmlFor="save-arrangement-name"
-            className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[#9a9aa3]"
+            className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]"
           >
             Arrangement name
           </label>
@@ -162,7 +162,7 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setNewName(event.target.value)}
             placeholder="e.g. Late Night Rhodes"
-            className="mt-1.5 h-[32px] w-full rounded-[6px] border border-[#34343c] bg-[#121215] px-2.5 text-[12px] text-[#f4f4f5] placeholder:text-[#6a6a72] outline-none focus-visible:border-[var(--mc-orange)]"
+            className="mt-1.5 h-[32px] w-full rounded-[6px] border border-[var(--mc-control-border)] bg-[#121215] px-2.5 text-[12px] text-[#f4f4f5] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <div className="mt-4 flex justify-end gap-2">
             <button
@@ -254,7 +254,7 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setSaveAsName(event.target.value)}
             placeholder="Name for new copy…"
-            className="h-[26px] min-w-0 flex-1 rounded-[4px] border border-[#32323a] bg-[#1c1c21] px-2 text-[11.5px] text-[#f4f4f5] outline-none focus-visible:border-[var(--mc-orange)]"
+            className="h-[26px] min-w-0 flex-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#1c1c21] px-2 text-[11.5px] text-[#f4f4f5] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <button
             type="submit"
@@ -276,7 +276,7 @@ function ArrangementsDialogBody({
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {arrangements.length === 0 ? (
-          <div className="rounded-[6px] border border-dashed border-[#34343c] px-4 py-8 text-center text-[11.5px] text-[#8c8c94]">
+          <div className="rounded-[6px] border border-dashed border-[#34343c] px-4 py-8 text-center text-[11.5px] text-[var(--mc-text-muted)]">
             No saved arrangements yet — compose a loop and click Save to keep it here.
           </div>
         ) : (
@@ -313,7 +313,7 @@ function ArrangementsDialogBody({
                             value={renameDraft}
                             disabled={isBusy}
                             onChange={(event) => setRenameDraft(event.target.value)}
-                            className="h-[24px] min-w-0 flex-1 rounded-[4px] border border-[#3e3e48] bg-[#141418] px-2 text-[11.5px] text-[#f4f4f5] outline-none focus-visible:border-[var(--mc-orange)]"
+                            className="h-[24px] min-w-0 flex-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#141418] px-2 text-[11.5px] text-[#f4f4f5] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
                           />
                           <button
                             type="submit"

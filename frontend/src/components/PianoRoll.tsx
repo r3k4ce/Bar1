@@ -776,7 +776,7 @@ export function PianoRoll({
                 aria-label="Edit track"
                 value={track.id}
                 onChange={(event) => onSelectEditTrack(event.target.value)}
-                className="mc-select h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none"
+                className="mc-select h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
               >
                 {tracks.map((item) => {
                   const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
@@ -788,13 +788,14 @@ export function PianoRoll({
                 })}
               </select>
               <ChevronDown
-                className="mc-select-chevron pointer-events-none absolute right-1.5 h-3 w-3 text-[#8a8a93]"
+                className="mc-select-chevron pointer-events-none absolute right-1.5 h-3 w-3 text-[var(--mc-text-placeholder)]"
                 aria-hidden="true"
               />
             </span>
           ) : (
             <span className="truncate text-[10.5px] font-semibold text-[#ececef]">
-              {track.name} <span className="text-[#9e9ea6]">· {instrumentLabel}</span>
+              {track.name}{" "}
+              <span className="text-[var(--mc-text-on-caption)]">· {instrumentLabel}</span>
             </span>
           )}
           <span className="mc-mono rounded-[2px] border border-[#2c2c32] bg-[#202024] px-1.5 py-0.5 text-[9px] font-semibold text-[#a8a8b2]">
@@ -809,7 +810,7 @@ export function PianoRoll({
               aria-label="Quantize grid"
               value={grid}
               onChange={(event) => setGrid(event.target.value as QuantizeGrid)}
-              className="mc-select mc-mono h-[22px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none"
+              className="mc-select mc-mono h-[22px] appearance-none rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
             >
               {QUANTIZE_GRIDS.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -818,7 +819,7 @@ export function PianoRoll({
               ))}
             </select>
             <ChevronDown
-              className="mc-select-chevron pointer-events-none absolute right-1 h-3 w-3 text-[#8a8a93]"
+              className="mc-select-chevron pointer-events-none absolute right-1 h-3 w-3 text-[var(--mc-text-placeholder)]"
               aria-hidden="true"
             />
           </span>
@@ -832,7 +833,7 @@ export function PianoRoll({
             className={`${TOOL_BUTTON_BASE} ${
               snapEnabled
                 ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+                : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
             <Magnet className="h-3 w-3" aria-hidden="true" />
@@ -859,7 +860,7 @@ export function PianoRoll({
             className={`${TOOL_BUTTON_BASE} ${
               scaleHighlight
                 ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
-                : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+                : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
             <Music className="h-3 w-3" aria-hidden="true" />
@@ -876,7 +877,7 @@ export function PianoRoll({
               className={`${TOOL_BUTTON_BASE} ${
                 showGhostNotes
                   ? "border-[#4c5564] bg-[#232832] text-[#a5c8ff]"
-                  : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+                  : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
               }`}
             >
               <Layers className="h-3 w-3" aria-hidden="true" />
@@ -885,10 +886,10 @@ export function PianoRoll({
           )}
 
           {selectedAvgVelocity !== null && (
-            <div className="inline-flex h-[22px] items-center gap-1.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
+            <div className="inline-flex h-[22px] items-center gap-1.5 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
               <label
                 htmlFor="piano-roll-velocity"
-                className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[#9e9ea6]"
+                className="text-[9px] font-semibold uppercase tracking-[0.05em] text-[var(--mc-text-muted)]"
               >
                 Vel
               </label>
@@ -945,7 +946,7 @@ export function PianoRoll({
             aria-label={`Undo ${track.name}`}
             title="Undo last edit (Ctrl/Cmd+Z)"
             onClick={() => onUndo(track.id)}
-            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
           >
             <Undo2 className="h-3 w-3" aria-hidden="true" />
             Undo
@@ -959,7 +960,7 @@ export function PianoRoll({
             aria-pressed={isExpanded}
             aria-label={isExpanded ? "Split view with Channel Rack" : "Expand piano roll"}
             onClick={onToggleExpanded}
-            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
           >
             {isExpanded ? (
               <>
@@ -979,7 +980,7 @@ export function PianoRoll({
             aria-label="Close piano roll"
             title="Close piano roll (Esc)"
             onClick={onClose}
-            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[3px] border border-[#2e2e34] bg-[#232327] text-[#a1a1aa] transition hover:border-[#4b4b54] hover:text-white"
+            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] transition hover:border-white hover:text-white"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -994,7 +995,7 @@ export function PianoRoll({
         <div className="min-w-[640px]">
           {/* Sticky Bar/Beat Ruler */}
           <div className="sticky top-0 z-20 flex h-[22px] border-b border-[#2c2c32] bg-[#202024]">
-            <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[#2c2c32] bg-[#1c1c20] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[#7a7a84]">
+            <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[#2c2c32] bg-[#1c1c20] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]">
               Pitch
             </div>
             <div className="relative flex-1">
@@ -1046,7 +1047,7 @@ export function PianoRoll({
                           className={`inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border transition ${
                             isLocked
                               ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
-                              : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] hover:border-[#6a6a75] hover:text-[#e4e4e7]"
+                              : "border-[var(--mc-control-border)] bg-[#25252b] text-[var(--mc-text-muted)] hover:border-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
                           }`}
                         >
                           <Lock className="h-2.5 w-2.5" aria-hidden="true" />
@@ -1059,7 +1060,7 @@ export function PianoRoll({
                   <div
                     key={beat}
                     style={{ left: `${leftPct}%` }}
-                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[22px] text-[#6d6d76]"
+                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[22px] text-[var(--mc-text-muted)]"
                   >
                     {(beat % 4) + 1}
                   </div>
@@ -1086,7 +1087,7 @@ export function PianoRoll({
                     style={{ height: `${ROW_HEIGHT}px` }}
                     className={`flex w-full items-center justify-between border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
                       black
-                        ? "bg-[#151518] text-[#7c7c86]"
+                        ? "bg-[#151518] text-[var(--mc-text-muted)]"
                         : "bg-[#26262b] text-[#b4b4bd]"
                     }`}
                   >
