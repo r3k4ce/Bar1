@@ -370,3 +370,169 @@ async def test_jev_auto_genre_and_pick_chord_preset() -> None:
         assert conf == pytest.approx(0.87)
         assert tokens == 95
         assert cost == pytest.approx(0.000004)
+
+
+@pytest.mark.anyio
+async def test_jev_plan_chord_assist_preset_criteria_and_confidence_thresholds() -> None:
+    import json
+
+    from bar1_backend.chord_engine import CHORD_PROGRESSIONS, shortlist_auto_genre_presets
+    from bar1_backend.jev import _preset_criteria
+
+    lofi_presets = [p for p in CHORD_PROGRESSIONS if p.genre_id == "lofi_neosoul"]
+    criteria = _preset_criteria(lofi_presets)
+    for preset in lofi_presets:
+        assert criteria[preset.id].startswith("[Lo-Fi / Neo-Soul] ")
+
+    # Explicit genre: missing, bool, or low (< 0.70) preset_id confidence escalates to llm_compose
+    bad_preset_answers: tuple[dict[str, object], ...] = (
+        {"type": "choice", "choice": lofi_presets[0].id},
+        {"type": "choice", "choice": lofi_presets[0].id, "confidence": True},
+        {"type": "choice", "choice": lofi_presets[0].id, "confidence": 0.69},
+    )
+
+    def make_explicit_handler(preset_ans: dict[str, object]):
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.90},
+                        "transform": {"type": "choice", "choice": "none", "confidence": 0.92},
+                        "preset_id": preset_ans,
+                    },
+                },
+            )
+
+        return handler
+
+    for bad_answer in bad_preset_answers:
+        async with mock_jev_client(make_explicit_handler(bad_answer)) as jev:
+            decision = await jev.plan_chord_assist(
+                settings=LoopSettings(genre="lofi_neosoul", key_root="A", key_mode="minor"),
+                prompt="dusty lo-fi chords",
+                spice="classic",
+                locked_bars=[],
+                existing_tracks=[],
+                candidate_presets=lofi_presets,
+            )
+        assert decision is not None
+        assert decision.route == "llm_compose"
+        assert decision.preset_id is None
+
+    # Auto genre with shortlist: high confidence resolves genre + preset in one call
+    shortlist = shortlist_auto_genre_presets(
+        bpm=122, key_mode="dorian", spice="lush", prompt="warm club groove"
+    )
+    house_target = next(p for p in shortlist if p.genre_id == "deep_house")
+    seen_bodies: list[dict[str, object]] = []
+
+    def handler_auto_single_hop(request: httpx.Request) -> httpx.Response:
+        seen_bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.89},
+                    "transform": {"type": "choice", "choice": "none", "confidence": 0.94},
+                    "genre": {"type": "choice", "choice": "deep_house", "confidence": 0.91},
+                    "preset_id": {
+                        "type": "choice",
+                        "choice": house_target.id,
+                        "confidence": 0.84,
+                    },
+                },
+                "usage": {"prompt_tokens": 175, "cost": 0.000007},
+            },
+        )
+
+    async with mock_jev_client(handler_auto_single_hop) as jev:
+        single_hop = await jev.plan_chord_assist(
+            settings=LoopSettings(genre="auto", key_root="A", key_mode="dorian", bpm=122),
+            prompt="warm club groove",
+            spice="lush",
+            locked_bars=[],
+            existing_tracks=[],
+            candidate_presets=shortlist,
+        )
+    assert single_hop is not None
+    assert single_hop.route == "pick_curated"
+    assert single_hop.genre_id == "deep_house"
+    assert single_hop.preset_id == house_target.id
+    questions = seen_bodies[0]["questions"]
+    assert isinstance(questions, dict)
+    assert "genre" in questions
+    assert "preset_id" in questions
+    assert "[Deep House]" in questions["preset_id"]["criteria"][house_target.id]
+
+    # Auto genre with shortlist: inferred genre missing from shortlist keeps route=pick_curated
+    # with preset_id=None so assist_chords falls back to pick_chord_preset for that genre.
+    missing_genre = next(
+        g
+        for g in ("reggae_dub", "classic_trance", "cinematic_ambient")
+        if all(p.genre_id != g for p in shortlist)
+    )
+
+    def handler_genre_miss(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.88},
+                    "transform": {"type": "choice", "choice": "none", "confidence": 0.93},
+                    "genre": {"type": "choice", "choice": missing_genre, "confidence": 0.90},
+                    "preset_id": {
+                        "type": "choice",
+                        "choice": house_target.id,
+                        "confidence": 0.78,
+                    },
+                },
+            },
+        )
+
+    async with mock_jev_client(handler_genre_miss) as jev:
+        miss_decision = await jev.plan_chord_assist(
+            settings=LoopSettings(genre="auto", key_root="A", key_mode="dorian", bpm=122),
+            prompt="contrasting style outside tempo shortlist",
+            spice="lush",
+            locked_bars=[],
+            existing_tracks=[],
+            candidate_presets=shortlist,
+        )
+    assert miss_decision is not None
+    assert miss_decision.route == "pick_curated"
+    assert miss_decision.genre_id == missing_genre
+    assert miss_decision.preset_id is None
+
+    # Auto genre with shortlist: low preset_id confidence (< 0.70) keeps route=pick_curated
+    # with preset_id=None to allow Hop 2 pick_chord_preset fallback.
+    def handler_low_preset_conf(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.88},
+                    "transform": {"type": "choice", "choice": "none", "confidence": 0.93},
+                    "genre": {"type": "choice", "choice": "deep_house", "confidence": 0.90},
+                    "preset_id": {
+                        "type": "choice",
+                        "choice": house_target.id,
+                        "confidence": 0.62,
+                    },
+                },
+            },
+        )
+
+    async with mock_jev_client(handler_low_preset_conf) as jev:
+        low_preset = await jev.plan_chord_assist(
+            settings=LoopSettings(genre="auto", key_root="A", key_mode="dorian", bpm=122),
+            prompt="warm club groove",
+            spice="lush",
+            locked_bars=[],
+            existing_tracks=[],
+            candidate_presets=shortlist,
+        )
+    assert low_preset is not None
+    assert low_preset.route == "pick_curated"
+    assert low_preset.genre_id == "deep_house"
+    assert low_preset.preset_id is None

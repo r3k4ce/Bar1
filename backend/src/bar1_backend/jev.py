@@ -206,10 +206,14 @@ class JevChordDecision:
 
 
 def _preset_criteria(candidate_presets: list[ChordProgressionPreset]) -> dict[str, str]:
-    return {
-        preset.id: f"{preset.title} ({preset.mode}, {preset.spice}): {preset.feeling}"
-        for preset in candidate_presets
-    }
+    criteria: dict[str, str] = {}
+    for preset in candidate_presets:
+        genre_pack = GENRES_BY_ID.get(preset.genre_id)
+        genre_label = genre_pack.label if genre_pack is not None else preset.genre_id
+        criteria[preset.id] = (
+            f"[{genre_label}] {preset.title} ({preset.mode}, {preset.spice}): {preset.feeling}"
+        )
+    return criteria
 
 
 def _coerce_confidence(raw: Any) -> float:
@@ -523,13 +527,19 @@ class JevClient:
                 if isinstance(candidate, str) and candidate in GENRES_BY_ID:
                     chosen_genre = candidate
 
-        valid_preset_ids = {preset.id for preset in (candidate_presets or [])}
+        presets_by_id = {preset.id: preset for preset in (candidate_presets or [])}
         chosen_preset_id: str | None = None
-        if valid_preset_ids:
+        if presets_by_id:
             preset_answer = answers.get("preset_id")
             if isinstance(preset_answer, dict):
                 candidate = preset_answer.get("choice")
-                if isinstance(candidate, str) and candidate in valid_preset_ids:
+                preset_conf = _coerce_confidence(preset_answer.get("confidence"))
+                if (
+                    isinstance(candidate, str)
+                    and candidate in presets_by_id
+                    and preset_conf >= CHORD_CURATED_CONFIDENCE_THRESHOLD
+                    and (chosen_genre is None or presets_by_id[candidate].genre_id == chosen_genre)
+                ):
                     chosen_preset_id = candidate
 
         transform_answer = answers.get("transform")
@@ -548,7 +558,11 @@ class JevClient:
         final_transform: ChordTransform | None = None
 
         if raw_route == "pick_curated":
-            preset_ok = chosen_preset_id is not None if candidate_presets else True
+            preset_ok = (
+                chosen_preset_id is not None
+                if (candidate_presets and settings.genre != "auto")
+                else True
+            )
             if (
                 not has_locked_bars
                 and route_conf >= CHORD_CURATED_CONFIDENCE_THRESHOLD

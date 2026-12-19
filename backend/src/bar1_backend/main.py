@@ -39,8 +39,10 @@ from bar1_backend.catalog import (
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS_BY_GENRE,
     CHORD_PROGRESSIONS_BY_ID,
+    ChordProgressionPreset,
     infer_genre_from_settings,
     list_progressions,
+    shortlist_auto_genre_presets,
     suggest_progression,
     transform_chords,
 )
@@ -597,12 +599,19 @@ async def assist_chords(request: ChordAssistRequest) -> ChordAssistResponse:
     http_client = _get_http_client()
     jev_client = JevClient(http_client=http_client)
     jev_decision: JevChordDecision | None = None
-    if not request.force_llm or settings.genre == "auto":
-        candidate_presets = (
-            list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
-            if settings.genre in GENRES_BY_ID
-            else None
-        )
+    if not request.force_llm:
+        candidate_presets: list[ChordProgressionPreset] | None
+        if settings.genre in GENRES_BY_ID:
+            candidate_presets = list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
+        elif not normalized_locks:
+            candidate_presets = shortlist_auto_genre_presets(
+                bpm=settings.bpm,
+                key_mode=settings.key_mode,
+                spice=request.spice,
+                prompt=request.prompt,
+            )
+        else:
+            candidate_presets = None
         jev_decision = await jev_client.plan_chord_assist(
             settings=settings,
             prompt=request.prompt,
