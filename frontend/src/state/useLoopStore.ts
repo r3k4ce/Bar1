@@ -50,9 +50,18 @@ export interface PersistedLoopState {
 const DEFAULT_DRUM_VOLUME = 0.75;
 const MAX_TRACK_UNDO_HISTORY = 20;
 
+export interface ArrangementSnapshot {
+  settings: LoopSettings;
+  tracks: TrackData[];
+  drumsEnabled: boolean;
+  drumVariation: DrumVariation;
+  drumVolume: number;
+}
+
 interface LoopStoreState {
   persisted: PersistedLoopState;
   undoStacks: Record<string, TrackData[]>;
+  savedSnapshot: ArrangementSnapshot | null;
 }
 
 const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
@@ -87,6 +96,202 @@ function normalizeSettings(raw?: Partial<LoopSettings>): LoopSettings {
     ...(raw ?? {}),
     bars: raw?.bars === 8 ? 8 : 4,
     chords: Array.isArray(raw?.chords) ? raw.chords.slice(0, 8) : [],
+  };
+}
+
+function createArrangementSnapshot(
+  state: Pick<
+    PersistedLoopState,
+    "settings" | "tracks" | "drumsEnabled" | "drumVariation" | "drumVolume"
+  >,
+): ArrangementSnapshot {
+  return {
+    settings: state.settings,
+    tracks: state.tracks,
+    drumsEnabled: state.drumsEnabled,
+    drumVariation: state.drumVariation,
+    drumVolume: state.drumVolume,
+  };
+}
+
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function numberArraysEqual(
+  a: readonly number[] | undefined,
+  b: readonly number[] | undefined,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function notesExactEqual(a: readonly NoteEvent[], b: readonly NoteEvent[]): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (left === right) {
+      continue;
+    }
+    if (
+      left.midi !== right.midi ||
+      left.pitch !== right.pitch ||
+      left.start_beat !== right.start_beat ||
+      left.duration_beats !== right.duration_beats ||
+      left.velocity !== right.velocity
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function settingsEqual(a: LoopSettings, b: LoopSettings): boolean {
+  if (a === b) {
+    return true;
+  }
+  return (
+    a.key_root === b.key_root &&
+    a.key_mode === b.key_mode &&
+    a.bpm === b.bpm &&
+    a.bars === b.bars &&
+    a.genre === b.genre &&
+    a.swing === b.swing &&
+    a.swing_grid === b.swing_grid &&
+    a.humanize === b.humanize &&
+    stringArraysEqual(a.chords, b.chords)
+  );
+}
+
+function tracksEqual(a: TrackData, b: TrackData): boolean {
+  if (a === b) {
+    return true;
+  }
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.instrument_id === b.instrument_id &&
+    a.prompt === b.prompt &&
+    a.musical_summary === b.musical_summary &&
+    a.role === b.role &&
+    a.bars === b.bars &&
+    a.muted === b.muted &&
+    a.solo === b.solo &&
+    a.volume === b.volume &&
+    a.is_starter === b.is_starter &&
+    numberArraysEqual(a.locked_bars, b.locked_bars) &&
+    notesExactEqual(a.notes, b.notes)
+  );
+}
+
+export function areArrangementsEqual(
+  a: ArrangementSnapshot,
+  b: ArrangementSnapshot,
+): boolean {
+  if (
+    a.drumsEnabled !== b.drumsEnabled ||
+    a.drumVariation !== b.drumVariation ||
+    a.drumVolume !== b.drumVolume ||
+    !settingsEqual(a.settings, b.settings)
+  ) {
+    return false;
+  }
+  if (a.tracks === b.tracks) {
+    return true;
+  }
+  if (a.tracks.length !== b.tracks.length) {
+    return false;
+  }
+  for (let i = 0; i < a.tracks.length; i += 1) {
+    if (!tracksEqual(a.tracks[i]!, b.tracks[i]!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseSavedSnapshot(savedSignature: string | null): ArrangementSnapshot | null {
+  if (!savedSignature) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(savedSignature) as Partial<ArrangementSnapshot> | null;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !parsed.settings ||
+      typeof parsed.settings !== "object" ||
+      !Array.isArray(parsed.settings.chords) ||
+      !Array.isArray(parsed.tracks) ||
+      typeof parsed.drumsEnabled !== "boolean" ||
+      (parsed.drumVariation !== "A" && parsed.drumVariation !== "B") ||
+      typeof parsed.drumVolume !== "number"
+    ) {
+      return null;
+    }
+    return {
+      settings: parsed.settings,
+      tracks: parsed.tracks,
+      drumsEnabled: parsed.drumsEnabled,
+      drumVariation: parsed.drumVariation,
+      drumVolume: parsed.drumVolume,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function hydrateSavedSnapshot(persisted: PersistedLoopState): ArrangementSnapshot | null {
+  if (persisted.activeArrangementId === null || persisted.savedSignature === null) {
+    return null;
+  }
+  const parsed = parseSavedSnapshot(persisted.savedSignature);
+  if (!parsed) {
+    return null;
+  }
+  if (areArrangementsEqual(persisted, parsed)) {
+    return createArrangementSnapshot(persisted);
+  }
+  const settings = settingsEqual(persisted.settings, parsed.settings)
+    ? persisted.settings
+    : parsed.settings;
+  const tracks = parsed.tracks.map((savedTrack, idx) => {
+    const currentTrack = persisted.tracks[idx];
+    return currentTrack && tracksEqual(currentTrack, savedTrack) ? currentTrack : savedTrack;
+  });
+  return {
+    settings,
+    tracks,
+    drumsEnabled: parsed.drumsEnabled,
+    drumVariation: parsed.drumVariation,
+    drumVolume: parsed.drumVolume,
   };
 }
 
@@ -324,6 +529,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     return {
       persisted,
       undoStacks: seedUndoStacks(persisted.undoByTrackId),
+      savedSnapshot: hydrateSavedSnapshot(persisted),
     };
   });
   const state = storeState.persisted;
@@ -485,6 +691,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         }));
 
         return {
+          ...prev,
           persisted: {
             ...prev.persisted,
             settings: nextSettings,
@@ -559,6 +766,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           existing,
         );
         return {
+          ...prev,
           persisted: {
             ...prev.persisted,
             tracks: mapTrackById(prev.persisted.tracks, trackId, () => nextTrack),
@@ -647,6 +855,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         return prev;
       }
       return {
+        ...prev,
         persisted: {
           ...prev.persisted,
           tracks: nextTracks,
@@ -664,6 +873,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         return prev;
       }
       return {
+        ...prev,
         persisted: {
           ...prev.persisted,
           tracks: prev.persisted.tracks.map((item) =>
@@ -680,6 +890,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     setStoreState((prev) => {
       const cleared = removeTrackUndo(prev.undoStacks, prev.persisted.undoByTrackId, trackId);
       return {
+        ...prev,
         persisted: {
           ...prev.persisted,
           tracks: prev.persisted.tracks.filter((item) => item.id !== trackId),
@@ -831,20 +1042,25 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         selectedReferenceId: prev.persisted.selectedReferenceId,
       },
       undoStacks: {},
+      savedSnapshot: null,
     }));
   }, []);
 
-  const markArrangementSaved = useCallback(
-    (id: string, name: string) => {
-      updatePersisted((prev) => ({
+  const markArrangementSaved = useCallback((id: string, name: string) => {
+    setStoreState((prev) => {
+      const snapshot = createArrangementSnapshot(prev.persisted);
+      return {
         ...prev,
-        activeArrangementId: id,
-        activeArrangementName: name,
-        savedSignature: computeArrangementSignature(prev),
-      }));
-    },
-    [updatePersisted],
-  );
+        persisted: {
+          ...prev.persisted,
+          activeArrangementId: id,
+          activeArrangementName: name,
+          savedSignature: computeArrangementSignature(snapshot),
+        },
+        savedSnapshot: snapshot,
+      };
+    });
+  }, []);
 
   const loadArrangement = useCallback((arrangement: SavedArrangement) => {
     setStoreState((prev) => {
@@ -866,12 +1082,14 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         activeArrangementId: arrangement.id,
         activeArrangementName: arrangement.name,
       };
+      const snapshot = createArrangementSnapshot(nextPersisted);
       return {
         persisted: {
           ...nextPersisted,
-          savedSignature: computeArrangementSignature(nextPersisted),
+          savedSignature: computeArrangementSignature(snapshot),
         },
         undoStacks: {},
+        savedSnapshot: snapshot,
       };
     });
   }, []);
@@ -888,26 +1106,39 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     [updatePersisted],
   );
 
-  const detachArrangementIfActive = useCallback(
-    (id: string) => {
-      updatePersisted((prev) => {
-        if (prev.activeArrangementId !== id) {
-          return prev;
-        }
-        return {
-          ...prev,
+  const detachArrangementIfActive = useCallback((id: string) => {
+    setStoreState((prev) => {
+      if (prev.persisted.activeArrangementId !== id) {
+        return prev;
+      }
+      return {
+        ...prev,
+        persisted: {
+          ...prev.persisted,
           activeArrangementId: null,
           activeArrangementName: null,
           savedSignature: null,
-        };
-      });
-    },
-    [updatePersisted],
-  );
+        },
+        savedSnapshot: null,
+      };
+    });
+  }, []);
 
   const isDirty = useMemo(() => {
     if (state.activeArrangementId === null) {
       return state.tracks.length > 0;
+    }
+    if (storeState.savedSnapshot !== null) {
+      return !areArrangementsEqual(
+        {
+          settings: state.settings,
+          tracks: state.tracks,
+          drumsEnabled: state.drumsEnabled,
+          drumVariation: state.drumVariation,
+          drumVolume: state.drumVolume,
+        },
+        storeState.savedSnapshot,
+      );
     }
     const currentSignature = computeArrangementSignature({
       settings: state.settings,
@@ -925,6 +1156,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     state.drumsEnabled,
     state.drumVariation,
     state.drumVolume,
+    storeState.savedSnapshot,
   ]);
 
   return {

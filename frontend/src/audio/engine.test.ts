@@ -773,7 +773,7 @@ describe("LoopAudioEngine", () => {
 
       await engine.start(0);
 
-      // Mute track mid-playback -> rebuilds track schedule immediately on next tick
+      // Mute track mid-playback -> applies immediately on next tick WITHOUT recompiling track schedule
       const mutedTracks = [{ ...sampleTrack, muted: true }];
       engine.updateState({
         tracks: mutedTracks,
@@ -786,7 +786,7 @@ describe("LoopAudioEngine", () => {
         swing: 0,
         swingGrid: "16th",
       });
-      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
       expect(compileDrumSpy).toHaveBeenCalledTimes(1);
 
       // Next bar tick must not schedule notes for the newly muted track
@@ -808,13 +808,204 @@ describe("LoopAudioEngine", () => {
         swing: 0,
         swingGrid: "16th",
       });
-      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
       expect(compileDrumSpy).toHaveBeenCalledTimes(2);
 
       engine.dispose();
     } finally {
       compileTrackSpy.mockRestore();
       compileDrumSpy.mockRestore();
+    }
+  });
+
+  it("skips compileTrackSchedule on volume, mute, solo, rename, and bar-lock edits, and recompiles on musical edits", () => {
+    const sf = createMockSoundfont();
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: () => sf,
+        createDrumEngine: () => createMockDrumEngine(),
+      });
+
+      const baseState = {
+        tracks: [sampleTrack],
+        bpm: 120,
+        bars: 4 as const,
+        genre: "auto",
+        drumsEnabled: false,
+        drumVariation: "A" as const,
+        drumVolume: 0.75,
+        swing: 0,
+        swingGrid: "16th" as const,
+      };
+
+      engine.updateState(baseState);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Volume edit -> no recompile
+      const volTrack = { ...sampleTrack, volume: 0.4 };
+      engine.updateState({ ...baseState, tracks: [volTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Mute edit -> no recompile
+      const mutedTrack = { ...volTrack, muted: true };
+      engine.updateState({ ...baseState, tracks: [mutedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Solo edit -> no recompile
+      const soloTrack = { ...mutedTrack, solo: true };
+      engine.updateState({ ...baseState, tracks: [soloTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Rename edit -> no recompile
+      const renamedTrack = { ...soloTrack, name: "Warm Grand" };
+      engine.updateState({ ...baseState, tracks: [renamedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Bar-lock edit -> no recompile
+      const lockedTrack = { ...renamedTrack, locked_bars: [0, 2] };
+      engine.updateState({ ...baseState, tracks: [lockedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Musical note edit -> recompiles
+      const notesTrack: TrackData = {
+        ...lockedTrack,
+        notes: [
+          ...lockedTrack.notes,
+          { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 1, velocity: 90 },
+        ],
+      };
+      engine.updateState({ ...baseState, tracks: [notesTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+
+      // Track bars edit -> recompiles
+      const eightBarTrack: TrackData = { ...notesTrack, bars: 8 };
+      engine.updateState({ ...baseState, tracks: [eightBarTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(3);
+
+      // Track instrument_id edit -> recompiles
+      const swappedInstTrack: TrackData = { ...eightBarTrack, instrument_id: "electric_piano_1" };
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(4);
+
+      // Swing edit -> recompiles
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack], swing: 0.4 });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(5);
+
+      // Swing grid edit -> recompiles
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack], swing: 0.4, swingGrid: "8th" });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(6);
+
+      engine.dispose();
+    } finally {
+      compileTrackSpy.mockRestore();
+    }
+  });
+
+  it("applies mid-playback volume, mute, and solo changes on the next lookahead tick with exact velocity scaling", async () => {
+    const sf = createMockSoundfont();
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: () => sf,
+        createDrumEngine: () => createMockDrumEngine(),
+      });
+
+      const trackA: TrackData = {
+        ...sampleTrack,
+        id: "tA",
+        volume: 0.8,
+        notes: [
+          { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 100 },
+          { midi: 62, pitch: "D4", start_beat: 2, duration_beats: 0.5, velocity: 100 },
+          { midi: 64, pitch: "E4", start_beat: 4, duration_beats: 0.5, velocity: 100 },
+          { midi: 65, pitch: "F4", start_beat: 6, duration_beats: 0.5, velocity: 100 },
+        ],
+      };
+      const trackB: TrackData = {
+        ...sampleTrack,
+        id: "tB",
+        volume: 0.5,
+        notes: [
+          { midi: 48, pitch: "C3", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+          { midi: 50, pitch: "D3", start_beat: 2, duration_beats: 0.5, velocity: 90 },
+          { midi: 52, pitch: "E3", start_beat: 4, duration_beats: 0.5, velocity: 90 },
+          { midi: 53, pitch: "F3", start_beat: 6, duration_beats: 0.5, velocity: 90 },
+        ],
+      };
+
+      const baseState = {
+        tracks: [trackA, trackB],
+        bpm: 120, // 2 beats/sec
+        bars: 4 as const,
+        genre: "auto",
+        drumsEnabled: false,
+        drumVariation: "A" as const,
+        drumVolume: 0.75,
+        swing: 0,
+        swingGrid: "16th" as const,
+      };
+
+      engine.updateState(baseState);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      await engine.start(0);
+      // Beat 0: trackA (100 * 0.8 = 80), trackB (90 * 0.5 = 45)
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 60, velocity: 80 }));
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 48, velocity: 45 }));
+
+      // Change trackA volume to 0.35 and mute trackB before beat 2 (t = 10.03 + 1.0 = 11.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 11.0; // lookahead 11.1 -> covers beat 2 (11.03)
+      vi.advanceTimersByTime(25);
+      expect(sf.start).toHaveBeenCalledTimes(1);
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 62, velocity: 35 }));
+
+      // Solo trackB (even while muted, solo takes precedence!) before beat 4 (t = 12.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true, solo: true, volume: 0.6 },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 12.0; // lookahead 12.1 -> covers beat 4 (12.03)
+      vi.advanceTimersByTime(25);
+      expect(sf.start).toHaveBeenCalledTimes(1);
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 52, velocity: 54 }));
+
+      // Set soloed trackB volume to 0 -> silences on next tick (beat 6, t = 13.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true, solo: true, volume: 0 },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 13.0;
+      vi.advanceTimersByTime(25);
+      expect(sf.start).not.toHaveBeenCalled();
+
+      engine.dispose();
+    } finally {
+      compileTrackSpy.mockRestore();
     }
   });
 });

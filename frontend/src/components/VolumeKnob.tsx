@@ -27,14 +27,21 @@ export function VolumeKnob({
   const dragRef = useRef<DragState | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const percent = Math.round(volume * 100);
+  const lastCommittedPercentRef = useRef(percent);
   const wheelStateRef = useRef({ percent, onVolumeChange });
 
   useLayoutEffect(() => {
+    lastCommittedPercentRef.current = percent;
     wheelStateRef.current = { percent, onVolumeChange };
   }, [percent, onVolumeChange]);
 
   const commitPercent = (next: number) => {
-    onVolumeChange(clamp(next, MIN_PERCENT, MAX_PERCENT) / 100);
+    const clamped = clamp(Math.round(next), MIN_PERCENT, MAX_PERCENT);
+    if (clamped === lastCommittedPercentRef.current) {
+      return;
+    }
+    lastCommittedPercentRef.current = clamped;
+    onVolumeChange(clamped / 100);
   };
 
   useEffect(() => {
@@ -49,6 +56,10 @@ export function VolumeKnob({
       event.preventDefault();
       const current = wheelStateRef.current;
       const next = clamp(current.percent + (event.deltaY < 0 ? 1 : -1), MIN_PERCENT, MAX_PERCENT);
+      if (next === lastCommittedPercentRef.current) {
+        return;
+      }
+      lastCommittedPercentRef.current = next;
       current.onVolumeChange(next / 100);
     };
     element.addEventListener("wheel", handleWheel, { passive: false });
@@ -59,6 +70,7 @@ export function VolumeKnob({
     if (event.button !== 0) {
       return;
     }
+    lastCommittedPercentRef.current = percent;
     dragRef.current = {
       pointerId: event.pointerId,
       startPercent: percent,

@@ -83,6 +83,31 @@ function defaultSoundfontFactory(context: AudioContext, instrumentName: string):
   });
 }
 
+function tracksScheduleChanged(prev: readonly TrackData[], next: readonly TrackData[]): boolean {
+  if (prev === next) {
+    return false;
+  }
+  if (prev.length !== next.length) {
+    return true;
+  }
+  for (let i = 0; i < next.length; i += 1) {
+    const prevTrack = prev[i]!;
+    const nextTrack = next[i]!;
+    if (prevTrack === nextTrack) {
+      continue;
+    }
+    if (
+      prevTrack.id !== nextTrack.id ||
+      prevTrack.notes !== nextTrack.notes ||
+      prevTrack.bars !== nextTrack.bars ||
+      prevTrack.instrument_id !== nextTrack.instrument_id
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class LoopAudioEngine {
   private context: AudioContext | null = null;
   private readonly instruments = new Map<string, Soundfont>();
@@ -118,6 +143,7 @@ export class LoopAudioEngine {
   private previewTimerIds: number[] = [];
   private cachedMasterBeats = barsToBeats(DEFAULT_LOOP_BARS);
   private compiledTrackSchedule: IndexedTrackSchedule = { buckets: [] };
+  private readonly audibleVolumeByTrackId = new Map<string, number>();
   private compiledDrumSchedule: IndexedDrumSchedule | null = null;
   private cachedDrumPreset: GenreDrumPreset | null = null;
 
@@ -188,6 +214,23 @@ export class LoopAudioEngine {
     await Promise.all(promises);
   }
 
+  private syncTrackMixer(tracks: readonly TrackData[]): void {
+    let hasSolo = false;
+    for (const track of tracks) {
+      if (track.solo) {
+        hasSolo = true;
+        break;
+      }
+    }
+    this.audibleVolumeByTrackId.clear();
+    for (const track of tracks) {
+      const audible = hasSolo ? track.solo : !track.muted;
+      if (audible && track.volume > 0) {
+        this.audibleVolumeByTrackId.set(track.id, track.volume);
+      }
+    }
+  }
+
   updateState(next: EngineState): void {
     const prev = this.state;
     if (this.isPlaying && this.context && next.bpm !== prev.bpm) {
@@ -198,7 +241,7 @@ export class LoopAudioEngine {
     }
     const nextMasterBeats = barsToBeats(getMasterBars(next.tracks, next.bars));
     const trackScheduleDirty =
-      next.tracks !== prev.tracks ||
+      tracksScheduleChanged(prev.tracks, next.tracks) ||
       next.swing !== prev.swing ||
       next.swingGrid !== prev.swingGrid ||
       nextMasterBeats !== this.cachedMasterBeats;
@@ -213,6 +256,10 @@ export class LoopAudioEngine {
 
     this.state = next;
     this.cachedMasterBeats = nextMasterBeats;
+
+    if (next.tracks !== prev.tracks) {
+      this.syncTrackMixer(next.tracks);
+    }
 
     if (trackScheduleDirty) {
       this.compiledTrackSchedule = compileTrackSchedule(
@@ -499,21 +546,27 @@ export class LoopAudioEngine {
       this.anchorTime + beatsToSeconds(windowStart - this.anchorBeat, this.state.bpm);
 
     const loopBeats = this.cachedMasterBeats;
-    const events = collectIndexedEventsInWindow(this.compiledTrackSchedule, windowStart, windowEnd);
-    for (const item of events) {
-      const sf = this.getOrLoadInstrument(item.instrumentId);
-      if (!this.readyFlags.has(item.instrumentId)) {
-        continue;
+    if (this.audibleVolumeByTrackId.size > 0) {
+      const events = collectIndexedEventsInWindow(this.compiledTrackSchedule, windowStart, windowEnd);
+      for (const item of events) {
+        const volume = this.audibleVolumeByTrackId.get(item.trackId);
+        if (volume === undefined) {
+          continue;
+        }
+        const sf = this.getOrLoadInstrument(item.instrumentId);
+        if (!this.readyFlags.has(item.instrumentId)) {
+          continue;
+        }
+        const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
+        const durationSec = beatsToSeconds(item.note.duration_beats, this.state.bpm);
+        const scaledVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity * volume)));
+        sf.start({
+          note: item.note.midi,
+          velocity: scaledVelocity,
+          time: noteTime,
+          duration: durationSec,
+        });
       }
-      const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
-      const durationSec = beatsToSeconds(item.note.duration_beats, this.state.bpm);
-      const scaledVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity * item.volume)));
-      sf.start({
-        note: item.note.midi,
-        velocity: scaledVelocity,
-        time: noteTime,
-        duration: durationSec,
-      });
     }
 
     if (

@@ -956,4 +956,135 @@ describe("useLoopStore", () => {
     expect(result.current.tracks).toHaveLength(2);
     expect(result.current.duplicateTrack).toBe(initialActions.duplicateTrack);
   });
+
+  it("computes exact isDirty structurally without JSON.stringify on mixer edits, revert-to-saved, and reload", () => {
+    vi.useFakeTimers();
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    const { result, unmount } = renderHook(() => useLoopStore());
+    const t1 = makeTrack("t1", "Rhodes");
+    const t2 = makeTrack("t2", "Bass");
+
+    act(() => {
+      result.current.addTrack(t1);
+      result.current.addTrack(t2);
+      result.current.markArrangementSaved("arr-struct", "Structural Test");
+    });
+    expect(result.current.isDirty).toBe(false);
+
+    // Clear spy after save so we verify subsequent mixer edits do not call JSON.stringify before debounce
+    stringifySpy.mockClear();
+
+    // Volume drag -> dirty, zero JSON.stringify calls
+    act(() => {
+      result.current.setVolume("t1", 0.5);
+      result.current.setVolume("t1", 0.45);
+      result.current.setVolume("t1", 0.4);
+    });
+    expect(result.current.isDirty).toBe(true);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Revert volume back to saved value (0.8) -> clean, still zero JSON.stringify calls
+    act(() => {
+      result.current.setVolume("t1", t1.volume);
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Toggle mute and solo, then revert -> exact dirty tracking without JSON.stringify
+    act(() => {
+      result.current.toggleMute("t1");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleSolo("t2");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleMute("t1");
+      result.current.toggleSolo("t2");
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Note edit and revert via undo -> exact dirty tracking
+    act(() => {
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 },
+      ]);
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.undoTrack("t1");
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Rename and bar-lock edit, then revert -> exact dirty tracking
+    act(() => {
+      result.current.renameTrack("t1", "Electric Rhodes");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.renameTrack("t1", "Rhodes");
+    });
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.toggleTrackBarLock("t1", 0);
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleTrackBarLock("t1", 0);
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Flush to localStorage, unmount, and reload: hydrated snapshot avoids JSON.stringify on mixer edits
+    act(() => {
+      result.current.setVolume("t1", 0.6);
+    });
+    unmount();
+
+    stringifySpy.mockClear();
+    const { result: reloaded, unmount: unmountReloaded } = renderHook(() => useLoopStore());
+    expect(reloaded.current.isDirty).toBe(true);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    act(() => {
+      reloaded.current.setVolume("t1", t1.volume);
+    });
+    expect(reloaded.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+    unmountReloaded();
+
+    // Legacy localStorage with opaque/non-JSON savedSignature falls back cleanly
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: [],
+        },
+        tracks: [t1],
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        activeArrangementId: "legacy-arr",
+        activeArrangementName: "Legacy",
+        savedSignature: "opaque-legacy-signature",
+      }),
+    );
+
+    const { result: legacy } = renderHook(() => useLoopStore());
+    expect(legacy.current.activeArrangementId).toBe("legacy-arr");
+    expect(legacy.current.isDirty).toBe(true);
+  });
 });
