@@ -4,6 +4,7 @@ import { fetchConfig } from "./api/client";
 import { DRUM_KITS } from "./audio/drums/kits";
 import type { DrumKitId } from "./audio/drums/types";
 import { getMasterBars } from "./audio/scheduler";
+import type { NoteClipboard } from "./music/pianoRollOps";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
@@ -72,6 +73,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [noteClipboard, setNoteClipboard] = useState<NoteClipboard | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quantizeGrid, setQuantizeGrid] = useState<QuantizeGrid>("1/16");
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -214,6 +216,7 @@ export default function App() {
       chordStudio.stopChordPreview();
       transport.handleStop();
       setErrorMessage(null);
+      setNoteClipboard(null);
       transport.handleDismissAudioLoadError();
       chordStudio.resetChordUiState({ resetSpice: true });
     },
@@ -603,6 +606,8 @@ export default function App() {
               playheadStore={transport.playheadStore}
               isExpanded={trackOps.pianoRollExpanded}
               isDialogOpen={anyDialogOpen}
+              clipboard={noteClipboard}
+              onCopyClipboard={setNoteClipboard}
               musicalTypingEnabled={liveInput.musicalTypingEnabled}
               typingOctave={liveInput.typingOctave}
               isRecordArmed={liveInput.isRecordArmed}

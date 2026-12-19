@@ -4,9 +4,11 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronDown,
+  ChevronUp,
   Circle,
   Keyboard,
   Layers,
+  Link2,
   Loader2,
   Lock,
   Magnet,
@@ -16,6 +18,8 @@ import {
   Music,
   Plus,
   Redo2,
+  Scissors,
+  SlidersVertical,
   Undo2,
   Wand2,
   X,
@@ -26,21 +30,28 @@ import {
   usePlayheadTransform,
   type PlayheadStore,
 } from "../audio/playheadStore";
-import { barsToBeats } from "../audio/scheduler";
+import { barsToBeats, wrapBeat } from "../audio/scheduler";
 import { getLockedBarState } from "../music/barLocks";
 import { expandChordChart } from "../music/chords";
 import {
+  type NoteClipboard,
   addNoteAt,
+  applyVelocityRampSegment,
   computePitchRange,
+  copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
   findNotesInMarquee,
   getTrackAccentColor,
+  joinSelectedNotes,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
+  pasteClipboardNotes,
   resizeSelectedNotes,
+  setNoteVelocities,
   setSelectedNotesVelocity,
+  splitNotesAtBeat,
   transposeSelectedNotes,
 } from "../music/pianoRollOps";
 import { midiToPitch } from "../music/pitch";
@@ -87,6 +98,8 @@ export interface PianoRollProps {
   playheadStore?: PlayheadStore;
   isExpanded: boolean;
   isDialogOpen: boolean;
+  clipboard?: NoteClipboard | null;
+  onCopyClipboard?: (clipboard: NoteClipboard | null) => void;
   musicalTypingEnabled?: boolean;
   typingOctave?: number;
   isRecordArmed?: boolean;
@@ -118,6 +131,21 @@ interface MarqueeRect {
 }
 
 const ROW_HEIGHT = 24;
+const VELOCITY_LANE_COMPACT_HEIGHT = 72;
+const VELOCITY_LANE_EXPANDED_HEIGHT = 96;
+
+function clientYToVelocity(clientY: number, rect: DOMRect): number {
+  const height = rect.height > 0 ? rect.height : VELOCITY_LANE_COMPACT_HEIGHT;
+  const relY = Math.max(0, Math.min(height, clientY - rect.top));
+  const ratio = 1 - relY / height;
+  return Math.max(1, Math.min(127, Math.round(1 + ratio * 126)));
+}
+
+function clientXToBeat(clientX: number, rect: DOMRect, trackBeats: number): number {
+  const width = rect.width > 0 ? rect.width : 1;
+  const relX = Math.max(0, Math.min(width, clientX - rect.left));
+  return (relX / width) * trackBeats;
+}
 
 function formatBeatValue(beat: number): string {
   return String(roundBeat(beat));
@@ -193,6 +221,8 @@ export function PianoRoll({
   playheadStore,
   isExpanded,
   isDialogOpen,
+  clipboard: externalClipboard,
+  onCopyClipboard,
   musicalTypingEnabled = false,
   typingOctave = 4,
   isRecordArmed = false,
@@ -239,6 +269,11 @@ export function PianoRoll({
   }, [onToggleSnapEnabled]);
   const [scaleHighlight, setScaleHighlight] = useState(true);
   const [showGhostNotes, setShowGhostNotes] = useState(true);
+  const [velocityLaneOpen, setVelocityLaneOpen] = useState(() => isExpanded);
+  const [scrollbarGutterPx, setScrollbarGutterPx] = useState(0);
+  const [hoveredVelocityNoteIndex, setHoveredVelocityNoteIndex] = useState<number | null>(null);
+  const [activeVelocityNoteIndex, setActiveVelocityNoteIndex] = useState<number | null>(null);
+  const [localClipboard, setLocalClipboard] = useState<NoteClipboard | null>(null);
   const [selectionState, setSelectionState] = useState<{
     trackId: string;
     indices: Set<number>;
@@ -263,12 +298,27 @@ export function PianoRoll({
 
   const gridInstructionsId = useId();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const velocityScrollRef = useRef<HTMLDivElement | null>(null);
+  const velocityCanvasRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const noteRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const pendingFocusRef = useRef<{ type: "note"; index: number } | { type: "grid" } | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const velocityPlayheadRef = useRef<HTMLDivElement | null>(null);
   const velDraggingRef = useRef(false);
   const velLatestNotesRef = useRef<NoteEvent[] | null>(null);
+
+  const clipboard = externalClipboard !== undefined ? externalClipboard : localClipboard;
+  const setClipboard = useCallback(
+    (next: NoteClipboard | null) => {
+      if (onCopyClipboard) {
+        onCopyClipboard(next);
+      } else {
+        setLocalClipboard(next);
+      }
+    },
+    [onCopyClipboard],
+  );
 
   const selectedIndices = useMemo(
     () => (selectionState.trackId === track.id ? selectionState.indices : new Set<number>()),
@@ -499,6 +549,95 @@ export function PianoRoll({
     trackBeats,
   ]);
 
+  const getCurrentPlayheadBeat = useCallback(() => {
+    const rawBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
+    return wrapBeat(rawBeat, trackBeats);
+  }, [currentBeat, playheadStore, trackBeats]);
+
+  const handleCopySelected = useCallback(() => {
+    if (isBusy || selectedIndices.size === 0) {
+      return;
+    }
+    const copied = copySelectedNotes(activeNotes, selectedIndices);
+    if (copied) {
+      setClipboard(copied);
+    }
+  }, [activeNotes, isBusy, selectedIndices, setClipboard]);
+
+  const handleCutSelected = useCallback(() => {
+    if (isBusy || selectedIndices.size === 0) {
+      return;
+    }
+    const copied = copySelectedNotes(activeNotes, selectedIndices);
+    if (!copied) {
+      return;
+    }
+    setClipboard(copied);
+    const result = deleteSelectedNotes(activeNotes, selectedIndices);
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(new Set());
+    }
+  }, [activeNotes, isBusy, onCommitNotes, selectedIndices, setClipboard, setSelectedIndices, track.id]);
+
+  const handlePasteClipboard = useCallback(() => {
+    if (isBusy || !clipboard || clipboard.notes.length === 0) {
+      return;
+    }
+    const pasteBeat = getCurrentPlayheadBeat();
+    const result = pasteClipboardNotes(activeNotes, clipboard, pasteBeat, {
+      snap: snapEnabled,
+      stepBeats,
+      trackBeats,
+    });
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(result.pastedIndices);
+    }
+  }, [
+    activeNotes,
+    clipboard,
+    getCurrentPlayheadBeat,
+    isBusy,
+    onCommitNotes,
+    setSelectedIndices,
+    snapEnabled,
+    stepBeats,
+    track.id,
+    trackBeats,
+  ]);
+
+  const handleSplitSelected = useCallback(() => {
+    if (isBusy || selectedIndices.size === 0) {
+      return;
+    }
+    const splitBeat = getCurrentPlayheadBeat();
+    const result = splitNotesAtBeat(activeNotes, selectedIndices, splitBeat);
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(result.splitIndices);
+    }
+  }, [
+    activeNotes,
+    getCurrentPlayheadBeat,
+    isBusy,
+    onCommitNotes,
+    selectedIndices,
+    setSelectedIndices,
+    track.id,
+  ]);
+
+  const handleJoinSelected = useCallback(() => {
+    if (isBusy || selectedIndices.size < 2) {
+      return;
+    }
+    const result = joinSelectedNotes(activeNotes, selectedIndices);
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(result.joinedIndices);
+    }
+  }, [activeNotes, isBusy, onCommitNotes, selectedIndices, setSelectedIndices, track.id]);
+
   const insertNoteAtCursor = useCallback(
     (snapOverride?: boolean) => {
       if (isBusy) {
@@ -718,6 +857,30 @@ export function PianoRoll({
         return;
       }
 
+      if (mod && keyLower === "c") {
+        if (selectedIndices.size > 0) {
+          event.preventDefault();
+          handleCopySelected();
+        }
+        return;
+      }
+
+      if (mod && keyLower === "x") {
+        if (selectedIndices.size > 0) {
+          event.preventDefault();
+          handleCutSelected();
+        }
+        return;
+      }
+
+      if (mod && keyLower === "v") {
+        if (clipboard && clipboard.notes.length > 0) {
+          event.preventDefault();
+          handlePasteClipboard();
+        }
+        return;
+      }
+
       if (mod && keyLower === "d") {
         event.preventDefault();
         handleDuplicateSelected();
@@ -758,6 +921,32 @@ export function PianoRoll({
         }
         event.preventDefault();
         handleQuantize();
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && keyLower === "s") {
+        if (
+          !shortcutPreferences.singleKeyShortcutsEnabled ||
+          interactiveTarget ||
+          musicalTypingEnabled
+        ) {
+          return;
+        }
+        event.preventDefault();
+        handleSplitSelected();
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && keyLower === "j") {
+        if (
+          !shortcutPreferences.singleKeyShortcutsEnabled ||
+          interactiveTarget ||
+          musicalTypingEnabled
+        ) {
+          return;
+        }
+        event.preventDefault();
+        handleJoinSelected();
         return;
       }
 
@@ -806,12 +995,18 @@ export function PianoRoll({
     activeNotes,
     canRedo,
     canUndo,
+    clipboard,
     focusedNoteIndex,
+    handleCopySelected,
+    handleCutSelected,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handleJoinSelected,
     handleNudgeSelected,
+    handlePasteClipboard,
     handleQuantize,
     handleResizeSelectedDuration,
+    handleSplitSelected,
     handleTransposeSelected,
     isBusy,
     isDialogOpen,
@@ -1268,6 +1463,177 @@ export function PianoRoll({
     }
   };
 
+  const handleViewportScroll = useCallback(() => {
+    if (scrollContainerRef.current && velocityScrollRef.current) {
+      velocityScrollRef.current.scrollLeft = scrollContainerRef.current.scrollLeft;
+    }
+  }, []);
+
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) {
+      return;
+    }
+    const updateGutter = () => {
+      const next = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+      setScrollbarGutterPx((prev) => (prev === next ? prev : next));
+    };
+    updateGutter();
+    if (velocityLaneOpen && velocityScrollRef.current) {
+      velocityScrollRef.current.scrollLeft = scroller.scrollLeft;
+    }
+    window.addEventListener("resize", updateGutter);
+    return () => window.removeEventListener("resize", updateGutter);
+  }, [velocityLaneOpen, isExpanded, midiRows.length]);
+
+  const handleVelocityStalkPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+    noteIndex: number,
+  ) => {
+    if (event.button !== 0 || isBusy) {
+      return;
+    }
+    event.stopPropagation();
+
+    const rect = velocityCanvasRef.current?.getBoundingClientRect();
+    if (!rect || !activeNotes[noteIndex]) {
+      return;
+    }
+
+    const snapshot = activeNotes.map((n) => ({ ...n }));
+    const startX = event.clientX;
+    let prevBeat = clientXToBeat(event.clientX, rect, trackBeats);
+    let prevVel = clientYToVelocity(event.clientY, rect);
+    let mode: "single" | "paint" = "single";
+    const targetIndices = selectedIndices.size > 0 ? selectedIndices : null;
+    const hitToleranceBeats = (6 / Math.max(1, rect.width)) * trackBeats;
+
+    const initialUpdate = setNoteVelocities(snapshot, new Map([[noteIndex, prevVel]]));
+    let latestNotes = initialUpdate.notes;
+    setActiveVelocityNoteIndex(noteIndex);
+    setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const currentRect = velocityCanvasRef.current?.getBoundingClientRect() ?? rect;
+      const currBeat = clientXToBeat(moveEvent.clientX, currentRect, trackBeats);
+      const currVel = clientYToVelocity(moveEvent.clientY, currentRect);
+
+      if (mode === "single" && Math.abs(moveEvent.clientX - startX) >= 16) {
+        const minB = Math.min(prevBeat, currBeat);
+        const maxB = Math.max(prevBeat, currBeat);
+        const crossedOther = snapshot.some(
+          (note, idx) =>
+            idx !== noteIndex &&
+            (!targetIndices || targetIndices.has(idx)) &&
+            note.start_beat >= minB - hitToleranceBeats &&
+            note.start_beat <= maxB + hitToleranceBeats,
+        );
+        if (crossedOther) {
+          mode = "paint";
+        }
+      }
+
+      if (mode === "single") {
+        const next = setNoteVelocities(snapshot, new Map([[noteIndex, currVel]]));
+        latestNotes = next.notes;
+      } else {
+        const next = applyVelocityRampSegment(
+          latestNotes,
+          targetIndices,
+          prevBeat,
+          prevVel,
+          currBeat,
+          currVel,
+          hitToleranceBeats,
+        );
+        latestNotes = next.notes;
+      }
+
+      prevBeat = currBeat;
+      prevVel = currVel;
+      setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      setActiveVelocityNoteIndex(null);
+      setDraftState(null);
+      if (!notesEqual(snapshot, latestNotes)) {
+        onCommitNotes(track.id, latestNotes);
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  };
+
+  const handleVelocityLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || isBusy || activeNotes.length === 0) {
+      return;
+    }
+    const rect = velocityCanvasRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return;
+    }
+
+    const snapshot = activeNotes.map((n) => ({ ...n }));
+    const targetIndices = selectedIndices.size > 0 ? selectedIndices : null;
+    const hitToleranceBeats = (6 / Math.max(1, rect.width)) * trackBeats;
+    let prevBeat = clientXToBeat(event.clientX, rect, trackBeats);
+    let prevVel = clientYToVelocity(event.clientY, rect);
+
+    const initialPaint = applyVelocityRampSegment(
+      snapshot,
+      targetIndices,
+      prevBeat,
+      prevVel,
+      prevBeat,
+      prevVel,
+      hitToleranceBeats,
+    );
+    let latestNotes = initialPaint.notes;
+    if (initialPaint.changed) {
+      setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
+    }
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const currentRect = velocityCanvasRef.current?.getBoundingClientRect() ?? rect;
+      const currBeat = clientXToBeat(moveEvent.clientX, currentRect, trackBeats);
+      const currVel = clientYToVelocity(moveEvent.clientY, currentRect);
+
+      const next = applyVelocityRampSegment(
+        latestNotes,
+        targetIndices,
+        prevBeat,
+        prevVel,
+        currBeat,
+        currVel,
+        hitToleranceBeats,
+      );
+      latestNotes = next.notes;
+      prevBeat = currBeat;
+      prevVel = currVel;
+      setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      setDraftState(null);
+      if (!notesEqual(snapshot, latestNotes)) {
+        onCommitNotes(track.id, latestNotes);
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+  };
+
   const expandedChords = useMemo(
     () => expandChordChart(chords ?? [], track.bars),
     [chords, track.bars],
@@ -1316,10 +1682,38 @@ export function PianoRoll({
     return count > 0 ? Math.round(total / count) : null;
   }, [activeNotes, selectedIndices]);
 
+  const orderedVelocityStalks = useMemo(() => {
+    const items = activeNotes.map((note, idx) => ({
+      note,
+      idx,
+      isSelected: selectedIndices.has(idx),
+      isActive: idx === activeVelocityNoteIndex || idx === hoveredVelocityNoteIndex,
+    }));
+    // Prioritize selected notes over unselected notes and active/hovered stalk on top.
+    items.sort((a, b) => {
+      const aRank = (a.isActive ? 2 : 0) + (a.isSelected ? 1 : 0);
+      const bRank = (b.isActive ? 2 : 0) + (b.isSelected ? 1 : 0);
+      return aRank - bRank || a.idx - b.idx;
+    });
+    return items;
+  }, [activeNotes, activeVelocityNoteIndex, hoveredVelocityNoteIndex, selectedIndices]);
+
+  const highlightedVelocityNote =
+    activeVelocityNoteIndex !== null
+      ? activeNotes[activeVelocityNoteIndex]
+      : hoveredVelocityNoteIndex !== null
+        ? activeNotes[hoveredVelocityNoteIndex]
+        : null;
+
+  const velocityLaneHeight = isExpanded
+    ? VELOCITY_LANE_EXPANDED_HEIGHT
+    : VELOCITY_LANE_COMPACT_HEIGHT;
+
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
   const totalHeight = midiRows.length * ROW_HEIGHT;
 
   usePlayheadTransform(playheadRef, isPlaying, playheadStore, trackBeats);
+  usePlayheadTransform(velocityPlayheadRef, isPlaying, playheadStore, trackBeats);
 
   const initialBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
   const playheadTransform = formatPlayheadTransform(initialBeat, trackBeats);
@@ -1449,6 +1843,46 @@ export function PianoRoll({
           >
             <Wand2 className="h-3 w-3" aria-hidden="true" />
             {quantizeLabel}
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy || selectedIndices.size === 0}
+            aria-label="Split selected notes"
+            title="Split selected notes at playhead or midpoint (S)"
+            onClick={handleSplitSelected}
+            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+          >
+            <Scissors className="h-3 w-3" aria-hidden="true" />
+            Split
+          </button>
+
+          <button
+            type="button"
+            disabled={isBusy || selectedIndices.size < 2}
+            aria-label="Join selected notes"
+            title="Join contiguous or overlapping same-pitch notes (J)"
+            onClick={handleJoinSelected}
+            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+          >
+            <Link2 className="h-3 w-3" aria-hidden="true" />
+            Join
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={velocityLaneOpen}
+            aria-label="Velocity lane"
+            title="Toggle docked velocity stalk lane"
+            onClick={() => setVelocityLaneOpen((prev) => !prev)}
+            className={`${TOOL_BUTTON_BASE} ${
+              velocityLaneOpen
+                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
+                : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+            }`}
+          >
+            <SlidersVertical className="h-3 w-3" aria-hidden="true" />
+            Vel
           </button>
 
           <button
@@ -1720,6 +2154,7 @@ export function PianoRoll({
       {/* Scrollable Piano Roll Viewport */}
       <div
         ref={scrollContainerRef}
+        onScroll={handleViewportScroll}
         className="relative min-h-0 flex-1 overflow-auto bg-[#1b1b1e] select-none"
       >
         <div className="min-w-[640px]">
@@ -2119,6 +2554,166 @@ export function PianoRoll({
             className="absolute inset-0 z-40 flex items-center justify-center bg-black/50"
           >
             <Loader2 className="h-6 w-6 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
+          </div>
+        )}
+      </div>
+
+      {/* Docked Collapsible Velocity Stalk Lane */}
+      <div
+        data-testid="velocity-lane"
+        data-open={velocityLaneOpen ? "true" : "false"}
+        className="shrink-0 border-t border-[#2c2c32] bg-[#18181c] select-none"
+      >
+        <div className="flex h-[20px] items-center justify-between border-b border-[#24242a] bg-[#1d1d22] px-2 text-[9.5px]">
+          <button
+            type="button"
+            aria-expanded={velocityLaneOpen}
+            aria-label="Toggle velocity lane"
+            onClick={() => setVelocityLaneOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] text-[#a8a8b2] transition hover:text-white"
+          >
+            {velocityLaneOpen ? (
+              <ChevronDown className="h-3 w-3 text-[#8a8a93]" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="h-3 w-3 text-[#8a8a93]" aria-hidden="true" />
+            )}
+            <span>Velocity</span>
+          </button>
+          <div className="mc-mono flex items-center gap-2 text-[9px] text-[#8a8a93]">
+            {highlightedVelocityNote ? (
+              <span className="font-semibold text-[#e8c47a]">
+                {highlightedVelocityNote.pitch} · vel {highlightedVelocityNote.velocity}
+              </span>
+            ) : (
+              <span>
+                {selectedIndices.size > 0
+                  ? `Selected (${selectedIndices.size})`
+                  : "Drag across stalks to shape curve"}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {velocityLaneOpen && (
+          <div
+            ref={velocityScrollRef}
+            className="overflow-x-hidden"
+            style={scrollbarGutterPx > 0 ? { paddingRight: `${scrollbarGutterPx}px` } : undefined}
+          >
+            <div className="flex min-w-[640px]" style={{ height: `${velocityLaneHeight}px` }}>
+              {/* 48px Left Gutter aligned with Piano Keyboard */}
+              <div className="mc-mono flex w-[48px] shrink-0 flex-col justify-between border-r border-[#2c2c32] bg-[#16161a] px-1.5 py-1 text-right text-[8px] leading-none text-[#6e6e78]">
+                <span>127</span>
+                <span>64</span>
+                <span>1</span>
+              </div>
+
+              {/* Velocity Stalk Canvas aligned with Beat Grid */}
+              <div
+                ref={velocityCanvasRef}
+                data-testid="velocity-lane-canvas"
+                onPointerDown={handleVelocityLanePointerDown}
+                className="relative flex-1 cursor-crosshair overflow-hidden bg-[#17171b]"
+                style={{ height: `${velocityLaneHeight}px` }}
+              >
+                {/* Horizontal velocity reference guides */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-1/4 border-t border-dashed border-[#26262e]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-[#2a2a33]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-3/4 border-t border-dashed border-[#24242c]"
+                />
+
+                {/* Vertical Beat Grid Lines */}
+                {Array.from({ length: subdivisionCount }, (_, idx) => {
+                  const beat = idx * stepBeats;
+                  const leftPct = (beat / trackBeats) * 100;
+                  const isBar = Math.abs(beat % 4) < 1e-4;
+                  const isBeat = Math.abs(beat % 1) < 1e-4;
+                  return (
+                    <div
+                      key={`vel-grid-${idx}`}
+                      style={{ left: `${leftPct}%` }}
+                      className={`pointer-events-none absolute top-0 bottom-0 border-l ${
+                        isBar
+                          ? "border-[#464650]"
+                          : isBeat
+                            ? "border-[#2e2e36]"
+                            : "border-[#222228]"
+                      }`}
+                    />
+                  );
+                })}
+
+                {/* Velocity Stalks */}
+                {orderedVelocityStalks.map(({ note, idx, isSelected, isActive }) => {
+                  const leftPct = (note.start_beat / trackBeats) * 100;
+                  const heightPct = Math.max(4, (note.velocity / 127) * 100);
+                  const dimmed = selectedIndices.size > 0 && !isSelected && !isActive;
+                  return (
+                    <div
+                      key={`vel-stalk-${idx}`}
+                      data-testid="velocity-stalk"
+                      data-note-index={idx}
+                      data-velocity={note.velocity}
+                      data-selected={isSelected ? "true" : "false"}
+                      data-active={isActive ? "true" : "false"}
+                      aria-label={`${note.pitch} velocity ${note.velocity}`}
+                      title={`${note.pitch} · vel ${note.velocity}`}
+                      onPointerDown={(event) => handleVelocityStalkPointerDown(event, idx)}
+                      onPointerEnter={() => setHoveredVelocityNoteIndex(idx)}
+                      onPointerLeave={() =>
+                        setHoveredVelocityNoteIndex((prev) => (prev === idx ? null : prev))
+                      }
+                      style={{
+                        left: `${leftPct}%`,
+                        zIndex: isActive ? 30 : isSelected ? 20 : 10,
+                        opacity: dimmed ? 0.35 : 1,
+                      }}
+                      className="group absolute top-0 bottom-0 -ml-[6px] flex w-[12px] cursor-ns-resize items-end justify-center pt-[5px]"
+                    >
+                      <div
+                        style={{
+                          height: `${heightPct}%`,
+                          backgroundColor: isActive ? "#ffffff" : accentColor,
+                        }}
+                        className="relative w-[2px] rounded-t-[1px] transition-[background-color] duration-75"
+                      >
+                        <span
+                          style={{
+                            backgroundColor: isActive || isSelected ? "#ffffff" : accentColor,
+                            boxShadow: isActive
+                              ? "0 0 0 2px var(--mc-orange)"
+                              : isSelected
+                                ? "0 0 0 1px var(--mc-orange)"
+                                : "none",
+                          }}
+                          className="absolute -top-[3.5px] left-1/2 h-[7px] w-[7px] -translate-x-1/2 rounded-full border border-black/50"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Live Playhead in Velocity Lane */}
+                {isPlaying && (
+                  <div
+                    ref={velocityPlayheadRef}
+                    aria-hidden="true"
+                    style={{ transform: playheadTransform }}
+                    className="pointer-events-none absolute inset-0 z-40 will-change-transform"
+                  >
+                    <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

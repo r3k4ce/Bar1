@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createPlayheadStore } from "../audio/playheadStore";
+import type { NoteClipboard } from "../music/pianoRollOps";
 import {
   setCharacterShortcutOverride,
   setSingleKeyShortcutsEnabled,
@@ -516,6 +517,212 @@ describe("PianoRoll", () => {
 
     unmount();
     expect(() => playheadStore.setBeat(24)).not.toThrow();
+  });
+
+  it("edits single velocity stalk and drag-paints velocity curves in the docked velocity lane", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 80 },
+        { midi: 62, pitch: "D4", start_beat: 4, duration_beats: 0.5, velocity: 80 },
+        { midi: 64, pitch: "E4", start_beat: 8, duration_beats: 0.5, velocity: 80 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes, isExpanded: true })} />);
+
+    const canvas = screen.getByTestId("velocity-lane-canvas");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 100,
+      right: 800,
+      bottom: 100,
+      toJSON: () => ({}),
+    });
+
+    // Single-stalk vertical drag updates only note 0, previews live, and commits once on pointerUp
+    const stalks = screen.getAllByTestId("velocity-stalk");
+    expect(stalks).toHaveLength(3);
+    fireEvent.pointerDown(stalks[0]!, { button: 0, clientX: 0, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 0, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 127 }),
+      expect.objectContaining({ midi: 62, velocity: 80 }),
+      expect.objectContaining({ midi: 64, velocity: 80 }),
+    ]);
+
+    // Horizontal drag-paint across lane with no selection shapes a rising curve across all 3 notes
+    // Beats 0, 4, 8 on 16-beat track -> x = 0, 200, 400. Drag from (0, y=80 -> vel ~26) to (400, y=0 -> vel 127)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 80 });
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    const paintedNotes = onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"];
+    expect(paintedNotes[0]!.velocity).toBeLessThan(paintedNotes[1]!.velocity);
+    expect(paintedNotes[1]!.velocity).toBeLessThan(paintedNotes[2]!.velocity);
+    expect(paintedNotes[2]!.velocity).toBe(127);
+
+    // When only note 0 and note 2 are selected, drag-painting leaves note 1 unchanged
+    onCommitNotes.mockClear();
+    const noteEls = screen.getAllByTestId("piano-roll-note");
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 400, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 520 });
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 90 });
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 10 });
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 10 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    const scopedNotes = onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"];
+    expect(scopedNotes[1]!.velocity).toBe(80);
+    expect(scopedNotes[0]!.velocity).toBeLessThan(scopedNotes[2]!.velocity);
+  });
+
+  it("defaults velocity lane collapsed in split view and toggles open via toolbar or header button", () => {
+    render(<PianoRoll {...makeProps({ isExpanded: false })} />);
+    expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "false");
+    expect(screen.queryByTestId("velocity-lane-canvas")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Velocity lane" }));
+    expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("velocity-lane-canvas")).toBeInTheDocument();
+  });
+
+  it("supports cross-track copy/cut/paste at snapped playhead beat with persisted clipboard", () => {
+    const playheadStore = createPlayheadStore(8.1);
+    const trackA = makeTrack({
+      id: "t1",
+      name: "Piano",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 92 },
+        { midi: 64, pitch: "E4", start_beat: 1, duration_beats: 1, velocity: 100 },
+      ],
+    });
+    const trackB = makeTrack({
+      id: "t2",
+      name: "Synth Pad",
+      notes: [{ midi: 48, pitch: "C3", start_beat: 0, duration_beats: 2, velocity: 85 }],
+    });
+    const onCommitNotes = vi.fn();
+
+    function ClipboardHarness() {
+      const [activeId, setActiveId] = useState("t1");
+      const [clipboard, setClipboard] = useState<NoteClipboard | null>(null);
+      const activeTrack = activeId === "t1" ? trackA : trackB;
+      return (
+        <PianoRoll
+          {...makeProps({
+            track: activeTrack,
+            tracks: [trackA, trackB],
+            playheadStore,
+            clipboard,
+            onCopyClipboard: setClipboard,
+            onSelectEditTrack: setActiveId,
+            onCommitNotes,
+          })}
+        />
+      );
+    }
+
+    render(<ClipboardHarness />);
+
+    // Select all on Track A and copy with Ctrl+C
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+
+    // Switch to Track B via track selector and paste at playhead (8.1 -> snaps to 8.0 on 1/16)
+    fireEvent.change(screen.getByLabelText("Edit track"), { target: { value: "t2" } });
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t2", [
+      expect.objectContaining({ midi: 48, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 60, start_beat: 8, duration_beats: 1, velocity: 92 }),
+      expect.objectContaining({ midi: 64, start_beat: 9, duration_beats: 1, velocity: 100 }),
+    ]);
+
+    // Switch back to Track A, select all, and Cut (Ctrl+X)
+    onCommitNotes.mockClear();
+    fireEvent.change(screen.getByLabelText("Edit track"), { target: { value: "t1" } });
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "x", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", []);
+  });
+
+  it("splits selected notes with S/button and joins contiguous same-pitch notes with J/button", () => {
+    const onCommitNotes = vi.fn();
+    const playheadStore = createPlayheadStore(1.0);
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 2, velocity: 96 },
+        { midi: 64, pitch: "E4", start_beat: 4, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 4.5, duration_beats: 0.5, velocity: 85 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, playheadStore, onCommitNotes })} />);
+
+    const noteEls = screen.getAllByTestId("piano-roll-note");
+
+    // Select note 0 (C4 at 0..2) and trigger Split with S -> splits at playhead beat 1.0
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.keyDown(window, { key: "s" });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 60, start_beat: 1, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 0.5 }),
+      expect.objectContaining({ midi: 64, start_beat: 4.5, duration_beats: 0.5 }),
+    ]);
+
+    // Toolbar Split button also splits selected note
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.click(screen.getByRole("button", { name: "Split selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 60, start_beat: 1, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 0.5 }),
+      expect.objectContaining({ midi: 64, start_beat: 4.5, duration_beats: 0.5 }),
+    ]);
+
+    // Select notes 1 & 2 (contiguous E4s at 4..4.5 and 4.5..5) and trigger Join with J
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(noteEls[1]!, { button: 0, clientX: 200, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 200, clientY: 520 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 225, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 225, clientY: 520 });
+    fireEvent.keyDown(window, { key: "j" });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 1, velocity: 90 }),
+    ]);
+
+    // Re-select notes 1 & 2 and verify Toolbar Join button works identically
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(noteEls[1]!, { button: 0, clientX: 200, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 200, clientY: 520 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 225, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 225, clientY: 520 });
+    fireEvent.click(screen.getByRole("button", { name: "Join selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 1, velocity: 90 }),
+    ]);
   });
 
   it("exposes ARIA grid semantics, descriptive note labels, aria-hidden decorative layers, and roving tabIndex", () => {
