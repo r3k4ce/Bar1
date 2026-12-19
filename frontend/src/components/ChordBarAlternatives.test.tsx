@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChordAlternative } from "../types/music";
 import {
@@ -103,11 +104,60 @@ describe("ChordBarAlternatives", () => {
     const { rerender } = render(
       <ChordBarAlternatives {...makeProps({ isLoading: true, alternatives: [] })} />,
     );
-    expect(screen.getByText(/finding alternatives/i)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/finding alternatives/i);
 
     rerender(
       <ChordBarAlternatives {...makeProps({ isLoading: false, alternatives: [] })} />,
     );
     expect(screen.getByText(/no alternatives/i)).toBeInTheDocument();
+  });
+
+  it("moves focus inside on open, traps Tab/Shift+Tab, and restores focus to trigger on close", () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" onClick={() => setOpen(true)}>
+            Alternatives for bar 2
+          </button>
+          {open && (
+            <ChordBarAlternatives
+              {...makeProps({
+                onClose: () => setOpen(false),
+                onSelectAlternative: () => setOpen(false),
+              })}
+            />
+          )}
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "Alternatives for bar 2" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const closeBtn = screen.getByRole("button", { name: /close alternatives/i });
+    expect(closeBtn).toHaveFocus();
+
+    // Shift+Tab from first focusable wraps to the last button inside the dialog.
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    const lastSelectBtn = screen.getByText("Db7").closest("button")!;
+    expect(lastSelectBtn).toHaveFocus();
+
+    // Tab from last focusable wraps back to the first button inside the dialog.
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(closeBtn).toHaveFocus();
+
+    // Escape closes and returns focus to the triggering button.
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    // Selecting an alternative also restores focus to the triggering button.
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByText("Abmaj7"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

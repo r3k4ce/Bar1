@@ -5,15 +5,21 @@ import {
   DEFAULT_MIN_MIDI,
   DEFAULT_NOTE_VELOCITY,
   addNoteAt,
+  applyVelocityRampSegment,
   computePitchRange,
+  copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
   findNotesInMarquee,
+  joinSelectedNotes,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
+  pasteClipboardNotes,
   resizeSelectedNotes,
+  setNoteVelocities,
   setSelectedNotesVelocity,
+  splitNotesAtBeat,
   transposeSelectedNotes,
 } from "./pianoRollOps";
 import { deduplicateAndSortNotes } from "./quantize";
@@ -249,5 +255,123 @@ describe("pianoRollOps", () => {
       { midi: 60, pitch: "C4", start_beat: 15.875, duration_beats: 0.125, velocity: 90 },
     ];
     expect(duplicateSelectedNotes(atEnd, new Set([0]), 16, 0.25).changed).toBe(false);
+  });
+
+  it("updates individual note velocities and paints linear velocity curves scoped to selection or all notes", () => {
+    const notes = [
+      makeNote(60, 0, 0.5, 80),
+      makeNote(62, 1, 0.5, 80),
+      makeNote(64, 2, 0.5, 80),
+      makeNote(67, 3, 0.5, 80),
+    ];
+
+    const single = setNoteVelocities(notes, new Map([[1, 135], [3, -5]]));
+    expect(single.changed).toBe(true);
+    expect(single.notes.map((n) => n.velocity)).toEqual([80, 127, 80, 1]);
+
+    // Ramp across all notes when targetIndices is null/empty
+    const crescendoAll = applyVelocityRampSegment(notes, null, 0, 40, 3, 100);
+    expect(crescendoAll.changed).toBe(true);
+    expect(crescendoAll.notes.map((n) => n.velocity)).toEqual([40, 60, 80, 100]);
+
+    // Ramp restricted to selected notes leaves unselected notes untouched
+    const crescendoSelected = applyVelocityRampSegment(notes, new Set([0, 2]), 0, 30, 2, 110);
+    expect(crescendoSelected.changed).toBe(true);
+    expect(crescendoSelected.notes.map((n) => n.velocity)).toEqual([30, 80, 110, 80]);
+  });
+
+  it("serializes clipboard notes and pastes with snap, track-end duration clipping, and out-of-bounds dropping", () => {
+    const source = [
+      makeNote(60, 2, 1.0, 88),
+      makeNote(64, 3, 1.5, 102),
+    ];
+    expect(copySelectedNotes(source, new Set())).toBeNull();
+
+    const clip = copySelectedNotes(source, new Set([0, 1]));
+    expect(clip).toEqual({
+      notes: [
+        { midi: 60, pitch: "C4", offset_beats: 0, duration_beats: 1.0, velocity: 88 },
+        { midi: 64, pitch: "E4", offset_beats: 1.0, duration_beats: 1.5, velocity: 102 },
+      ],
+    });
+
+    // Paste into another track at beat 8.12 with snap on (1/4 -> 8.0)
+    const target = [makeNote(48, 0, 1, 90)];
+    const pasted = pasteClipboardNotes(target, clip, 8.12, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(pasted.changed).toBe(true);
+    expect(pasted.notes).toHaveLength(3);
+    expect(pasted.notes[1]).toMatchObject({ midi: 60, start_beat: 8, duration_beats: 1, velocity: 88 });
+    expect(pasted.notes[2]).toMatchObject({ midi: 64, start_beat: 9, duration_beats: 1.5, velocity: 102 });
+    expect(Array.from(pasted.pastedIndices)).toEqual([1, 2]);
+
+    // Paste near end of a 4-bar (16-beat) track: first note clips to remaining trackBeats, second drops at >= 16 - 0.0625
+    const nearEnd = pasteClipboardNotes([], clip, 15.0, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(nearEnd.changed).toBe(true);
+    expect(nearEnd.notes).toHaveLength(1);
+    expect(nearEnd.notes[0]).toMatchObject({ midi: 60, start_beat: 15, duration_beats: 1 });
+
+    // Dropping notes starting exactly at trackBeats - MIN_DURATION_BEATS (15.9375)
+    const atBoundary = pasteClipboardNotes([], clip, 15.9375, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(atBoundary.changed).toBe(false);
+    expect(atBoundary.notes).toHaveLength(0);
+  });
+
+  it("splits selected notes at intersecting playhead or midpoint and skips notes <= 2 * MIN_DURATION_BEATS", () => {
+    const notes = [
+      makeNote(60, 0, 2.0, 96),
+      makeNote(64, 4, 1.0, 84),
+      makeNote(67, 6, 0.125, 72), // equal to 2 * MIN_DURATION_BEATS -> not split
+    ];
+
+    // Playhead at 0.5 intersects note 0 (splits at 0.5), does not intersect note 1 (splits at midpoint 4.5), ignores note 2
+    const split = splitNotesAtBeat(notes, new Set([0, 1, 2]), 0.5);
+    expect(split.changed).toBe(true);
+    expect(split.notes).toEqual([
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 0.5, velocity: 96 }),
+      expect.objectContaining({ midi: 60, start_beat: 0.5, duration_beats: 1.5, velocity: 96 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 0.5, velocity: 84 }),
+      expect.objectContaining({ midi: 64, start_beat: 4.5, duration_beats: 0.5, velocity: 84 }),
+      expect.objectContaining({ midi: 67, start_beat: 6, duration_beats: 0.125, velocity: 72 }),
+    ]);
+    expect(split.splitIndices.size).toBe(5);
+
+    // Only short note selected -> no-op
+    const noOp = splitNotesAtBeat(notes, new Set([2]), 6.0625);
+    expect(noOp.changed).toBe(false);
+  });
+
+  it("joins contiguous and overlapping same-pitch selected notes while preserving gaps and distinct pitches", () => {
+    const notes = [
+      makeNote(60, 0, 0.5, 95),
+      makeNote(60, 0.5, 0.75, 80), // contiguous with note 0
+      makeNote(60, 1.0, 1.0, 70), // overlapping with note 1 -> ends at 2.0
+      makeNote(60, 3.0, 0.5, 85), // separated by a gap -> stays separate
+      makeNote(64, 0, 1.0, 90), // different pitch -> stays separate
+    ];
+
+    const joined = joinSelectedNotes(notes, new Set([0, 1, 2, 3, 4]));
+    expect(joined.changed).toBe(true);
+    expect(joined.notes).toEqual([
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2.0, velocity: 95 }),
+      expect.objectContaining({ midi: 64, start_beat: 0, duration_beats: 1.0, velocity: 90 }),
+      expect.objectContaining({ midi: 60, start_beat: 3.0, duration_beats: 0.5, velocity: 85 }),
+    ]);
+    expect(joined.joinedIndices.size).toBe(3);
+
+    // Non-contiguous same-pitch notes -> no-op
+    const noOp = joinSelectedNotes([makeNote(60, 0, 0.5), makeNote(60, 2, 0.5)], new Set([0, 1]));
+    expect(noOp.changed).toBe(false);
   });
 });

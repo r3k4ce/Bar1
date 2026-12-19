@@ -436,6 +436,12 @@ export function useTrackOperations({
     [cancelAllTrackOperations, cancelStarterGroove],
   );
 
+  const reconcileTrackSelection = useCallback((nextTracks: readonly TrackData[]) => {
+    const ids = new Set(nextTracks.map((item) => item.id));
+    setSelectedTrackId((cur) => (cur && !ids.has(cur) ? null : cur));
+    setEditingTrackId((cur) => (cur && !ids.has(cur) ? null : cur));
+  }, []);
+
   const runStarterGroove = useCallback(
     async (
       targetSettings: LoopSettings,
@@ -1102,6 +1108,7 @@ export function useTrackOperations({
     handleCancelTrackOperation,
     handleCancelRegenerateUnlocked,
     resetTrackState,
+    reconcileTrackSelection,
     handleRefreshIdeas,
     handleSelectGenre,
     handleRegenerateStarter,

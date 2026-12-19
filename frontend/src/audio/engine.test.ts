@@ -773,7 +773,7 @@ describe("LoopAudioEngine", () => {
 
       await engine.start(0);
 
-      // Mute track mid-playback -> rebuilds track schedule immediately on next tick
+      // Mute track mid-playback -> applies immediately on next tick WITHOUT recompiling track schedule
       const mutedTracks = [{ ...sampleTrack, muted: true }];
       engine.updateState({
         tracks: mutedTracks,
@@ -786,7 +786,7 @@ describe("LoopAudioEngine", () => {
         swing: 0,
         swingGrid: "16th",
       });
-      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
       expect(compileDrumSpy).toHaveBeenCalledTimes(1);
 
       // Next bar tick must not schedule notes for the newly muted track
@@ -808,7 +808,7 @@ describe("LoopAudioEngine", () => {
         swing: 0,
         swingGrid: "16th",
       });
-      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
       expect(compileDrumSpy).toHaveBeenCalledTimes(2);
 
       engine.dispose();
@@ -816,5 +816,501 @@ describe("LoopAudioEngine", () => {
       compileTrackSpy.mockRestore();
       compileDrumSpy.mockRestore();
     }
+  });
+
+  it("supports polyphonic liveNoteOn/liveNoteOff with sustained voices, re-triggers, and stopAllLiveNotes", async () => {
+    const stopHandle60 = vi.fn();
+    const stopHandle64 = vi.fn();
+    const sf = createMockSoundfont();
+    sf.start.mockImplementation((opts: { note: number }) => {
+      if (opts.note === 60) {
+        return stopHandle60;
+      }
+      if (opts.note === 64) {
+        return stopHandle64;
+      }
+      return undefined; // test sf.stop({ stopId }) fallback for note 67
+    });
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    await engine.liveNoteOn("acoustic_grand_piano", 60, 100);
+    await engine.liveNoteOn("acoustic_grand_piano", 64, 92);
+    await engine.liveNoteOn("acoustic_grand_piano", 67, 88);
+
+    expect(sf.start).toHaveBeenCalledTimes(3);
+    expect(sf.start).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ note: 60, velocity: 100, stopId: "live-1" }),
+    );
+    expect(sf.start).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ note: 64, velocity: 92, stopId: "live-2" }),
+    );
+    expect(sf.start).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ note: 67, velocity: 88, stopId: "live-3" }),
+    );
+
+    // Releasing note 60 stops only note 60 via its stopHandle
+    engine.liveNoteOff("acoustic_grand_piano", 60);
+    expect(stopHandle60).toHaveBeenCalledTimes(1);
+    expect(stopHandle64).not.toHaveBeenCalled();
+
+    // Releasing note 67 falls back to sf.stop({ stopId })
+    engine.liveNoteOff("acoustic_grand_piano", 67);
+    expect(sf.stop).toHaveBeenCalledWith({ stopId: "live-3" });
+
+    // Re-triggering note 64 releases the previous voice before starting a new one
+    await engine.liveNoteOn("acoustic_grand_piano", 64, 110);
+    expect(stopHandle64).toHaveBeenCalledTimes(1);
+
+    // stopAllLiveNotes stops all remaining voices
+    engine.stopAllLiveNotes();
+    expect(stopHandle64).toHaveBeenCalledTimes(2);
+
+    engine.dispose();
+  });
+
+  it("skips compileTrackSchedule on volume, mute, solo, rename, and bar-lock edits, and recompiles on musical edits", () => {
+    const sf = createMockSoundfont();
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: () => sf,
+        createDrumEngine: () => createMockDrumEngine(),
+      });
+
+      const baseState = {
+        tracks: [sampleTrack],
+        bpm: 120,
+        bars: 4 as const,
+        genre: "auto",
+        drumsEnabled: false,
+        drumVariation: "A" as const,
+        drumVolume: 0.75,
+        swing: 0,
+        swingGrid: "16th" as const,
+      };
+
+      engine.updateState(baseState);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Volume edit -> no recompile
+      const volTrack = { ...sampleTrack, volume: 0.4 };
+      engine.updateState({ ...baseState, tracks: [volTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Mute edit -> no recompile
+      const mutedTrack = { ...volTrack, muted: true };
+      engine.updateState({ ...baseState, tracks: [mutedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Solo edit -> no recompile
+      const soloTrack = { ...mutedTrack, solo: true };
+      engine.updateState({ ...baseState, tracks: [soloTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Rename edit -> no recompile
+      const renamedTrack = { ...soloTrack, name: "Warm Grand" };
+      engine.updateState({ ...baseState, tracks: [renamedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Bar-lock edit -> no recompile
+      const lockedTrack = { ...renamedTrack, locked_bars: [0, 2] };
+      engine.updateState({ ...baseState, tracks: [lockedTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      // Musical note edit -> recompiles
+      const notesTrack: TrackData = {
+        ...lockedTrack,
+        notes: [
+          ...lockedTrack.notes,
+          { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 1, velocity: 90 },
+        ],
+      };
+      engine.updateState({ ...baseState, tracks: [notesTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(2);
+
+      // Track bars edit -> recompiles
+      const eightBarTrack: TrackData = { ...notesTrack, bars: 8 };
+      engine.updateState({ ...baseState, tracks: [eightBarTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(3);
+
+      // Track instrument_id edit -> recompiles
+      const swappedInstTrack: TrackData = { ...eightBarTrack, instrument_id: "electric_piano_1" };
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack] });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(4);
+
+      // Swing edit -> recompiles
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack], swing: 0.4 });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(5);
+
+      // Swing grid edit -> recompiles
+      engine.updateState({ ...baseState, tracks: [swappedInstTrack], swing: 0.4, swingGrid: "8th" });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(6);
+
+      engine.dispose();
+    } finally {
+      compileTrackSpy.mockRestore();
+    }
+  });
+
+  it("applies mid-playback volume, mute, and solo changes on the next lookahead tick with exact velocity scaling", async () => {
+    const sf = createMockSoundfont();
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: () => sf,
+        createDrumEngine: () => createMockDrumEngine(),
+      });
+
+      const trackA: TrackData = {
+        ...sampleTrack,
+        id: "tA",
+        volume: 0.8,
+        notes: [
+          { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 100 },
+          { midi: 62, pitch: "D4", start_beat: 2, duration_beats: 0.5, velocity: 100 },
+          { midi: 64, pitch: "E4", start_beat: 4, duration_beats: 0.5, velocity: 100 },
+          { midi: 65, pitch: "F4", start_beat: 6, duration_beats: 0.5, velocity: 100 },
+        ],
+      };
+      const trackB: TrackData = {
+        ...sampleTrack,
+        id: "tB",
+        volume: 0.5,
+        notes: [
+          { midi: 48, pitch: "C3", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+          { midi: 50, pitch: "D3", start_beat: 2, duration_beats: 0.5, velocity: 90 },
+          { midi: 52, pitch: "E3", start_beat: 4, duration_beats: 0.5, velocity: 90 },
+          { midi: 53, pitch: "F3", start_beat: 6, duration_beats: 0.5, velocity: 90 },
+        ],
+      };
+
+      const baseState = {
+        tracks: [trackA, trackB],
+        bpm: 120, // 2 beats/sec
+        bars: 4 as const,
+        genre: "auto",
+        drumsEnabled: false,
+        drumVariation: "A" as const,
+        drumVolume: 0.75,
+        swing: 0,
+        swingGrid: "16th" as const,
+      };
+
+      engine.updateState(baseState);
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      await engine.start(0);
+      // Beat 0: trackA (100 * 0.8 = 80), trackB (90 * 0.5 = 45)
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 60, velocity: 80 }));
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 48, velocity: 45 }));
+
+      // Change trackA volume to 0.35 and mute trackB before beat 2 (t = 10.03 + 1.0 = 11.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 11.0; // lookahead 11.1 -> covers beat 2 (11.03)
+      vi.advanceTimersByTime(25);
+      expect(sf.start).toHaveBeenCalledTimes(1);
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 62, velocity: 35 }));
+
+      // Solo trackB (even while muted, solo takes precedence!) before beat 4 (t = 12.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true, solo: true, volume: 0.6 },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 12.0; // lookahead 12.1 -> covers beat 4 (12.03)
+      vi.advanceTimersByTime(25);
+      expect(sf.start).toHaveBeenCalledTimes(1);
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 52, velocity: 54 }));
+
+      // Set soloed trackB volume to 0 -> silences on next tick (beat 6, t = 13.03)
+      sf.start.mockClear();
+      engine.updateState({
+        ...baseState,
+        tracks: [
+          { ...trackA, volume: 0.35 },
+          { ...trackB, muted: true, solo: true, volume: 0 },
+        ],
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      mockContext.currentTime = 13.0;
+      vi.advanceTimersByTime(25);
+      expect(sf.start).not.toHaveBeenCalled();
+
+      engine.dispose();
+    } finally {
+      compileTrackSpy.mockRestore();
+    }
+  });
+
+  it("caps SoundFont retries with backoff, stops 25ms tick retries, keeps healthy tracks playing, and recovers via retryFailedAudio", async () => {
+    let failPiano = true;
+    const pianoAttempts: Array<ReturnType<typeof createMockSoundfont>> = [];
+    const healthyRhodes = createMockSoundfont();
+    const loadingStates: number[] = [];
+    const loadErrors: Array<{ kind: string; id: string; message: string }> = [];
+    const loadSuccesses: Array<{ kind: string; id: string }> = [];
+
+    const engine = new LoopAudioEngine({
+      onLoadingChange: (count) => loadingStates.push(count),
+      onLoadError: (err) => loadErrors.push(err),
+      onLoadSuccess: (asset) => loadSuccesses.push(asset),
+      createSoundfont: (_ctx, instrumentName) => {
+        if (instrumentName === "electric_piano_1") {
+          return healthyRhodes;
+        }
+        const sf = createMockSoundfont();
+        if (failPiano) {
+          (sf as unknown as { ready: Promise<void> }).ready = Promise.reject(
+            new Error("CDN 503"),
+          );
+        }
+        pianoAttempts.push(sf);
+        return sf;
+      },
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const healthyTrack: TrackData = makeTrack({
+      id: "t2",
+      name: "Rhodes",
+      instrument_id: "electric_piano_1",
+      notes: [
+        { midi: 64, pitch: "E4", start_beat: 0, duration_beats: 1, velocity: 90 },
+        { midi: 67, pitch: "G4", start_beat: 2, duration_beats: 1, velocity: 90 },
+      ],
+    });
+    const failingTrack: TrackData = makeTrack({
+      id: "t1",
+      name: "Piano",
+      instrument_id: "acoustic_grand_piano",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.25, velocity: 100 },
+        { midi: 62, pitch: "D4", start_beat: 0.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 64, pitch: "E4", start_beat: 1.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 65, pitch: "F4", start_beat: 1.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 67, pitch: "G4", start_beat: 2.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 69, pitch: "A4", start_beat: 2.5, duration_beats: 0.25, velocity: 100 },
+        { midi: 71, pitch: "B4", start_beat: 3.0, duration_beats: 0.25, velocity: 100 },
+        { midi: 72, pitch: "C5", start_beat: 3.5, duration_beats: 0.25, velocity: 100 },
+      ],
+    });
+
+    engine.updateState({
+      tracks: [failingTrack, healthyTrack],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Attempt 1 fails during start(); healthy track still plays without blocking start()
+    await engine.start();
+    expect(pianoAttempts).toHaveLength(1);
+    expect(loadErrors).toEqual([
+      { kind: "instrument", id: "acoustic_grand_piano", message: "CDN 503" },
+    ]);
+    expect(healthyRhodes.start).toHaveBeenCalled();
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // During the 500ms backoff window, 25ms ticks must NOT retry the failed instrument
+    for (let i = 0; i < 16; i += 1) {
+      mockContext.currentTime += 0.025;
+      vi.advanceTimersByTime(25);
+    }
+    await Promise.resolve();
+    expect(pianoAttempts).toHaveLength(1);
+
+    // After 500ms backoff elapses, attempt 2 runs on the next scheduled note and fails
+    vi.advanceTimersByTime(150);
+    mockContext.currentTime += 0.35;
+    await vi.advanceTimersByTimeAsync(25);
+    expect(pianoAttempts).toHaveLength(2);
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // After 1500ms backoff elapses, attempt 3 runs and exhausts automatic retries
+    vi.advanceTimersByTime(1550);
+    mockContext.currentTime += 0.5;
+    await vi.advanceTimersByTimeAsync(25);
+    expect(pianoAttempts).toHaveLength(3);
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // Advancing far past any backoff must NOT trigger further automatic retries
+    for (let i = 0; i < 20; i += 1) {
+      mockContext.currentTime += 0.5;
+      vi.advanceTimersByTime(500);
+    }
+    await Promise.resolve();
+    expect(pianoAttempts).toHaveLength(3);
+
+    // Manual retry recovers once CDN is healthy again
+    failPiano = false;
+    const recovered = await engine.retryFailedAudio();
+    expect(recovered).toBe(true);
+    expect(pianoAttempts).toHaveLength(4);
+    expect(loadSuccesses).toContainEqual({ kind: "instrument", id: "acoustic_grand_piano" });
+    expect(loadingStates.at(-1)).toBe(0);
+
+    // Subsequent tick schedules notes on the recovered SoundFont
+    engine.seekToBeat(0);
+    expect(pianoAttempts[3]?.start).toHaveBeenCalled();
+
+    engine.dispose();
+  });
+
+  it("cancels in-flight liveNoteOn if released or stopped before instrument finishes loading", async () => {
+    let resolveReady!: () => void;
+    const baseSf = createMockSoundfont();
+    const sf = {
+      ...baseSf,
+      ready: new Promise<void>((resolve) => {
+        resolveReady = resolve;
+      }),
+    } as typeof baseSf;
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const pending = engine.liveNoteOn("electric_piano_1", 60, 95);
+    // Release key before soundfont finishes loading
+    engine.liveNoteOff("electric_piano_1", 60);
+    resolveReady();
+    await pending;
+
+    expect(sf.start).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("forwards drum kit load errors, recovers via retryFailedAudio, and suppresses late callbacks after dispose", async () => {
+    let drumShouldFail = true;
+    const loadErrors: Array<{ kind: string; id: string; message: string }> = [];
+    const loadSuccesses: Array<{ kind: string; id: string }> = [];
+    const loadingStates: number[] = [];
+
+    let drumReady = false;
+    const drumEngine: DrumEngineInterface = {
+      preloadKit: vi.fn(async (kitId) => {
+        if (drumShouldFail) {
+          drumReady = false;
+          capturedDrumOnLoadError?.(kitId, new Error("kit 404"));
+          return;
+        }
+        drumReady = true;
+      }),
+      isKitReady: vi.fn(() => drumReady),
+      triggerHit: vi.fn(),
+      setVolume: vi.fn(),
+      stopAll: vi.fn(),
+      dispose: vi.fn(),
+    };
+    let capturedDrumOnLoadError: ((kitId: "tr909" | "tr808" | "linndrum" | "acoustic_studio" | "jazz_brush" | "world_cinematic", error: unknown) => void) | null = null;
+
+    const engine = new LoopAudioEngine({
+      onLoadingChange: (count) => loadingStates.push(count),
+      onLoadError: (err) => loadErrors.push(err),
+      onLoadSuccess: (asset) => loadSuccesses.push(asset),
+      createSoundfont: () => createMockSoundfont(),
+      createDrumEngine: (_ctx, _onDelta, onLoadError) => {
+        capturedDrumOnLoadError = onLoadError;
+        return drumEngine;
+      },
+    });
+
+    engine.updateState({
+      tracks: [],
+      bpm: 120,
+      bars: 4,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.8,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    expect(loadErrors).toEqual([
+      { kind: "drum_kit", id: "tr909", message: "kit 404" },
+    ]);
+
+    // Subsequent updateState while kit is failed does not spam preloadKit
+    const callsBeforeUpdate = (drumEngine.preloadKit as ReturnType<typeof vi.fn>).mock.calls.length;
+    engine.updateState({
+      tracks: [],
+      bpm: 124,
+      bars: 4,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.7,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    expect(drumEngine.preloadKit).toHaveBeenCalledTimes(callsBeforeUpdate);
+
+    // Retry while still failing returns false
+    expect(await engine.retryFailedAudio()).toBe(false);
+
+    // Retry after recovery succeeds and emits onLoadSuccess
+    drumShouldFail = false;
+    expect(await engine.retryFailedAudio()).toBe(true);
+    expect(loadSuccesses).toContainEqual({ kind: "drum_kit", id: "tr909" });
+
+    engine.dispose();
+
+    // Disposing while an instrument load is in-flight suppresses late error & loading callbacks
+    let rejectInFlight!: (err: Error) => void;
+    const lateOnLoadError = vi.fn();
+    const lateLoadingChanges: number[] = [];
+    const engine2 = new LoopAudioEngine({
+      onLoadingChange: (count) => lateLoadingChanges.push(count),
+      onLoadError: lateOnLoadError,
+      createSoundfont: () => {
+        const sf = createMockSoundfont();
+        (sf as unknown as { ready: Promise<void> }).ready = new Promise<void>((_resolve, reject) => {
+          rejectInFlight = reject;
+        });
+        return sf;
+      },
+    });
+
+    const preloadPromise = engine2.preloadInstruments(["acoustic_grand_piano"]);
+    expect(lateLoadingChanges).toEqual([1]);
+    engine2.dispose();
+    rejectInFlight(new Error("late failure"));
+    await preloadPromise;
+
+    expect(lateOnLoadError).not.toHaveBeenCalled();
+    expect(lateLoadingChanges).toEqual([1]);
+    expect(await engine2.retryFailedAudio()).toBe(false);
   });
 });

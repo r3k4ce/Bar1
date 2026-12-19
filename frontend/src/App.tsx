@@ -1,10 +1,15 @@
-import { AlertCircle, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, RequestTimeoutError, fetchConfig } from "./api/client";
+import { DRUM_KITS } from "./audio/drums/kits";
+import type { DrumKitId } from "./audio/drums/types";
 import { getMasterBars } from "./audio/scheduler";
+import type { NoteClipboard } from "./music/pianoRollOps";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
+import { IconButton } from "./components/IconButton";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -13,9 +18,11 @@ import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
 import { useAudioTransport } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
 import { useGlobalShortcuts } from "./state/useGlobalShortcuts";
-import { useLoopStore } from "./state/useLoopStore";
+import { useLiveInput } from "./state/useLiveInput";
+import { useLoopStore, type ArrangementSnapshot } from "./state/useLoopStore";
 import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
+import type { QuantizeGrid } from "./music/quantize";
 import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
 
 const CONFIG_ERROR_FALLBACK =
@@ -96,7 +103,11 @@ export default function App() {
   const [isRetryingConfig, setIsRetryingConfig] = useState(false);
   const [configReloadToken, setConfigReloadToken] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { toast, showToast, dismissToast } = useToast();
+  const [noteClipboard, setNoteClipboard] = useState<NoteClipboard | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [quantizeGrid, setQuantizeGrid] = useState<QuantizeGrid>("1/16");
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const { toast, showToast, dismissToast, pauseToast, resumeToast } = useToast();
 
   const setAppErrorMessage = useCallback((message: string | null) => {
     setIsConfigError(false);
@@ -161,8 +172,12 @@ export default function App() {
   );
 
   const stopChordPreviewRef = useRef<() => void>(() => {});
+  const beforeStopLiveInputRef = useRef<() => void>(() => {});
   const handleBeforeStartPlayback = useCallback(() => {
     stopChordPreviewRef.current();
+  }, []);
+  const handleBeforeStopPlayback = useCallback(() => {
+    beforeStopLiveInputRef.current();
   }, []);
 
   const transport = useAudioTransport({
@@ -172,6 +187,7 @@ export default function App() {
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
     onBeforeStart: handleBeforeStartPlayback,
+    onBeforeStop: handleBeforeStopPlayback,
     setErrorMessage: setAppErrorMessage,
   });
 
@@ -249,6 +265,8 @@ export default function App() {
       chordStudio.stopChordPreview();
       transport.handleStop();
       setAppErrorMessage(null);
+      setNoteClipboard(null);
+      transport.handleDismissAudioLoadError();
       chordStudio.resetChordUiState({ resetSpice: true });
     },
     [chordStudio, setAppErrorMessage, trackOps, transport],
@@ -285,8 +303,55 @@ export default function App() {
     store.setDrumsEnabled(!store.drumsEnabled);
   }, [store]);
 
-  const shortcuts = useGlobalShortcuts({
-    dialogOpen: arrangementsLib.dialogMode !== "closed",
+  const activeLiveTrack = trackOps.editingTrack ?? trackOps.selectedTrack ?? store.tracks[0] ?? null;
+  const anyDialogOpen = arrangementsLib.dialogMode !== "closed" || shortcutsOpen;
+
+  const liveInput = useLiveInput({
+    activeTrack: activeLiveTrack,
+    isPlaying: transport.isPlaying,
+    dialogOpen: anyDialogOpen,
+    quantizeGrid,
+    snapToGrid: snapEnabled,
+    getEngine: transport.getEngine,
+    onCommitNotes: store.updateTrackNotesWithUndo,
+  });
+
+  useLayoutEffect(() => {
+    beforeStopLiveInputRef.current = liveInput.handleBeforeStopPlayback;
+  }, [liveInput.handleBeforeStopPlayback]);
+
+  const applyHistoryTransition = useCallback(
+    (
+      target: ArrangementSnapshot | null,
+      perform: () => void,
+    ) => {
+      if (!target) {
+        return;
+      }
+      const nextBars = getMasterBars(target.tracks, target.settings.bars);
+      if (nextBars !== masterBars) {
+        chordStudio.stopChordPreview();
+        chordStudio.pruneChordBarStateForBars(nextBars);
+      }
+      perform();
+      trackOps.reconcileTrackSelection(target.tracks);
+      if (target.tracks.length === 0) {
+        chordStudio.setChordsDirtyForSync(false);
+      }
+    },
+    [chordStudio, masterBars, trackOps],
+  );
+
+  const handleUndo = useCallback(() => {
+    applyHistoryTransition(store.nextUndoSnapshot, store.undo);
+  }, [applyHistoryTransition, store.nextUndoSnapshot, store.undo]);
+
+  const handleRedo = useCallback(() => {
+    applyHistoryTransition(store.nextRedoSnapshot, store.redo);
+  }, [applyHistoryTransition, store.nextRedoSnapshot, store.redo]);
+
+  useGlobalShortcuts({
+    dialogOpen: anyDialogOpen,
     hasTracks: store.tracks.length > 0,
     isSavingArrangement: arrangementsLib.isSavingArrangement,
     isPlaying: transport.isPlaying,
@@ -295,7 +360,9 @@ export default function App() {
     editingTrackId: trackOps.editingTrackId,
     alternativesBarIndex: chordStudio.visibleAlternativesBarIndex,
     chordDrawerOpen: chordStudio.chordDrawerOpen,
-    undoByTrackId: store.undoByTrackId,
+    musicalTypingEnabled: liveInput.musicalTypingEnabled,
+    canUndo: store.canUndo,
+    canRedo: store.canRedo,
     onSave: arrangementsLib.handleToolbarSave,
     onTogglePlay: transport.handleTogglePlay,
     onToggleChordDrawer: chordStudio.handleToggleChordDrawer,
@@ -303,7 +370,10 @@ export default function App() {
     onToggleDrums: handleToggleDrums,
     onToggleMute: store.toggleMute,
     onToggleSolo: store.toggleSolo,
-    onUndoTrack: trackOps.handleUndoTrack,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    onToggleMusicalTyping: liveInput.toggleMusicalTyping,
+    onOpenShortcuts: () => setShortcutsOpen(true),
   });
 
   useEffect(() => {
@@ -344,6 +414,26 @@ export default function App() {
     },
     [chordStudio, masterBars, store],
   );
+
+  const audioLoadErrorMessage = useMemo(() => {
+    if (transport.failedAudioAssets.length === 0) {
+      return null;
+    }
+    const labels = transport.failedAudioAssets.map((asset) => {
+      if (asset.kind === "drum_kit") {
+        return DRUM_KITS[asset.id as DrumKitId]?.label ?? asset.id;
+      }
+      return instrumentById(asset.id)?.label ?? asset.id.replace(/_/g, " ");
+    });
+    return `Failed to load audio: ${labels.join(", ")}.`;
+  }, [instrumentById, transport.failedAudioAssets]);
+
+  const hasAlert = Boolean(errorMessage || audioLoadErrorMessage);
+
+  const handleDismissAlert = useCallback(() => {
+    setAppErrorMessage(null);
+    transport.handleDismissAudioLoadError();
+  }, [setAppErrorMessage, transport]);
 
   const channelRackNode = (
     <ChannelRack
@@ -422,11 +512,23 @@ export default function App() {
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
       onCancelTrackOperation={trackOps.handleCancelTrackOperation}
       onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
+      genres={config.genres}
+      isGeneratingStarter={trackOps.isGeneratingStarter}
+      isComposingInstant={trackOps.isComposingInstant}
+      onSelectGenre={trackOps.handleSelectGenre}
+      onComposeInstant={trackOps.handleComposeInstant}
     />
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
+    <LiveAnnouncerProvider>
+      <div className="mc-app-shell flex flex-col bg-[var(--mc-shell)] text-[#e8e8e8]">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-[4px] focus:border focus:border-[var(--mc-orange)] focus:bg-[#18181c] focus:px-3 focus:py-1.5 focus:text-[0.75rem] focus:font-semibold focus:text-[#f4f4f5] focus:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mc-orange)]"
+        >
+          Skip to main content
+        </a>
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -450,7 +552,21 @@ export default function App() {
         isSaving={arrangementsLib.isSavingArrangement}
         libraryLoadFailed={arrangementsLib.libraryLoadFailed}
         isExportingFullMidi={trackOps.isExportingFullMidi}
+        isRecordArmed={liveInput.isRecordArmed}
+        isRecording={liveInput.isRecording}
+        musicalTypingEnabled={liveInput.musicalTypingEnabled}
+        typingOctave={liveInput.typingOctave}
+        midiStatus={liveInput.midiStatus}
+        midiDevices={liveInput.midiDevices}
+        selectedMidiDeviceId={liveInput.selectedMidiDeviceId}
+        canUndo={store.canUndo}
+        canRedo={store.canRedo}
         onTogglePlay={transport.handleTogglePlay}
+        onToggleRecordArm={liveInput.toggleRecordArm}
+        onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+        onShiftTypingOctave={liveInput.shiftTypingOctave}
+        onEnableMidi={() => void liveInput.enableMidi()}
+        onSelectMidiDevice={liveInput.selectMidiDevice}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
         onToggleDrums={handleToggleDrums}
@@ -459,41 +575,46 @@ export default function App() {
         onToggleAutoGroove={() => store.setAutoGrooveEnabled(!store.autoGrooveEnabled)}
         onToggleKeyLock={() => store.setKeyLocked(!store.keyLocked)}
         onRegenerateStarter={trackOps.handleRegenerateStarter}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
         onSave={() => void arrangementsLib.handleToolbarSave()}
         onOpenLibrary={arrangementsLib.handleOpenLibrary}
         onExportFullMidi={() => void trackOps.handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
-        onOpenShortcuts={() => shortcuts.setShortcutsOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
-      {configLoaded && !config.api_key_configured && (
-        <div
-          role="status"
-          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-tight text-amber-200"
-        >
-          <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your key,
-          and restart uvicorn.
-        </div>
-      )}
-
-      {errorMessage && (
+      {hasAlert && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[0.625rem] leading-tight text-rose-200"
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span>{errorMessage}</span>
+            {errorMessage && <span>{errorMessage}</span>}
+            {audioLoadErrorMessage && <span>{audioLoadErrorMessage}</span>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {transport.failedAudioAssets.length > 0 && (
+              <button
+                type="button"
+                disabled={transport.isRetryingAudio}
+                onClick={() => void transport.handleRetryFailedAudio()}
+                className="mc-hit-target inline-flex items-center gap-1 rounded-[2px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-medium text-rose-100 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <RotateCw
+                  className={`h-2.5 w-2.5 ${transport.isRetryingAudio ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>{transport.isRetryingAudio ? "Retrying…" : "Retry"}</span>
+              </button>
+            )}
             {isConfigError && (
               <button
                 type="button"
                 disabled={isRetryingConfig}
                 onClick={handleRetryConfig}
-                className="inline-flex items-center gap-1 rounded-[3px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                className="mc-hit-target inline-flex items-center gap-1 rounded-[3px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isRetryingConfig ? (
                   <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -503,35 +624,40 @@ export default function App() {
                 {isRetryingConfig ? "Retrying…" : "Retry"}
               </button>
             )}
-            <button
-              type="button"
+            <IconButton
               aria-label="Dismiss error"
-              onClick={() => setAppErrorMessage(null)}
-              className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+              onClick={handleDismissAlert}
+              className="rounded-[2px] text-rose-300 hover:bg-rose-500/20"
             >
               <X className="h-3 w-3" aria-hidden="true" />
-            </button>
+            </IconButton>
           </div>
         </div>
       )}
 
       {!trackOps.editingTrack ? (
         <main
+          id="main-content"
+          tabIndex={-1}
           onClick={(event) => {
             if (event.target === event.currentTarget && trackOps.selectedTrackId !== null) {
               trackOps.handleClearSelection();
             }
           }}
-          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+          className="flex min-h-[16rem] flex-1 flex-col p-1.5 outline-none md:overflow-y-auto"
         >
           {channelRackNode}
         </main>
       ) : (
-        <main className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-1.5">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex min-h-[18rem] flex-1 flex-col gap-1.5 p-1.5 outline-none md:overflow-hidden"
+        >
           {!trackOps.pianoRollExpanded && (
-            <div className="max-h-[42%] shrink-0 overflow-y-auto">{channelRackNode}</div>
+            <div className="shrink-0 md:max-h-[42%] md:overflow-y-auto">{channelRackNode}</div>
           )}
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-[24rem] flex-1 flex-col md:min-h-0">
             <PianoRoll
               track={trackOps.editingTrack}
               tracks={store.tracks}
@@ -541,15 +667,31 @@ export default function App() {
               keyRoot={store.settings.key_root}
               keyMode={store.settings.key_mode}
               chords={store.settings.chords}
-              canUndo={Boolean(store.undoByTrackId[trackOps.editingTrack.id])}
+              canUndo={store.canUndo}
+              canRedo={store.canRedo}
               isBusy={trackOps.isEditingBusy}
               busyMode={trackOps.editingBusyMode}
               isPlaying={transport.isPlaying}
               playheadStore={transport.playheadStore}
               isExpanded={trackOps.pianoRollExpanded}
-              isDialogOpen={arrangementsLib.dialogMode !== "closed" || shortcuts.shortcutsOpen}
+              isDialogOpen={anyDialogOpen}
+              clipboard={noteClipboard}
+              onCopyClipboard={setNoteClipboard}
+              musicalTypingEnabled={liveInput.musicalTypingEnabled}
+              typingOctave={liveInput.typingOctave}
+              isRecordArmed={liveInput.isRecordArmed}
+              isRecording={liveInput.isRecording}
+              activeLivePitches={liveInput.activeLivePitches}
+              recordedPreviewNotes={liveInput.recordedPreviewNotes}
+              quantizeGrid={quantizeGrid}
+              snapEnabled={snapEnabled}
+              onChangeQuantizeGrid={setQuantizeGrid}
+              onToggleSnapEnabled={() => setSnapEnabled((prev) => !prev)}
+              onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+              onToggleRecordArm={liveInput.toggleRecordArm}
               onCommitNotes={store.updateTrackNotesWithUndo}
-              onUndo={trackOps.handleUndoTrack}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
               onPreviewNote={transport.handlePreviewNote}
               onSelectEditTrack={trackOps.handleOpenPianoRoll}
               onSeekToBeat={transport.handleSeekToBeat}
@@ -573,6 +715,7 @@ export default function App() {
         isComposingInstant={trackOps.isComposingInstant}
         isUploadingRef={trackOps.isUploadingRef}
         isRefiningSelected={trackOps.isRefiningSelected}
+        apiKeyConfigured={configLoaded && config.api_key_configured}
         ideas={trackOps.quickIdeas}
         isSuggestingIdeas={trackOps.isSuggestingIdeas}
         onRefreshIdeas={trackOps.handleRefreshIdeas}
@@ -605,10 +748,16 @@ export default function App() {
       />
 
       <ShortcutsDialog
-        open={shortcuts.shortcutsOpen}
-        onClose={() => shortcuts.setShortcutsOpen(false)}
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
-      <ToastBar toast={toast} onDismiss={dismissToast} />
-    </div>
+      <ToastBar
+        toast={toast}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
+      </div>
+    </LiveAnnouncerProvider>
   );
 }

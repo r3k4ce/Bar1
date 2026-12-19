@@ -126,7 +126,7 @@ describe("App recovery controls and pending states", () => {
     // 4. Cancel extend from ChannelRow busy overlay
     const extendPending = abortablePending();
     vi.spyOn(client, "extendTrack").mockImplementationOnce(extendPending.impl);
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }));
     expect(await screen.findByRole("status", { name: "Extending Warm Rhodes" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel Warm Rhodes" }));
