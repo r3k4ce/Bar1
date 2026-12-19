@@ -36,7 +36,9 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable) {
     return true;
   }
-  return Boolean(element.closest("dialog"));
+  return (
+    typeof element.closest === "function" && Boolean(element.closest('dialog, [role="dialog"]'))
+  );
 }
 
 /** Return true when keyboard events originate inside native or ARIA interactive controls. */

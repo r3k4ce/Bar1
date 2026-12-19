@@ -165,6 +165,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   },
   {
     kind: "fixed",
+    id: "resizeDuration",
+    scope: "pianoRoll",
+    keys: "[ / ] or Shift + ← / →",
+    description: "Resize duration (Alt fine)",
+  },
+  {
+    kind: "fixed",
     id: "transposeNotes",
     scope: "pianoRoll",
     keys: "↑ / ↓",

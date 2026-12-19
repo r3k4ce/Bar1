@@ -6,10 +6,15 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import statistics
+import tempfile
+import threading
 import unicodedata
 import uuid
+from collections import OrderedDict
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -27,7 +32,7 @@ from bar1_backend.catalog import (
 from bar1_backend.genres import GENRES_BY_ID
 from bar1_backend.midi_compiler import build_starter_midi_bytes
 from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS, StarterSpec
-from bar1_backend.schemas import ReferenceClipMeta
+from bar1_backend.schemas import MAX_REFERENCE_NAME_LENGTH, ReferenceClipMeta
 from bar1_backend.theory import (
     BEATS_PER_BAR,
     LOOP_BARS,
@@ -40,7 +45,7 @@ from bar1_backend.theory import (
 MAX_REFERENCE_BYTES = 256 * 1024
 MAX_REFERENCE_BARS = 4
 MAX_REFERENCE_NOTES = 48
-MAX_REFERENCE_NAME_LENGTH = 80
+_MAX_UPLOAD_CLIP_CACHE_SIZE = 64
 
 
 def _sanitize_reference_name(value: str | None) -> str:
@@ -466,9 +471,19 @@ class ReferenceLibrary:
         self,
         builtin_dir: Path | None = None,
         uploads_dir: Path | None = None,
+        *,
+        max_cached_uploads: int = _MAX_UPLOAD_CLIP_CACHE_SIZE,
     ) -> None:
         self._builtin_dir = builtin_dir or _DEFAULT_BUILTIN_DIR
         self._uploads_dir = uploads_dir or _DEFAULT_UPLOADS_DIR
+        self._lock = threading.RLock()
+        self._max_cached_uploads = max(1, max_cached_uploads)
+        self._index_cache_stat: tuple[int, int] | None = None
+        self._index_cache_entries: list[dict[str, Any]] | None = None
+        self._index_cache_clips: tuple[ReferenceClipMeta, ...] | None = None
+        self._clip_cache: OrderedDict[
+            str, tuple[tuple[int, int], dict[str, list[list[Any]]], str]
+        ] = OrderedDict()
         self._ensure_starters()
 
     def _ensure_starters(self) -> None:
@@ -483,29 +498,123 @@ class ReferenceLibrary:
     def _index_path(self) -> Path:
         return self._uploads_dir / "index.json"
 
-    def _read_upload_index(self) -> list[dict[str, Any]]:
-        index_path = self._index_path()
-        if not index_path.exists():
-            return []
-        try:
-            raw = json.loads(index_path.read_text(encoding="utf-8"))
-            return raw if isinstance(raw, list) else []
-        except (OSError, ValueError):
-            return []
-
-    def _write_upload_index(self, entries: list[dict[str, Any]]) -> None:
-        self._uploads_dir.mkdir(parents=True, exist_ok=True)
-        self._index_path().write_text(json.dumps(entries, indent=2), encoding="utf-8")
-
-    def list_references(self) -> list[ReferenceClipMeta]:
-        """List all bundled starter and user-uploaded reference MIDI clips."""
-        clips: list[ReferenceClipMeta] = list(_BUILTIN_CLIPS)
-        for entry in self._read_upload_index():
+    @staticmethod
+    def _validate_upload_entries(entries: list[dict[str, Any]]) -> tuple[ReferenceClipMeta, ...]:
+        clips: list[ReferenceClipMeta] = []
+        for entry in entries:
             try:
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    sanitized_name = _sanitize_reference_name(entry["name"])
+                    if sanitized_name != entry["name"]:
+                        entry = {
+                            **entry,
+                            "name": sanitized_name or "Uploaded MIDI",
+                        }
                 clips.append(ReferenceClipMeta.model_validate(entry))
             except Exception:
                 continue
-        return clips
+        return tuple(clips)
+
+    def _clear_index_cache(self) -> None:
+        self._index_cache_stat = None
+        self._index_cache_entries = None
+        self._index_cache_clips = None
+
+    def _refresh_index_cache_locked(
+        self,
+    ) -> tuple[list[dict[str, Any]], tuple[ReferenceClipMeta, ...]]:
+        index_path = self._index_path()
+        try:
+            st = index_path.stat()
+        except OSError:
+            self._clear_index_cache()
+            return [], ()
+
+        stat_key = (st.st_mtime_ns, st.st_size)
+        if (
+            self._index_cache_stat == stat_key
+            and self._index_cache_entries is not None
+            and self._index_cache_clips is not None
+        ):
+            return self._index_cache_entries, self._index_cache_clips
+
+        try:
+            raw = json.loads(index_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._clear_index_cache()
+            return [], ()
+
+        if not isinstance(raw, list):
+            self._clear_index_cache()
+            return [], ()
+
+        entries = [dict(item) for item in raw if isinstance(item, dict)]
+        clips = self._validate_upload_entries(entries)
+        self._index_cache_stat = stat_key
+        self._index_cache_entries = entries
+        self._index_cache_clips = clips
+        return entries, clips
+
+    def _read_upload_index(self) -> list[dict[str, Any]]:
+        with self._lock:
+            entries, _clips = self._refresh_index_cache_locked()
+            return [dict(item) for item in entries]
+
+    def _write_upload_index(self, entries: list[dict[str, Any]]) -> None:
+        with self._lock:
+            self._uploads_dir.mkdir(parents=True, exist_ok=True)
+            index_path = self._index_path()
+            payload = json.dumps(entries, indent=2)
+            tmp_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=self._uploads_dir,
+                    prefix=".index-",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tmp_file:
+                    tmp_file.write(payload)
+                    tmp_path = Path(tmp_file.name)
+                os.replace(tmp_path, index_path)
+            except Exception:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+                raise
+
+            try:
+                st = index_path.stat()
+            except OSError:
+                self._clear_index_cache()
+                return
+            cached_entries = [dict(item) for item in entries]
+            self._index_cache_stat = (st.st_mtime_ns, st.st_size)
+            self._index_cache_entries = cached_entries
+            self._index_cache_clips = self._validate_upload_entries(cached_entries)
+
+    def _cache_uploaded_clip(
+        self,
+        ref_id: str,
+        stat_key: tuple[int, int],
+        bars: dict[str, list[list[Any]]],
+        source_root: str,
+    ) -> None:
+        with self._lock:
+            self._clip_cache[ref_id] = (stat_key, bars, source_root)
+            self._clip_cache.move_to_end(ref_id)
+            while len(self._clip_cache) > self._max_cached_uploads:
+                self._clip_cache.popitem(last=False)
+
+    def _evict_cached_clip(self, ref_id: str) -> None:
+        with self._lock:
+            self._clip_cache.pop(ref_id, None)
+
+    def list_references(self) -> list[ReferenceClipMeta]:
+        """List all bundled starter and user-uploaded reference MIDI clips."""
+        with self._lock:
+            _entries, uploaded_clips = self._refresh_index_cache_locked()
+        return [*_BUILTIN_CLIPS, *uploaded_clips]
 
     def save_uploaded_reference(
         self,
@@ -526,15 +635,12 @@ class ReferenceLibrary:
         if role is not None and as_musical_role(role) is None:
             raise ValueError(f"Unsupported musical role: {role!r}")
 
-        _bars, key_root, note_count, detected_role, mode_family = _analyze_midi_reference_bytes(
+        bars, key_root, note_count, detected_role, mode_family = _analyze_midi_reference_bytes(
             raw_bytes
         )
         resolved_role: MusicalRole = role if role is not None else detected_role
 
         ref_id = f"up-{uuid.uuid4().hex[:10]}"
-        self._uploads_dir.mkdir(parents=True, exist_ok=True)
-        (self._uploads_dir / f"{ref_id}.mid").write_bytes(raw_bytes)
-
         safe_name = (
             _sanitize_reference_name(custom_name)
             or _sanitize_reference_name(Path(clean_name).stem)
@@ -550,31 +656,81 @@ class ReferenceLibrary:
             role=resolved_role,
             mode_family=mode_family,
         )
-        entries = self._read_upload_index()
-        entries.append(meta.model_dump())
-        self._write_upload_index(entries)
+        with self._lock:
+            self._uploads_dir.mkdir(parents=True, exist_ok=True)
+            midi_path = self._uploads_dir / f"{ref_id}.mid"
+            midi_path.write_bytes(raw_bytes)
+            st = midi_path.stat()
+            entries = self._read_upload_index()
+            entries.append(meta.model_dump())
+            self._write_upload_index(entries)
+            self._cache_uploaded_clip(ref_id, (st.st_mtime_ns, st.st_size), bars, key_root)
         return meta
 
     def delete_uploaded_reference(self, ref_id: str) -> bool:
         """Delete a user-uploaded reference MIDI file; returns False if not found/builtin."""
-        entries = self._read_upload_index()
-        kept = [item for item in entries if item.get("id") != ref_id]
-        if len(kept) == len(entries):
-            return False
-        self._write_upload_index(kept)
-        midi_path = self._uploads_dir / f"{ref_id}.mid"
-        if midi_path.exists():
-            midi_path.unlink()
-        return True
+        with self._lock:
+            entries = self._read_upload_index()
+            kept = [item for item in entries if item.get("id") != ref_id]
+            if len(kept) == len(entries):
+                return False
+            self._write_upload_index(kept)
+            self._evict_cached_clip(ref_id)
+            midi_path = self._uploads_dir / f"{ref_id}.mid"
+            midi_path.unlink(missing_ok=True)
+            return True
+
+    def _resolve_clip_path(self, ref_id: str, *, source: str = "upload") -> Path | None:
+        if source == "upload":
+            upload_path = self._uploads_dir / f"{ref_id}.mid"
+            if upload_path.is_file():
+                return upload_path
+            builtin_path = self._builtin_dir / f"{ref_id}.mid"
+            return builtin_path if builtin_path.is_file() else None
+        builtin_path = self._builtin_dir / f"{ref_id}.mid"
+        if builtin_path.is_file():
+            return builtin_path
+        upload_path = self._uploads_dir / f"{ref_id}.mid"
+        return upload_path if upload_path.is_file() else None
 
     def _load_clip_bytes(self, ref_id: str) -> bytes | None:
-        builtin_path = self._builtin_dir / f"{ref_id}.mid"
-        if builtin_path.exists():
-            return builtin_path.read_bytes()
-        upload_path = self._uploads_dir / f"{ref_id}.mid"
-        if upload_path.exists():
-            return upload_path.read_bytes()
-        return None
+        clip_path = self._resolve_clip_path(ref_id, source="builtin")
+        if clip_path is None:
+            return None
+        return clip_path.read_bytes()
+
+    def _load_cached_clip_bars(
+        self,
+        ref_id: str,
+        *,
+        source: str = "upload",
+    ) -> tuple[dict[str, list[list[Any]]], str] | None:
+        clip_path = self._resolve_clip_path(ref_id, source=source)
+        if clip_path is None:
+            self._evict_cached_clip(ref_id)
+            return None
+        try:
+            st = clip_path.stat()
+        except OSError:
+            self._evict_cached_clip(ref_id)
+            return None
+
+        stat_key = (st.st_mtime_ns, st.st_size)
+        with self._lock:
+            cached = self._clip_cache.get(ref_id)
+            if cached is not None and cached[0] == stat_key:
+                self._clip_cache.move_to_end(ref_id)
+                return cached[1], cached[2]
+
+        try:
+            raw_bytes = clip_path.read_bytes()
+        except OSError:
+            self._evict_cached_clip(ref_id)
+            return None
+
+        bars, source_root, _count = parse_midi_reference_bytes(raw_bytes)
+        self._cache_uploaded_clip(ref_id, stat_key, bars, source_root)
+        return bars, source_root
 
     def retrieve_reference_context(
         self,
@@ -585,25 +741,27 @@ class ReferenceLibrary:
         key_mode: KeyMode | None = None,
         prompt: str = "",
         density_label: str | None = None,
+        *,
+        clips: Sequence[ReferenceClipMeta] | None = None,
     ) -> tuple[str | None, str | None]:
         """Select the best role-safe reference MIDI clip and format transposed compact bars."""
         if reference_id == "none":
             return None, None
 
-        clips = self.list_references()
+        catalog = clips if clips is not None else self.list_references()
         selected: ReferenceClipMeta | None = None
         if reference_id and reference_id != "auto":
             resolved_id = LEGACY_STARTER_ALIASES.get(reference_id, reference_id)
-            selected = next((clip for clip in clips if clip.id == resolved_id), None)
+            selected = next((clip for clip in catalog if clip.id == resolved_id), None)
         elif genre_id and genre_id in GENRES_BY_ID:
             if role is None:
-                candidates = [c for c in clips if c.genre_id == genre_id]
+                candidates = [c for c in catalog if c.genre_id == genre_id]
             else:
                 allowed_roles = _COMPATIBLE_ROLES.get(role)
                 if allowed_roles is None:
                     return None, None
                 candidates = [
-                    c for c in clips if c.genre_id == genre_id and c.role in allowed_roles
+                    c for c in catalog if c.genre_id == genre_id and c.role in allowed_roles
                 ]
 
             if candidates:
@@ -637,10 +795,10 @@ class ReferenceLibrary:
         if selected.source == "builtin" and selected.id in _STARTER_SPECS_BY_ID:
             bars, source_root = _builtin_starter_bars(selected.id)
         else:
-            raw_bytes = self._load_clip_bytes(selected.id)
-            if raw_bytes is None:
+            loaded = self._load_cached_clip_bars(selected.id, source=selected.source)
+            if loaded is None:
                 return None, None
-            bars, source_root, _count = parse_midi_reference_bytes(raw_bytes)
+            bars, source_root = loaded
 
         transposed = _transpose_reference_bars(
             bars, source_root=source_root, target_root=target_key_root
