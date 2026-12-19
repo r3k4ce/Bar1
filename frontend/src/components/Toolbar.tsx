@@ -101,7 +101,7 @@ function SelectTrigger({
         {children}
       </select>
       <ChevronDown
-        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
+        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[var(--mc-text-placeholder)]"
         aria-hidden="true"
       />
     </span>
@@ -124,11 +124,11 @@ function ToolbarSelect({
     <div className="inline-flex items-center gap-1.5">
       <label
         htmlFor={id}
-        className="text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]"
+        className="text-[10px] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]"
       >
         {label}
       </label>
-      <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+      <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)]">
         <SelectTrigger
           id={id}
           name={name}
@@ -145,10 +145,11 @@ function ToolbarSelect({
   );
 }
 
-const SECTION_LABEL_CLASS = "text-[10px] font-semibold tracking-[0.03em] text-[#8e8e96]";
+const SECTION_LABEL_CLASS =
+  "text-[10px] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]";
 const ROW_DIVIDER_CLASS = "hidden h-4 w-px bg-[#2c2c32] sm:block";
 const SEGMENT_GROUP_CLASS =
-  "inline-flex h-[28px] items-center rounded-[6px] border border-[#2b2b30] bg-[#121214] p-[2px]";
+  "inline-flex min-h-[30px] items-center gap-0.5 rounded-[6px] border border-[var(--mc-control-border-header)] bg-[#121214] p-[2px]";
 
 interface PlaybackBeatDisplayProps {
   playheadStore?: PlayheadStore;
@@ -312,7 +313,7 @@ export function Toolbar({
               max={200}
               decimals={1}
               showSteppers
-              className="h-[22px] w-[52px] border-0 bg-transparent px-1 text-[13px] font-bold text-[var(--mc-orange)]"
+              className="h-6 w-[52px] border-0 bg-transparent px-1 text-[13px] font-bold text-[var(--mc-orange)]"
               onValueChange={(value) => onUpdateSettings({ bpm: Math.round(value) })}
             />
             <span className="pr-1 text-[9.5px] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
@@ -327,7 +328,7 @@ export function Toolbar({
               type="button"
               aria-pressed={drumsEnabled}
               onClick={onToggleDrums}
-              className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+              className={`mc-hit-target inline-flex h-6 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                 drumsEnabled
                   ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
                   : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
@@ -346,7 +347,7 @@ export function Toolbar({
             <div
               role="group"
               aria-label="Drum variation"
-              className="inline-flex h-[22px] items-center rounded-[4px] border border-[#26262c] bg-[#101014] p-0.5"
+              className="inline-flex min-h-[28px] items-center gap-0.5 rounded-[4px] border border-[#26262c] bg-[#101014] p-0.5"
             >
               {(["A", "B"] as const).map((variation) => {
                 const active = drumVariation === variation;
@@ -356,7 +357,7 @@ export function Toolbar({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeDrumVariation(variation)}
-                    className={`inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-[3px] px-1.5 text-[10px] font-semibold transition ${
+                    className={`mc-hit-target inline-flex h-6 min-w-6 items-center justify-center rounded-[3px] px-1.5 text-[10px] font-semibold transition ${
                       active
                         ? "bg-[#2a2a33] text-[var(--mc-orange)]"
                         : "text-[#8a8a94] hover:text-[#d4d4d8]"
@@ -444,10 +445,10 @@ export function Toolbar({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateSettings({ bars: barCount })}
-                  className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
+                  className={`mc-hit-target h-6 rounded-[4px] px-2 text-[11px] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {barCount} Bars
@@ -463,7 +464,7 @@ export function Toolbar({
           <label htmlFor="key-root" className={SECTION_LABEL_CLASS}>
             Key
           </label>
-          <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+          <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)]">
             <SelectTrigger
               id="key-root"
               name="key_root"
@@ -545,14 +546,14 @@ export function Toolbar({
         </ToolbarSelect>
 
         {(onToggleAutoGroove || onRegenerateStarter) && (
-          <div className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1">
+          <div className="inline-flex min-h-[30px] items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1 py-0.5">
             {onToggleAutoGroove && (
               <button
                 type="button"
                 aria-pressed={autoGrooveEnabled}
                 title="Automatically populate a starter groove when selecting a genre"
                 onClick={onToggleAutoGroove}
-                className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                className={`mc-hit-target inline-flex h-6 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                   autoGrooveEnabled
                     ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
                     : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
@@ -578,7 +579,7 @@ export function Toolbar({
                 }
                 disabled={settings.genre === "auto" || isGeneratingStarter}
                 onClick={onRegenerateStarter}
-                className="inline-flex h-[22px] w-[24px] items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mc-hit-target inline-flex h-6 w-6 items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${isGeneratingStarter ? "animate-spin text-[var(--mc-orange)]" : ""}`}
@@ -612,10 +613,10 @@ export function Toolbar({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateSettings({ swing_grid: grid })}
-                  className={`h-[22px] rounded-[4px] px-2 text-[11px] font-semibold transition ${
+                  className={`mc-hit-target h-6 rounded-[4px] px-2 text-[11px] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {grid}
