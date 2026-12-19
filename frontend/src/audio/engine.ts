@@ -168,6 +168,13 @@ export class LoopAudioEngine {
   private loadingCount = 0;
   private previewToken = 0;
   private notePreviewToken = 0;
+  private liveGeneration = 0;
+  private liveVoiceCounter = 0;
+  private readonly liveVoices = new Map<
+    string,
+    { instrumentId: string; midi: number; stopId: string; stopHandle?: () => void }
+  >();
+  private readonly liveNoteTokens = new Map<string, number>();
   private previewTimerIds: number[] = [];
   private cachedMasterBeats = barsToBeats(DEFAULT_LOOP_BARS);
   private compiledTrackSchedule: IndexedTrackSchedule = { buckets: [] };
@@ -488,6 +495,7 @@ export class LoopAudioEngine {
 
   stop(): void {
     this.stopPreview();
+    this.stopAllLiveNotes();
     this.isPlaying = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -649,6 +657,94 @@ export class LoopAudioEngine {
       time: this.context.currentTime,
       duration: Math.max(0.05, durationSec),
     });
+  }
+
+  async liveNoteOn(instrumentId: string, midi: number, velocity = 100): Promise<void> {
+    const clampedMidi = Math.max(0, Math.min(127, Math.round(midi)));
+    const clampedVelocity = Math.max(1, Math.min(127, Math.round(velocity)));
+    const voiceKey = `${instrumentId}:${clampedMidi}`;
+
+    // Release any existing live voice on the same instrument+pitch before re-triggering.
+    if (this.liveVoices.has(voiceKey)) {
+      this.liveNoteOff(instrumentId, clampedMidi);
+    }
+
+    const generation = this.liveGeneration;
+    const token = (this.liveNoteTokens.get(voiceKey) ?? 0) + 1;
+    this.liveNoteTokens.set(voiceKey, token);
+
+    const context = this.ensureContext();
+    if (context.state === "suspended") {
+      await context.resume();
+    }
+    if (
+      generation !== this.liveGeneration ||
+      this.liveNoteTokens.get(voiceKey) !== token ||
+      !this.context
+    ) {
+      return;
+    }
+
+    const sf = this.getOrLoadInstrument(instrumentId);
+    if (!sf) {
+      return;
+    }
+    if (!this.readyFlags.has(instrumentId)) {
+      await (this.readyPromises.get(instrumentId) ?? Promise.resolve());
+    }
+    if (
+      generation !== this.liveGeneration ||
+      this.liveNoteTokens.get(voiceKey) !== token ||
+      !this.context ||
+      !this.readyFlags.has(instrumentId)
+    ) {
+      return;
+    }
+
+    const stopId = `live-${++this.liveVoiceCounter}`;
+    const handle = sf.start({
+      note: clampedMidi,
+      velocity: clampedVelocity,
+      time: this.context.currentTime,
+      stopId,
+    });
+    this.liveVoices.set(voiceKey, {
+      instrumentId,
+      midi: clampedMidi,
+      stopId,
+      stopHandle: typeof handle === "function" ? handle : undefined,
+    });
+  }
+
+  liveNoteOff(instrumentId: string, midi: number): void {
+    const clampedMidi = Math.max(0, Math.min(127, Math.round(midi)));
+    const voiceKey = `${instrumentId}:${clampedMidi}`;
+    // Invalidate any in-flight liveNoteOn for this key so it won't sound after release.
+    this.liveNoteTokens.set(voiceKey, (this.liveNoteTokens.get(voiceKey) ?? 0) + 1);
+
+    const active = this.liveVoices.get(voiceKey);
+    if (!active) {
+      return;
+    }
+    this.liveVoices.delete(voiceKey);
+    if (active.stopHandle) {
+      active.stopHandle();
+    } else {
+      this.instruments.get(active.instrumentId)?.stop({ stopId: active.stopId });
+    }
+  }
+
+  stopAllLiveNotes(): void {
+    this.liveGeneration += 1;
+    this.liveNoteTokens.clear();
+    for (const active of this.liveVoices.values()) {
+      if (active.stopHandle) {
+        active.stopHandle();
+      } else {
+        this.instruments.get(active.instrumentId)?.stop({ stopId: active.stopId });
+      }
+    }
+    this.liveVoices.clear();
   }
 
   private getMasterBeats(): number {

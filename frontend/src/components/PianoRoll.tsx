@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronDown,
+  Circle,
+  Keyboard,
   Layers,
   Loader2,
   Lock,
@@ -85,6 +87,18 @@ export interface PianoRollProps {
   playheadStore?: PlayheadStore;
   isExpanded: boolean;
   isDialogOpen: boolean;
+  musicalTypingEnabled?: boolean;
+  typingOctave?: number;
+  isRecordArmed?: boolean;
+  isRecording?: boolean;
+  activeLivePitches?: ReadonlySet<number>;
+  recordedPreviewNotes?: readonly NoteEvent[];
+  quantizeGrid?: QuantizeGrid;
+  snapEnabled?: boolean;
+  onChangeQuantizeGrid?(grid: QuantizeGrid): void;
+  onToggleSnapEnabled?(): void;
+  onToggleMusicalTyping?(): void;
+  onToggleRecordArm?(): void;
   onCommitNotes(trackId: string, notes: NoteEvent[]): void;
   onUndo(trackId: string): void;
   onRedo?(): void;
@@ -179,6 +193,18 @@ export function PianoRoll({
   playheadStore,
   isExpanded,
   isDialogOpen,
+  musicalTypingEnabled = false,
+  typingOctave = 4,
+  isRecordArmed = false,
+  isRecording = false,
+  activeLivePitches,
+  recordedPreviewNotes,
+  quantizeGrid: controlledGrid,
+  snapEnabled: controlledSnapEnabled,
+  onChangeQuantizeGrid,
+  onToggleSnapEnabled,
+  onToggleMusicalTyping,
+  onToggleRecordArm,
   onCommitNotes,
   onUndo,
   onRedo,
@@ -190,8 +216,27 @@ export function PianoRoll({
   onClose,
 }: PianoRollProps) {
   const { preferences: shortcutPreferences } = useShortcutPreferences();
-  const [grid, setGrid] = useState<QuantizeGrid>("1/16");
-  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [localGrid, setLocalGrid] = useState<QuantizeGrid>("1/16");
+  const [localSnapEnabled, setLocalSnapEnabled] = useState(true);
+  const grid = controlledGrid ?? localGrid;
+  const snapEnabled = controlledSnapEnabled ?? localSnapEnabled;
+  const setGrid = useCallback(
+    (next: QuantizeGrid) => {
+      if (onChangeQuantizeGrid) {
+        onChangeQuantizeGrid(next);
+      } else {
+        setLocalGrid(next);
+      }
+    },
+    [onChangeQuantizeGrid],
+  );
+  const toggleSnap = useCallback(() => {
+    if (onToggleSnapEnabled) {
+      onToggleSnapEnabled();
+    } else {
+      setLocalSnapEnabled((prev) => !prev);
+    }
+  }, [onToggleSnapEnabled]);
   const [scaleHighlight, setScaleHighlight] = useState(true);
   const [showGhostNotes, setShowGhostNotes] = useState(true);
   const [selectionState, setSelectionState] = useState<{
@@ -708,7 +753,7 @@ export function PianoRoll({
 
       if (matchesShortcutBinding(event, "quantize", shortcutPreferences)) {
         const quantizeBinding = getEffectiveBinding("quantize", shortcutPreferences);
-        if (!hasRequiredModifier(quantizeBinding) && interactiveTarget) {
+        if (!hasRequiredModifier(quantizeBinding) && (interactiveTarget || musicalTypingEnabled)) {
           return;
         }
         event.preventDefault();
@@ -770,6 +815,7 @@ export function PianoRoll({
     handleTransposeSelected,
     isBusy,
     isDialogOpen,
+    musicalTypingEnabled,
     isFocusInsideGrid,
     onClose,
     onRedo,
@@ -1379,7 +1425,7 @@ export function PianoRoll({
             aria-pressed={snapEnabled}
             aria-label="Snap to grid"
             title="Snap to grid — hold Alt while dragging to move freely"
-            onClick={() => setSnapEnabled((prev) => !prev)}
+            onClick={toggleSnap}
             className={`${TOOL_BUTTON_BASE} ${
               snapEnabled
                 ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
@@ -1492,6 +1538,54 @@ export function PianoRoll({
                 {selectedAvgVelocity}
               </span>
             </div>
+          )}
+
+          {onToggleRecordArm && (
+            <button
+              type="button"
+              disabled={isBusy}
+              aria-pressed={isRecordArmed}
+              aria-label="Arm track recording"
+              title="Arm live recording into this track"
+              onClick={onToggleRecordArm}
+              className={`${TOOL_BUTTON_BASE} ${
+                isRecording
+                  ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
+                  : isRecordArmed
+                    ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    : "border-[#2e2e34] bg-[#232327] text-[#b4b4bd] hover:border-rose-500/50 hover:text-rose-200"
+              }`}
+            >
+              <Circle
+                className={`h-2.5 w-2.5 fill-current ${
+                  isRecording
+                    ? "animate-pulse text-white"
+                    : isRecordArmed
+                      ? "text-rose-400"
+                      : "text-rose-500/70"
+                }`}
+                aria-hidden="true"
+              />
+              Rec
+            </button>
+          )}
+
+          {onToggleMusicalTyping && (
+            <button
+              type="button"
+              aria-pressed={musicalTypingEnabled}
+              aria-label="Toggle musical typing"
+              title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+              onClick={onToggleMusicalTyping}
+              className={`${TOOL_BUTTON_BASE} ${
+                musicalTypingEnabled
+                  ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
+                  : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+              }`}
+            >
+              <Keyboard className="h-3 w-3" aria-hidden="true" />
+              {musicalTypingEnabled ? `Keys C${typingOctave}` : "Keys"}
+            </button>
           )}
 
           {selectedIndices.size > 0 && (
@@ -1721,22 +1815,28 @@ export function PianoRoll({
                 const black = isBlackKey(midi);
                 const isOctaveC = midi % 12 === 0;
                 const isRoot = scaleHighlight && midi % 12 === rootPc;
+                const isLiveHeld = activeLivePitches?.has(midi) ?? false;
                 const pitchLabel = midiToPitch(midi);
                 return (
                   <button
                     key={midi}
                     type="button"
                     aria-label={`Audition ${pitchLabel}`}
+                    data-live-active={isLiveHeld ? "true" : "false"}
                     onClick={() => onPreviewNote(track.instrument_id, midi)}
                     style={{ height: `${ROW_HEIGHT}px` }}
                     className={`flex w-full items-center justify-between border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
-                      black
-                        ? "bg-[#151518] text-[var(--mc-text-muted)]"
-                        : "bg-[#26262b] text-[#b4b4bd]"
+                      isLiveHeld
+                        ? "bg-[var(--mc-orange)] font-bold text-[#161618] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.4)]"
+                        : black
+                          ? "bg-[#151518] text-[var(--mc-text-muted)]"
+                          : "bg-[#26262b] text-[#b4b4bd]"
                     }`}
                   >
-                    <span className="mc-mono">{isOctaveC ? pitchLabel : ""}</span>
-                    {isRoot && (
+                    <span className="mc-mono">
+                      {isOctaveC || isLiveHeld ? pitchLabel : ""}
+                    </span>
+                    {isRoot && !isLiveHeld && (
                       <span
                         className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]/80"
                         aria-hidden="true"
@@ -1772,8 +1872,11 @@ export function PianoRoll({
               {midiRows.map((midi) => {
                 const black = isBlackKey(midi);
                 const inScale = scaleHighlight && scalePitchClasses.has(((midi % 12) + 12) % 12);
+                const isLiveHeld = activeLivePitches?.has(midi) ?? false;
                 let rowBg = black ? "bg-[#18181c]" : "bg-[#1f1f24]";
-                if (scaleHighlight) {
+                if (isLiveHeld) {
+                  rowBg = "bg-[var(--mc-orange)]/15";
+                } else if (scaleHighlight) {
                   rowBg = inScale
                     ? black
                       ? "bg-[#202325]"
@@ -1786,6 +1889,7 @@ export function PianoRoll({
                     aria-hidden="true"
                     data-midi={midi}
                     data-in-scale={inScale ? "true" : "false"}
+                    data-live-active={isLiveHeld ? "true" : "false"}
                     style={{ height: `${ROW_HEIGHT}px` }}
                     className={`border-b border-[#25252b] ${rowBg}`}
                   />
@@ -1849,6 +1953,32 @@ export function PianoRoll({
                       opacity: 0.18,
                     }}
                     className="pointer-events-none absolute rounded-[2px] border border-white/25"
+                  />
+                );
+              })}
+
+              {/* Live Recording Take Preview Notes */}
+              {recordedPreviewNotes?.map((note, idx) => {
+                if (note.midi < pitchRange.minMidi || note.midi > pitchRange.maxMidi) {
+                  return null;
+                }
+                const rowIdx = pitchRange.maxMidi - note.midi;
+                const topPx = rowIdx * ROW_HEIGHT + 1;
+                const leftPct = (note.start_beat / trackBeats) * 100;
+                const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
+                const widthPct = Math.max(0.75, (clippedDur / trackBeats) * 100);
+                return (
+                  <div
+                    key={`rec-preview-${note.midi}-${note.start_beat}-${idx}`}
+                    data-testid="piano-roll-recorded-preview-note"
+                    aria-hidden="true"
+                    style={{
+                      top: `${topPx}px`,
+                      height: `${ROW_HEIGHT - 2}px`,
+                      left: `${leftPct}%`,
+                      width: `${widthPct}%`,
+                    }}
+                    className="pointer-events-none absolute rounded-[2px] border border-rose-300/80 bg-rose-500/65"
                   />
                 );
               })}

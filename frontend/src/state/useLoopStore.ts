@@ -501,6 +501,7 @@ function loadInitialStoreState(): LoopStoreState {
         undoHistory: [],
         redoHistory: [],
         lastCoalesce: null,
+        savedSnapshot: null,
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedStoragePayload>;

@@ -22,6 +22,8 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByText("Studio")).toBeInTheDocument();
     expect(screen.getByText("Piano Roll")).toBeInTheDocument();
     expect(screen.getByText("Play / Stop")).toBeInTheDocument();
+    expect(screen.getByText("Toggle musical typing")).toBeInTheDocument();
+    expect(screen.getByText("Shift typing octave down / up")).toBeInTheDocument();
     expect(screen.getByText("Duplicate selected")).toBeInTheDocument();
     expect(screen.getAllByText("Ctrl/Cmd + Z")).toHaveLength(2);
     expect(screen.getAllByText("Ctrl/Cmd + Shift + Z / Ctrl + Y")).toHaveLength(2);

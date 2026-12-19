@@ -17,9 +17,11 @@ import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
 import { useAudioTransport } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
 import { useGlobalShortcuts } from "./state/useGlobalShortcuts";
+import { useLiveInput } from "./state/useLiveInput";
 import { useLoopStore, type ArrangementSnapshot } from "./state/useLoopStore";
 import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
+import type { QuantizeGrid } from "./music/quantize";
 import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
 import { getErrorMessage } from "./utils/errors";
 
@@ -70,6 +72,9 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [quantizeGrid, setQuantizeGrid] = useState<QuantizeGrid>("1/16");
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const { toast, showToast, dismissToast, pauseToast, resumeToast } = useToast();
 
   useEffect(() => {
@@ -116,8 +121,12 @@ export default function App() {
   );
 
   const stopChordPreviewRef = useRef<() => void>(() => {});
+  const beforeStopLiveInputRef = useRef<() => void>(() => {});
   const handleBeforeStartPlayback = useCallback(() => {
     stopChordPreviewRef.current();
+  }, []);
+  const handleBeforeStopPlayback = useCallback(() => {
+    beforeStopLiveInputRef.current();
   }, []);
 
   const transport = useAudioTransport({
@@ -127,6 +136,7 @@ export default function App() {
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
     onBeforeStart: handleBeforeStartPlayback,
+    onBeforeStop: handleBeforeStopPlayback,
     setErrorMessage,
   });
 
@@ -241,6 +251,23 @@ export default function App() {
     store.setDrumsEnabled(!store.drumsEnabled);
   }, [store]);
 
+  const activeLiveTrack = trackOps.editingTrack ?? trackOps.selectedTrack ?? store.tracks[0] ?? null;
+  const anyDialogOpen = arrangementsLib.dialogMode !== "closed" || shortcutsOpen;
+
+  const liveInput = useLiveInput({
+    activeTrack: activeLiveTrack,
+    isPlaying: transport.isPlaying,
+    dialogOpen: anyDialogOpen,
+    quantizeGrid,
+    snapToGrid: snapEnabled,
+    getEngine: transport.getEngine,
+    onCommitNotes: store.updateTrackNotesWithUndo,
+  });
+
+  useLayoutEffect(() => {
+    beforeStopLiveInputRef.current = liveInput.handleBeforeStopPlayback;
+  }, [liveInput.handleBeforeStopPlayback]);
+
   const applyHistoryTransition = useCallback(
     (
       target: ArrangementSnapshot | null,
@@ -271,8 +298,8 @@ export default function App() {
     applyHistoryTransition(store.nextRedoSnapshot, store.redo);
   }, [applyHistoryTransition, store.nextRedoSnapshot, store.redo]);
 
-  const shortcuts = useGlobalShortcuts({
-    dialogOpen: arrangementsLib.dialogMode !== "closed",
+  useGlobalShortcuts({
+    dialogOpen: anyDialogOpen,
     hasTracks: store.tracks.length > 0,
     isSavingArrangement: arrangementsLib.isSavingArrangement,
     isPlaying: transport.isPlaying,
@@ -281,6 +308,7 @@ export default function App() {
     editingTrackId: trackOps.editingTrackId,
     alternativesBarIndex: chordStudio.visibleAlternativesBarIndex,
     chordDrawerOpen: chordStudio.chordDrawerOpen,
+    musicalTypingEnabled: liveInput.musicalTypingEnabled,
     canUndo: store.canUndo,
     canRedo: store.canRedo,
     onSave: arrangementsLib.handleToolbarSave,
@@ -292,6 +320,8 @@ export default function App() {
     onToggleSolo: store.toggleSolo,
     onUndo: handleUndo,
     onRedo: handleRedo,
+    onToggleMusicalTyping: liveInput.toggleMusicalTyping,
+    onOpenShortcuts: () => setShortcutsOpen(true),
   });
 
   useEffect(() => {
@@ -460,9 +490,21 @@ export default function App() {
         isDirty={store.isDirty}
         savedCount={arrangementsLib.arrangements.length}
         isSaving={arrangementsLib.isSavingArrangement}
+        isRecordArmed={liveInput.isRecordArmed}
+        isRecording={liveInput.isRecording}
+        musicalTypingEnabled={liveInput.musicalTypingEnabled}
+        typingOctave={liveInput.typingOctave}
+        midiStatus={liveInput.midiStatus}
+        midiDevices={liveInput.midiDevices}
+        selectedMidiDeviceId={liveInput.selectedMidiDeviceId}
         canUndo={store.canUndo}
         canRedo={store.canRedo}
         onTogglePlay={transport.handleTogglePlay}
+        onToggleRecordArm={liveInput.toggleRecordArm}
+        onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+        onShiftTypingOctave={liveInput.shiftTypingOctave}
+        onEnableMidi={() => void liveInput.enableMidi()}
+        onSelectMidiDevice={liveInput.selectMidiDevice}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
         onToggleDrums={handleToggleDrums}
@@ -477,7 +519,7 @@ export default function App() {
         onOpenLibrary={arrangementsLib.handleOpenLibrary}
         onExportFullMidi={() => void trackOps.handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
-        onOpenShortcuts={() => shortcuts.setShortcutsOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {configLoaded && !config.api_key_configured && (
@@ -567,7 +609,19 @@ export default function App() {
               isPlaying={transport.isPlaying}
               playheadStore={transport.playheadStore}
               isExpanded={trackOps.pianoRollExpanded}
-              isDialogOpen={arrangementsLib.dialogMode !== "closed" || shortcuts.shortcutsOpen}
+              isDialogOpen={anyDialogOpen}
+              musicalTypingEnabled={liveInput.musicalTypingEnabled}
+              typingOctave={liveInput.typingOctave}
+              isRecordArmed={liveInput.isRecordArmed}
+              isRecording={liveInput.isRecording}
+              activeLivePitches={liveInput.activeLivePitches}
+              recordedPreviewNotes={liveInput.recordedPreviewNotes}
+              quantizeGrid={quantizeGrid}
+              snapEnabled={snapEnabled}
+              onChangeQuantizeGrid={setQuantizeGrid}
+              onToggleSnapEnabled={() => setSnapEnabled((prev) => !prev)}
+              onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+              onToggleRecordArm={liveInput.toggleRecordArm}
               onCommitNotes={store.updateTrackNotesWithUndo}
               onUndo={handleUndo}
               onRedo={handleRedo}
@@ -623,8 +677,8 @@ export default function App() {
       />
 
       <ShortcutsDialog
-        open={shortcuts.shortcutsOpen}
-        onClose={() => shortcuts.setShortcutsOpen(false)}
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
       <ToastBar
         toast={toast}

@@ -17,6 +17,7 @@ interface UseGlobalShortcutsOptions {
   editingTrackId: string | null;
   alternativesBarIndex: number | null;
   chordDrawerOpen: boolean;
+  musicalTypingEnabled?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onSave: () => Promise<void>;
@@ -28,6 +29,8 @@ interface UseGlobalShortcutsOptions {
   onToggleSolo: (trackId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onToggleMusicalTyping?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 function isSpaceKey(event: KeyboardEvent): boolean {
@@ -80,12 +83,23 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         if (!hasRequiredModifier(binding) && interactiveTarget) {
           return false;
         }
+        if (
+          id !== "showShortcuts" &&
+          options.musicalTypingEnabled &&
+          !hasRequiredModifier(binding)
+        ) {
+          return false;
+        }
         return true;
       };
 
       if (canTriggerCharacterShortcut("showShortcuts")) {
         event.preventDefault();
-        setShortcutsOpen(true);
+        if (options.onOpenShortcuts) {
+          options.onOpenShortcuts();
+        } else {
+          setShortcutsOpen(true);
+        }
         return;
       }
 
@@ -98,6 +112,12 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         } else if (options.selectedTrackId !== null) {
           options.onClearSelection();
         }
+        return;
+      }
+
+      if (!mod && !event.altKey && event.shiftKey && keyLower === "k" && options.onToggleMusicalTyping) {
+        event.preventDefault();
+        options.onToggleMusicalTyping();
         return;
       }
 

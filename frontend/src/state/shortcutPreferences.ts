@@ -85,6 +85,27 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     description: "Redo",
   },
   {
+    kind: "fixed",
+    id: "toggleMusicalTyping",
+    scope: "studio",
+    keys: "Shift + K",
+    description: "Toggle musical typing",
+  },
+  {
+    kind: "fixed",
+    id: "playMusicalTyping",
+    scope: "studio",
+    keys: "A–K / W–P",
+    description: "Play musical typing keys",
+  },
+  {
+    kind: "fixed",
+    id: "shiftTypingOctave",
+    scope: "studio",
+    keys: "Z / X",
+    description: "Shift typing octave down / up",
+  },
+  {
     kind: "character",
     id: "toggleDrums",
     scope: "studio",
