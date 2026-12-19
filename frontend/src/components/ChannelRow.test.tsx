@@ -431,6 +431,39 @@ describe("ChannelRow", () => {
     expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
   });
 
+  it("supports stacked metadata layout, hover pencil rename, and Edit Notes cues", () => {
+    const onRename = vi.fn();
+    const onEditNotes = vi.fn();
+    const props = makeProps({ onRename, onEditNotes });
+    const { rerender } = render(<ChannelRow {...props} />);
+
+    const muteBtn = screen.getByRole("button", { name: "Mute Warm Rhodes" });
+    expect(muteBtn.tagName).toBe("BUTTON");
+    expect(muteBtn).toHaveAttribute("aria-pressed", "false");
+    expect(muteBtn).toHaveClass("h-6", "w-6");
+
+    const editCue = screen.getByRole("button", { name: "Open Piano Roll for Warm Rhodes" });
+    expect(editCue).toHaveTextContent("Edit Notes");
+    fireEvent.click(editCue);
+    expect(onEditNotes).toHaveBeenCalledWith("track-1");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const renameBtn = screen.getByRole("button", { name: "Rename Warm Rhodes" });
+    fireEvent.click(renameBtn);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const renameInput = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(renameInput, { target: { value: "Velvet Rhodes" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("track-1", "Velvet Rhodes");
+
+    rerender(<ChannelRow {...props} isBusy={true} />);
+    expect(screen.getByRole("button", { name: "Rename Warm Rhodes" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Open Piano Roll for Warm Rhodes" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("uses stacked card layout classes below lg while preserving 3-column desktop classes at lg+", () => {
     const { container } = render(<ChannelRow {...makeProps()} />);
 

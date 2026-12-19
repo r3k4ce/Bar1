@@ -127,7 +127,7 @@ const AI_RESYNC_DISABLED_TOOLTIP =
   "AI is not configured — melody re-sync unavailable";
 
 const CHORD_CELL_CLASS =
-  "mc-mono min-h-6 w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 text-center text-[0.625rem] leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] outline-none transition focus-visible:border-[var(--mc-control-border-focus)]";
+  "mc-mono min-h-7 w-full min-w-0 rounded-[2px] border bg-transparent px-1 text-center text-[0.8125rem] font-bold leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] outline-none transition focus-visible:border-[var(--mc-control-border-focus)]";
 
 const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
 const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
@@ -408,10 +408,26 @@ export function ChannelRack({
                 ? chords[idx - 4]!.trim()
                 : "—";
             return (
-              <div key={idx} className="group/bar relative flex min-w-0 flex-col gap-0.5">
-                <div className="flex h-6 items-center justify-between gap-0.5 overflow-hidden pl-1 pr-0">
-                  <div className="mc-mono flex min-w-0 items-center gap-1 truncate text-[0.46875rem] uppercase leading-none tracking-[0.06em] text-[var(--mc-text-muted)]">
-                    <label htmlFor={`chord-bar-${idx + 1}`} className="shrink-0">
+              <div
+                key={idx}
+                className={`group/bar relative flex min-w-0 flex-col justify-between rounded-[2px] border transition ${
+                  displayBars === 8 ? "px-1 py-1" : "px-1.5 py-1"
+                } ${
+                  isActivePreviewBar
+                    ? "border-[var(--mc-orange)]/75 bg-[#2a251d]"
+                    : isInvalidChord
+                      ? "border-rose-500/75 bg-[#2a1f22]"
+                      : isLocked
+                        ? "border-amber-500/60 bg-[#25211a]"
+                        : "border-[var(--mc-seam-2)] bg-[var(--mc-lane)]"
+                }`}
+              >
+                <div className="mb-0.5 flex h-6 items-center justify-between gap-0.5 overflow-hidden pl-0.5 pr-0">
+                  <div className="mc-mono flex min-w-0 items-center gap-1 truncate text-[0.53125rem] uppercase leading-none tracking-[0.05em] text-[var(--mc-text-muted)]">
+                    <label
+                      htmlFor={`chord-bar-${idx + 1}`}
+                      className="shrink-0 cursor-pointer font-semibold"
+                    >
                       Bar {idx + 1}
                     </label>
                     {roman && (
@@ -428,11 +444,11 @@ export function ChannelRack({
                       onClick={() => onToggleChordLock?.(idx)}
                       className={
                         isLocked
-                          ? "bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
-                          : "text-[var(--mc-text-muted)] opacity-75 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                          ? "border-amber-500/60 bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
+                          : "border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-muted)] hover:border-[#52525b] hover:text-[#e2e2e2]"
                       }
                     >
-                      <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                      <Lock className="h-3 w-3" aria-hidden="true" />
                     </IconButton>
                     <IconButton
                       ref={(el) => {
@@ -444,8 +460,8 @@ export function ChannelRack({
                       onClick={() => onOpenBarAlternatives?.(idx)}
                       className={
                         isAlternativesOpen
-                          ? "bg-[#3a3a40] text-[var(--mc-orange)]"
-                          : "text-[var(--mc-text-muted)] opacity-75 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
+                          ? "border-[var(--mc-orange)]/60 bg-[#3a3a40] text-[var(--mc-orange)]"
+                          : "border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-muted)] hover:border-[#52525b] hover:text-[#e2e2e2]"
                       }
                     >
                       <ChevronDown className="h-3 w-3" aria-hidden="true" />
@@ -470,8 +486,8 @@ export function ChannelRack({
                       : isInvalidChord
                         ? "border-rose-500/75 text-rose-200"
                         : isLocked
-                          ? "border-amber-500/60 bg-[#25211a]"
-                          : "border-[var(--mc-control-border)]"
+                          ? "border-amber-500/40 bg-[#1f1c16]"
+                          : "border-transparent"
                   }`}
                 />
                 {isAlternativesOpen && (
@@ -679,7 +695,7 @@ export function ChannelRack({
                       aria-label={ariaLabel}
                       title={title}
                       onClick={() => onToggleAllTracksBarLock?.(barIndex)}
-                      className={`mc-hit-target mc-mono relative inline-flex min-h-6 items-center justify-center gap-0.5 rounded-[2px] border text-[0.53125rem] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35 sm:gap-1 ${
+                      className={`mc-hit-target mc-mono relative inline-flex min-h-6 items-center justify-center gap-0.5 rounded-[2px] border text-[0.5625rem] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35 sm:gap-1 ${
                         state === "all"
                           ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
                           : state === "mixed"
@@ -709,7 +725,7 @@ export function ChannelRack({
                   onClick={() => onRegenerateUnlocked?.()}
                   className={
                     regenUnlockedDisabled
-                      ? "mc-hit-target inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[0.53125rem] font-semibold text-[#76767e] disabled:cursor-not-allowed disabled:opacity-50"
+                      ? "mc-hit-target inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[0.53125rem] font-semibold text-[#76767e] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-50"
                       : RESYNC_PRIMARY_BUTTON_CLASS
                   }
                 >
@@ -726,7 +742,7 @@ export function ChannelRack({
                   aria-label="Unlock all layer bars"
                   title="Clear all layer bar locks"
                   onClick={() => onClearAllTrackBarLocks?.()}
-                  className={CAPTION_BUTTON_CLASS}
+                  className={`${CAPTION_BUTTON_CLASS} h-6 whitespace-nowrap focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]`}
                 >
                   Unlock All
                 </button>

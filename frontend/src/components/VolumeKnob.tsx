@@ -17,6 +17,7 @@ interface VolumeKnobProps {
   volume: number; // 0..1
   label: string; // e.g. "Volume for Warm Rhodes"
   defaultVolume?: number; // 0..1, defaults to 0.8
+  size?: "sm" | "md";
   onVolumeChange: (volume: number) => void; // receives 0..1
 }
 
@@ -33,6 +34,7 @@ export function VolumeKnob({
   volume,
   label,
   defaultVolume = 0.8,
+  size = "sm",
   onVolumeChange,
 }: VolumeKnobProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -342,7 +344,9 @@ export function VolumeKnob({
       >
         <span
           aria-hidden="true"
-          className="pointer-events-none relative block h-[14px] w-[14px] rounded-full border border-[#232323]"
+          className={`pointer-events-none relative block rounded-full border border-[#232323] ${
+            size === "md" ? "h-6 w-6" : "h-[14px] w-[14px]"
+          }`}
           style={{
             background: "radial-gradient(circle at 35% 35%, #6e6e6e, #3a3a3a)",
           }}
@@ -351,7 +355,11 @@ export function VolumeKnob({
             className="pointer-events-none absolute inset-0"
             style={{ transform: `rotate(${notchAngle}deg)` }}
           >
-            <span className="absolute left-1/2 top-[1px] h-[4px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#d8d8d8]" />
+            <span
+              className={`absolute left-1/2 -translate-x-1/2 rounded-full bg-[#d8d8d8] ${
+                size === "md" ? "top-[2px] h-[6px] w-[2px]" : "top-[1px] h-[4px] w-[1.5px]"
+              }`}
+            />
           </span>
         </span>
       </div>

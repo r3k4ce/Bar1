@@ -832,4 +832,27 @@ describe("ChannelRack", () => {
     const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all layers" });
     expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
   });
+
+  it("renders 24px native chord bar controls and aligns LAYER BARS columns with 16rem left and 18.125rem right widths", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Am9", "Fmaj9", "Cmaj9", "Gmaj9"],
+          tracks: [TRACK_A],
+          onToggleAllTracksBarLock: vi.fn(),
+        })}
+      />,
+    );
+
+    const lockBtn = screen.getByRole("button", { name: "Lock bar 1" });
+    const altBtn = screen.getByRole("button", { name: "Alternatives for bar 1" });
+    expect(lockBtn.tagName).toBe("BUTTON");
+    expect(altBtn.tagName).toBe("BUTTON");
+    expect(lockBtn).toHaveClass("h-6", "w-6");
+    expect(altBtn).toHaveClass("h-6", "w-6");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
+    expect(layerStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
+  });
 });

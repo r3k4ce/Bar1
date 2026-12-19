@@ -55,7 +55,7 @@ export interface ChannelRowProps {
 }
 
 const ACTION_BUTTON_CLASS =
-  "rounded-[2px] text-[var(--mc-text-secondary)] hover:border-[var(--mc-control-border)] hover:bg-[#3a3a3a] hover:text-[#e2e2e2]";
+  "rounded-[2px] border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-secondary)] hover:border-[#52525b] hover:bg-[#3a3a3e] hover:text-[#f0f0f0]";
 
 const OCTAVE_BUTTON_CLASS =
   "mc-mono rounded-none text-[0.6875rem] leading-none text-[#bdbdbd] hover:bg-[#353535] hover:text-[#f0f0f0] disabled:opacity-30";
@@ -117,6 +117,15 @@ export const ChannelRow = memo(function ChannelRow({
   const busyLabel = getTrackBusyLabel(busyMode, track.name);
   useAnnounceOnChange(isBusy, busyLabel);
 
+  const startRename = () => {
+    if (!onRename || isBusy) {
+      return;
+    }
+    cancelRenameRef.current = false;
+    setNameDraft(track.name);
+    setIsRenaming(true);
+  };
+
   const commitRename = () => {
     if (cancelRenameRef.current) {
       cancelRenameRef.current = false;
@@ -133,178 +142,171 @@ export const ChannelRow = memo(function ChannelRow({
   return (
     <div
       onClick={() => onSelect(track.id)}
-      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1 ${
+      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1.5 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
       }`}
     >
       <div className={RACK_LEFT_COL}>
-      <div className="flex shrink-0 items-center gap-0.5">
-      <IconButton
-        aria-pressed={track.muted}
-        aria-label={`Mute ${track.name}`}
-        data-solo-dimmed={isSoloDimmed ? "true" : undefined}
-        title={
-          track.muted
-            ? `Unmute ${track.name}`
-            : isSoloDimmed
-              ? "Muted by solo on another track"
-              : `Mute ${track.name}`
-        }
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggleMute(track.id);
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className={`inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border text-[8.5px] font-bold leading-none transition ${
-            track.muted
-              ? "border-[#e06c75] bg-[#4a1f26] text-[#ffd6db]"
-              : isSoloDimmed
-                ? "border-[#9aa893] bg-[#262b24] text-[#d8e2d3]"
-                : "border-[#3f6d24] bg-[#57b447] text-[#16240d] shadow-[0_0_4px_rgba(87,180,71,0.6)]"
-          }`}
-        >
-          {track.muted ? (
-            "M"
-          ) : isSoloDimmed ? (
-            "−"
-          ) : (
-            <span className="h-1.5 w-1.5 rounded-full bg-[#16240d]" />
-          )}
-        </span>
-      </IconButton>
-
-      <IconButton
-        aria-pressed={track.solo}
-        aria-label={`Solo ${track.name}`}
-        title={track.solo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          onToggleSolo(track.id);
-        }}
-        className="group/solo"
-      >
-        <span
-          aria-hidden="true"
-          className={`inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border text-[8.5px] font-bold leading-none transition ${
-            track.solo
-              ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
-              : "border-[var(--mc-control-border)] bg-[#3a3a3a] text-[var(--mc-text-secondary)] group-hover/solo:text-white"
-          }`}
-        >
-          S
-        </span>
-      </IconButton>
-
-      <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
-        <VolumeKnob
-          volume={track.volume}
-          label={`Volume for ${track.name}`}
-          onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
-        />
-      </span>
-      </div>
-
-      <div
-        className="flex min-w-0 flex-1 items-center gap-1 text-[0.625rem] leading-tight text-[#e2e2e2]"
-        title={track.musical_summary || undefined}
-      >
-        {isRenaming ? (
-          <input
-            type="text"
-            aria-label={`Rename ${track.name}`}
-            value={nameDraft}
-            autoFocus
-            maxLength={80}
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => setNameDraft(event.target.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={commitRename}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                event.stopPropagation();
-                commitRename();
-              } else if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                cancelRenameRef.current = true;
-                setIsRenaming(false);
-              }
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton
+            aria-pressed={track.muted}
+            aria-label={`Mute ${track.name}`}
+            data-solo-dimmed={isSoloDimmed ? "true" : undefined}
+            title={
+              track.muted
+                ? `Unmute ${track.name}`
+                : isSoloDimmed
+                  ? "Muted by solo on another track"
+                  : `Mute ${track.name}`
+            }
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleMute(track.id);
             }}
-            className="min-h-6 min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 py-0.5 text-[0.625rem] font-semibold text-[#f4f4f5] outline-none"
-          />
-        ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-0.5">
-            <button
-              type="button"
-              aria-pressed={isSelected}
-              aria-label={`Select ${track.name}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onSelect(track.id);
-              }}
-              onDoubleClick={(event) => {
-                if (!onRename || isBusy) {
-                  return;
-                }
-                event.stopPropagation();
-                cancelRenameRef.current = false;
-                setNameDraft(track.name);
-                setIsRenaming(true);
-              }}
-              title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
-              className="min-w-0 truncate rounded-[2px] text-left font-semibold text-[#e2e2e2] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#9a9a9a]"
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+                track.muted
+                  ? "border-[#e06c75] bg-[#4a1f26] text-[#ffd6db]"
+                  : isSoloDimmed
+                    ? "border-[#9aa893] bg-[#262b24] text-[#d8e2d3]"
+                    : "border-[#3f6d24] bg-[#57b447] text-[#16240d] shadow-[0_0_4px_rgba(87,180,71,0.6)]"
+              }`}
             >
-              {track.name}
-            </button>
-            {onRename && (
+              {track.muted ? (
+                "M"
+              ) : isSoloDimmed ? (
+                "−"
+              ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#16240d]" />
+              )}
+            </span>
+          </IconButton>
+
+          <IconButton
+            aria-pressed={track.solo}
+            aria-label={`Solo ${track.name}`}
+            title={track.solo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleSolo(track.id);
+            }}
+            className="group/solo"
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+                track.solo
+                  ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
+                  : "border-[var(--mc-control-border)] bg-[#3a3a3a] text-[var(--mc-text-secondary)] group-hover/solo:text-white"
+              }`}
+            >
+              S
+            </span>
+          </IconButton>
+
+          <span className="ml-0.5 shrink-0" onClick={(event) => event.stopPropagation()}>
+            <VolumeKnob
+              volume={track.volume}
+              size="md"
+              label={`Volume for ${track.name}`}
+              onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
+            />
+          </span>
+        </div>
+
+        <div
+          className="flex min-w-0 flex-1 flex-col justify-center gap-1 text-[0.6875rem] leading-tight text-[#e2e2e2]"
+          title={track.musical_summary || undefined}
+        >
+          {isRenaming ? (
+            <input
+              type="text"
+              aria-label={`Rename ${track.name}`}
+              value={nameDraft}
+              autoFocus
+              maxLength={80}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => setNameDraft(event.target.value)}
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRenameRef.current = true;
+                  setIsRenaming(false);
+                }
+              }}
+              className="min-h-6 w-full min-w-0 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#f4f4f5] outline-none"
+            />
+          ) : (
+            <div className="flex min-w-0 items-center gap-1">
               <button
                 type="button"
-                disabled={isBusy}
-                aria-label={`Rename ${track.name}`}
-                title={`Rename ${track.name}`}
+                aria-pressed={isSelected}
+                aria-label={`Select ${track.name}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  cancelRenameRef.current = false;
-                  setNameDraft(track.name);
-                  setIsRenaming(true);
+                  onSelect(track.id);
                 }}
-                className="inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] text-[#8a8a8a] opacity-60 transition hover:bg-[#3a3a3a] hover:text-[#e2e2e2] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-35"
+                onDoubleClick={(event) => {
+                  if (!onRename || isBusy) {
+                    return;
+                  }
+                  event.stopPropagation();
+                  startRename();
+                }}
+                title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
+                className="min-w-0 flex-1 truncate rounded-[2px] text-left font-semibold text-[#ececec] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
               >
-                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                {track.name}
               </button>
-            )}
-            {instruments && instruments.length > 0 && onChangeInstrument ? (
-              <span className="flex shrink-0 items-center text-[var(--mc-text-secondary)]">
-                <span className="hidden lg:inline">{"·"}</span>
-                <select
-                  aria-label={`Instrument for ${track.name}`}
-                  value={track.instrument_id}
+              {onRename && (
+                <IconButton
                   disabled={isBusy}
-                  onClick={(event) => event.stopPropagation()}
-                  onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="mc-focus-ring min-h-6 max-w-[7.25rem] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[0.625rem] text-[#c4c4cc] transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[4.375rem] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[0.59375rem] lg:text-[var(--mc-text-secondary)]"
+                  aria-label={`Rename ${track.name}`}
+                  title={`Rename ${track.name}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    startRename();
+                  }}
+                  className="text-[var(--mc-text-muted)] opacity-0 transition hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100"
                 >
-                  <InstrumentOptions
-                    instruments={instruments}
-                    optgroupClassName="bg-[#18181c] text-[#a1a1aa]"
-                    optionClassName="bg-[#18181c] text-[#e4e4e7]"
-                  />
-                </select>
-              </span>
-            ) : (
-              <span className="shrink-0 truncate text-[var(--mc-text-secondary)] lg:shrink">
-                <span className="hidden lg:inline">{" · "}</span>
-                {instrumentLabel}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                </IconButton>
+              )}
+            </div>
+          )}
+
+          {instruments && instruments.length > 0 && onChangeInstrument ? (
+            <select
+              aria-label={`Instrument for ${track.name}`}
+              value={track.instrument_id}
+              disabled={isBusy}
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => onChangeInstrument(track.id, event.target.value)}
+              className="mc-focus-ring min-h-6 w-full min-w-0 cursor-pointer rounded-[2px] border border-[var(--mc-control-border)] bg-[#1e1e22] px-1.5 text-[0.65625rem] text-[#c8c8cc] outline-none transition hover:border-[#4b4b54] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <InstrumentOptions
+                instruments={instruments}
+                optgroupClassName="bg-[#18181c] text-[#a1a1aa]"
+                optionClassName="bg-[#18181c] text-[#e4e4e7]"
+              />
+            </select>
+          ) : (
+            <span className="block truncate text-[0.65625rem] leading-tight text-[var(--mc-text-secondary)]">
+              {instrumentLabel}
+            </span>
+          )}
+        </div>
       </div>
 
       <div
@@ -314,7 +316,7 @@ export const ChannelRow = memo(function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`relative ${RACK_CENTER_COL} overflow-x-auto lg:w-auto ${isSilenced ? "opacity-50" : ""}`}
+        className={`group/strip relative ${RACK_CENTER_COL} overflow-x-auto lg:w-auto ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackName={track.name}
@@ -330,6 +332,20 @@ export const ChannelRow = memo(function ChannelRow({
           accentColor={accentColor}
           onToggleBarLock={onToggleBarLock ? handleToggleBarLock : undefined}
         />
+        {onEditNotes && !isBusy && (
+          <button
+            type="button"
+            aria-label={`Open Piano Roll for ${track.name}`}
+            title={`Open Piano Roll for ${track.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onEditNotes(track.id);
+            }}
+            className="pointer-events-none absolute right-2 top-1/2 z-10 inline-flex min-h-6 -translate-y-1/2 items-center rounded-full border border-[#4a4e5a] bg-[#1a1c22]/95 px-2.5 py-1 text-[10px] font-medium leading-none text-[#f0f0f0] opacity-0 shadow-md transition hover:border-[var(--mc-orange)]/70 hover:text-[var(--mc-orange)] group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
+          >
+            Edit Notes
+          </button>
+        )}
         {isBusy && (
           <span
             role="status"
