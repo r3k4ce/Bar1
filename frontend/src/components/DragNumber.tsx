@@ -1,13 +1,6 @@
 import { Minus, Plus } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from "react";
-import { clamp } from "../music/pitch";
+import { useState, type KeyboardEvent } from "react";
+import { useVerticalSlider } from "./useVerticalSlider";
 
 export interface DragNumberProps {
   id: string;
@@ -25,12 +18,6 @@ export interface DragNumberProps {
 
 const PIXELS_PER_STEP = 4;
 
-interface DragState {
-  pointerId: number;
-  startValue: number;
-  startY: number;
-}
-
 export function DragNumber({
   id,
   label,
@@ -45,76 +32,26 @@ export function DragNumber({
   onValueChange,
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const dragRef = useRef<DragState | null>(null);
-  const elementRef = useRef<HTMLDivElement | null>(null);
   const formattedValue = value.toFixed(decimals);
   const isEditing = draft !== null;
-  const wheelStateRef = useRef({ value, min, max, step, onValueChange });
 
-  useLayoutEffect(() => {
-    wheelStateRef.current = { value, min, max, step, onValueChange };
-  }, [value, min, max, step, onValueChange]);
-
-  const commitValue = (next: number) => {
-    onValueChange(clamp(next, min, max));
-  };
-
-  useEffect(() => {
-    if (isEditing) {
-      return;
-    }
-    const element = elementRef.current;
-    if (!element) {
-      return;
-    }
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      const current = wheelStateRef.current;
-      const next = current.value + (event.deltaY < 0 ? current.step : -current.step);
-      current.onValueChange(clamp(next, current.min, current.max));
-    };
-    element.addEventListener("wheel", handleWheel, { passive: false });
-    return () => element.removeEventListener("wheel", handleWheel);
-  }, [isEditing]);
-
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return;
-    }
-    dragRef.current = { pointerId: event.pointerId, startValue: value, startY: event.clientY };
-    if (typeof event.currentTarget.setPointerCapture === "function") {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    const deltaY = event.clientY - drag.startY;
-    const steps = Math.round(deltaY / PIXELS_PER_STEP);
-    commitValue(drag.startValue - steps * step);
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-    }
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      commitValue(value + step);
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      commitValue(value - step);
-    }
-  };
+  const {
+    elementRef,
+    commitValue,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onKeyDown,
+  } = useVerticalSlider({
+    value,
+    min,
+    max,
+    step,
+    pixelsPerStep: PIXELS_PER_STEP,
+    disabled: isEditing,
+    onValueChange,
+  });
 
   const beginTyping = () => {
     setDraft(formattedValue);
@@ -178,11 +115,11 @@ export function DragNumber({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onKeyDown={handleKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onKeyDown={onKeyDown}
         onDoubleClick={beginTyping}
         className={sliderClasses}
       >
