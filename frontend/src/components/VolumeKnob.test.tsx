@@ -109,4 +109,48 @@ describe("VolumeKnob", () => {
       addSpy.mockRestore();
     }
   });
+
+  it("emits onVolumeChange only when the rounded integer percentage changes during pointermove", () => {
+    const onVolumeChange = vi.fn();
+    function SpyHarness() {
+      const [volume, setVolume] = useState(0.8);
+      return (
+        <VolumeKnob
+          volume={volume}
+          label={LABEL}
+          onVolumeChange={(next) => {
+            onVolumeChange(next);
+            setVolume(next);
+          }}
+        />
+      );
+    }
+
+    render(<SpyHarness />);
+    const slider = screen.getByRole("slider", { name: LABEL });
+
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientY: 100 });
+
+    // Sub-threshold moves that still round to 80% should not emit
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 100 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 100.4 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 99.6 });
+    expect(onVolumeChange).not.toHaveBeenCalled();
+
+    // Move to 79% (deltaY = 2px -> percentDelta = 1), then jitter within 79%
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 102 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 102.4 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 101.6 });
+    expect(onVolumeChange).toHaveBeenCalledTimes(1);
+    expect(onVolumeChange).toHaveBeenLastCalledWith(0.79);
+
+    // Clamp at 0%: repeated moves further down should only emit 0 once
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 600 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 700 });
+    expect(onVolumeChange).toHaveBeenCalledTimes(2);
+    expect(onVolumeChange).toHaveBeenLastCalledWith(0);
+
+    fireEvent.pointerUp(slider, { pointerId: 1 });
+  });
 });

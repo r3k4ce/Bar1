@@ -1482,6 +1482,124 @@ CHORD_PROGRESSIONS_BY_GENRE: dict[str, tuple[ChordProgressionPreset, ...]] = (
     _group_progressions_by_genre()
 )
 
+_SHORTLIST_MIN_SIZE = 12
+_SHORTLIST_MAX_SIZE = 18
+_SHORTLIST_DEFAULT_SIZE = 16
+_SPICE_ORDER: dict[ChordSpice, int] = {"classic": 0, "lush": 1, "adventurous": 2}
+_PROMPT_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "bar",
+        "bars",
+        "chord",
+        "chords",
+        "for",
+        "give",
+        "in",
+        "is",
+        "it",
+        "loop",
+        "make",
+        "me",
+        "my",
+        "of",
+        "on",
+        "or",
+        "progression",
+        "some",
+        "the",
+        "to",
+        "with",
+    }
+)
+_WORD_CHUNK_RE = re.compile(r"[a-z0-9]+(?:[-&/][a-z0-9]+)*")
+
+
+def _extract_prompt_tokens(text: str) -> set[str]:
+    """Extract normalized alphanumeric and collapsed compound tokens for keyword matching."""
+    tokens: set[str] = set()
+    for chunk in _WORD_CHUNK_RE.findall(text.lower()):
+        collapsed = re.sub(r"[-&/]", "", chunk)
+        if len(collapsed) >= 2 and collapsed not in _PROMPT_STOP_WORDS:
+            tokens.add(collapsed)
+        for part in re.split(r"[-&/]", chunk):
+            if len(part) >= 2 and part not in _PROMPT_STOP_WORDS:
+                tokens.add(part)
+    return tokens
+
+
+def _bpm_proximity_score(bpm: int, bpm_range: tuple[int, int]) -> float:
+    lo, hi = bpm_range
+    if lo <= bpm <= hi:
+        mid = (lo + hi) / 2.0
+        half_span = max(1.0, (hi - lo) / 2.0)
+        centrality = 1.0 - min(1.0, abs(bpm - mid) / half_span)
+        return 3.0 + 0.5 * centrality
+    dist = lo - bpm if bpm < lo else bpm - hi
+    return max(0.0, 3.0 - dist / 12.0)
+
+
+def _spice_match_score(preset_spice: ChordSpice, target_spice: ChordSpice) -> float:
+    diff = abs(_SPICE_ORDER[preset_spice] - _SPICE_ORDER[target_spice])
+    if diff == 0:
+        return 1.5
+    if diff == 1:
+        return 0.5
+    return 0.0
+
+
+def shortlist_auto_genre_presets(
+    *,
+    bpm: int,
+    key_mode: KeyMode,
+    spice: ChordSpice,
+    prompt: str = "",
+    limit: int = _SHORTLIST_DEFAULT_SIZE,
+) -> list[ChordProgressionPreset]:
+    """Deterministically select 12-18 cross-genre candidate presets for auto-genre Jev routing."""
+    from bar1_backend.genres import GENRES_BY_ID
+
+    bounded_limit = max(_SHORTLIST_MIN_SIZE, min(_SHORTLIST_MAX_SIZE, limit))
+    prompt_tokens = _extract_prompt_tokens(prompt)
+    inferred_genre = infer_genre_from_settings(bpm, key_mode)
+
+    scored: list[tuple[float, int, int, ChordProgressionPreset]] = []
+    for idx, preset in enumerate(CHORD_PROGRESSIONS):
+        genre_pack = GENRES_BY_ID.get(preset.genre_id)
+        bpm_score = (
+            _bpm_proximity_score(bpm, genre_pack.bpm_range) if genre_pack is not None else 0.0
+        )
+        mode_match = _mode_match_for_preset(preset.mode, key_mode)
+        mode_score = 2.5 if mode_match == "exact" else (1.25 if mode_match == "family" else 0.0)
+        spice_score = _spice_match_score(preset.spice, spice)
+        inferred_bonus = 0.5 if preset.genre_id == inferred_genre else 0.0
+
+        keyword_score = 0.0
+        if prompt_tokens:
+            label_text = (
+                f"{genre_pack.label} {preset.genre_id.replace('_', ' ')}"
+                if genre_pack is not None
+                else preset.genre_id.replace("_", " ")
+            )
+            label_overlap = len(prompt_tokens & _extract_prompt_tokens(label_text))
+            keyword_score += min(6.0, label_overlap * 3.0)
+
+            if genre_pack is not None:
+                desc_overlap = len(prompt_tokens & _extract_prompt_tokens(genre_pack.description))
+                keyword_score += min(2.25, desc_overlap * 0.75)
+
+            preset_text = f"{preset.title} {preset.feeling}"
+            preset_overlap = len(prompt_tokens & _extract_prompt_tokens(preset_text))
+            keyword_score += min(3.75, preset_overlap * 1.25)
+
+        total_score = bpm_score + mode_score + spice_score + inferred_bonus + keyword_score
+        scored.append((-total_score, _MODE_MATCH_ORDER[mode_match], idx, preset))
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in scored[:bounded_limit]]
+
 
 def list_progressions(
     genre_id: str,
