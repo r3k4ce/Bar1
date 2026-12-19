@@ -23,13 +23,16 @@ const STUDIO_SHORTCUTS: readonly ShortcutEntry[] = [
 ];
 
 const PIANO_ROLL_SHORTCUTS: readonly ShortcutEntry[] = [
-  { keys: "Double-click", description: "Add note" },
+  { keys: "Double-click / Insert", description: "Add note (Enter on empty grid)" },
+  { keys: "Enter / Shift + Enter", description: "Select / toggle note" },
+  { keys: "[ / ]", description: "Step note focus" },
   { keys: "Right-click / Del", description: "Delete note(s)" },
   { keys: "Q", description: "Quantize" },
   { keys: "Ctrl/Cmd + A", description: "Select all" },
   { keys: "Ctrl/Cmd + D", description: "Duplicate selected" },
   { keys: "Ctrl/Cmd + Z", description: "Undo" },
   { keys: "← / →", description: "Nudge (Alt fine)" },
+  { keys: "Shift + ← / →", description: "Resize duration (Alt fine)" },
   { keys: "↑ / ↓", description: "Transpose (Shift octave)" },
   { keys: "Alt + Drag", description: "Free move" },
   { keys: "Click ruler", description: "Play from bar" },

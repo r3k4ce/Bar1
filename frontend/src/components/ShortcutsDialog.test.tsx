@@ -22,6 +22,9 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByText("Piano Roll")).toBeInTheDocument();
     expect(screen.getByText("Play / Stop")).toBeInTheDocument();
     expect(screen.getByText("Duplicate selected")).toBeInTheDocument();
+    expect(screen.getByText("Select / toggle note")).toBeInTheDocument();
+    expect(screen.getByText("Step note focus")).toBeInTheDocument();
+    expect(screen.getByText("Resize duration (Alt fine)")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
     expect(onClose).toHaveBeenCalledTimes(1);
