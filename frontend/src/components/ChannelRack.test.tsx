@@ -793,4 +793,27 @@ describe("ChannelRack", () => {
     );
     expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
   });
+
+  it("renders 24px native chord bar controls and aligns LAYER BARS columns with 256px left and 172px right widths", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Am9", "Fmaj9", "Cmaj9", "Gmaj9"],
+          tracks: [TRACK_A],
+          onToggleAllTracksBarLock: vi.fn(),
+        })}
+      />,
+    );
+
+    const lockBtn = screen.getByRole("button", { name: "Lock bar 1" });
+    const altBtn = screen.getByRole("button", { name: "Alternatives for bar 1" });
+    expect(lockBtn.tagName).toBe("BUTTON");
+    expect(altBtn.tagName).toBe("BUTTON");
+    expect(lockBtn).toHaveClass("h-6", "w-6");
+    expect(altBtn).toHaveClass("h-6", "w-6");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip.firstElementChild).toHaveClass("w-[256px]");
+    expect(layerStrip.lastElementChild).toHaveClass("w-[172px]");
+  });
 });

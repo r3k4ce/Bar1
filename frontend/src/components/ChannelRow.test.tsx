@@ -418,4 +418,37 @@ describe("ChannelRow", () => {
     );
     expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
   });
+
+  it("renders Mute as a native button labeled M and supports hover pencil rename and Edit Notes cues", () => {
+    const onRename = vi.fn();
+    const onEditNotes = vi.fn();
+    const props = makeProps({ onRename, onEditNotes });
+    const { rerender } = render(<ChannelRow {...props} />);
+
+    const muteBtn = screen.getByRole("button", { name: "Mute Warm Rhodes" });
+    expect(muteBtn.tagName).toBe("BUTTON");
+    expect(muteBtn).toHaveTextContent("M");
+    expect(muteBtn).toHaveAttribute("aria-pressed", "false");
+
+    const editCue = screen.getByRole("button", { name: "Open Piano Roll for Warm Rhodes" });
+    expect(editCue).toHaveTextContent("Edit Notes");
+    fireEvent.click(editCue);
+    expect(onEditNotes).toHaveBeenCalledWith("track-1");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const renameBtn = screen.getByRole("button", { name: "Rename track Warm Rhodes" });
+    fireEvent.click(renameBtn);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const renameInput = screen.getByLabelText("Rename Warm Rhodes");
+    fireEvent.change(renameInput, { target: { value: "Velvet Rhodes" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("track-1", "Velvet Rhodes");
+
+    rerender(<ChannelRow {...props} isBusy={true} />);
+    expect(screen.getByRole("button", { name: "Rename track Warm Rhodes" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Open Piano Roll for Warm Rhodes" }),
+    ).not.toBeInTheDocument();
+  });
 });

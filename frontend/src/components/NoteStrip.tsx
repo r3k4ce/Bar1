@@ -119,7 +119,7 @@ export const NoteStrip = memo(function NoteStrip({
       <svg
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
         preserveAspectRatio="none"
-        className="block h-10 w-full"
+        className="block h-[52px] w-full"
         aria-label={ariaLabel}
       >
         {/* Dimmed repeat zone for unextended 4-bar loops inside an 8-bar rack */}
