@@ -1,10 +1,19 @@
 import { Soundfont } from "smplr";
 import { buildChordPreviewSegments, parseChordToMidiVoicing } from "../music/chords";
 import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/music";
-import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
+import {
+  DrumEngine,
+  type DrumEngineInterface,
+  type DrumKitLoadError,
+} from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
 import { getGenreDrumPreset } from "./drums/patterns";
-import type { GenreDrumPreset } from "./drums/types";
+import type { DrumKitId, GenreDrumPreset } from "./drums/types";
+import {
+  AudioLoadFailureError,
+  type AudioLoadError,
+  type FailedAudioSources,
+} from "./errors";
 import {
   BEATS_PER_BAR,
   DEFAULT_LOOP_BARS,
@@ -16,6 +25,7 @@ import {
   collectIndexedEventsInWindow,
   compileDrumSchedule,
   compileTrackSchedule,
+  getAudibleTrackIds,
   getMasterBars,
   secondsToBeats,
   wrapBeat,
@@ -35,11 +45,37 @@ interface EngineState {
 
 interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
+  onLoadError?: (error: AudioLoadError) => void;
   createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
   createDrumEngine?: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    onLoadError: (error: DrumKitLoadError) => void,
   ) => DrumEngineInterface;
+}
+
+interface ActiveTrackVoice {
+  stop: () => void;
+  endTime: number;
+}
+
+function extractVoiceStopFn(handle: unknown): (() => void) | null {
+  if (typeof handle === "function") {
+    return () => {
+      (handle as () => void)();
+    };
+  }
+  if (
+    typeof handle === "object" &&
+    handle !== null &&
+    "stop" in handle &&
+    typeof (handle as { stop: unknown }).stop === "function"
+  ) {
+    return () => {
+      (handle as { stop: () => void }).stop();
+    };
+  }
+  return null;
 }
 
 interface ChordPreviewOptions {
@@ -88,13 +124,19 @@ export class LoopAudioEngine {
   private readonly instruments = new Map<string, Soundfont>();
   private readonly readyPromises = new Map<string, Promise<void>>();
   private readonly readyFlags = new Set<string>();
+  private readonly failedInstruments = new Set<string>();
+  private readonly failedDrumKits = new Set<DrumKitId>();
+  private readonly activeTrackVoices = new Map<string, Set<ActiveTrackVoice>>();
   private readonly createSoundfont: (context: AudioContext, instrumentName: string) => Soundfont;
   private readonly createDrumEngine: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    onLoadError: (error: DrumKitLoadError) => void,
   ) => DrumEngineInterface;
   private readonly onLoadingChange?: (loadingCount: number) => void;
+  private readonly onLoadError?: (error: AudioLoadError) => void;
   private drumEngine: DrumEngineInterface | null = null;
+  private disposed = false;
 
   private state: EngineState = {
     tracks: [],
@@ -125,14 +167,31 @@ export class LoopAudioEngine {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
     this.createDrumEngine =
       options.createDrumEngine ??
-      ((context, onLoadingDelta) => new DrumEngine(context, { onLoadingDelta }));
+      ((context, onLoadingDelta, onLoadError) =>
+        new DrumEngine(context, { onLoadingDelta, onLoadError }));
     this.onLoadingChange = options.onLoadingChange;
+    this.onLoadError = options.onLoadError;
   }
 
   private getOrCreateDrumEngine(): DrumEngineInterface {
     const context = this.ensureContext();
     if (!this.drumEngine) {
-      this.drumEngine = this.createDrumEngine(context, (delta) => this.setLoadingDelta(delta));
+      this.drumEngine = this.createDrumEngine(
+        context,
+        (delta) => this.setLoadingDelta(delta),
+        (error) => {
+          if (this.disposed) {
+            return;
+          }
+          this.failedDrumKits.add(error.kitId);
+          this.onLoadError?.({
+            kind: "drumKit",
+            kitId: error.kitId,
+            label: error.label,
+            cause: error.cause,
+          });
+        },
+      );
     }
     return this.drumEngine;
   }
@@ -159,21 +218,132 @@ export class LoopAudioEngine {
       return existing;
     }
 
+    this.failedInstruments.delete(instrumentName);
     const sf = this.createSoundfont(context, instrumentName);
     this.instruments.set(instrumentName, sf);
     this.setLoadingDelta(1);
     const readyPromise = sf.ready
       .then(() => {
+        if (this.disposed) {
+          return;
+        }
         this.readyFlags.add(instrumentName);
+        this.failedInstruments.delete(instrumentName);
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         this.instruments.delete(instrumentName);
+        this.readyPromises.delete(instrumentName);
+        this.readyFlags.delete(instrumentName);
+        if (this.disposed) {
+          return;
+        }
+        this.failedInstruments.add(instrumentName);
+        this.onLoadError?.({
+          kind: "instrument",
+          instrumentId: instrumentName,
+          cause,
+        });
       })
       .finally(() => {
         this.setLoadingDelta(-1);
       });
     this.readyPromises.set(instrumentName, readyPromise);
     return sf;
+  }
+
+  clearFailedAudioCache(sources?: Partial<FailedAudioSources>): void {
+    const instrumentIds = sources?.instrumentIds ?? Array.from(this.failedInstruments);
+    for (const id of instrumentIds) {
+      this.failedInstruments.delete(id);
+      if (!this.readyFlags.has(id)) {
+        this.instruments.delete(id);
+        this.readyPromises.delete(id);
+      }
+    }
+    const drumKitIds = sources?.drumKitIds ?? Array.from(this.failedDrumKits);
+    for (const kitId of drumKitIds) {
+      this.failedDrumKits.delete(kitId);
+    }
+  }
+
+  async retryAudioLoad(sources?: Partial<FailedAudioSources>): Promise<FailedAudioSources> {
+    const instrumentIds = Array.from(
+      new Set(sources?.instrumentIds ?? Array.from(this.failedInstruments)),
+    );
+    const drumKitIds = Array.from(
+      new Set(sources?.drumKitIds ?? Array.from(this.failedDrumKits)),
+    );
+    this.clearFailedAudioCache({ instrumentIds, drumKitIds });
+
+    const tasks: Array<Promise<void>> = [];
+    if (instrumentIds.length > 0) {
+      tasks.push(this.preloadInstruments(instrumentIds));
+    }
+    if (drumKitIds.length > 0) {
+      const drums = this.getOrCreateDrumEngine();
+      drums.setVolume(this.state.drumVolume);
+      for (const kitId of drumKitIds) {
+        tasks.push(
+          drums.preloadKit(kitId).then(() => {
+            if (drums.isKitReady(kitId)) {
+              this.failedDrumKits.delete(kitId);
+            }
+          }),
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+
+    return {
+      instrumentIds: instrumentIds.filter((id) => !this.readyFlags.has(id)),
+      drumKitIds: drumKitIds.filter((kitId) => !this.drumEngine?.isKitReady(kitId)),
+    };
+  }
+
+  private removeActiveTrackVoice(trackId: string, voice: ActiveTrackVoice): void {
+    const voices = this.activeTrackVoices.get(trackId);
+    if (!voices) {
+      return;
+    }
+    voices.delete(voice);
+    if (voices.size === 0) {
+      this.activeTrackVoices.delete(trackId);
+    }
+  }
+
+  private registerActiveTrackVoice(
+    trackId: string,
+    voice: ActiveTrackVoice,
+    now: number,
+  ): void {
+    let voices = this.activeTrackVoices.get(trackId);
+    if (!voices) {
+      voices = new Set<ActiveTrackVoice>();
+      this.activeTrackVoices.set(trackId, voices);
+    } else if (voices.size > 0) {
+      for (const existing of voices) {
+        if (existing.endTime < now - 0.5) {
+          voices.delete(existing);
+        }
+      }
+    }
+    voices.add(voice);
+  }
+
+  private stopTrackVoices(trackId: string): void {
+    const voices = this.activeTrackVoices.get(trackId);
+    if (!voices) {
+      return;
+    }
+    this.activeTrackVoices.delete(trackId);
+    for (const voice of voices) {
+      try {
+        voice.stop();
+      } catch {
+        // Ignore already-stopped voice cleanup errors
+      }
+    }
   }
 
   async preloadInstruments(instrumentNames: string[]): Promise<void> {
@@ -211,8 +381,20 @@ export class LoopAudioEngine {
           next.swing !== prev.swing ||
           next.swingGrid !== prev.swingGrid));
 
+    const prevAudibleIds =
+      this.isPlaying && next.tracks !== prev.tracks ? getAudibleTrackIds(prev.tracks) : null;
+
     this.state = next;
     this.cachedMasterBeats = nextMasterBeats;
+
+    if (prevAudibleIds) {
+      const nextAudibleIds = getAudibleTrackIds(next.tracks);
+      for (const trackId of prevAudibleIds) {
+        if (!nextAudibleIds.has(trackId)) {
+          this.stopTrackVoices(trackId);
+        }
+      }
+    }
 
     if (trackScheduleDirty) {
       this.compiledTrackSchedule = compileTrackSchedule(
@@ -248,14 +430,23 @@ export class LoopAudioEngine {
       }
     }
     if (this.context) {
+      const audibleIds = getAudibleTrackIds(next.tracks);
       for (const track of next.tracks) {
-        this.getOrLoadInstrument(track.instrument_id);
+        if (audibleIds.has(track.id) && !this.failedInstruments.has(track.instrument_id)) {
+          this.getOrLoadInstrument(track.instrument_id);
+        }
       }
       if (next.drumsEnabled) {
         const preset = this.cachedDrumPreset ?? getGenreDrumPreset(next.genre);
         const drums = this.getOrCreateDrumEngine();
         drums.setVolume(next.drumVolume);
-        void drums.preloadKit(preset.kitId);
+        if (!this.failedDrumKits.has(preset.kitId)) {
+          void drums.preloadKit(preset.kitId).then(() => {
+            if (drums.isKitReady(preset.kitId)) {
+              this.failedDrumKits.delete(preset.kitId);
+            }
+          });
+        }
       }
     }
   }
@@ -266,18 +457,58 @@ export class LoopAudioEngine {
     if (context.state === "suspended") {
       await context.resume();
     }
+
+    const audibleTrackIds = getAudibleTrackIds(this.state.tracks);
+    const audibleInstrumentIds = Array.from(
+      new Set(
+        this.state.tracks
+          .filter((track) => audibleTrackIds.has(track.id))
+          .map((track) => track.instrument_id),
+      ),
+    );
+    const activeDrumKitId = this.state.drumsEnabled
+      ? getGenreDrumPreset(this.state.genre).kitId
+      : null;
+
+    this.clearFailedAudioCache({
+      instrumentIds: audibleInstrumentIds,
+      drumKitIds: activeDrumKitId ? [activeDrumKitId] : [],
+    });
+
     const preloadTasks: Array<Promise<void>> = [
-      this.preloadInstruments(this.state.tracks.map((track) => track.instrument_id)),
+      this.preloadInstruments(audibleInstrumentIds),
     ];
-    if (this.state.drumsEnabled) {
-      const preset = getGenreDrumPreset(this.state.genre);
+    if (activeDrumKitId) {
       const drums = this.getOrCreateDrumEngine();
       drums.setVolume(this.state.drumVolume);
-      preloadTasks.push(drums.preloadKit(preset.kitId));
+      preloadTasks.push(
+        drums.preloadKit(activeDrumKitId).then(() => {
+          if (drums.isKitReady(activeDrumKitId)) {
+            this.failedDrumKits.delete(activeDrumKitId);
+          }
+        }),
+      );
     }
     await Promise.all(preloadTasks);
     if (this.isPlaying) {
       return;
+    }
+
+    const failedInstrumentIds = audibleInstrumentIds.filter((id) => !this.readyFlags.has(id));
+    const drumKitFailed = activeDrumKitId ? !this.drumEngine?.isKitReady(activeDrumKitId) : false;
+    const totalAudibleSources = audibleInstrumentIds.length + (activeDrumKitId ? 1 : 0);
+    const readyAudibleCount =
+      (audibleInstrumentIds.length - failedInstrumentIds.length) +
+      (activeDrumKitId && !drumKitFailed ? 1 : 0);
+
+    if (totalAudibleSources > 0 && readyAudibleCount === 0) {
+      throw new AudioLoadFailureError(
+        {
+          instrumentIds: failedInstrumentIds,
+          drumKitIds: activeDrumKitId && drumKitFailed ? [activeDrumKitId] : [],
+        },
+        "playback",
+      );
     }
 
     const initialBeat = wrapBeat(Math.max(0, startBeat), this.getMasterBeats());
@@ -296,6 +527,7 @@ export class LoopAudioEngine {
       this.scheduledUntilBeat = target;
       return;
     }
+    this.activeTrackVoices.clear();
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
@@ -313,6 +545,7 @@ export class LoopAudioEngine {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    this.activeTrackVoices.clear();
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
@@ -446,16 +679,19 @@ export class LoopAudioEngine {
       return;
     }
 
+    this.failedInstruments.delete(instrumentId);
     const sf = this.getOrLoadInstrument(instrumentId);
     if (!this.readyFlags.has(instrumentId)) {
       await (this.readyPromises.get(instrumentId) ?? Promise.resolve());
     }
-    if (
-      token !== this.notePreviewToken ||
-      !this.context ||
-      !this.readyFlags.has(instrumentId)
-    ) {
+    if (token !== this.notePreviewToken || !this.context) {
       return;
+    }
+    if (!this.readyFlags.has(instrumentId)) {
+      throw new AudioLoadFailureError(
+        { instrumentIds: [instrumentId], drumKitIds: [] },
+        "preview",
+      );
     }
 
     const clampedMidi = Math.max(0, Math.min(127, Math.round(midi)));
@@ -501,6 +737,9 @@ export class LoopAudioEngine {
     const loopBeats = this.cachedMasterBeats;
     const events = collectIndexedEventsInWindow(this.compiledTrackSchedule, windowStart, windowEnd);
     for (const item of events) {
+      if (this.failedInstruments.has(item.instrumentId)) {
+        continue;
+      }
       const sf = this.getOrLoadInstrument(item.instrumentId);
       if (!this.readyFlags.has(item.instrumentId)) {
         continue;
@@ -508,12 +747,26 @@ export class LoopAudioEngine {
       const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
       const durationSec = beatsToSeconds(item.note.duration_beats, this.state.bpm);
       const scaledVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity * item.volume)));
-      sf.start({
+      let voiceRecord: ActiveTrackVoice | null = null;
+      const handle = sf.start({
         note: item.note.midi,
         velocity: scaledVelocity,
         time: noteTime,
         duration: durationSec,
+        onEnded: () => {
+          if (voiceRecord) {
+            this.removeActiveTrackVoice(item.trackId, voiceRecord);
+          }
+        },
       });
+      const stopFn = extractVoiceStopFn(handle);
+      if (stopFn) {
+        voiceRecord = {
+          stop: stopFn,
+          endTime: noteTime + durationSec,
+        };
+        this.registerActiveTrackVoice(item.trackId, voiceRecord, now);
+      }
     }
 
     if (
@@ -551,6 +804,7 @@ export class LoopAudioEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stop();
     for (const sf of this.instruments.values()) {
       sf.dispose();
@@ -560,6 +814,9 @@ export class LoopAudioEngine {
     this.instruments.clear();
     this.readyPromises.clear();
     this.readyFlags.clear();
+    this.failedInstruments.clear();
+    this.failedDrumKits.clear();
+    this.activeTrackVoices.clear();
     if (this.context && typeof this.context.close === "function") {
       void this.context.close();
     }

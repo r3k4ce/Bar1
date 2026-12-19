@@ -161,9 +161,21 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 91 });
   });
 
-  it("renders Loading audio state in the position LCD", () => {
-    renderToolbar({ isLoadingAudio: true });
-    expect(screen.getByLabelText("Loop playback position")).toHaveTextContent("Loading audio...");
+  it("keeps fixed width and beat readout with a compact loading indicator while audio loads", () => {
+    const { props, rerender } = renderToolbar({ isLoadingAudio: false });
+    const readout = screen.getByLabelText("Loop playback position");
+    expect(readout).toHaveClass("w-[144px]");
+    expect(readout).toHaveTextContent("Bar 1 · Beat 1");
+    expect(readout).toHaveAttribute("aria-busy", "false");
+    expect(screen.queryByTestId("audio-loading-indicator")).not.toBeInTheDocument();
+
+    rerender(<Toolbar {...props} isLoadingAudio />);
+    expect(readout).toHaveClass("w-[144px]");
+    expect(readout).toHaveTextContent("Bar 1 · Beat 1");
+    expect(readout).not.toHaveTextContent("Loading audio...");
+    expect(readout).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("audio-loading-indicator")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading audio");
   });
 
   it("genre select applies genre defaults via onSelectGenre", () => {

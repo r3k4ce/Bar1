@@ -10,7 +10,7 @@ import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
 import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
-import { useAudioTransport } from "./state/useAudioTransport";
+import { useAudioTransport, type ErrorBannerAction } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
 import { useGlobalShortcuts } from "./state/useGlobalShortcuts";
 import { useLoopStore } from "./state/useLoopStore";
@@ -65,8 +65,22 @@ export default function App() {
   const store = useLoopStore();
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setRawErrorMessage] = useState<string | null>(null);
+  const [errorAction, setErrorAction] = useState<ErrorBannerAction | null>(null);
   const { toast, showToast, dismissToast } = useToast();
+
+  const setErrorMessage = useCallback((message: string | null) => {
+    setRawErrorMessage(message);
+    setErrorAction(null);
+  }, []);
+
+  const setAudioError = useCallback(
+    (message: string | null, action: ErrorBannerAction | null = null) => {
+      setRawErrorMessage(message);
+      setErrorAction(message ? action : null);
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -122,8 +136,10 @@ export default function App() {
     drumsEnabled: store.drumsEnabled,
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
+    instrumentById,
     onBeforeStart: handleBeforeStartPlayback,
     setErrorMessage,
+    setAudioError,
   });
 
   const chordStudio = useChordStudio({
@@ -427,20 +443,31 @@ export default function App() {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+          className="flex items-center justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
         >
           <div className="flex items-center gap-1.5">
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss error"
-            onClick={() => setErrorMessage(null)}
-            className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {errorAction && (
+              <button
+                type="button"
+                onClick={errorAction.onAction}
+                className="rounded-[3px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/35"
+              >
+                {errorAction.label}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setErrorMessage(null)}
+              className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 

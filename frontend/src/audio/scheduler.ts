@@ -180,6 +180,22 @@ function collectFromSortedCycle<T extends { swungBeat: number }, R>(
   }
 }
 
+export function isTrackAudible(track: TrackData, hasSolo: boolean): boolean {
+  const audible = hasSolo ? track.solo : !track.muted;
+  return audible && track.volume > 0;
+}
+
+export function getAudibleTrackIds(tracks: readonly TrackData[]): Set<string> {
+  const hasSolo = tracks.some((item) => item.solo);
+  const audibleIds = new Set<string>();
+  for (const track of tracks) {
+    if (isTrackAudible(track, hasSolo)) {
+      audibleIds.add(track.id);
+    }
+  }
+  return audibleIds;
+}
+
 export function compileTrackSchedule(
   tracks: readonly TrackData[],
   swing = 0,
@@ -190,8 +206,7 @@ export function compileTrackSchedule(
   const byCycleBeats = new Map<number, IndexedTrackNote[]>();
 
   for (const track of tracks) {
-    const audible = hasSolo ? track.solo : !track.muted;
-    if (!audible || track.volume <= 0) {
+    if (!isTrackAudible(track, hasSolo)) {
       continue;
     }
     const trackBeats = resolveTrackCycleBeats(track, loopBeats);

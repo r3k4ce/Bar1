@@ -5,6 +5,7 @@ import { makeTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import type { DrumEngineInterface } from "./drums/drumEngine";
 import { LoopAudioEngine } from "./engine";
+import { AudioLoadFailureError, type AudioLoadError } from "./errors";
 import * as scheduler from "./scheduler";
 
 function createMockAudioContext() {
@@ -816,5 +817,254 @@ describe("LoopAudioEngine", () => {
       compileTrackSpy.mockRestore();
       compileDrumSpy.mockRestore();
     }
+  });
+
+  it("reports failed soundfont loads, blocks silent playback when all audible sources fail, and recovers on retry", async () => {
+    let shouldFail = true;
+    const errors: AudioLoadError[] = [];
+    const engine = new LoopAudioEngine({
+      onLoadError: (error) => errors.push(error),
+      createSoundfont: () => {
+        const sf = createMockSoundfont();
+        if (shouldFail) {
+          (sf as unknown as { ready: Promise<void> }).ready = Promise.reject(
+            new Error("network offline"),
+          );
+        }
+        return sf;
+      },
+    });
+
+    engine.updateState({
+      tracks: [sampleTrack],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await expect(engine.start()).rejects.toBeInstanceOf(AudioLoadFailureError);
+    expect(errors).toEqual([
+      expect.objectContaining({ kind: "instrument", instrumentId: "acoustic_grand_piano" }),
+    ]);
+    // Playback remained blocked
+    mockContext.currentTime = 12;
+    expect(engine.getCurrentBeat()).toBe(0);
+
+    // Retry succeeds after network recovers
+    shouldFail = false;
+    const remaining = await engine.retryAudioLoad({ instrumentIds: ["acoustic_grand_piano"] });
+    expect(remaining).toEqual({ instrumentIds: [], drumKitIds: [] });
+
+    await expect(engine.start()).resolves.toBeUndefined();
+    mockContext.currentTime = 12.5;
+    expect(engine.getCurrentBeat()).toBeGreaterThan(0);
+
+    engine.dispose();
+  });
+
+  it("allows partial playback when some audible sources load and never blocks on muted tracks", async () => {
+    const errors: AudioLoadError[] = [];
+    const goodSf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      onLoadError: (error) => errors.push(error),
+      createSoundfont: (_ctx, name) => {
+        if (name === "pad_2_warm") {
+          const broken = createMockSoundfont();
+          (broken as unknown as { ready: Promise<void> }).ready = Promise.reject(
+            new Error("decode fail"),
+          );
+          return broken;
+        }
+        return goodSf;
+      },
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const pianoTrack = makeTrack({
+      id: "t-piano",
+      instrument_id: "acoustic_grand_piano",
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 }],
+    });
+    const brokenAudibleTrack = makeTrack({
+      id: "t-pad",
+      instrument_id: "pad_2_warm",
+      notes: [{ midi: 64, pitch: "E4", start_beat: 0, duration_beats: 2, velocity: 80 }],
+    });
+
+    engine.updateState({
+      tracks: [pianoTrack, brokenAudibleTrack],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Partial failure: piano loads, pad fails -> playback still starts and error is reported
+    await expect(engine.start()).resolves.toBeUndefined();
+    expect(errors).toEqual([
+      expect.objectContaining({ kind: "instrument", instrumentId: "pad_2_warm" }),
+    ]);
+    expect(goodSf.start).toHaveBeenCalled();
+
+    engine.stop();
+    errors.length = 0;
+
+    // Muted broken track does not block playback or trigger errors
+    engine.updateState({
+      tracks: [pianoTrack, { ...brokenAudibleTrack, muted: true }],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await expect(engine.start()).resolves.toBeUndefined();
+    expect(errors).toEqual([]);
+
+    engine.dispose();
+  });
+
+  it("reports drum kit load failures, blocks drums-only playback, and surfaces previewNote failures", async () => {
+    const errors: AudioLoadError[] = [];
+    let drumReady = false;
+    const engine = new LoopAudioEngine({
+      onLoadError: (error) => errors.push(error),
+      createSoundfont: () => {
+        const broken = createMockSoundfont();
+        (broken as unknown as { ready: Promise<void> }).ready = Promise.reject(
+          new Error("instrument 404"),
+        );
+        return broken;
+      },
+      createDrumEngine: (_ctx, _onLoadingDelta, onLoadError) => ({
+        preloadKit: vi.fn(async (kitId) => {
+          if (!drumReady) {
+            onLoadError({ kitId, label: "TR-909 Club Kit", cause: new Error("404") });
+          }
+        }),
+        isKitReady: vi.fn(() => drumReady),
+        triggerHit: vi.fn(),
+        setVolume: vi.fn(),
+        stopAll: vi.fn(),
+        dispose: vi.fn(),
+      }),
+    });
+
+    engine.updateState({
+      tracks: [],
+      bpm: 120,
+      bars: 4,
+      genre: "classic_trance",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await expect(engine.start()).rejects.toBeInstanceOf(AudioLoadFailureError);
+    expect(errors).toContainEqual(
+      expect.objectContaining({ kind: "drumKit", kitId: "tr909", label: "TR-909 Club Kit" }),
+    );
+
+    drumReady = true;
+    const remaining = await engine.retryAudioLoad({ drumKitIds: ["tr909"] });
+    expect(remaining).toEqual({ instrumentIds: [], drumKitIds: [] });
+    await expect(engine.start()).resolves.toBeUndefined();
+
+    // Piano Roll previewNote rejects with AudioLoadFailureError when soundfont fails
+    await expect(engine.previewNote("electric_piano_1", 60)).rejects.toBeInstanceOf(
+      AudioLoadFailureError,
+    );
+
+    engine.dispose();
+  });
+
+  it("immediately stops ringing voices for newly muted or un-soloed tracks without cutting off sibling tracks sharing an instrument", async () => {
+    const stopHandleA = vi.fn();
+    const stopHandleB = vi.fn();
+    const sf = createMockSoundfont();
+    sf.start
+      .mockReturnValueOnce(stopHandleA)
+      .mockReturnValueOnce(stopHandleB);
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const trackA = makeTrack({
+      id: "track-a",
+      name: "Pad A",
+      instrument_id: "pad_2_warm",
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 4, velocity: 90 }],
+    });
+    const trackB = makeTrack({
+      id: "track-b",
+      name: "Pad B",
+      instrument_id: "pad_2_warm",
+      notes: [{ midi: 67, pitch: "G4", start_beat: 0, duration_beats: 4, velocity: 90 }],
+    });
+
+    engine.updateState({
+      tracks: [trackA, trackB],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+    expect(sf.start).toHaveBeenCalledTimes(2);
+    expect(stopHandleA).not.toHaveBeenCalled();
+    expect(stopHandleB).not.toHaveBeenCalled();
+
+    // Mute trackA -> stops ONLY trackA's active voice, leaving sibling trackB ringing
+    engine.updateState({
+      tracks: [{ ...trackA, muted: true }, trackB],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    expect(stopHandleA).toHaveBeenCalledTimes(1);
+    expect(stopHandleB).not.toHaveBeenCalled();
+
+    // Solo trackA (which makes trackB un-soloed) -> immediately stops trackB's active voice
+    engine.updateState({
+      tracks: [{ ...trackA, muted: false, solo: true }, trackB],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    expect(stopHandleB).toHaveBeenCalledTimes(1);
+
+    engine.dispose();
   });
 });

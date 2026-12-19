@@ -4,6 +4,7 @@ import {
   Drum,
   FolderOpen,
   HelpCircle,
+  Loader2,
   Lock,
   Play,
   RefreshCw,
@@ -176,10 +177,24 @@ function PlaybackBeatDisplay({
 
   return (
     <div
-      className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
+      className="mc-mono inline-flex h-[26px] w-[144px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
       aria-label="Loop playback position"
+      aria-busy={isLoadingAudio}
+      title={isLoadingAudio ? "Loading audio..." : undefined}
     >
-      {isLoadingAudio ? "Loading audio..." : formatBarBeat(beatIndex, displayBeats)}
+      {isLoadingAudio && (
+        <>
+          <Loader2
+            data-testid="audio-loading-indicator"
+            className="h-3 w-3 shrink-0 animate-spin text-[var(--mc-orange)]"
+            aria-hidden="true"
+          />
+          <span role="status" className="sr-only">
+            Loading audio
+          </span>
+        </>
+      )}
+      <span>{formatBarBeat(beatIndex, displayBeats)}</span>
     </div>
   );
 }

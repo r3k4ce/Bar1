@@ -301,13 +301,22 @@ describe("DrumEngine", () => {
       arrayBuffer: async () => new ArrayBuffer(0),
     })) as unknown as typeof fetch;
 
+    const onLoadError1 = vi.fn();
     const engine1 = new DrumEngine(webAudio.context, {
       onLoadingDelta: (d) => deltas.push(d),
+      onLoadError: onLoadError1,
       fetchFn: failingFetch,
     });
     await expect(engine1.preloadKit("tr808")).resolves.toBeUndefined();
     expect(engine1.isKitReady("tr808")).toBe(false);
     expect(deltas.reduce((a, b) => a + b, 0)).toBe(0);
+    expect(onLoadError1).toHaveBeenCalledTimes(1);
+    expect(onLoadError1).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kitId: "tr808",
+        label: "TR-808 Bass Kit",
+      }),
+    );
 
     expect(() =>
       engine1.triggerHit(
@@ -326,13 +335,22 @@ describe("DrumEngine", () => {
     })) as unknown as typeof fetch;
     (webAudio.raw.decodeAudioData as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("bad wav"));
 
+    const onLoadError2 = vi.fn();
     const engine2 = new DrumEngine(webAudio.context, {
       onLoadingDelta: (d) => deltas.push(d),
+      onLoadError: onLoadError2,
       fetchFn: okFetch,
     });
     await expect(engine2.preloadKit("linndrum")).resolves.toBeUndefined();
     expect(engine2.isKitReady("linndrum")).toBe(false);
     expect(deltas.reduce((a, b) => a + b, 0)).toBe(0);
+    expect(onLoadError2).toHaveBeenCalledTimes(1);
+    expect(onLoadError2).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kitId: "linndrum",
+        label: "LinnDrum 80s Kit",
+      }),
+    );
 
     engine1.dispose();
     engine2.dispose();
