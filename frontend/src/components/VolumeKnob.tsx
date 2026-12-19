@@ -7,10 +7,11 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent,
+  type MouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { clamp } from "../music/pitch";
+import { useVerticalSlider } from "./useVerticalSlider";
 
 interface VolumeKnobProps {
   volume: number; // 0..1
@@ -28,14 +29,6 @@ const POPOVER_WIDTH = 224;
 const POPOVER_HEIGHT = 104;
 const VIEWPORT_MARGIN = 8;
 
-interface DragState {
-  pointerId: number;
-  startPercent: number;
-  startX: number;
-  startY: number;
-  didDrag: boolean;
-}
-
 export function VolumeKnob({
   volume,
   label,
@@ -46,33 +39,41 @@ export function VolumeKnob({
   const [popoverPos, setPopoverPos] = useState({ top: 0, left: 0 });
   const [draftPercent, setDraftPercent] = useState<string | null>(null);
   const popoverId = useId();
-  const dragRef = useRef<DragState | null>(null);
-  const suppressClickRef = useRef(false);
-  const elementRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const rangeInputRef = useRef<HTMLInputElement | null>(null);
   const percent = Math.round(volume * 100);
   const defaultPercent = Math.round(defaultVolume * 100);
-  const wheelStateRef = useRef({ percent, onVolumeChange });
 
-  useLayoutEffect(() => {
-    wheelStateRef.current = { percent, onVolumeChange };
-  }, [percent, onVolumeChange]);
+  const {
+    elementRef,
+    commitValue: commitPercent,
+    consumeDragClick,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onKeyDown: onSliderKeyDown,
+  } = useVerticalSlider({
+    value: percent,
+    min: MIN_PERCENT,
+    max: MAX_PERCENT,
+    step: 1,
+    pixelsPerStep: PIXELS_PER_PERCENT,
+    pageStep: PAGE_STEP,
+    dragThresholdPx: DRAG_THRESHOLD_PX,
+    onValueChange: (nextPercent) => onVolumeChange(nextPercent / 100),
+  });
 
-  const commitPercent = useCallback(
-    (next: number) => {
-      onVolumeChange(clamp(next, MIN_PERCENT, MAX_PERCENT) / 100);
+  const closePopover = useCallback(
+    (returnFocus = false) => {
+      setIsOpen(false);
+      setDraftPercent(null);
+      if (returnFocus) {
+        elementRef.current?.focus();
+      }
     },
-    [onVolumeChange],
+    [elementRef],
   );
-
-  const closePopover = useCallback((returnFocus = false) => {
-    setIsOpen(false);
-    setDraftPercent(null);
-    if (returnFocus) {
-      elementRef.current?.focus();
-    }
-  }, []);
 
   const updatePopoverPosition = useCallback(() => {
     const el = elementRef.current;
@@ -91,7 +92,7 @@ export function VolumeKnob({
       ? rect.bottom + 6
       : Math.max(VIEWPORT_MARGIN, rect.top - POPOVER_HEIGHT - 6);
     setPopoverPos({ top, left });
-  }, []);
+  }, [elementRef]);
 
   useLayoutEffect(() => {
     if (!isOpen) {
@@ -125,71 +126,11 @@ export function VolumeKnob({
     };
     document.addEventListener("pointerdown", handleOutsidePointerDown);
     return () => document.removeEventListener("pointerdown", handleOutsidePointerDown);
-  }, [isOpen, closePopover]);
+  }, [isOpen, closePopover, elementRef]);
 
-  useEffect(() => {
-    const element = elementRef.current;
-    if (!element) {
-      return;
-    }
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      const current = wheelStateRef.current;
-      const next = clamp(current.percent + (event.deltaY < 0 ? 1 : -1), MIN_PERCENT, MAX_PERCENT);
-      current.onVolumeChange(next / 100);
-    };
-    element.addEventListener("wheel", handleWheel, { passive: false });
-    return () => element.removeEventListener("wheel", handleWheel);
-  }, []);
-
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return;
-    }
-    suppressClickRef.current = false;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startPercent: percent,
-      startX: event.clientX,
-      startY: event.clientY,
-      didDrag: false,
-    };
-    if (typeof event.currentTarget.setPointerCapture === "function") {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    const deltaX = event.clientX - drag.startX;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.didDrag) {
-      if (Math.hypot(deltaX, deltaY) < DRAG_THRESHOLD_PX) {
-        return;
-      }
-      drag.didDrag = true;
-      suppressClickRef.current = true;
-    }
-    const percentDelta = Math.round(deltaY / PIXELS_PER_PERCENT);
-    commitPercent(drag.startPercent - percentDelta);
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-    }
-  };
-
-  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
     event.stopPropagation();
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+    if (consumeDragClick()) {
       return;
     }
     setIsOpen((prev) => {
@@ -201,25 +142,7 @@ export function VolumeKnob({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowUp" || event.key === "ArrowRight") {
-      event.preventDefault();
-      commitPercent(percent + 1);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      commitPercent(percent - 1);
-    } else if (event.key === "PageUp") {
-      event.preventDefault();
-      commitPercent(percent + PAGE_STEP);
-    } else if (event.key === "PageDown") {
-      event.preventDefault();
-      commitPercent(percent - PAGE_STEP);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      commitPercent(MIN_PERCENT);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      commitPercent(MAX_PERCENT);
-    } else if (event.key === "Enter" || event.key === " " || event.code === "Space") {
+    if (event.key === "Enter" || event.key === " " || event.code === "Space") {
       event.preventDefault();
       event.stopPropagation();
       setIsOpen(true);
@@ -227,6 +150,8 @@ export function VolumeKnob({
       event.preventDefault();
       event.stopPropagation();
       closePopover(false);
+    } else {
+      onSliderKeyDown(event);
     }
   };
 
@@ -402,10 +327,10 @@ export function VolumeKnob({
         aria-expanded={isOpen}
         aria-controls={isOpen ? popoverId : undefined}
         title={`${label}: ${percent}% (double-click to reset)`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onClick={handleClick}
         onDoubleClick={(event) => {
           event.stopPropagation();
@@ -413,17 +338,21 @@ export function VolumeKnob({
           closePopover(false);
         }}
         onKeyDown={handleKeyDown}
-        className="relative h-[14px] w-[14px] shrink-0 cursor-ns-resize touch-none select-none rounded-full border border-[#232323] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
-        style={{
-          background: "radial-gradient(circle at 35% 35%, #6e6e6e, #3a3a3a)",
-        }}
+        className="mc-hit-target relative inline-flex h-6 w-6 shrink-0 cursor-ns-resize touch-none select-none items-center justify-center rounded-[4px] transition hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
       >
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{ transform: `rotate(${notchAngle}deg)` }}
+          className="pointer-events-none relative block h-[14px] w-[14px] rounded-full border border-[#232323]"
+          style={{
+            background: "radial-gradient(circle at 35% 35%, #6e6e6e, #3a3a3a)",
+          }}
         >
-          <span className="absolute left-1/2 top-[1px] h-[4px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#d8d8d8]" />
+          <span
+            className="pointer-events-none absolute inset-0"
+            style={{ transform: `rotate(${notchAngle}deg)` }}
+          >
+            <span className="absolute left-1/2 top-[1px] h-[4px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#d8d8d8]" />
+          </span>
         </span>
       </div>
       {popover}

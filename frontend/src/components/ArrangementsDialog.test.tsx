@@ -119,4 +119,31 @@ describe("ArrangementsDialog", () => {
     rerender(<ArrangementsDialog {...props} arrangements={[]} />);
     expect(screen.getByText(/No saved arrangements yet/i)).toBeInTheDocument();
   });
+
+  it("announces inline load and delete confirmations with role=alert and manages focus on open and cancel", () => {
+    const props = makeProps({ isDirty: true });
+    render(<ArrangementsDialog {...props} />);
+
+    // Dirty load confirmation: alert role, focus moves to Cancel, returns to Load button on cancel.
+    const loadBtn = screen.getByRole("button", { name: "Load Funk Pocket" });
+    fireEvent.click(loadBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
+    const loadCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(loadCancelBtn).toHaveFocus();
+
+    fireEvent.click(loadCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(loadBtn).toHaveFocus();
+
+    // Delete confirmation: alert role, focus moves to Cancel, returns to Delete button on cancel.
+    const deleteBtn = screen.getByRole("button", { name: "Delete Funk Pocket" });
+    fireEvent.click(deleteBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Delete “Funk Pocket” permanently/i);
+    const deleteCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(deleteCancelBtn).toHaveFocus();
+
+    fireEvent.click(deleteCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(deleteBtn).toHaveFocus();
+  });
 });

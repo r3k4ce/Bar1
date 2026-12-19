@@ -1,13 +1,6 @@
 import { Minus, Plus } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-} from "react";
-import { clamp } from "../music/pitch";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useVerticalSlider } from "./useVerticalSlider";
 
 export interface DragNumberProps {
   id: string;
@@ -27,14 +20,6 @@ const PIXELS_PER_STEP = 4;
 const DRAG_THRESHOLD_PX = 4;
 const PAGE_STEP_MULTIPLIER = 10;
 
-interface DragState {
-  pointerId: number;
-  startValue: number;
-  startX: number;
-  startY: number;
-  didDrag: boolean;
-}
-
 export function DragNumber({
   id,
   label,
@@ -49,126 +34,56 @@ export function DragNumber({
   onValueChange,
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
-  const dragRef = useRef<DragState | null>(null);
-  const suppressClickRef = useRef(false);
   const shouldRefocusSliderRef = useRef(false);
-  const elementRef = useRef<HTMLDivElement | null>(null);
   const formattedValue = value.toFixed(decimals);
   const isEditing = draft !== null;
-  const wheelStateRef = useRef({ value, min, max, step, onValueChange });
 
-  useLayoutEffect(() => {
-    wheelStateRef.current = { value, min, max, step, onValueChange };
-  }, [value, min, max, step, onValueChange]);
+  const {
+    elementRef,
+    commitValue,
+    consumeDragClick,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onKeyDown: onSliderKeyDown,
+  } = useVerticalSlider({
+    value,
+    min,
+    max,
+    step,
+    pixelsPerStep: PIXELS_PER_STEP,
+    pageStep: step * PAGE_STEP_MULTIPLIER,
+    dragThresholdPx: DRAG_THRESHOLD_PX,
+    disabled: isEditing,
+    onValueChange,
+  });
 
   useEffect(() => {
     if (!isEditing && shouldRefocusSliderRef.current) {
       shouldRefocusSliderRef.current = false;
       elementRef.current?.focus();
     }
-  }, [isEditing]);
-
-  const commitValue = (next: number) => {
-    onValueChange(clamp(next, min, max));
-  };
-
-  useEffect(() => {
-    if (isEditing) {
-      return;
-    }
-    const element = elementRef.current;
-    if (!element) {
-      return;
-    }
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY === 0) {
-        return;
-      }
-      event.preventDefault();
-      const current = wheelStateRef.current;
-      const next = current.value + (event.deltaY < 0 ? current.step : -current.step);
-      current.onValueChange(clamp(next, current.min, current.max));
-    };
-    element.addEventListener("wheel", handleWheel, { passive: false });
-    return () => element.removeEventListener("wheel", handleWheel);
-  }, [isEditing]);
-
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return;
-    }
-    suppressClickRef.current = false;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startValue: value,
-      startX: event.clientX,
-      startY: event.clientY,
-      didDrag: false,
-    };
-    if (typeof event.currentTarget.setPointerCapture === "function") {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    const deltaX = event.clientX - drag.startX;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.didDrag) {
-      if (Math.hypot(deltaX, deltaY) < DRAG_THRESHOLD_PX) {
-        return;
-      }
-      drag.didDrag = true;
-      suppressClickRef.current = true;
-    }
-    const steps = Math.round(deltaY / PIXELS_PER_STEP);
-    commitValue(drag.startValue - steps * step);
-  };
-
-  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-    }
-  };
+  }, [isEditing, elementRef]);
 
   const beginTyping = () => {
     setDraft(formattedValue);
   };
 
   const handleClick = () => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+    if (consumeDragClick()) {
       return;
     }
     beginTyping();
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowUp" || event.key === "ArrowRight") {
-      event.preventDefault();
-      commitValue(value + step);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      commitValue(value - step);
-    } else if (event.key === "PageUp") {
-      event.preventDefault();
-      commitValue(value + step * PAGE_STEP_MULTIPLIER);
-    } else if (event.key === "PageDown") {
-      event.preventDefault();
-      commitValue(value - step * PAGE_STEP_MULTIPLIER);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      commitValue(min);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      commitValue(max);
-    } else if (event.key === "Enter") {
+    if (event.key === "Enter") {
       event.preventDefault();
       beginTyping();
+      return;
     }
+    onSliderKeyDown(event);
   };
 
   const commitDraft = () => {
@@ -194,14 +109,14 @@ export function DragNumber({
   };
 
   const sliderClasses = [
-    "mc-mono inline-flex h-[28px] w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] font-medium leading-none text-[#e4e4e7] transition hover:border-[#3f3f48] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]",
+    "mc-mono inline-flex min-h-[1.75rem] min-w-[3.5rem] cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] px-2 py-0.5 text-[0.71875rem] font-medium leading-none text-[#e4e4e7] transition hover:border-[var(--mc-text-secondary)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-control-border-focus)]",
     className,
   ]
     .filter(Boolean)
     .join(" ");
 
   const inputClasses = [
-    "mc-mono h-[28px] w-14 rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 text-center text-[11.5px] font-medium leading-none text-[#f4f4f5] outline-none",
+    "mc-mono min-h-[1.75rem] min-w-[3.5rem] rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 py-0.5 text-center text-[0.71875rem] font-medium leading-none text-[#f4f4f5] outline-none",
     className,
   ]
     .filter(Boolean)
@@ -232,10 +147,10 @@ export function DragNumber({
         aria-valuemax={max}
         aria-valuenow={value}
         aria-valuetext={`${formattedValue}${suffix}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
         onDoubleClick={beginTyping}
@@ -250,7 +165,7 @@ export function DragNumber({
   }
 
   const stepperClass =
-    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+    "mc-hit-target inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--mc-text-muted)] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:bg-[#232329] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-35";
 
   return (
     <div className="inline-flex items-center gap-0.5">

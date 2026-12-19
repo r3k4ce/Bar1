@@ -1184,3 +1184,155 @@ def test_critic_detects_inter_track_clash_from_sustained_barline_crossing_note()
     assert any(
         issue.category == "inter_track_clash" and issue.bar == 2 for issue in report.hard_issues
     )
+
+
+def test_monophony_onset_tolerance_boundary_for_bass_and_lead() -> None:
+    bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+
+    bass_track = _track(
+        [
+            # Bar 1: exact 0.05-beat gap -> flagged and collapsed to chord root C3.
+            _note("G2", 0.0, 0.5),
+            _note("C3", 0.05, 0.5),
+            # Bar 2: 0.051-beat gap -> just outside tolerance, neither flagged nor collapsed.
+            _note("C2", 4.0, 0.05),
+            _note("G2", 4.051, 0.5),
+            _note("C2", 8.0, 1.0),
+            _note("G2", 12.0, 1.0),
+        ],
+        instrument_id="electric_bass_finger",
+    )
+    bass_report = critique_track(bass_track, settings, bass_inst, [], role="bass")
+    bass_poly = [i for i in bass_report.hard_issues if i.category == "bass_polyphony"]
+    assert [(i.bar, "beat(s) 0.0;" in i.message) for i in bass_poly] == [(1, True)]
+
+    clamped_bass, bass_count = clamp_track_violations(bass_track, settings, bass_inst, role="bass")
+    assert bass_count == 1
+    assert [(n.pitch, round(n.start_beat, 3)) for n in clamped_bass.notes] == [
+        ("C3", 0.05),
+        ("C2", 4.0),
+        ("G2", 4.051),
+        ("C2", 8.0),
+        ("G2", 12.0),
+    ]
+    assert critique_track(clamped_bass, settings, bass_inst, [], role="bass").hard_issues == []
+
+    lead_track = _track(
+        [
+            # Bar 1: exact 0.05-beat gap -> flagged and collapsed to higher pitch Eb5.
+            _note("C5", 0.0, 0.5, velocity=95),
+            _note("Eb5", 0.05, 0.5, velocity=80),
+            # Bar 2: 0.051-beat gap -> outside tolerance, neither flagged nor collapsed.
+            _note("C5", 4.0, 0.05, velocity=85),
+            _note("Eb5", 4.051, 0.5, velocity=85),
+            _note("G5", 8.0, 1.0),
+            _note("C5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+    lead_report = critique_track(lead_track, settings, lead_inst, [], role="melody")
+    lead_poly = [i for i in lead_report.hard_issues if i.category == "lead_polyphony"]
+    assert [(i.bar, "beat(s) 0.0;" in i.message) for i in lead_poly] == [(1, True)]
+
+    clamped_lead, lead_count = clamp_track_violations(
+        lead_track, settings, lead_inst, role="melody"
+    )
+    assert lead_count == 1
+    assert [(n.pitch, round(n.start_beat, 3)) for n in clamped_lead.notes] == [
+        ("Eb5", 0.05),
+        ("C5", 4.0),
+        ("Eb5", 4.051),
+        ("G5", 8.0),
+        ("C5", 12.0),
+    ]
+    assert critique_track(clamped_lead, settings, lead_inst, [], role="melody").hard_issues == []
+
+
+def test_monophony_does_not_merge_adjacent_notes_across_bar_boundary() -> None:
+    bass_inst = INSTRUMENTS_BY_ID["electric_bass_finger"]
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+
+    # Gap across bar 1 -> bar 2 is 0.03 beats (<= 0.05), but different bars must never merge.
+    bass_track = _track(
+        [
+            _note("C2", 0.0, 1.0),
+            _note("G2", 3.97, 0.5),
+            _note("C2", 4.0, 1.0),
+            _note("G2", 8.0, 1.0),
+            _note("C2", 12.0, 1.0),
+        ],
+        instrument_id="electric_bass_finger",
+    )
+    bass_report = critique_track(bass_track, settings, bass_inst, [], role="bass")
+    assert [i for i in bass_report.hard_issues if i.category == "bass_polyphony"] == []
+
+    clamped_bass, bass_count = clamp_track_violations(bass_track, settings, bass_inst, role="bass")
+    assert bass_count == 0
+    assert [(n.pitch, n.start_beat, n.duration_beats) for n in clamped_bass.notes] == [
+        ("C2", 0.0, 1.0),
+        ("G2", 3.97, 0.5),
+        ("C2", 4.0, 1.0),
+        ("G2", 8.0, 1.0),
+        ("C2", 12.0, 1.0),
+    ]
+
+    lead_track = _track(
+        [
+            _note("C5", 0.0, 1.0),
+            _note("G5", 3.97, 0.5),
+            _note("Eb5", 4.0, 1.0),
+            _note("G5", 8.0, 1.0),
+            _note("C5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+    lead_report = critique_track(lead_track, settings, lead_inst, [], role="melody")
+    assert [i for i in lead_report.hard_issues if i.category == "lead_polyphony"] == []
+
+    clamped_lead, lead_count = clamp_track_violations(
+        lead_track, settings, lead_inst, role="melody"
+    )
+    # Both cross-bar notes are preserved; only the overlapping lead tail is trimmed to min duration.
+    assert lead_count == 1
+    assert [(n.pitch, n.start_beat, n.duration_beats) for n in clamped_lead.notes] == [
+        ("C5", 0.0, 1.0),
+        ("G5", 3.97, 0.0625),
+        ("Eb5", 4.0, 1.0),
+        ("G5", 8.0, 1.0),
+        ("C5", 12.0, 1.0),
+    ]
+
+
+def test_lead_monophony_tail_trimming_only_trims_overlapping_tails() -> None:
+    lead_inst = INSTRUMENTS_BY_ID["lead_2_sawtooth"]
+    settings = LoopSettings(key_root="C", key_mode="minor", bars=4, chords=["Cm"] * 4)
+    lead_track = _track(
+        [
+            # Overlaps next note at 1.25 -> trimmed from 2.0 to 1.25.
+            _note("C5", 0.0, 2.0),
+            # Ends at 1.75 before next note at 2.0 -> untouched.
+            _note("Eb5", 1.25, 0.5),
+            _note("G5", 2.0, 0.5),
+            # Already at MIN_DURATION_BEATS (0.0625) with 0.06 gap -> cannot trim shorter.
+            _note("G5", 4.0, 0.0625),
+            _note("C5", 4.06, 0.5),
+            _note("Eb5", 8.0, 1.0),
+            _note("G5", 12.0, 1.0),
+        ],
+        instrument_id="lead_2_sawtooth",
+    )
+
+    clamped, count = clamp_track_violations(lead_track, settings, lead_inst, role="melody")
+    assert count == 1
+    assert [(n.pitch, n.start_beat, n.duration_beats) for n in clamped.notes] == [
+        ("C5", 0.0, 1.25),
+        ("Eb5", 1.25, 0.5),
+        ("G5", 2.0, 0.5),
+        ("G5", 4.0, 0.0625),
+        ("C5", 4.06, 0.5),
+        ("Eb5", 8.0, 1.0),
+        ("G5", 12.0, 1.0),
+    ]

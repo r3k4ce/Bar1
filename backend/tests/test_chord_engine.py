@@ -11,6 +11,7 @@ from bar1_backend.chord_engine import (
     compute_bar_alternatives,
     infer_genre_from_settings,
     list_progressions,
+    shortlist_auto_genre_presets,
     suggest_progression,
     transform_chords,
     transpose_bar_chord,
@@ -411,3 +412,48 @@ def test_score_alternative_does_not_misclassify_root_accidentals_as_alterations(
     assert _score_alternative(
         "Bb7b9", "leading", "adventurous", "trap_dark_rnb", 3.6
     ) > _score_alternative("Bb9", "leading", "adventurous", "trap_dark_rnb", 3.6)
+
+
+def test_shortlist_auto_genre_presets_bounds_determinism_and_scoring() -> None:
+    first = shortlist_auto_genre_presets(
+        bpm=122,
+        key_mode="dorian",
+        spice="lush",
+        prompt="warm soulful club groove",
+    )
+    second = shortlist_auto_genre_presets(
+        bpm=122,
+        key_mode="dorian",
+        spice="lush",
+        prompt="warm soulful club groove",
+    )
+    assert [p.id for p in first] == [p.id for p in second]
+    assert 12 <= len(first) <= 18
+    assert len({p.id for p in first}) == len(first)
+    assert first[0].genre_id == "deep_house"
+
+    # Limit is clamped to [12, 18]
+    assert (
+        len(shortlist_auto_genre_presets(bpm=84, key_mode="minor", spice="classic", limit=4)) == 12
+    )
+    assert (
+        len(shortlist_auto_genre_presets(bpm=84, key_mode="minor", spice="classic", limit=40)) == 18
+    )
+
+    # Prompt keyword overlap against genre labels boosts matching genre even across tempo
+    bossa = shortlist_auto_genre_presets(
+        bpm=84,
+        key_mode="major",
+        spice="classic",
+        prompt="smooth bossa nova guitar chords",
+    )
+    assert bossa[0].genre_id == "bossa_nova"
+
+    # Hyphenated compound tokens like "lo-fi" and "neo-soul" match lofi_neosoul
+    lofi = shortlist_auto_genre_presets(
+        bpm=120,
+        key_mode="minor",
+        spice="lush",
+        prompt="dusty lo-fi neo-soul Rhodes",
+    )
+    assert any(p.genre_id == "lofi_neosoul" for p in lofi[:4])

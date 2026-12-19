@@ -1,4 +1,5 @@
 import { HelpCircle, X } from "lucide-react";
+import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
 
 interface ShortcutsDialogProps {
@@ -79,14 +80,13 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
             Keyboard Shortcuts
           </h2>
         </div>
-        <button
-          type="button"
+        <IconButton
           aria-label="Close shortcuts"
           onClick={onClose}
-          className="rounded-[4px] p-1 text-[#8c8c94] transition hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+          className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
 
       <div className="grid grid-cols-1 gap-6 p-4 sm:grid-cols-2">
