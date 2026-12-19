@@ -358,6 +358,42 @@ describe("Toolbar", () => {
     expect(readout).toHaveTextContent("Bar 2 · Beat 2");
   });
 
+  it("keeps fixed width on PlaybackBeatDisplay across isLoadingAudio toggles and renders export/library states", () => {
+    const { props, rerender } = renderToolbar({
+      isLoadingAudio: false,
+      libraryLoadFailed: true,
+      isExportingFullMidi: true,
+      onOpenLibrary: vi.fn(),
+    });
+
+    const readout = screen.getByLabelText("Loop playback position");
+    expect(readout).toHaveClass("w-[144px]");
+
+    const libraryBtn = screen.getByRole("button", { name: /Library/i });
+    expect(libraryBtn).toHaveAttribute("data-library-degraded", "true");
+    expect(libraryBtn).toHaveAttribute("title", "Saved library unavailable — click to retry");
+
+    const exportBtn = screen.getByRole("button", { name: /Export Full MIDI/i });
+    expect(exportBtn).toBeDisabled();
+    expect(exportBtn).toHaveAttribute("aria-busy", "true");
+    expect(exportBtn.querySelector("svg")).toHaveClass("animate-spin");
+
+    rerender(
+      <Toolbar
+        {...props}
+        isLoadingAudio
+        libraryLoadFailed={false}
+        isExportingFullMidi={false}
+        onOpenLibrary={props.onOpenLibrary}
+      />,
+    );
+    expect(screen.getByLabelText("Loop playback position")).toHaveClass("w-[144px]");
+    expect(screen.getByRole("button", { name: /Library/i })).not.toHaveAttribute(
+      "data-library-degraded",
+    );
+    expect(screen.getByRole("button", { name: /Export Full MIDI/i })).toBeEnabled();
+  });
+
   it("renders accessible global Undo and Redo buttons whose disabled states reflect canUndo and canRedo", () => {
     const onUndo = vi.fn();
     const onRedo = vi.fn();

@@ -77,6 +77,7 @@ export function useArrangementsLibrary({
   const [isSavingArrangement, setIsSavingArrangement] = useState(false);
   const [arrangementBusy, setArrangementBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [libraryLoadFailed, setLibraryLoadFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -84,10 +85,13 @@ export function useArrangementsLibrary({
       .then((items) => {
         if (active) {
           setArrangements(items);
+          setLibraryLoadFailed(false);
         }
       })
       .catch(() => {
-        // Soft-fail on startup; user sees errors if they open Library or save.
+        if (active) {
+          setLibraryLoadFailed(true);
+        }
       });
     return () => {
       active = false;
@@ -162,16 +166,25 @@ export function useArrangementsLibrary({
     upsertArrangementSummary,
   ]);
 
+  const handleRetryLibrary = useCallback(() => {
+    setDialogError(null);
+    void listArrangements()
+      .then((items) => {
+        setArrangements(items);
+        setLibraryLoadFailed(false);
+      })
+      .catch((err: unknown) => {
+        setLibraryLoadFailed(true);
+        setDialogError(getErrorMessage(err, "Failed to load saved library."));
+      });
+  }, []);
+
   const handleOpenLibrary = useCallback(() => {
     setDialogError(null);
     setSaveDefaultName(activeArrangementName || computeDefaultArrangementName());
     setDialogMode("library");
-    void listArrangements()
-      .then((items) => setArrangements(items))
-      .catch((err: unknown) => {
-        setDialogError(getErrorMessage(err, "Failed to load saved library."));
-      });
-  }, [activeArrangementName, computeDefaultArrangementName]);
+    handleRetryLibrary();
+  }, [activeArrangementName, computeDefaultArrangementName, handleRetryLibrary]);
 
   const handleSaveNewArrangement = useCallback(
     async (name: string): Promise<boolean> => {
@@ -293,8 +306,10 @@ export function useArrangementsLibrary({
     isSavingArrangement,
     arrangementBusy,
     dialogError,
+    libraryLoadFailed,
     handleToolbarSave,
     handleOpenLibrary,
+    handleRetryLibrary,
     handleSaveNewArrangement,
     handleLoadArrangement,
     handleRenameArrangement,

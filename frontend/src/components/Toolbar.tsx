@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ChevronDown,
   Circle,
   Download,
@@ -6,6 +7,7 @@ import {
   FolderOpen,
   HelpCircle,
   Keyboard,
+  Loader2,
   Lock,
   MoreVertical,
   Play,
@@ -62,6 +64,8 @@ export interface ToolbarProps {
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
+  libraryLoadFailed?: boolean;
+  isExportingFullMidi?: boolean;
   isRecordArmed?: boolean;
   isRecording?: boolean;
   musicalTypingEnabled?: boolean;
@@ -205,9 +209,11 @@ function PlaybackBeatDisplay({
 
   return (
     <output
-      className="mc-mono inline-flex min-h-[1.625rem] min-w-[4.625rem] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 py-0.5 text-xs font-semibold leading-none text-[var(--mc-green)]"
+      className="mc-mono inline-flex min-h-[1.625rem] w-[144px] shrink-0 items-center justify-center whitespace-nowrap rounded-[4px] border border-[#222327] bg-[#08090a] px-2 py-0.5 text-xs font-semibold leading-none tabular-nums text-[var(--mc-green)]"
       aria-label="Loop playback position"
       aria-live="off"
+      aria-busy={isLoadingAudio || undefined}
+      title={isLoadingAudio ? "Loading audio samples" : undefined}
     >
       {isLoadingAudio ? "Loading audio..." : formatBarBeat(beatIndex, displayBeats)}
     </output>
@@ -236,6 +242,8 @@ export function Toolbar({
   isDirty = false,
   savedCount = 0,
   isSaving = false,
+  libraryLoadFailed = false,
+  isExportingFullMidi = false,
   isRecordArmed = false,
   isRecording = false,
   musicalTypingEnabled = false,
@@ -535,19 +543,38 @@ export function Toolbar({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="inline-flex min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#323238] bg-[#1d1d22] px-2.5 py-1 text-[0.6875rem] font-medium text-[#d4d4d8] transition hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
+              data-library-degraded={libraryLoadFailed ? "true" : undefined}
+              title={
+                libraryLoadFailed
+                  ? "Saved library unavailable — click to retry"
+                  : "Open saved arrangements library"
+              }
+              className={`inline-flex min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border px-2.5 py-1 text-[0.6875rem] font-medium transition ${
+                libraryLoadFailed
+                  ? "border-amber-500/55 bg-amber-500/10 text-amber-200 hover:border-amber-400 hover:bg-amber-500/20"
+                  : "border-[#323238] bg-[#1d1d22] text-[#d4d4d8] hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
+              }`}
             >
-              <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+              {libraryLoadFailed ? (
+                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-400" aria-hidden="true" />
+              ) : (
+                <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+              )}
               {savedCount > 0 ? `Library (${savedCount})` : "Library"}
             </button>
           )}
           <button
             type="button"
-            disabled={!hasTracks}
+            disabled={!hasTracks || isExportingFullMidi}
+            aria-busy={isExportingFullMidi || undefined}
             onClick={onExportFullMidi}
             className="hidden min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 py-1 text-[0.6875rem] font-semibold text-[#ececef] transition hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40 xl:inline-flex"
           >
-            <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+            {isExportingFullMidi ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
             Export Full MIDI
           </button>
           <button

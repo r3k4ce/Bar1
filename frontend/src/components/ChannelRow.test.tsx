@@ -431,6 +431,22 @@ describe("ChannelRow", () => {
     expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
   });
 
+  it("renders Cancel button in busy overlay and pending spinner on single-track MIDI export", () => {
+    const onCancelBusy = vi.fn();
+    const props = makeProps({ isBusy: true, onCancelBusy, isExportingMidi: true });
+    render(<ChannelRow {...props} />);
+
+    const cancelBtn = screen.getByRole("button", { name: "Cancel Warm Rhodes" });
+    fireEvent.click(cancelBtn);
+    expect(onCancelBusy).toHaveBeenCalledWith("track-1");
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const downloadBtn = screen.getByRole("button", { name: "Download MIDI for Warm Rhodes" });
+    expect(downloadBtn).toBeDisabled();
+    expect(downloadBtn).toHaveAttribute("aria-busy", "true");
+    expect(downloadBtn.querySelector("svg")).toHaveClass("animate-spin");
+  });
+
   it("supports stacked metadata layout, hover pencil rename, and Edit Notes cues", () => {
     const onRename = vi.fn();
     const onEditNotes = vi.fn();

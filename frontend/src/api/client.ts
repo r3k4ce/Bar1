@@ -26,6 +26,9 @@ import type {
   TransformChordsResponse,
 } from "../types/music";
 
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+export const AI_REQUEST_TIMEOUT_MS = 90_000;
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -33,6 +36,13 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
     this.status = status;
+  }
+}
+
+export class RequestTimeoutError extends Error {
+  constructor(message = "The request timed out. Please try again.") {
+    super(message);
+    this.name = "RequestTimeoutError";
   }
 }
 
@@ -48,16 +58,62 @@ async function parseErrorDetail(response: Response): Promise<string> {
   return `Request failed with status ${response.status}`;
 }
 
-async function requestResponse(url: string, init?: RequestInit): Promise<Response> {
-  const response = init !== undefined ? await fetch(url, init) : await fetch(url);
-  if (!response.ok) {
-    throw new ApiError(await parseErrorDetail(response), response.status);
+async function requestResponse(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init?.signal ?? undefined;
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
   }
-  return response;
+
+  const timer =
+    timeoutMs > 0 && Number.isFinite(timeoutMs)
+      ? globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    if (!response.ok) {
+      throw new ApiError(await parseErrorDetail(response), response.status);
+    }
+    return response;
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new RequestTimeoutError();
+    }
+    throw err;
+  } finally {
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+    }
+    if (callerSignal) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await requestResponse(url, init);
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const response = await requestResponse(url, init, timeoutMs);
   return (await response.json()) as T;
 }
 
@@ -66,17 +122,27 @@ function requestJsonWithBody<T>(
   method: "POST" | "PUT" | "PATCH",
   body: unknown,
   signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  return requestJson<T>(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
-  });
+  return requestJson<T>(
+    url,
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
+    },
+    timeoutMs,
+  );
 }
 
-function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  return requestJsonWithBody<T>(url, "POST", body, signal);
+function postJson<T>(
+  url: string,
+  body: unknown,
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  return requestJsonWithBody<T>(url, "POST", body, signal, timeoutMs);
 }
 
 async function downloadBlobPost(
@@ -117,37 +183,61 @@ export function fetchConfig(): Promise<AppConfig> {
   return requestJson<AppConfig>("/api/config");
 }
 
-export function generateTrack(params: {
-  settings: LoopSettings;
-  prompt: string;
-  instrument_id: string | null;
-  existing_tracks: TrackData[];
-  model?: string | null;
-  reference_id?: string | null;
-}): Promise<TrackGenerationResponse> {
-  return postJson<TrackGenerationResponse>("/api/tracks/generate", params);
+export function generateTrack(
+  params: {
+    settings: LoopSettings;
+    prompt: string;
+    instrument_id: string | null;
+    existing_tracks: TrackData[];
+    model?: string | null;
+    reference_id?: string | null;
+  },
+  signal?: AbortSignal,
+): Promise<TrackGenerationResponse> {
+  return postJson<TrackGenerationResponse>(
+    "/api/tracks/generate",
+    params,
+    signal,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
-export function refineTrack(params: {
-  settings: LoopSettings;
-  target_track: TrackData;
-  refinement_prompt: string;
-  other_tracks: TrackData[];
-  instrument_id?: string | null;
-  model?: string | null;
-  reference_id?: string | null;
-}): Promise<TrackGenerationResponse> {
-  return postJson<TrackGenerationResponse>("/api/tracks/refine", params);
+export function refineTrack(
+  params: {
+    settings: LoopSettings;
+    target_track: TrackData;
+    refinement_prompt: string;
+    other_tracks: TrackData[];
+    instrument_id?: string | null;
+    model?: string | null;
+    reference_id?: string | null;
+  },
+  signal?: AbortSignal,
+): Promise<TrackGenerationResponse> {
+  return postJson<TrackGenerationResponse>(
+    "/api/tracks/refine",
+    params,
+    signal,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
-export function extendTrack(params: {
-  settings: LoopSettings;
-  target_track: TrackData;
-  other_tracks: TrackData[];
-  model?: string | null;
-  reference_id?: string | null;
-}): Promise<TrackGenerationResponse> {
-  return postJson<TrackGenerationResponse>("/api/tracks/extend", params);
+export function extendTrack(
+  params: {
+    settings: LoopSettings;
+    target_track: TrackData;
+    other_tracks: TrackData[];
+    model?: string | null;
+    reference_id?: string | null;
+  },
+  signal?: AbortSignal,
+): Promise<TrackGenerationResponse> {
+  return postJson<TrackGenerationResponse>(
+    "/api/tracks/extend",
+    params,
+    signal,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
 export function composeTrack(params: {
@@ -274,7 +364,12 @@ export async function assistChords(params: {
   model?: string | null;
   force_llm?: boolean;
 }): Promise<ChordAssistResponse> {
-  return postJson<ChordAssistResponse>("/api/chords/assist", params);
+  return postJson<ChordAssistResponse>(
+    "/api/chords/assist",
+    params,
+    undefined,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
 export async function detectChords(params: {
@@ -291,18 +386,31 @@ export async function resyncTracks(params: {
   model?: string | null;
   reference_id?: string | null;
 }): Promise<ResyncTracksResponse> {
-  return postJson<ResyncTracksResponse>("/api/tracks/resync", params);
+  return postJson<ResyncTracksResponse>(
+    "/api/tracks/resync",
+    params,
+    undefined,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
-export async function regenerateUnlockedTracks(params: {
-  settings: LoopSettings;
-  tracks: TrackData[];
-  target_track_ids?: string[] | null;
-  variation?: number;
-  model?: string | null;
-  reference_id?: string | null;
-}): Promise<RegenerateUnlockedResponse> {
-  return postJson<RegenerateUnlockedResponse>("/api/tracks/regenerate-unlocked", params);
+export async function regenerateUnlockedTracks(
+  params: {
+    settings: LoopSettings;
+    tracks: TrackData[];
+    target_track_ids?: string[] | null;
+    variation?: number;
+    model?: string | null;
+    reference_id?: string | null;
+  },
+  signal?: AbortSignal,
+): Promise<RegenerateUnlockedResponse> {
+  return postJson<RegenerateUnlockedResponse>(
+    "/api/tracks/regenerate-unlocked",
+    params,
+    signal,
+    AI_REQUEST_TIMEOUT_MS,
+  );
 }
 
 export function suggestIdeas(

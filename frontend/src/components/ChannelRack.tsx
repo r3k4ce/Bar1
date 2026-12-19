@@ -54,6 +54,7 @@ export interface ChannelRackProps {
   refiningTrackIds: ReadonlySet<string>;
   regeneratingTrackIds?: ReadonlySet<string>;
   extendingTrackIds?: ReadonlySet<string>;
+  exportingTrackIds?: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat?: number;
   playheadStore?: PlayheadStore;
@@ -115,6 +116,8 @@ export interface ChannelRackProps {
   onToggleAllTracksBarLock?: (barIndex: number) => void;
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
+  onCancelTrackOperation?: (trackId: string) => void;
+  onCancelRegenerateUnlocked?: () => void;
   genres?: GenreOption[];
   isGeneratingStarter?: boolean;
   isComposingInstant?: boolean;
@@ -198,6 +201,7 @@ export function ChannelRack({
   refiningTrackIds,
   regeneratingTrackIds,
   extendingTrackIds,
+  exportingTrackIds,
   isPlaying,
   currentBeat,
   playheadStore,
@@ -259,6 +263,8 @@ export function ChannelRack({
   onToggleAllTracksBarLock,
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
+  onCancelTrackOperation,
+  onCancelRegenerateUnlocked,
   genres = EMPTY_GENRES,
   isGeneratingStarter = false,
   isComposingInstant = false,
@@ -850,6 +856,17 @@ export function ChannelRack({
                   )}
                   Regen Unlocked
                 </button>
+                {isRegeneratingUnlocked && onCancelRegenerateUnlocked && (
+                  <button
+                    type="button"
+                    aria-label="Cancel regenerating unlocked bars"
+                    onClick={onCancelRegenerateUnlocked}
+                    className={CAPTION_BUTTON_CLASS}
+                  >
+                    <X className="h-2.5 w-2.5" aria-hidden="true" />
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!hasAnyLockedLayerBar || isRegeneratingUnlocked}
@@ -881,6 +898,7 @@ export function ChannelRack({
                 canUndo={Boolean(undoByTrackId[track.id])}
                 isBusy={isBusy}
                 busyMode={busyMode}
+                isExportingMidi={exportingTrackIds?.has(track.id) ?? false}
                 isSelected={selectedTrackId === track.id}
                 isEditingNotes={editingTrackId === track.id}
                 isPlaying={isPlaying}
@@ -901,6 +919,7 @@ export function ChannelRack({
                 onRename={onRenameTrack}
                 onDuplicate={onDuplicateTrack}
                 onToggleBarLock={onToggleTrackBarLock}
+                onCancelBusy={onCancelTrackOperation}
               />
             );
           })}
