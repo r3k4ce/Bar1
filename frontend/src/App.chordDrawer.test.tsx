@@ -618,7 +618,7 @@ describe("App chord drawer and resync", () => {
     // New Loop clears all chord UI state.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(screen.queryByText("Reset Test Title")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /chord alternatives/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Track re-sync banner" })).not.toBeInTheDocument();

@@ -135,7 +135,7 @@ describe("App starter groove and bar locking", () => {
     const stopsBeforeDelete = engineMocks.stop.mock.calls.length;
 
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(engineMocks.stop).toHaveBeenCalledTimes(stopsBeforeDelete);
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
   });
@@ -480,5 +480,58 @@ describe("App starter groove and bar locking", () => {
       key_mode: "minor",
     });
     randSpy.mockRestore();
+  });
+
+  it("renders Starter Hub and Local Mode ComposerDock without amber banner when api_key_configured is false", async () => {
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: false,
+    });
+    const genSpy = vi.spyOn(client, "generateTrack");
+    const refineSpy = vi.spyOn(client, "refineTrack");
+    const starterSpy = vi.spyOn(client, "generateStarterGroove").mockResolvedValue({
+      genre_id: "lofi_neosoul",
+      chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+      tracks: [
+        { ...GENERATED_TRACK, id: "starter-chords", name: "Lo-Fi Rhodes", is_starter: true },
+        { ...SECOND_TRACK, id: "starter-bass", name: "Lo-Fi Bass", is_starter: true },
+      ],
+      drum_variation: "A",
+      starter_label: "Lo-Fi / Neo-Soul",
+      usage: DEFAULT_USAGE,
+    });
+
+    render(<App />);
+
+    // Wait for Local Mode ComposerDock; no permanent .env / uvicorn banner in viewport
+    expect(await screen.findByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByText(/\.env\.example/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/uvicorn/i)).not.toBeInTheDocument();
+
+    // AI Setup disclosure reveals setup instructions on demand
+    fireEvent.click(screen.getByRole("button", { name: /Local Mode · AI Setup/i }));
+    expect(screen.getByRole("region", { name: "AI setup instructions" })).toHaveTextContent(
+      /OPENROUTER_API_KEY/i,
+    );
+
+    // AI prompt controls and quick idea chips are disabled and never send requests
+    expect(screen.getByRole("button", { name: "Generate Part" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeDisabled();
+    expect(genSpy).not.toHaveBeenCalled();
+
+    // Clicking a Starter Hub genre card loads chords, tracks, and hides the Starter Hub
+    const lofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    fireEvent.click(lofiCard);
+
+    expect(await screen.findByText("Lo-Fi Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("Lo-Fi Bass")).toBeInTheDocument();
+    expect(screen.queryByTestId("starter-hub")).not.toBeInTheDocument();
+    expect(starterSpy).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Am9");
+
+    // Selecting a track in Local Mode keeps Refine disabled so no 503 request can fire
+    fireEvent.click(rowFor("Lo-Fi Rhodes"));
+    expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
+    expect(refineSpy).not.toHaveBeenCalled();
   });
 });

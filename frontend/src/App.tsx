@@ -457,6 +457,11 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      genres={config.genres}
+      isGeneratingStarter={trackOps.isGeneratingStarter}
+      isComposingInstant={trackOps.isComposingInstant}
+      onSelectGenre={trackOps.handleSelectGenre}
+      onComposeInstant={trackOps.handleComposeInstant}
     />
   );
 
@@ -522,18 +527,6 @@ export default function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
-      {configLoaded && !config.api_key_configured && (
-        <div
-          role="status"
-          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[0.625rem] leading-tight text-amber-200"
-        >
-          <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your key,
-          and restart uvicorn.
-        </div>
-      )}
-
       {hasAlert && (
         <div
           role="alert"
@@ -579,7 +572,7 @@ export default function App() {
               trackOps.handleClearSelection();
             }
           }}
-          className="min-h-[16rem] flex-1 p-1.5 outline-none md:overflow-y-auto"
+          className="flex min-h-[16rem] flex-1 flex-col p-1.5 outline-none md:overflow-y-auto"
         >
           {channelRackNode}
         </main>
@@ -648,6 +641,7 @@ export default function App() {
         isComposingInstant={trackOps.isComposingInstant}
         isUploadingRef={trackOps.isUploadingRef}
         isRefiningSelected={trackOps.isRefiningSelected}
+        apiKeyConfigured={configLoaded && config.api_key_configured}
         ideas={trackOps.quickIdeas}
         isSuggestingIdeas={trackOps.isSuggestingIdeas}
         onRefreshIdeas={trackOps.handleRefreshIdeas}

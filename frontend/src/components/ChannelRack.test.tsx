@@ -87,14 +87,160 @@ describe("ChannelRack", () => {
     expect(screen.getByLabelText("Bar 3")).toHaveValue("");
   });
 
-  it("shows a ghost row when empty", () => {
-    render(<ChannelRack {...makeProps({ tracks: [], chords: [] })} />);
+  it("shows the Starter Hub with up to 6 featured genre cards and instant layer buttons when empty", () => {
+    const onSelectGenre = vi.fn();
+    const onComposeInstant = vi.fn();
+    const eightGenres = [
+      {
+        id: "bossa_nova",
+        label: "Bossa Nova",
+        description: "Bossa",
+        bpm_range: [110, 140] as [number, number],
+        default_bpm: 124,
+        recommended_modes: ["major" as const],
+        default_swing: 0.1,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96] as [number, number],
+        default_bpm: 84,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.35,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.018,
+      },
+      {
+        id: "deep_house",
+        label: "Deep House",
+        description: "House",
+        bpm_range: [118, 126] as [number, number],
+        default_bpm: 122,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.2,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "synthwave",
+        label: "Synthwave / Retrowave",
+        description: "Retro",
+        bpm_range: [96, 120] as [number, number],
+        default_bpm: 108,
+        recommended_modes: ["minor" as const],
+        default_swing: 0,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.008,
+      },
+      {
+        id: "jazz_swing",
+        label: "Jazz / Swing",
+        description: "Swing",
+        bpm_range: [105, 165] as [number, number],
+        default_bpm: 130,
+        recommended_modes: ["major" as const],
+        default_swing: 0.85,
+        default_swing_grid: "8th" as const,
+        default_humanize: 0.015,
+      },
+      {
+        id: "funk",
+        label: "Funk",
+        description: "Funk",
+        bpm_range: [98, 120] as [number, number],
+        default_bpm: 108,
+        recommended_modes: ["dorian" as const],
+        default_swing: 0.25,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.012,
+      },
+      {
+        id: "trap_dark_rnb",
+        label: "Trap / Dark R&B",
+        description: "Trap",
+        bpm_range: [120, 155] as [number, number],
+        default_bpm: 140,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.1,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "classic_trance",
+        label: "Classic Trance (Dutch)",
+        description: "Trance",
+        bpm_range: [134, 142] as [number, number],
+        default_bpm: 138,
+        recommended_modes: ["minor" as const],
+        default_swing: 0,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.005,
+      },
+    ];
 
-    expect(screen.getByTestId("ghost-row")).toHaveTextContent(
-      "Rack is empty — describe your first part in the composer below",
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [],
+          chords: [],
+          genres: eightGenres,
+          onSelectGenre,
+          onComposeInstant,
+        })}
+      />,
     );
+
+    const hub = screen.getByTestId("starter-hub");
+    expect(hub).toHaveTextContent("Start a groove — no API key needed");
+    expect(screen.queryByTestId("ghost-row")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Select Warm Rhodes")).not.toBeInTheDocument();
     expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+
+    // Displays up to 6 featured genre starter cards with label and default BPM
+    const lofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    expect(lofiCard).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deep House · 122 BPM" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Synthwave / Retrowave · 108 BPM" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Jazz / Swing · 130 BPM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Funk · 108 BPM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Trap / Dark R&B · 140 BPM" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Classic Trance (Dutch) · 138 BPM" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(lofiCard);
+    expect(onSelectGenre).toHaveBeenCalledWith("lofi_neosoul");
+
+    // One-click Instant Layer buttons invoke onComposeInstant(role, null)
+    fireEvent.click(screen.getByRole("button", { name: "Chords" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pad" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "Arp" }));
+    expect(onComposeInstant).toHaveBeenCalledWith("chords", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("pad", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("bass", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("arp", null);
+
+    // Disables starter cards and instant buttons while generating
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [],
+          chords: [],
+          genres: eightGenres,
+          isGeneratingStarter: true,
+          onSelectGenre,
+          onComposeInstant,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
   });
 
   it("renders one row per track with instrument labels", () => {

@@ -93,6 +93,7 @@ describe("App studio UI", () => {
     });
 
     render(<App />);
+    await screen.findByText("AI — ADD LAYER");
     const select = (await screen.findByLabelText("Reference .mid")) as HTMLSelectElement;
     await waitFor(() => {
       expect(select.querySelector('optgroup[label="Classic Trance (Dutch)"]')).toBeInTheDocument();
@@ -117,6 +118,7 @@ describe("App studio UI", () => {
     generate(offGridTrack);
     generate(SECOND_TRACK);
     render(<App />);
+    await screen.findByText("AI — ADD LAYER");
 
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
@@ -201,7 +203,7 @@ describe("App studio UI", () => {
       fireEvent.click(clearBtn);
     }
     expect(screen.queryByRole("region", { name: "Piano Roll for Finger Bass" })).not.toBeInTheDocument();
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
   });
 
   it("preserves Add Layer prompt on error, supports undoable delete toast, inline edit/duplicate, and D/M/S/Esc shortcuts", async () => {
