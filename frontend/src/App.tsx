@@ -2,6 +2,7 @@ import { AlertCircle, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fetchConfig } from "./api/client";
 import { getMasterBars } from "./audio/scheduler";
+import type { NoteClipboard } from "./music/pianoRollOps";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
@@ -66,6 +67,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [noteClipboard, setNoteClipboard] = useState<NoteClipboard | null>(null);
   const { toast, showToast, dismissToast } = useToast();
 
   useEffect(() => {
@@ -200,6 +202,7 @@ export default function App() {
       chordStudio.stopChordPreview();
       transport.handleStop();
       setErrorMessage(null);
+      setNoteClipboard(null);
       chordStudio.resetChordUiState({ resetSpice: true });
     },
     [chordStudio, trackOps, transport],
@@ -477,6 +480,8 @@ export default function App() {
               playheadStore={transport.playheadStore}
               isExpanded={trackOps.pianoRollExpanded}
               isDialogOpen={arrangementsLib.dialogMode !== "closed" || shortcuts.shortcutsOpen}
+              clipboard={noteClipboard}
+              onCopyClipboard={setNoteClipboard}
               onCommitNotes={store.updateTrackNotesWithUndo}
               onUndo={trackOps.handleUndoTrack}
               onPreviewNote={transport.handlePreviewNote}
