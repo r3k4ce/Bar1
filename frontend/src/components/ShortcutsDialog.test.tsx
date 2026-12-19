@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SHORTCUT_PREFERENCES_STORAGE_KEY } from "../state/shortcutPreferences";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 
 describe("ShortcutsDialog", () => {
@@ -21,7 +22,16 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByText("Studio")).toBeInTheDocument();
     expect(screen.getByText("Piano Roll")).toBeInTheDocument();
     expect(screen.getByText("Play / Stop")).toBeInTheDocument();
+    expect(screen.getByText("Toggle musical typing")).toBeInTheDocument();
+    expect(screen.getByText("Shift typing octave down / up")).toBeInTheDocument();
     expect(screen.getByText("Duplicate selected")).toBeInTheDocument();
+    expect(screen.getAllByText("Ctrl/Cmd + Z")).toHaveLength(2);
+    expect(screen.getAllByText("Ctrl/Cmd + Shift + Z / Ctrl + Y")).toHaveLength(2);
+    expect(screen.getAllByText("Undo")).toHaveLength(2);
+    expect(screen.getAllByText("Redo")).toHaveLength(2);
+    expect(screen.getByText("Select / toggle note")).toBeInTheDocument();
+    expect(screen.getByText("Step note focus")).toBeInTheDocument();
+    expect(screen.getByText("Resize duration (Alt fine)")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -35,5 +45,79 @@ describe("ShortcutsDialog", () => {
 
     rerender(<ShortcutsDialog open={false} onClose={onClose} />);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles single-character shortcuts off and persists across remounts", () => {
+    const onClose = vi.fn();
+    const { unmount } = render(<ShortcutsDialog open={true} onClose={onClose} />);
+
+    const toggle = screen.getByRole("switch", { name: "Single-character shortcuts" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "Reset defaults" })).toBeDisabled();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Reset defaults" })).toBeEnabled();
+
+    const drumsRow = screen.getByText("Toggle drums").closest("li")!;
+    expect(within(drumsRow).getByText("Off")).toBeInTheDocument();
+
+    unmount();
+
+    // Remounting reads persisted preference from localStorage
+    render(<ShortcutsDialog open={true} onClose={onClose} />);
+    expect(
+      screen.getByRole("switch", { name: "Single-character shortcuts" }),
+    ).toHaveAttribute("aria-checked", "false");
+    expect(
+      within(screen.getByText("Quantize").closest("li")!).getByText("Off"),
+    ).toBeInTheDocument();
+  });
+
+  it("remaps character shortcuts with modifiers, rejects bare keys, warns on reserved combos, and resets", () => {
+    const onClose = vi.fn();
+    render(<ShortcutsDialog open={true} onClose={onClose} />);
+
+    // Start remapping Toggle drums
+    fireEvent.click(screen.getByRole("button", { name: "Remap Toggle drums" }));
+    expect(screen.getByText("Press modifier + key…")).toBeInTheDocument();
+
+    // Bare key is rejected
+    fireEvent.keyDown(window, { key: "k" });
+    expect(screen.getByRole("alert")).toHaveTextContent(/Ctrl, Alt, or Cmd\/Meta/i);
+    expect(screen.getByText("Press modifier + key…")).toBeInTheDocument();
+
+    // Escape cancels capture without closing modal
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByText("Press modifier + key…")).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Remap Toggle drums to Alt + D
+    fireEvent.click(screen.getByRole("button", { name: "Remap Toggle drums" }));
+    fireEvent.keyDown(window, { key: "d", altKey: true });
+    const drumsRow = screen.getByText("Toggle drums").closest("li")!;
+    expect(within(drumsRow).getByText("Alt + D")).toBeInTheDocument();
+
+    // Remap Quantize to Cmd + Q -> warns on reserved browser combo
+    fireEvent.click(screen.getByRole("button", { name: "Remap Quantize" }));
+    fireEvent.keyDown(window, { key: "q", metaKey: true });
+    expect(screen.getByRole("status")).toHaveTextContent(/Cmd \+ Q/i);
+    expect(within(screen.getByText("Quantize").closest("li")!).getByText("Cmd + Q")).toBeInTheDocument();
+
+    // Reset defaults restores D and Q
+    fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
+    expect(within(screen.getByText("Toggle drums").closest("li")!).getByText("D")).toBeInTheDocument();
+    expect(within(screen.getByText("Quantize").closest("li")!).getByText("Q")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reset defaults" })).toBeDisabled();
+  });
+
+  it("falls back safely to default shortcuts when localStorage contains corrupt data", () => {
+    window.localStorage.setItem(SHORTCUT_PREFERENCES_STORAGE_KEY, "{not-json");
+    render(<ShortcutsDialog open={true} onClose={vi.fn()} />);
+
+    expect(
+      screen.getByRole("switch", { name: "Single-character shortcuts" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(within(screen.getByText("Toggle drums").closest("li")!).getByText("D")).toBeInTheDocument();
   });
 });

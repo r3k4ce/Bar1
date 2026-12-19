@@ -1,6 +1,9 @@
 import { Loader2, Play, X } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useFocusTrapAndReturn } from "../state/useFocusTrapAndReturn";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type { ChordAlternative, ChordAlternativeCategory } from "../types/music";
+import { IconButton } from "./IconButton";
 
 export interface ChordBarAlternativesProps {
   barIndex: number;
@@ -8,6 +11,7 @@ export interface ChordBarAlternativesProps {
   nextSymbol?: string | null;
   alternatives: ChordAlternative[];
   isLoading: boolean;
+  getReturnFocusElement?: () => HTMLElement | null;
   onPreviewChord(symbol: string): void;
   onSelectAlternative(symbol: string): void;
   onClose(): void;
@@ -41,11 +45,16 @@ export function ChordBarAlternatives({
   nextSymbol,
   alternatives,
   isLoading,
+  getReturnFocusElement,
   onPreviewChord,
   onSelectAlternative,
   onClose,
 }: ChordBarAlternativesProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const barNumber = barIndex + 1;
+
+  useFocusTrapAndReturn(dialogRef, { getReturnFocusElement });
+  useAnnounceOnChange(isLoading, `Finding alternatives for Bar ${barNumber}…`);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -67,13 +76,13 @@ export function ChordBarAlternatives({
     };
   }, [onClose]);
 
-  const barNumber = barIndex + 1;
   const trimmedCurrent = currentSymbol.trim();
   const trimmedNext = nextSymbol?.trim() ?? "";
 
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-label={`Chord alternatives for Bar ${barNumber}`}
       className="z-30 w-[320px] max-w-[calc(100vw-16px)] overflow-hidden rounded-[4px] border border-[#3e3e44] bg-[var(--mc-panel)] text-[#e8e8e8] shadow-2xl"
@@ -95,29 +104,31 @@ export function ChordBarAlternatives({
             </span>
           )}
           {trimmedNext && (
-            <span className="mc-mono truncate text-[9px] text-[#a1a1aa]">
+            <span className="mc-mono truncate text-[9px] text-[var(--mc-text-on-caption)]">
               → {trimmedNext}
             </span>
           )}
         </div>
-        <button
-          type="button"
+        <IconButton
           aria-label="Close alternatives"
           onClick={onClose}
-          className="rounded-[2px] p-0.5 text-[#bdbdbd] transition hover:bg-[#3a3a40] hover:text-white"
+          className="rounded-[2px] text-[var(--mc-text-on-caption)] hover:bg-[#3a3a40] hover:text-white"
         >
           <X className="h-3 w-3" aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
 
       <div className="bg-[var(--mc-lane)] p-1.5">
         {isLoading ? (
-          <div className="flex items-center justify-center gap-1.5 py-4 text-[10.5px] text-[#a1a1aa]">
+          <div
+            role="status"
+            className="flex items-center justify-center gap-1.5 py-4 text-[10.5px] text-[#a1a1aa]"
+          >
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--mc-orange)]" aria-hidden="true" />
             <span>Finding alternatives…</span>
           </div>
         ) : alternatives.length === 0 ? (
-          <p className="py-3 text-center text-[10.5px] text-[#8b8b8b]">
+          <p className="py-3 text-center text-[10.5px] text-[var(--mc-text-muted)]">
             No alternatives available for this bar.
           </p>
         ) : (
@@ -129,22 +140,21 @@ export function ChordBarAlternatives({
                   key={`${alt.category}-${alt.symbol}`}
                   className="flex items-center gap-1 rounded-[2px] border border-[var(--mc-seam-2)] bg-[#1f1f22] transition hover:border-[#52525b]"
                 >
-                  <button
-                    type="button"
+                  <IconButton
                     aria-label={`Preview ${alt.symbol}`}
                     title={`Audition ${alt.symbol}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onPreviewChord(alt.symbol);
                     }}
-                    className="ml-1 inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[2px] border border-[#2f2f35] bg-[#2a2a2f] text-[#d4d4d8] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                    className="ml-1 rounded-[2px] border-[#2f2f35] bg-[#2a2a2f] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#2a2a2f] hover:text-[var(--mc-orange)]"
                   >
                     <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                  </button>
+                  </IconButton>
                   <button
                     type="button"
                     onClick={() => onSelectAlternative(alt.symbol)}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left"
+                    className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left"
                   >
                     <span className="mc-mono shrink-0 text-[10.5px] font-bold text-[#e8c47a]">
                       {alt.symbol}

@@ -147,6 +147,9 @@ uv run scripts/check.py
 
 # Auto-format & lint fixes
 uv run scripts/fix.py
+
+# Install pre-push git hook (runs scripts/check.py before push)
+uv --directory backend run --locked pre-commit install
 ```
 
 </details>

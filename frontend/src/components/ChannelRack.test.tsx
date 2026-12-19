@@ -161,7 +161,7 @@ describe("ChannelRack", () => {
     expect(screen.getByLabelText("Bar 5")).toHaveAttribute("placeholder", "Am9");
     expect(screen.getByLabelText("Bar 8")).toHaveAttribute("placeholder", "E7");
     expect(screen.getByRole("status", { name: "Extending Finger Bass" })).toBeInTheDocument();
-    expect(screen.getByLabelText("8-bar track")).toBeInTheDocument();
+    expect(screen.getByText("8-bar track")).toHaveClass("sr-only");
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
   });
 
@@ -363,7 +363,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const drawerToggle = screen.getByRole("button", { name: "Chord drawer" });
+    const drawerToggle = screen.getByRole("button", { name: "Chords drawer" });
     expect(drawerToggle).toHaveTextContent("Chords");
     expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /detect/i })).not.toBeInTheDocument();
@@ -403,7 +403,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Chord drawer" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Chords drawer" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -646,8 +646,14 @@ describe("ChannelRack", () => {
     const bar3 = screen.getByLabelText(/Bar 3/);
     const bar4 = screen.getByLabelText(/Bar 4/);
     expect(bar1).not.toHaveAttribute("aria-invalid");
+    expect(bar1).not.toHaveAttribute("aria-describedby");
     expect(bar2).toHaveAttribute("aria-invalid", "true");
+    expect(bar2).toHaveAttribute("aria-describedby", "chord-bar-2-error");
     expect(bar2).toHaveAttribute("title", 'Unrecognized chord symbol: "Hmaj7"');
+    const bar2Error = document.getElementById("chord-bar-2-error");
+    expect(bar2Error).toBeInTheDocument();
+    expect(bar2Error).toHaveTextContent('Bar 2: Unrecognized chord symbol “Hmaj7”');
+    expect(bar2Error?.parentElement).toHaveAttribute("aria-live", "polite");
     expect(bar3).not.toHaveAttribute("aria-invalid");
     expect(bar4).not.toHaveAttribute("aria-invalid");
 
@@ -731,7 +737,7 @@ describe("ChannelRack", () => {
     expect(onToggleAllTracksBarLock).toHaveBeenCalledWith(1);
 
     // Partial locks + unlocked bars -> Regen Unlocked & Unlock All enabled
-    const regenBtn = screen.getByRole("button", { name: "Regenerate unlocked bars" });
+    const regenBtn = screen.getByRole("button", { name: "Regen Unlocked bars" });
     const unlockAllBtn = screen.getByRole("button", { name: "Unlock all layer bars" });
     expect(regenBtn).toBeEnabled();
     expect(unlockAllBtn).toBeEnabled();
@@ -758,7 +764,7 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Unlock all layer bars" })).toBeDisabled();
 
     // All bars locked disables both Regen Unlocked and single-track Regenerate
@@ -774,7 +780,7 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toBeDisabled();
 
     // Missing API key disables Regen Unlocked when unlocked AI tracks exist, stays enabled for symbolic-only unlocked
@@ -791,6 +797,39 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
+  });
+
+  it("stacks CHORDS header below md, pads bar labels from icons, and reflows LAYER BARS below lg", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Abm9", "Db9", "Gb9", "Abm9"],
+          activeChordMeta: {
+            title: "Velvet Rhodes Pocket",
+            feeling: "Warm",
+            progressionId: "p1",
+            romanNumerals: ["i9", "IV9", "bVII9", "i9"],
+          },
+          onToggleAllTracksBarLock: vi.fn(),
+          onRegenerateUnlocked: vi.fn(),
+          onClearAllTrackBarLocks: vi.fn(),
+        })}
+      />,
+    );
+
+    const chordsHeader = screen.getByText("CHORDS").parentElement?.parentElement;
+    expect(chordsHeader).toHaveClass("w-full", "md:w-[9.375rem]");
+    expect(chordsHeader?.parentElement).toHaveClass("flex-col", "md:flex-row");
+
+    const bar1LabelRow = screen.getByText("Bar 1").parentElement;
+    expect(bar1LabelRow).toHaveClass("min-w-0", "truncate");
+    expect(bar1LabelRow?.parentElement).toHaveClass("justify-between", "overflow-hidden");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip).toHaveClass("flex-wrap", "lg:flex-nowrap");
+
+    const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all layers" });
+    expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
   });
 });

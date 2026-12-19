@@ -32,11 +32,11 @@ FRONTEND = ROOT / "frontend"
 
 
 def main() -> None:
-    run("uv", "run", "ruff", "check", ".", "--fix", cwd=BACKEND)
-    run("uv", "run", "ruff", "format", ".", cwd=BACKEND)
-    run("uv", "run", "ruff", "check", ".", cwd=BACKEND)
-    run("uv", "run", "pyright", cwd=BACKEND)
-    run("uv", "run", "pytest", cwd=BACKEND)
+    run("uv", "run", "--locked", "ruff", "check", ".", "../scripts", "--fix", cwd=BACKEND)
+    run("uv", "run", "--locked", "ruff", "format", ".", "../scripts", cwd=BACKEND)
+    run("uv", "run", "--locked", "ruff", "check", ".", "../scripts", cwd=BACKEND)
+    run("uv", "run", "--locked", "pyright", cwd=BACKEND)
+    run("uv", "run", "--locked", "pytest", cwd=BACKEND)
     run("npm", "run", "test", cwd=FRONTEND)
     run("npm", "run", "typecheck", cwd=FRONTEND)
     run("npm", "run", "lint", cwd=FRONTEND)
