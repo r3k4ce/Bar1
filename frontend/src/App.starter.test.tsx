@@ -43,7 +43,7 @@ describe("App starter groove and bar locking", () => {
     vi.restoreAllMocks();
   });
 
-  it("space toggles play while a channel row is focused", async () => {
+  it("does not intercept Space on the channel select button, and toggles play from non-interactive row areas", async () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
@@ -56,25 +56,37 @@ describe("App starter groove and bar locking", () => {
     const row = rowFor("Warm Rhodes");
     row.focus();
     expect(row).toHaveFocus();
+    expect(row.tagName).toBe("BUTTON");
 
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
     const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
 
-    // Space while the row is focused starts playback and must NOT select the row.
-    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    // Space on the focused native select button is not intercepted by global playback.
+    const buttonSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    row.dispatchEvent(buttonSpace);
+    expect(buttonSpace.defaultPrevented).toBe(false);
+    expect(engineMocks.start).not.toHaveBeenCalled();
+
+    // Space on a non-interactive container starts playback and must NOT select the row.
+    const rowContainer = row.closest("div")!;
+    fireEvent.keyDown(rowContainer, { key: " ", code: "Space" });
     await waitFor(() => expect(stopButton()).toBeEnabled());
     expect(engineMocks.start).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("AI — REFINE: Warm Rhodes")).not.toBeInTheDocument();
 
     // Space again stops playback; still no selection.
-    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    fireEvent.keyDown(rowContainer, { key: " ", code: "Space" });
     await waitFor(() => expect(playButton()).toBeEnabled());
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
 
-    // Native select button activates on Enter/click while focused.
-    expect(row.tagName).toBe("BUTTON");
+    // Native select button activates on click while focused.
     fireEvent.click(row);
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();

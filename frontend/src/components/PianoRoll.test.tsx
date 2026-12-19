@@ -1,6 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createPlayheadStore } from "../audio/playheadStore";
+import {
+  setCharacterShortcutOverride,
+  setSingleKeyShortcutsEnabled,
+} from "../state/shortcutPreferences";
 import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import { PianoRoll, type PianoRollProps } from "./PianoRoll";
@@ -499,6 +503,37 @@ describe("PianoRoll", () => {
 
     unmount();
     expect(() => playheadStore.setBeat(24)).not.toThrow();
+  });
+
+  it("respects shared shortcut preferences for Quantize and ignores bare Q on focused interactive controls", () => {
+    const onCommitNotes = vi.fn();
+    render(<PianoRoll {...makeProps({ onCommitNotes })} />);
+
+    // Focusing an interactive button blocks bare q
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    snapBtn.focus();
+    fireEvent.keyDown(snapBtn, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Turning off single-character shortcuts disables bare q
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    fireEvent.keyDown(window, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Remapping quantize to Alt + Q activates quantize even when single-character shortcuts are off
+    act(() => {
+      setCharacterShortcutOverride("quantize", {
+        key: "q",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    fireEvent.keyDown(window, { key: "q", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
   });
 
   it("supports keyboard note selection, contextual single-click nudge/transpose/duration buttons, and duration keyboard shortcuts", () => {
