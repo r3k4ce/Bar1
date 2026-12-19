@@ -142,7 +142,7 @@ const LABEL_CLASS =
   "text-[9px] font-medium uppercase tracking-[0.08em] text-[#8b8b8b]";
 
 const SELECT_CLASS =
-  "h-[24px] w-full appearance-none rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] pl-1.5 pr-5 text-[10px] leading-none text-[#d6d6d6] outline-none focus-visible:border-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-45";
+  "mc-focus-ring h-[24px] w-full appearance-none rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] pl-1.5 pr-5 text-[10px] leading-none text-[#d6d6d6] focus-visible:border-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-45";
 
 const PROMPT_CLASS =
   "h-[26px] w-full rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-2 text-[12px] text-[#e8e8e8] placeholder:text-[#6a6a6a] outline-none focus-visible:border-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-45";

@@ -1,5 +1,7 @@
 import { Loader2, Play, X } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useFocusTrapAndReturn } from "../state/useFocusTrapAndReturn";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type { ChordAlternative, ChordAlternativeCategory } from "../types/music";
 
 export interface ChordBarAlternativesProps {
@@ -8,6 +10,7 @@ export interface ChordBarAlternativesProps {
   nextSymbol?: string | null;
   alternatives: ChordAlternative[];
   isLoading: boolean;
+  getReturnFocusElement?: () => HTMLElement | null;
   onPreviewChord(symbol: string): void;
   onSelectAlternative(symbol: string): void;
   onClose(): void;
@@ -41,11 +44,16 @@ export function ChordBarAlternatives({
   nextSymbol,
   alternatives,
   isLoading,
+  getReturnFocusElement,
   onPreviewChord,
   onSelectAlternative,
   onClose,
 }: ChordBarAlternativesProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const barNumber = barIndex + 1;
+
+  useFocusTrapAndReturn(dialogRef, { getReturnFocusElement });
+  useAnnounceOnChange(isLoading, `Finding alternatives for Bar ${barNumber}…`);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -67,13 +75,13 @@ export function ChordBarAlternatives({
     };
   }, [onClose]);
 
-  const barNumber = barIndex + 1;
   const trimmedCurrent = currentSymbol.trim();
   const trimmedNext = nextSymbol?.trim() ?? "";
 
   return (
     <div
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-label={`Chord alternatives for Bar ${barNumber}`}
       className="z-30 w-[320px] max-w-[calc(100vw-16px)] overflow-hidden rounded-[4px] border border-[#3e3e44] bg-[var(--mc-panel)] text-[#e8e8e8] shadow-2xl"
@@ -112,7 +120,10 @@ export function ChordBarAlternatives({
 
       <div className="bg-[var(--mc-lane)] p-1.5">
         {isLoading ? (
-          <div className="flex items-center justify-center gap-1.5 py-4 text-[10.5px] text-[#a1a1aa]">
+          <div
+            role="status"
+            className="flex items-center justify-center gap-1.5 py-4 text-[10.5px] text-[#a1a1aa]"
+          >
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--mc-orange)]" aria-hidden="true" />
             <span>Finding alternatives…</span>
           </div>

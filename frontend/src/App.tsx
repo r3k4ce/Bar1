@@ -5,6 +5,7 @@ import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -66,7 +67,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { toast, showToast, dismissToast } = useToast();
+  const { toast, showToast, dismissToast, pauseToast, resumeToast } = useToast();
 
   useEffect(() => {
     let active = true;
@@ -374,7 +375,8 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
+    <LiveAnnouncerProvider>
+      <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -534,7 +536,13 @@ export default function App() {
         open={shortcuts.shortcutsOpen}
         onClose={() => shortcuts.setShortcutsOpen(false)}
       />
-      <ToastBar toast={toast} onDismiss={dismissToast} />
-    </div>
+      <ToastBar
+        toast={toast}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
+      </div>
+    </LiveAnnouncerProvider>
   );
 }

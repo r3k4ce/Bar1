@@ -35,6 +35,7 @@ import {
   transposeSelectedNotes,
 } from "../music/pianoRollOps";
 import { midiToPitch } from "../music/pitch";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import {
   FINE_NUDGE_BEATS,
   QUANTIZE_GRIDS,
@@ -741,6 +742,7 @@ export function PianoRoll({
   const quantizeLabel =
     selectedIndices.size > 0 ? `Quantize (${selectedIndices.size})` : "Quantize";
   const busyStatusLabel = getTrackBusyLabel(busyMode, track.name);
+  useAnnounceOnChange(isBusy, busyStatusLabel);
 
   const marqueeBounds = marquee
     ? {
@@ -776,7 +778,7 @@ export function PianoRoll({
                 aria-label="Edit track"
                 value={track.id}
                 onChange={(event) => onSelectEditTrack(event.target.value)}
-                className="mc-select h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none"
+                className="mc-select mc-focus-ring h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef]"
               >
                 {tracks.map((item) => {
                   const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
@@ -809,7 +811,7 @@ export function PianoRoll({
               aria-label="Quantize grid"
               value={grid}
               onChange={(event) => setGrid(event.target.value as QuantizeGrid)}
-              className="mc-select mc-mono h-[22px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none"
+              className="mc-select mc-focus-ring mc-mono h-[22px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7]"
             >
               {QUANTIZE_GRIDS.map((option) => (
                 <option key={option.id} value={option.id}>

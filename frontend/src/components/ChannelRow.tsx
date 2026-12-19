@@ -5,6 +5,7 @@ import { getLockedBarState } from "../music/barLocks";
 import { getTrackAccentColor } from "../music/pianoRollOps";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   InstrumentOption,
   LoopBars,
@@ -106,6 +107,8 @@ export const ChannelRow = memo(function ChannelRow({
   );
   const hasLockedBars = lockedBars.length > 0;
   const allBarsLocked = lockedBars.length >= track.bars;
+  const busyLabel = getTrackBusyLabel(busyMode, track.name);
+  useAnnounceOnChange(isBusy, busyLabel);
 
   const commitRename = () => {
     if (cancelRenameRef.current) {
@@ -262,7 +265,7 @@ export const ChannelRow = memo(function ChannelRow({
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="mc-focus-ring max-w-[78px] cursor-pointer truncate rounded-[2px] bg-transparent text-[9.5px] text-[#9a9a9a] transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -305,7 +308,7 @@ export const ChannelRow = memo(function ChannelRow({
         {isBusy && (
           <span
             role="status"
-            aria-label={getTrackBusyLabel(busyMode, track.name)}
+            aria-label={busyLabel}
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />

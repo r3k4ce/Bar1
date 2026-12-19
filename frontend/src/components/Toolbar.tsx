@@ -96,7 +96,7 @@ function SelectTrigger({
         value={value}
         title={title}
         onChange={(event) => onChange(event.target.value)}
-        className={`mc-select appearance-none cursor-pointer bg-transparent py-0 pl-2.5 pr-6 text-[11.5px] font-medium leading-none text-[#e4e4e7] outline-none ${selectClassName}`}
+        className={`mc-select mc-focus-ring appearance-none cursor-pointer bg-transparent py-0 pl-2.5 pr-6 text-[11.5px] font-medium leading-none text-[#e4e4e7] focus-visible:relative focus-visible:z-10 ${selectClassName}`}
       >
         {children}
       </select>
@@ -135,7 +135,7 @@ function ToolbarSelect({
           label={label}
           value={value}
           title={title}
-          selectClassName={`h-full ${selectClassName}`}
+          selectClassName={`h-full rounded-[5px] ${selectClassName}`}
           onChange={onChange}
         >
           {children}
@@ -468,7 +468,7 @@ export function Toolbar({
               name="key_root"
               label="Key"
               value={settings.key_root}
-              selectClassName="h-full min-w-[46px]"
+              selectClassName="h-full min-w-[46px] rounded-l-[5px]"
               onChange={(value) => onUpdateSettings({ key_root: value })}
             >
               {keyRoots.map((root) => (
@@ -486,7 +486,7 @@ export function Toolbar({
               name="key_mode"
               label="Scale mode"
               value={settings.key_mode}
-              selectClassName="h-full min-w-[84px]"
+              selectClassName={`h-full min-w-[84px] ${onToggleKeyLock ? "rounded-[2px]" : "rounded-r-[5px]"}`}
               onChange={(value) => onUpdateSettings({ key_mode: value as KeyMode })}
             >
               {keyModes.map((mode) => (
