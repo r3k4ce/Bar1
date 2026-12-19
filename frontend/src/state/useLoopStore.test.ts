@@ -956,4 +956,412 @@ describe("useLoopStore", () => {
     expect(result.current.tracks).toHaveLength(2);
     expect(result.current.duplicateTrack).toBe(initialActions.duplicateTrack);
   });
+
+  it("supports global undo and redo across chords, settings, drums, octave shifts, renames, instrument swaps, bar locks, and deletes", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const rhodes = makeTrack("t1", "Rhodes");
+
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(false);
+
+    // 1. Add track
+    act(() => {
+      result.current.addTrack(rhodes);
+    });
+    // 2. Settings BPM + key
+    act(() => {
+      result.current.updateSettings({ bpm: 128, key_root: "D" });
+    });
+    // 3. Chord bar edit
+    act(() => {
+      result.current.updateChordBar(0, "Dm9");
+    });
+    // 4. Drum settings
+    act(() => {
+      result.current.setDrumsEnabled(true);
+    });
+    act(() => {
+      result.current.setDrumVariation("B");
+    });
+    // 5. Track octave shift
+    act(() => {
+      result.current.shiftTrackOctave("t1", 1);
+    });
+    // 6. Instrument swap
+    act(() => {
+      result.current.setTrackInstrument("t1", "electric_bass_finger");
+    });
+    // 7. Rename track
+    act(() => {
+      result.current.renameTrack("t1", "Deep Keys");
+    });
+    // 8. Bar lock
+    act(() => {
+      result.current.toggleTrackBarLock("t1", 1);
+    });
+    // 9. Delete track
+    act(() => {
+      result.current.deleteTrack("t1");
+    });
+
+    expect(result.current.tracks).toHaveLength(0);
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(false);
+
+    // Undo delete -> restores track with all prior edits intact
+    act(() => result.current.undo());
+    expect(result.current.tracks).toHaveLength(1);
+    expect(result.current.tracks[0]?.name).toBe("Deep Keys");
+    expect(result.current.tracks[0]?.locked_bars).toEqual([1]);
+    expect(result.current.canRedo).toBe(true);
+
+    // Undo bar lock
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.locked_bars).toBeUndefined();
+
+    // Undo rename
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.name).toBe("Rhodes");
+
+    // Undo instrument swap
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.instrument_id).toBe("electric_piano_1");
+
+    // Undo octave shift
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(57);
+
+    // Undo drum variation & drums enabled
+    act(() => result.current.undo());
+    expect(result.current.drumVariation).toBe("A");
+    act(() => result.current.undo());
+    expect(result.current.drumsEnabled).toBe(false);
+
+    // Undo chord bar
+    act(() => result.current.undo());
+    expect(result.current.settings.chords).toEqual([]);
+
+    // Undo BPM/key settings
+    act(() => result.current.undo());
+    expect(result.current.settings.bpm).toBe(110);
+    expect(result.current.settings.key_root).toBe("A");
+
+    // Undo addTrack
+    act(() => result.current.undo());
+    expect(result.current.tracks).toHaveLength(0);
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(true);
+
+    // Redo replays all 10 steps forward cleanly
+    for (let i = 0; i < 10; i += 1) {
+      act(() => result.current.redo());
+    }
+    expect(result.current.tracks).toHaveLength(0);
+    expect(result.current.settings.bpm).toBe(128);
+    expect(result.current.settings.chords[0]).toBe("Dm9");
+    expect(result.current.drumVariation).toBe("B");
+    expect(result.current.canRedo).toBe(false);
+
+    // Undo once to restore track, then commit a new edit -> clears redo stack
+    act(() => result.current.undo());
+    expect(result.current.canRedo).toBe(true);
+    act(() => result.current.renameTrack("t1", "Fresh Branch"));
+    expect(result.current.canRedo).toBe(false);
+    expect(result.current.tracks[0]?.name).toBe("Fresh Branch");
+  });
+
+  it("reverts and replays multi-track replaceTracksWithUndo and batch bar locks in one atomic step", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const trackA = makeTrack("a", "Rhodes");
+    const trackB = makeTrack("b", "Bass");
+
+    act(() => {
+      result.current.addTrack(trackA);
+      result.current.addTrack(trackB);
+    });
+
+    const resyncedA: TrackData = {
+      ...trackA,
+      notes: [{ midi: 62, pitch: "D4", start_beat: 0, duration_beats: 2, velocity: 80 }],
+    };
+    const resyncedB: TrackData = {
+      ...trackB,
+      notes: [{ midi: 38, pitch: "D2", start_beat: 0, duration_beats: 2, velocity: 90 }],
+    };
+
+    act(() => {
+      result.current.replaceTracksWithUndo([resyncedA, resyncedB]);
+    });
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(62);
+    expect(result.current.tracks[1]?.notes[0]?.midi).toBe(38);
+
+    // Single global undo reverts BOTH tracks together
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(57);
+    expect(result.current.tracks[1]?.notes[0]?.midi).toBe(57);
+
+    // Single global redo reapplies BOTH tracks together
+    act(() => result.current.redo());
+    expect(result.current.tracks[0]?.notes[0]?.midi).toBe(62);
+    expect(result.current.tracks[1]?.notes[0]?.midi).toBe(38);
+
+    // Batch bar lock toggles all tracks in one atomic step
+    act(() => result.current.toggleAllTracksBarLock(0));
+    expect(result.current.tracks[0]?.locked_bars).toEqual([0]);
+    expect(result.current.tracks[1]?.locked_bars).toEqual([0]);
+
+    act(() => result.current.undo());
+    expect(result.current.tracks[0]?.locked_bars).toBeUndefined();
+    expect(result.current.tracks[1]?.locked_bars).toBeUndefined();
+  });
+
+  it("caps global undo history at 50 steps, skips no-ops, and coalesces rapid continuous drags", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    act(() => {
+      result.current.addTrack(makeTrack("t1", "Rhodes"));
+    });
+
+    // No-op edits do not push history
+    act(() => {
+      result.current.resetLoop();
+    });
+    expect(result.current.canUndo).toBe(false);
+    act(() => {
+      result.current.updateSettings({ bpm: 110 }); // already 110
+      result.current.setDrumsEnabled(false); // already false
+    });
+    expect(result.current.canUndo).toBe(false);
+
+    // Rapid BPM drag coalesces into a single history entry
+    act(() => {
+      result.current.updateSettings({ bpm: 112 });
+      vi.advanceTimersByTime(50);
+      result.current.updateSettings({ bpm: 115 });
+      vi.advanceTimersByTime(50);
+      result.current.updateSettings({ bpm: 120 });
+    });
+    expect(result.current.settings.bpm).toBe(120);
+    act(() => result.current.undo());
+    expect(result.current.settings.bpm).toBe(110);
+    expect(result.current.canUndo).toBe(false);
+
+    // Separate BPM drags past coalesce window create distinct entries
+    act(() => {
+      result.current.updateSettings({ bpm: 115 });
+      vi.advanceTimersByTime(600);
+      result.current.updateSettings({ bpm: 125 });
+    });
+    act(() => result.current.undo());
+    expect(result.current.settings.bpm).toBe(115);
+    act(() => result.current.undo());
+    expect(result.current.settings.bpm).toBe(110);
+
+    // Rapid drum volume drag returning to start value pops the redundant snapshot
+    act(() => {
+      result.current.setDrumVolume(0.5);
+      vi.advanceTimersByTime(50);
+      result.current.setDrumVolume(0.75);
+    });
+    expect(result.current.canUndo).toBe(false);
+
+    // Cap at 50 entries
+    for (let step = 1; step <= 60; step += 1) {
+      act(() => {
+        result.current.updateChordBar(0, `C${step}`);
+      });
+    }
+    let stepsUndone = 0;
+    while (result.current.canUndo) {
+      act(() => result.current.undo());
+      stepsUndone += 1;
+    }
+    expect(stepsUndone).toBe(50);
+    expect(result.current.settings.chords[0]).toBe("C10");
+  });
+
+  it("persists capped global history to localStorage, hydrates on reload, and falls back safely on quota errors", () => {
+    const { result, unmount } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+
+    for (let step = 1; step <= 15; step += 1) {
+      act(() => {
+        result.current.updateChordBar(0, `Am${step}`);
+      });
+    }
+    act(() => result.current.undo());
+    expect(result.current.settings.chords[0]).toBe("Am14");
+
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
+      undoHistory?: unknown[];
+      redoHistory?: unknown[];
+    };
+    expect(saved.undoHistory).toHaveLength(10);
+    expect(saved.redoHistory).toHaveLength(1);
+    unmount();
+
+    // Reload hydrates persisted undo and redo stacks
+    const reloaded = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    expect(reloaded.result.current.canUndo).toBe(true);
+    expect(reloaded.result.current.canRedo).toBe(true);
+    act(() => reloaded.result.current.redo());
+    expect(reloaded.result.current.settings.chords[0]).toBe("Am15");
+    act(() => reloaded.result.current.undo());
+    expect(reloaded.result.current.settings.chords[0]).toBe("Am14");
+
+    // Quota error on full payload falls back to saving current arrangement without history
+    const originalSetItem = Storage.prototype.setItem;
+    let firstWrite = true;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (firstWrite) {
+        firstWrite = false;
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    });
+
+    act(() => {
+      reloaded.result.current.updateSettings({ bpm: 135 });
+    });
+    const fallbackSaved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
+      settings: { bpm: number };
+      undoHistory?: unknown[];
+    };
+    expect(fallbackSaved.settings.bpm).toBe(135);
+    expect(fallbackSaved.undoHistory).toBeUndefined();
+  });
+
+  it("computes exact isDirty structurally without JSON.stringify on mixer edits, revert-to-saved, and reload", () => {
+    vi.useFakeTimers();
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    const { result, unmount } = renderHook(() => useLoopStore());
+    const t1 = makeTrack("t1", "Rhodes");
+    const t2 = makeTrack("t2", "Bass");
+
+    act(() => {
+      result.current.addTrack(t1);
+      result.current.addTrack(t2);
+      result.current.markArrangementSaved("arr-struct", "Structural Test");
+    });
+    expect(result.current.isDirty).toBe(false);
+
+    // Clear spy after save so we verify subsequent mixer edits do not call JSON.stringify before debounce
+    stringifySpy.mockClear();
+
+    // Volume drag -> dirty, zero JSON.stringify calls
+    act(() => {
+      result.current.setVolume("t1", 0.5);
+      result.current.setVolume("t1", 0.45);
+      result.current.setVolume("t1", 0.4);
+    });
+    expect(result.current.isDirty).toBe(true);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Revert volume back to saved value (0.8) -> clean, still zero JSON.stringify calls
+    act(() => {
+      result.current.setVolume("t1", t1.volume);
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Toggle mute and solo, then revert -> exact dirty tracking without JSON.stringify
+    act(() => {
+      result.current.toggleMute("t1");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleSolo("t2");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleMute("t1");
+      result.current.toggleSolo("t2");
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Note edit and revert via undo -> exact dirty tracking
+    act(() => {
+      result.current.updateTrackNotesWithUndo("t1", [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 },
+      ]);
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.undoTrack("t1");
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Rename and bar-lock edit, then revert -> exact dirty tracking
+    act(() => {
+      result.current.renameTrack("t1", "Electric Rhodes");
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.renameTrack("t1", "Rhodes");
+    });
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => {
+      result.current.toggleTrackBarLock("t1", 0);
+    });
+    expect(result.current.isDirty).toBe(true);
+    act(() => {
+      result.current.toggleTrackBarLock("t1", 0);
+    });
+    expect(result.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    // Flush to localStorage, unmount, and reload: hydrated snapshot avoids JSON.stringify on mixer edits
+    act(() => {
+      result.current.setVolume("t1", 0.6);
+    });
+    unmount();
+
+    stringifySpy.mockClear();
+    const { result: reloaded, unmount: unmountReloaded } = renderHook(() => useLoopStore());
+    expect(reloaded.current.isDirty).toBe(true);
+    expect(stringifySpy).not.toHaveBeenCalled();
+
+    act(() => {
+      reloaded.current.setVolume("t1", t1.volume);
+    });
+    expect(reloaded.current.isDirty).toBe(false);
+    expect(stringifySpy).not.toHaveBeenCalled();
+    unmountReloaded();
+
+    // Legacy localStorage with opaque/non-JSON savedSignature falls back cleanly
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: [],
+        },
+        tracks: [t1],
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        activeArrangementId: "legacy-arr",
+        activeArrangementName: "Legacy",
+        savedSignature: "opaque-legacy-signature",
+      }),
+    );
+
+    const { result: legacy } = renderHook(() => useLoopStore());
+    expect(legacy.current.activeArrangementId).toBe("legacy-arr");
+    expect(legacy.current.isDirty).toBe(true);
+  });
 });

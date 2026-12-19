@@ -1,17 +1,25 @@
 import { Copy, Download, Loader2, Pencil, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
-import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { getLockedBarState } from "../music/barLocks";
 import { getTrackAccentColor } from "../music/pianoRollOps";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   InstrumentOption,
   LoopBars,
   TrackData,
 } from "../types/music";
+import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
+import {
+  RACK_CENTER_COL,
+  RACK_LEFT_COL,
+  RACK_RIGHT_COL,
+  RACK_THREE_COL_ROW,
+} from "./rackLayout";
 import { VolumeKnob } from "./VolumeKnob";
 
 export interface ChannelRowProps {
@@ -47,10 +55,10 @@ export interface ChannelRowProps {
 }
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-[#34343a] bg-[#2a2a2e] text-[#9a9a9a] transition hover:border-[#52525b] hover:bg-[#3a3a3e] hover:text-[#f0f0f0] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+  "rounded-[2px] border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-secondary)] hover:border-[#52525b] hover:bg-[#3a3a3e] hover:text-[#f0f0f0]";
 
 const OCTAVE_BUTTON_CLASS =
-  "mc-mono inline-flex h-6 w-6 shrink-0 items-center justify-center text-[12px] leading-none text-[#bdbdbd] transition hover:bg-[#353535] hover:text-[#f0f0f0] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-30";
+  "mc-mono rounded-none text-[0.6875rem] leading-none text-[#bdbdbd] hover:bg-[#353535] hover:text-[#f0f0f0] disabled:opacity-30";
 
 export const ChannelRow = memo(function ChannelRow({
   track,
@@ -106,6 +114,8 @@ export const ChannelRow = memo(function ChannelRow({
   );
   const hasLockedBars = lockedBars.length > 0;
   const allBarsLocked = lockedBars.length >= track.bars;
+  const busyLabel = getTrackBusyLabel(busyMode, track.name);
+  useAnnounceOnChange(isBusy, busyLabel);
 
   const startRename = () => {
     if (!onRename || isBusy) {
@@ -129,30 +139,18 @@ export const ChannelRow = memo(function ChannelRow({
     }
   };
 
-  const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && event.target === event.currentTarget) {
-      event.preventDefault();
-      onSelect(track.id);
-    }
-  };
-
   return (
     <div
-      tabIndex={0}
-      aria-pressed={isSelected}
-      aria-label={`Select ${track.name}`}
       onClick={() => onSelect(track.id)}
-      onKeyDown={handleRowKeyDown}
-      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1.5 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1.5 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
-          : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
+          : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
       }`}
     >
-      <div className="flex w-[256px] shrink-0 items-center gap-2">
+      <div className={RACK_LEFT_COL}>
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
+          <IconButton
             aria-pressed={track.muted}
             aria-label={`Mute ${track.name}`}
             data-solo-dimmed={isSoloDimmed ? "true" : undefined}
@@ -167,19 +165,28 @@ export const ChannelRow = memo(function ChannelRow({
               event.stopPropagation();
               onToggleMute(track.id);
             }}
-            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border text-[11px] font-bold leading-none transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] ${
-              track.muted
-                ? "border-[#6e333c] bg-[#46252a] text-[#e5989b] hover:border-[#8c434e]"
-                : isSoloDimmed
-                  ? "border-[#3a4236] bg-[#30362d] text-[#7c8a76]"
-                  : "border-[#3f6d24] bg-[#57b447] text-[#102009] shadow-[0_0_6px_rgba(87,180,71,0.35)] hover:bg-[#62c251]"
-            }`}
           >
-            M
-          </button>
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+                track.muted
+                  ? "border-[#e06c75] bg-[#4a1f26] text-[#ffd6db]"
+                  : isSoloDimmed
+                    ? "border-[#9aa893] bg-[#262b24] text-[#d8e2d3]"
+                    : "border-[#3f6d24] bg-[#57b447] text-[#16240d] shadow-[0_0_4px_rgba(87,180,71,0.6)]"
+              }`}
+            >
+              {track.muted ? (
+                "M"
+              ) : isSoloDimmed ? (
+                "−"
+              ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-[#16240d]" />
+              )}
+            </span>
+          </IconButton>
 
-          <button
-            type="button"
+          <IconButton
             aria-pressed={track.solo}
             aria-label={`Solo ${track.name}`}
             title={track.solo ? `Unsolo ${track.name}` : `Solo ${track.name}`}
@@ -187,14 +194,19 @@ export const ChannelRow = memo(function ChannelRow({
               event.stopPropagation();
               onToggleSolo(track.id);
             }}
-            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border text-[11px] font-bold leading-none transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] ${
-              track.solo
-                ? "border-[#3f6d24] bg-[#57b447] text-[#102009]"
-                : "border-[#34343a] bg-[#2a2a2e] text-[#8a8a8a] hover:border-[#52525b] hover:text-[#e2e2e2]"
-            }`}
+            className="group/solo"
           >
-            S
-          </button>
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+                track.solo
+                  ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
+                  : "border-[var(--mc-control-border)] bg-[#3a3a3a] text-[var(--mc-text-secondary)] group-hover/solo:text-white"
+              }`}
+            >
+              S
+            </span>
+          </IconButton>
 
           <span className="ml-0.5 shrink-0" onClick={(event) => event.stopPropagation()}>
             <VolumeKnob
@@ -207,7 +219,7 @@ export const ChannelRow = memo(function ChannelRow({
         </div>
 
         <div
-          className="flex min-w-0 flex-1 flex-col justify-center gap-1"
+          className="flex min-w-0 flex-1 flex-col justify-center gap-1 text-[0.6875rem] leading-tight text-[#e2e2e2]"
           title={track.musical_summary || undefined}
         >
           {isRenaming ? (
@@ -233,11 +245,18 @@ export const ChannelRow = memo(function ChannelRow({
                   setIsRenaming(false);
                 }
               }}
-              className="h-6 w-full min-w-0 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1.5 text-[11px] font-semibold text-[#f4f4f5] outline-none"
+              className="min-h-6 w-full min-w-0 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#f4f4f5] outline-none"
             />
           ) : (
             <div className="flex min-w-0 items-center gap-1">
-              <b
+              <button
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`Select ${track.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSelect(track.id);
+                }}
                 onDoubleClick={(event) => {
                   if (!onRename || isBusy) {
                     return;
@@ -245,25 +264,24 @@ export const ChannelRow = memo(function ChannelRow({
                   event.stopPropagation();
                   startRename();
                 }}
-                title={onRename ? "Double-click to rename" : undefined}
-                className="min-w-0 flex-1 truncate text-[11px] font-semibold leading-tight text-[#ececec]"
+                title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
+                className="min-w-0 flex-1 truncate rounded-[2px] text-left font-semibold text-[#ececec] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
               >
                 {track.name}
-              </b>
+              </button>
               {onRename && (
-                <button
-                  type="button"
+                <IconButton
                   disabled={isBusy}
-                  aria-label={`Rename track ${track.name}`}
+                  aria-label={`Rename ${track.name}`}
                   title={`Rename ${track.name}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     startRename();
                   }}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[2px] border border-transparent text-[#8a8a8a] opacity-0 transition hover:border-[#3f3f46] hover:bg-[#3a3a3a] hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+                  className="text-[var(--mc-text-muted)] opacity-0 transition hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <Pencil className="h-3 w-3" aria-hidden="true" />
-                </button>
+                </IconButton>
               )}
             </div>
           )}
@@ -275,7 +293,7 @@ export const ChannelRow = memo(function ChannelRow({
               disabled={isBusy}
               onClick={(event) => event.stopPropagation()}
               onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-              className="h-6 w-full min-w-0 cursor-pointer rounded-[2px] border border-[#242424] bg-[#1e1e22] px-1.5 text-[10.5px] text-[#c8c8cc] outline-none transition hover:border-[#4b4b54] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="mc-focus-ring min-h-6 w-full min-w-0 cursor-pointer rounded-[2px] border border-[var(--mc-control-border)] bg-[#1e1e22] px-1.5 text-[0.65625rem] text-[#c8c8cc] outline-none transition hover:border-[#4b4b54] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <InstrumentOptions
                 instruments={instruments}
@@ -284,7 +302,7 @@ export const ChannelRow = memo(function ChannelRow({
               />
             </select>
           ) : (
-            <span className="block truncate text-[10.5px] leading-tight text-[#9a9a9a]">
+            <span className="block truncate text-[0.65625rem] leading-tight text-[var(--mc-text-secondary)]">
               {instrumentLabel}
             </span>
           )}
@@ -298,7 +316,7 @@ export const ChannelRow = memo(function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`group/strip relative min-w-0 flex-1 ${isSilenced ? "opacity-50" : ""}`}
+        className={`group/strip relative ${RACK_CENTER_COL} overflow-x-auto lg:w-auto ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackName={track.name}
@@ -331,7 +349,7 @@ export const ChannelRow = memo(function ChannelRow({
         {isBusy && (
           <span
             role="status"
-            aria-label={getTrackBusyLabel(busyMode, track.name)}
+            aria-label={busyLabel}
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
@@ -339,159 +357,149 @@ export const ChannelRow = memo(function ChannelRow({
         )}
       </div>
 
-      <div className="flex w-[172px] shrink-0 flex-col justify-center gap-1">
-        <div className="flex items-center gap-1">
-          <div
-            onClick={(event) => event.stopPropagation()}
-            className="flex w-[28px] shrink-0 items-center justify-center"
-          >
-            {track.bars === 4 ? (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onExtend(track)}
-                title="Extend to 8 bars with AI variation"
-                aria-label={`Extend ${track.name} to 8 bars`}
-                className="mc-mono inline-flex h-6 w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] text-[10px] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
-              >
-                +4
-              </button>
-            ) : (
-              <span
-                aria-label="8-bar track"
-                title="8-bar track"
-                className="mc-mono inline-flex h-6 w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[9.5px] font-semibold leading-none text-[#8a8a8a]"
-              >
-                8B
-              </span>
-            )}
-          </div>
-
-          <div
-            onClick={(event) => event.stopPropagation()}
-            className="flex min-w-0 flex-1 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
-          >
-            <button
-              type="button"
-              disabled={isBusy || !canShiftDown}
-              onClick={() => onShiftOctave(track.id, -1)}
-              title="Shift down 1 octave"
-              aria-label={`Octave down for ${track.name}`}
-              className={OCTAVE_BUTTON_CLASS}
-            >
-              −
-            </button>
-            <span
-              title={`Pitch range: ${pitchRange}`}
-              className="mc-mono min-w-0 flex-1 truncate px-1 text-center text-[10px] leading-none text-[#b4b4b4]"
-            >
-              {pitchRange}
-            </span>
-            <button
-              type="button"
-              disabled={isBusy || !canShiftUp}
-              onClick={() => onShiftOctave(track.id, 1)}
-              title="Shift up 1 octave"
-              aria-label={`Octave up for ${track.name}`}
-              className={OCTAVE_BUTTON_CLASS}
-            >
-              +
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-1">
+      <div className={RACK_RIGHT_COL}>
+      <div className="flex shrink-0 items-center gap-1.5">
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className="flex min-w-[1.75rem] shrink-0 items-center justify-center"
+      >
+        {track.bars === 4 ? (
           <button
             type="button"
             disabled={isBusy}
-            aria-pressed={isEditingNotes}
-            onClick={(event) => {
-              event.stopPropagation();
-              onEditNotes?.(track.id);
-            }}
-            title="Open Piano Roll"
-            aria-label={`Edit notes for ${track.name}`}
-            className={`${ACTION_BUTTON_CLASS} ${
-              isEditingNotes
-                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                : ""
-            }`}
+            onClick={() => onExtend(track)}
+            title="Extend to 8 bars with AI variation"
+            aria-label={`+4 bars, extend ${track.name} to 8 bars`}
+            className="mc-hit-target mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <Piano className="h-3.5 w-3.5" aria-hidden="true" />
+            +4
           </button>
-          <button
-            type="button"
-            disabled={isBusy || allBarsLocked}
-            onClick={(event) => {
-              event.stopPropagation();
-              onRegenerate(track);
-            }}
-            title={
-              allBarsLocked
-                ? "All bars are locked — unlock a bar to regenerate"
-                : hasLockedBars
-                  ? "Regenerate unlocked bars"
-                  : "Regenerate part from original prompt"
-            }
-            aria-label={`Regenerate ${track.name}`}
-            className={ACTION_BUTTON_CLASS}
+        ) : (
+          <span
+            title="8-bar track"
+            className="mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] px-1 py-0.5 text-[0.53125rem] font-semibold leading-none text-[var(--mc-text-muted)]"
           >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            disabled={!canUndo || isBusy}
-            onClick={(event) => {
-              event.stopPropagation();
-              onUndo(track.id);
-            }}
-            title="Undo last edit"
-            aria-label={`Undo ${track.name}`}
-            className={ACTION_BUTTON_CLASS}
-          >
-            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onDownloadMidi(track);
-            }}
-            title="Download single-track .mid"
-            aria-label={`Download MIDI for ${track.name}`}
-            className={ACTION_BUTTON_CLASS}
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-          {onDuplicate && (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={(event) => {
-                event.stopPropagation();
-                onDuplicate(track.id);
-              }}
-              title="Duplicate track"
-              aria-label={`Duplicate ${track.name}`}
-              className={ACTION_BUTTON_CLASS}
-            >
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
+            <span aria-hidden="true">8B</span>
+            <span className="sr-only">8-bar track</span>
+          </span>
+        )}
+      </div>
+
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className="flex min-w-[6rem] shrink-0 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
+      >
+        <IconButton
+          disabled={isBusy || !canShiftDown}
+          onClick={() => onShiftOctave(track.id, -1)}
+          title="Shift down 1 octave"
+          aria-label={`Octave down for ${track.name}`}
+          className={OCTAVE_BUTTON_CLASS}
+        >
+          −
+        </IconButton>
+        <span
+          title={`Pitch range: ${pitchRange}`}
+          className="mc-mono min-w-0 flex-1 truncate px-0.5 text-center text-[0.5625rem] leading-none text-[#a8a8a8]"
+        >
+          {pitchRange}
+        </span>
+        <IconButton
+          disabled={isBusy || !canShiftUp}
+          onClick={() => onShiftOctave(track.id, 1)}
+          title="Shift up 1 octave"
+          aria-label={`Octave up for ${track.name}`}
+          className={OCTAVE_BUTTON_CLASS}
+        >
+          +
+        </IconButton>
+      </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        <IconButton
+          disabled={isBusy}
+          aria-pressed={isEditingNotes}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditNotes?.(track.id);
+          }}
+          title="Open Piano Roll"
+          aria-label={`Edit notes for ${track.name}`}
+          className={`${ACTION_BUTTON_CLASS} ${
+            isEditingNotes ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]" : ""
+          }`}
+        >
+          <Piano className="h-3 w-3" aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          disabled={isBusy || allBarsLocked}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRegenerate(track);
+          }}
+          title={
+            allBarsLocked
+              ? "All bars are locked — unlock a bar to regenerate"
+              : hasLockedBars
+                ? "Regenerate unlocked bars"
+                : "Regenerate part from original prompt"
+          }
+          aria-label={`Regenerate ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          disabled={!canUndo || isBusy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onUndo(track.id);
+          }}
+          title="Undo last edit"
+          aria-label={`Undo ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <Undo2 className="h-3 w-3" aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          onClick={(event) => {
+            event.stopPropagation();
+            onDownloadMidi(track);
+          }}
+          title="Download single-track .mid"
+          aria-label={`Download MIDI for ${track.name}`}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <Download className="h-3 w-3" aria-hidden="true" />
+        </IconButton>
+        {onDuplicate && (
+          <IconButton
             disabled={isBusy}
             onClick={(event) => {
               event.stopPropagation();
-              onDelete(track.id);
+              onDuplicate(track.id);
             }}
-            title="Remove track"
-            aria-label={`Delete ${track.name}`}
-            className={`${ACTION_BUTTON_CLASS} hover:text-[#ff9e9e]`}
+            title="Duplicate track"
+            aria-label={`Duplicate ${track.name}`}
+            className={ACTION_BUTTON_CLASS}
           >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
+            <Copy className="h-3 w-3" aria-hidden="true" />
+          </IconButton>
+        )}
+        <IconButton
+          disabled={isBusy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete(track.id);
+          }}
+          title="Remove track"
+          aria-label={`Delete ${track.name}`}
+          className={`${ACTION_BUTTON_CLASS} hover:text-[#ff9e9e]`}
+        >
+          <Trash2 className="h-3 w-3" aria-hidden="true" />
+        </IconButton>
+      </div>
       </div>
     </div>
   );

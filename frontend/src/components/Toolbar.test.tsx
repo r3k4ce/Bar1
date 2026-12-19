@@ -151,7 +151,7 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing_grid: "8th" });
   });
 
-  it("supports BPM stepper buttons in the transport", () => {
+  it("supports BPM and Swing stepper buttons and Drum volume popover", () => {
     const { props } = renderToolbar();
 
     fireEvent.click(screen.getByRole("button", { name: "Increase BPM" }));
@@ -159,11 +159,24 @@ describe("Toolbar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Decrease BPM" }));
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 91 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase Swing" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.36 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Swing" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.34 });
+
+    const drumVol = screen.getByRole("slider", { name: "Drum volume" });
+    fireEvent.click(drumVol);
+    expect(screen.getByRole("dialog", { name: "Drum volume controls" })).toBeInTheDocument();
   });
 
   it("renders Loading audio state in the position LCD", () => {
     renderToolbar({ isLoadingAudio: true });
-    expect(screen.getByLabelText("Loop playback position")).toHaveTextContent("Loading audio...");
+    const lcd = screen.getByRole("status", { name: "Loop playback position" });
+    expect(lcd.tagName).toBe("OUTPUT");
+    expect(lcd).toHaveAttribute("aria-live", "off");
+    expect(lcd).toHaveTextContent("Loading audio...");
   });
 
   it("genre select applies genre defaults via onSelectGenre", () => {
@@ -210,7 +223,9 @@ describe("Toolbar", () => {
     });
 
     expect(screen.getByText("Late Night Rhodes")).toBeInTheDocument();
-    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    const unsavedText = screen.getByText("Unsaved changes");
+    expect(unsavedText).toHaveClass("sr-only");
+    expect(unsavedText.parentElement).not.toHaveAttribute("aria-label");
 
     const saveBtn = screen.getByRole("button", { name: "Save" });
     const libBtn = screen.getByRole("button", { name: /Library/i });
@@ -233,7 +248,7 @@ describe("Toolbar", () => {
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Library/i })).toHaveTextContent("Library");
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });
 
   it("renders the Bar1 studio wordmark and logo mark", () => {
@@ -341,5 +356,127 @@ describe("Toolbar", () => {
       playheadStore.setBeat(5.5);
     });
     expect(readout).toHaveTextContent("Bar 2 · Beat 2");
+  });
+
+  it("renders accessible global Undo and Redo buttons whose disabled states reflect canUndo and canRedo", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const { props, rerender } = renderToolbar({
+      canUndo: false,
+      canRedo: false,
+      onUndo,
+      onRedo,
+    });
+
+    const undoBtn = screen.getByRole("button", { name: "Undo last edit" });
+    const redoBtn = screen.getByRole("button", { name: "Redo last edit" });
+    expect(undoBtn).toBeDisabled();
+    expect(redoBtn).toBeDisabled();
+
+    rerender(<Toolbar {...props} canUndo={true} canRedo={true} onUndo={onUndo} onRedo={onRedo} />);
+    expect(undoBtn).toBeEnabled();
+    expect(redoBtn).toBeEnabled();
+
+    fireEvent.click(undoBtn);
+    fireEvent.click(redoBtn);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onRedo).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses whitespace-nowrap and min-h-[28px] on Tier 1 file buttons and groups secondary actions into More menu below xl", () => {
+    const onSave = vi.fn();
+    const onOpenLibrary = vi.fn();
+    const onExportFullMidi = vi.fn();
+    const onConfirmResetLoop = vi.fn();
+    const onOpenShortcuts = vi.fn();
+
+    renderToolbar({
+      hasTracks: true,
+      onSave,
+      onOpenLibrary,
+      onExportFullMidi,
+      onConfirmResetLoop,
+      onOpenShortcuts,
+    });
+
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    const libraryBtn = screen.getByRole("button", { name: /Library/i });
+    const inlineExportBtn = screen.getByRole("button", { name: "Export Full MIDI" });
+    const inlineNewLoopBtn = screen.getByRole("button", { name: "New Loop" });
+    const moreBtn = screen.getByRole("button", { name: "More actions" });
+
+    for (const btn of [saveBtn, libraryBtn, inlineExportBtn, inlineNewLoopBtn, moreBtn]) {
+      expect(btn).toHaveClass("whitespace-nowrap", "min-h-[1.75rem]");
+    }
+    expect(inlineExportBtn).toHaveClass("hidden", "xl:inline-flex");
+    expect(inlineNewLoopBtn).toHaveClass("hidden", "xl:inline-flex");
+    expect(moreBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Open More overflow menu
+    fireEvent.click(moreBtn);
+    expect(moreBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "More toolbar actions" })).toBeInTheDocument();
+
+    // Trigger Export Full MIDI from menu
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export Full MIDI" }));
+    expect(onExportFullMidi).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and trigger Keyboard shortcuts
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and close via Escape
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and close via outside click
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("renders a collapsible mobile Tier 2 summary toggle showing bars, key, genre, and swing", () => {
+    const { rerender, props } = renderToolbar({
+      settings: {
+        ...SETTINGS,
+        bars: 4,
+        key_root: "C",
+        key_mode: "minor",
+        genre: "auto",
+        swing: 0.35,
+      },
+    });
+
+    const toggle = screen.getByRole("button", { name: /Session parameters/i });
+    const paramsDrawer = document.getElementById("toolbar-session-params");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("4 Bars · C Minor · Auto · 35%");
+    expect(paramsDrawer).toHaveClass("hidden", "sm:flex");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(paramsDrawer).toHaveClass("flex", "sm:flex");
+    expect(paramsDrawer).not.toHaveClass("hidden");
+
+    rerender(
+      <Toolbar
+        {...props}
+        settings={{
+          ...SETTINGS,
+          bars: 8,
+          key_root: "D",
+          key_mode: "dorian",
+          genre: "lofi_neosoul",
+          swing: 0.2,
+        }}
+      />,
+    );
+    expect(toggle).toHaveTextContent("8 Bars · D Dorian · Lo-Fi / Neo-Soul · 20%");
   });
 });
