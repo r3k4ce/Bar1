@@ -1,6 +1,7 @@
 import { Loader2, Play, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { ChordAlternative, ChordAlternativeCategory } from "../types/music";
+import { IconButton } from "./IconButton";
 
 export interface ChordBarAlternativesProps {
   barIndex: number;
@@ -100,14 +101,13 @@ export function ChordBarAlternatives({
             </span>
           )}
         </div>
-        <button
-          type="button"
+        <IconButton
           aria-label="Close alternatives"
           onClick={onClose}
-          className="rounded-[2px] p-0.5 text-[#bdbdbd] transition hover:bg-[#3a3a40] hover:text-white"
+          className="rounded-[2px] text-[#bdbdbd] hover:bg-[#3a3a40] hover:text-white"
         >
           <X className="h-3 w-3" aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
 
       <div className="bg-[var(--mc-lane)] p-1.5">
@@ -129,22 +129,21 @@ export function ChordBarAlternatives({
                   key={`${alt.category}-${alt.symbol}`}
                   className="flex items-center gap-1 rounded-[2px] border border-[var(--mc-seam-2)] bg-[#1f1f22] transition hover:border-[#52525b]"
                 >
-                  <button
-                    type="button"
+                  <IconButton
                     aria-label={`Preview ${alt.symbol}`}
                     title={`Audition ${alt.symbol}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onPreviewChord(alt.symbol);
                     }}
-                    className="ml-1 inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[2px] border border-[#2f2f35] bg-[#2a2a2f] text-[#d4d4d8] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                    className="ml-1 rounded-[2px] border-[#2f2f35] bg-[#2a2a2f] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#2a2a2f] hover:text-[var(--mc-orange)]"
                   >
                     <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-                  </button>
+                  </IconButton>
                   <button
                     type="button"
                     onClick={() => onSelectAlternative(alt.symbol)}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left"
+                    className="flex min-h-6 min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left"
                   >
                     <span className="mc-mono shrink-0 text-[10.5px] font-bold text-[#e8c47a]">
                       {alt.symbol}
