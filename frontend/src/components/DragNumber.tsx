@@ -141,14 +141,14 @@ export function DragNumber({
   };
 
   const sliderClasses = [
-    "mc-mono inline-flex h-[28px] w-14 cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 text-[11.5px] font-medium leading-none text-[#e4e4e7] transition hover:border-[#3f3f48] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]",
+    "mc-mono inline-flex min-h-[1.75rem] min-w-[3.5rem] cursor-ns-resize touch-none select-none items-center justify-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] px-2 py-0.5 text-[0.71875rem] font-medium leading-none text-[#e4e4e7] transition hover:border-[#3f3f48] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]",
     className,
   ]
     .filter(Boolean)
     .join(" ");
 
   const inputClasses = [
-    "mc-mono h-[28px] w-14 rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 text-center text-[11.5px] font-medium leading-none text-[#f4f4f5] outline-none",
+    "mc-mono min-h-[1.75rem] min-w-[3.5rem] rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 py-0.5 text-center text-[0.71875rem] font-medium leading-none text-[#f4f4f5] outline-none",
     className,
   ]
     .filter(Boolean)
@@ -195,7 +195,7 @@ export function DragNumber({
   }
 
   const stepperClass =
-    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+    "inline-flex min-h-[1.375rem] min-w-[1.25rem] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
 
   return (
     <div className="inline-flex items-center gap-0.5">

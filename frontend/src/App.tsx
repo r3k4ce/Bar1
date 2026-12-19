@@ -374,7 +374,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
+    <div className="mc-app-shell flex flex-col bg-[var(--mc-shell)] text-[#e8e8e8]">
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -415,7 +415,7 @@ export default function App() {
       {configLoaded && !config.api_key_configured && (
         <div
           role="status"
-          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-tight text-amber-200"
+          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[0.625rem] leading-tight text-amber-200"
         >
           <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
           <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
@@ -427,7 +427,7 @@ export default function App() {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[0.625rem] leading-tight text-rose-200"
         >
           <div className="flex items-center gap-1.5">
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -451,16 +451,16 @@ export default function App() {
               trackOps.handleClearSelection();
             }
           }}
-          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+          className="min-h-[16rem] flex-1 p-1.5 md:overflow-y-auto"
         >
           {channelRackNode}
         </main>
       ) : (
-        <main className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-1.5">
+        <main className="flex min-h-[18rem] flex-1 flex-col gap-1.5 p-1.5 md:overflow-hidden">
           {!trackOps.pianoRollExpanded && (
-            <div className="max-h-[42%] shrink-0 overflow-y-auto">{channelRackNode}</div>
+            <div className="shrink-0 md:max-h-[42%] md:overflow-y-auto">{channelRackNode}</div>
           )}
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-[24rem] flex-1 flex-col md:min-h-0">
             <PianoRoll
               track={trackOps.editingTrack}
               tracks={store.tracks}

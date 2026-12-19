@@ -72,14 +72,14 @@
   }
 
   .mc-select option {
-    padding: 6px 8px;
+    padding: 0.375rem 0.5rem;
     border-radius: 5px;
-    font-size: 11.5px;
+    font-size: 0.71875rem;
     color: #e4e4e7;
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 0.375rem;
   }
 
   .mc-select option:hover,
@@ -101,6 +101,18 @@ body {
   margin: 0;
   min-height: 100vh;
   background-color: #09090b;
+}
+
+.mc-app-shell {
+  min-height: 100vh;
+}
+
+@media (min-width: 768px) and (min-height: 40rem) {
+  .mc-app-shell {
+    height: 100vh;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
 }
 
 dialog:modal {

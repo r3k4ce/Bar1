@@ -115,7 +115,11 @@ export const NoteStrip = memo(function NoteStrip({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-[2px] border border-[#202020] bg-[#262626]">
+    <div
+      className={`relative w-full overflow-hidden rounded-[2px] border border-[#202020] bg-[#262626] ${
+        displayBars === 8 ? "min-w-[30rem]" : "min-w-[20rem]"
+      }`}
+    >
       <svg
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
         preserveAspectRatio="none"
@@ -260,7 +264,7 @@ export const NoteStrip = memo(function NoteStrip({
                     onToggleBarLock(idx);
                   }}
                   onDoubleClick={(event) => event.stopPropagation()}
-                  className={`pointer-events-auto absolute right-0.5 top-0.5 inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`pointer-events-auto absolute right-0.5 top-0.5 inline-flex min-h-[0.875rem] min-w-[0.875rem] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
                     isLocked
                       ? "border-amber-500/60 bg-[#3a2d18]/90 text-[#f5c163] hover:border-amber-400 hover:text-[#ffd98a]"
                       : "border-[#3a3a3a]/80 bg-[#1e1e22]/85 text-[#8a8a8a] opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:!opacity-100 hover:border-[#6a6a6a] hover:text-[#e2e2e2]"

@@ -771,12 +771,12 @@ export function PianoRoll({
             aria-hidden="true"
           />
           {tracks.length > 1 ? (
-            <span className="relative inline-flex items-center">
+            <span className="relative inline-flex min-w-0 max-w-full items-center">
               <select
                 aria-label="Edit track"
                 value={track.id}
                 onChange={(event) => onSelectEditTrack(event.target.value)}
-                className="mc-select h-[22px] max-w-[220px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-2 pr-6 text-[10.5px] font-semibold text-[#ececef] outline-none"
+                className="mc-select min-h-[1.375rem] max-w-full appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0.5 pl-2 pr-6 text-[0.65625rem] font-semibold text-[#ececef] outline-none sm:max-w-[13.75rem]"
               >
                 {tracks.map((item) => {
                   const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
