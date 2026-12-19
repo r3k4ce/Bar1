@@ -1,5 +1,5 @@
 import { Check, FolderOpen, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
@@ -59,7 +59,7 @@ function ArrangementsDialogBody({
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const handleSaveNewSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSaveNewSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = newName.trim();
     if (!clean || isBusy) {
@@ -68,7 +68,7 @@ function ArrangementsDialogBody({
     await onSaveNew(clean);
   };
 
-  const handleSaveAsSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSaveAsSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = saveAsName.trim();
     if (!clean || isBusy) {
@@ -93,7 +93,7 @@ function ArrangementsDialogBody({
     void onLoad(item.id);
   };
 
-  const handleRenameSubmit = async (event: FormEvent<HTMLFormElement>, id: string) => {
+  const handleRenameSubmit = async (event: SubmitEvent<HTMLFormElement>, id: string) => {
     event.preventDefault();
     const clean = renameDraft.trim();
     if (!clean || isBusy) {

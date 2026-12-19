@@ -1,5 +1,5 @@
 import { Loader2, Lock, Play, Sparkles, Square, Wand2 } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 import type { ChordProgressionItem, ChordSpice } from "../types/music";
 import { IconButton } from "./IconButton";
 
@@ -59,7 +59,7 @@ export function ChordDrawer({
   const promptInputId = useId();
   const trimmedPrompt = prompt.trim();
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!trimmedPrompt || isAssisting) {
       return;
