@@ -8,6 +8,7 @@ import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
 import { IconButton } from "./components/IconButton";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -69,7 +70,7 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { toast, showToast, dismissToast } = useToast();
+  const { toast, showToast, dismissToast, pauseToast, resumeToast } = useToast();
 
   useEffect(() => {
     let active = true;
@@ -398,13 +399,14 @@ export default function App() {
   );
 
   return (
-    <div className="mc-app-shell flex flex-col bg-[var(--mc-shell)] text-[#e8e8e8]">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-[4px] focus:border focus:border-[var(--mc-orange)] focus:bg-[#18181c] focus:px-3 focus:py-1.5 focus:text-[0.75rem] focus:font-semibold focus:text-[#f4f4f5] focus:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mc-orange)]"
-      >
-        Skip to main content
-      </a>
+    <LiveAnnouncerProvider>
+      <div className="mc-app-shell flex flex-col bg-[var(--mc-shell)] text-[#e8e8e8]">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-[4px] focus:border focus:border-[var(--mc-orange)] focus:bg-[#18181c] focus:px-3 focus:py-1.5 focus:text-[0.75rem] focus:font-semibold focus:text-[#f4f4f5] focus:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mc-orange)]"
+        >
+          Skip to main content
+        </a>
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -586,7 +588,13 @@ export default function App() {
         open={shortcuts.shortcutsOpen}
         onClose={() => shortcuts.setShortcutsOpen(false)}
       />
-      <ToastBar toast={toast} onDismiss={dismissToast} />
-    </div>
+      <ToastBar
+        toast={toast}
+        onDismiss={dismissToast}
+        onPause={pauseToast}
+        onResume={resumeToast}
+      />
+      </div>
+    </LiveAnnouncerProvider>
   );
 }

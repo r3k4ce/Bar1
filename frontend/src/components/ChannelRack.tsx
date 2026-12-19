@@ -10,8 +10,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   ActiveChordMeta,
   ChordAlternative,
@@ -208,6 +209,14 @@ export function ChannelRack({
   onRegenerateUnlocked,
 }: ChannelRackProps) {
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
+  const alternativesTriggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const resyncBannerVisible = showResyncBanner && tracks.length > 0;
+  useAnnounceOnChange(
+    resyncBannerVisible,
+    isResyncingTracks
+      ? "Re-syncing tracks to match updated chords…"
+      : "Chords updated — re-sync existing tracks to match.",
+  );
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
   const invalidChordBars = Array.from({ length: displayBars }, (_, idx) => {
@@ -426,6 +435,9 @@ export function ChannelRack({
                       <Lock className="h-2.5 w-2.5" aria-hidden="true" />
                     </IconButton>
                     <IconButton
+                      ref={(el) => {
+                        alternativesTriggerRefs.current[idx] = el;
+                      }}
                       aria-label={`Alternatives for bar ${idx + 1}`}
                       aria-expanded={isAlternativesOpen}
                       title={`Chord alternatives for Bar ${idx + 1}`}
@@ -474,6 +486,7 @@ export function ChannelRack({
                       nextSymbol={chords[(idx + 1) % displayBars] ?? null}
                       alternatives={barAlternatives}
                       isLoading={isLoadingAlternatives}
+                      getReturnFocusElement={() => alternativesTriggerRefs.current[idx] ?? null}
                       onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
                       onSelectAlternative={(symbol) => {
                         if (onSelectAlternative) {

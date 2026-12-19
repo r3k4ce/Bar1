@@ -1,5 +1,6 @@
 import { Loader2, Lock, Play, Sparkles, Square, Wand2 } from "lucide-react";
 import { useId, useState, type SubmitEvent } from "react";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type { ChordProgressionItem, ChordSpice } from "../types/music";
 import { IconButton } from "./IconButton";
 
@@ -58,6 +59,8 @@ export function ChordDrawer({
   const [prompt, setPrompt] = useState("");
   const promptInputId = useId();
   const trimmedPrompt = prompt.trim();
+
+  useAnnounceOnChange(isLoadingLibrary, "Loading progressions…");
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -152,7 +155,10 @@ export function ChordDrawer({
       </div>
 
       {isLoadingLibrary ? (
-        <div className="flex items-center justify-center gap-1.5 rounded-[3px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] py-5 text-[10.5px] text-[#a1a1aa]">
+        <div
+          role="status"
+          className="flex items-center justify-center gap-1.5 rounded-[3px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] py-5 text-[10.5px] text-[#a1a1aa]"
+        >
           <Loader2
             className="h-3.5 w-3.5 animate-spin text-[var(--mc-orange)]"
             aria-hidden="true"

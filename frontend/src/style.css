@@ -40,6 +40,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+@layer base {
+  :where(a, button, select, input, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--mc-orange);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 1px #09090b;
+  }
+}
+
+.mc-focus-ring:focus-visible {
+  outline: 2px solid var(--mc-orange);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px #09090b;
+}
+
 /* WCAG 2.2 SC 2.5.8 / Technique C42: enforce 24x24 CSS px minimum pointer target */
 .mc-hit-target {
   min-width: 24px;

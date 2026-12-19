@@ -5,6 +5,7 @@ import { getLockedBarState } from "../music/barLocks";
 import { getTrackAccentColor } from "../music/pianoRollOps";
 import { canShiftOctave, formatPitchRange } from "../music/pitch";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   InstrumentOption,
   LoopBars,
@@ -113,6 +114,8 @@ export const ChannelRow = memo(function ChannelRow({
   );
   const hasLockedBars = lockedBars.length > 0;
   const allBarsLocked = lockedBars.length >= track.bars;
+  const busyLabel = getTrackBusyLabel(busyMode, track.name);
+  useAnnounceOnChange(isBusy, busyLabel);
 
   const commitRename = () => {
     if (cancelRenameRef.current) {
@@ -284,7 +287,7 @@ export const ChannelRow = memo(function ChannelRow({
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="min-h-6 max-w-[7.25rem] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[0.625rem] text-[#c4c4cc] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[4.375rem] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[0.59375rem] lg:text-[var(--mc-text-secondary)]"
+                  className="mc-focus-ring min-h-6 max-w-[7.25rem] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[0.625rem] text-[#c4c4cc] transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[4.375rem] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[0.59375rem] lg:text-[var(--mc-text-secondary)]"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -330,7 +333,7 @@ export const ChannelRow = memo(function ChannelRow({
         {isBusy && (
           <span
             role="status"
-            aria-label={getTrackBusyLabel(busyMode, track.name)}
+            aria-label={busyLabel}
             className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />

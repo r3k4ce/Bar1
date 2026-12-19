@@ -1,5 +1,5 @@
 import { Check, FolderOpen, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
@@ -58,6 +58,23 @@ function ArrangementsDialogBody({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const loadButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const confirmLoadCancelRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDeleteCancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (confirmLoadId) {
+      confirmLoadCancelRef.current?.focus();
+    }
+  }, [confirmLoadId]);
+
+  useEffect(() => {
+    if (confirmDeleteId) {
+      confirmDeleteCancelRef.current?.focus();
+    }
+  }, [confirmDeleteId]);
 
   const handleSaveNewSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -354,6 +371,13 @@ function ArrangementsDialogBody({
                     {!isRenaming && (
                       <div className="flex shrink-0 items-center gap-1">
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              loadButtonRefs.current.set(item.id, el);
+                            } else {
+                              loadButtonRefs.current.delete(item.id);
+                            }
+                          }}
                           type="button"
                           disabled={isBusy}
                           aria-label={`Load ${item.name}`}
@@ -378,6 +402,13 @@ function ArrangementsDialogBody({
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                         </button>
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              deleteButtonRefs.current.set(item.id, el);
+                            } else {
+                              deleteButtonRefs.current.delete(item.id);
+                            }
+                          }}
                           type="button"
                           disabled={isBusy}
                           title={`Delete ${item.name}`}
@@ -397,12 +428,16 @@ function ArrangementsDialogBody({
 
                   {isConfirmingLoad && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-[4px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-200">
-                      <span>Replace unsaved changes with &ldquo;{item.name}&rdquo;?</span>
+                      <span role="alert">Replace unsaved changes with &ldquo;{item.name}&rdquo;?</span>
                       <div className="flex items-center gap-1.5">
                         <button
+                          ref={confirmLoadCancelRef}
                           type="button"
                           disabled={isBusy}
-                          onClick={() => setConfirmLoadId(null)}
+                          onClick={() => {
+                            setConfirmLoadId(null);
+                            loadButtonRefs.current.get(item.id)?.focus();
+                          }}
                           className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
@@ -422,12 +457,16 @@ function ArrangementsDialogBody({
 
                   {isConfirmingDelete && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-[4px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px] text-rose-200">
-                      <span>Delete &ldquo;{item.name}&rdquo; permanently?</span>
+                      <span role="alert">Delete &ldquo;{item.name}&rdquo; permanently?</span>
                       <div className="flex items-center gap-1.5">
                         <button
+                          ref={confirmDeleteCancelRef}
                           type="button"
                           disabled={isBusy}
-                          onClick={() => setConfirmDeleteId(null)}
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            deleteButtonRefs.current.get(item.id)?.focus();
+                          }}
                           className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
