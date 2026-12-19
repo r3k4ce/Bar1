@@ -45,7 +45,7 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         return;
       }
 
-      if (options.dialogOpen || shortcutsOpen || isEditableEventTarget(event.target)) {
+      if (options.dialogOpen || shortcutsOpen || event.defaultPrevented || isEditableEventTarget(event.target)) {
         return;
       }
 

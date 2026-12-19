@@ -151,7 +151,7 @@ describe("Toolbar", () => {
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing_grid: "8th" });
   });
 
-  it("supports BPM stepper buttons in the transport", () => {
+  it("supports BPM and Swing stepper buttons and Drum volume popover", () => {
     const { props } = renderToolbar();
 
     fireEvent.click(screen.getByRole("button", { name: "Increase BPM" }));
@@ -159,6 +159,16 @@ describe("Toolbar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Decrease BPM" }));
     expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 91 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Increase Swing" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.36 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Decrease Swing" }));
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ swing: 0.34 });
+
+    const drumVol = screen.getByRole("slider", { name: "Drum volume" });
+    fireEvent.click(drumVol);
+    expect(screen.getByRole("dialog", { name: "Drum volume controls" })).toBeInTheDocument();
   });
 
   it("renders Loading audio state in the position LCD", () => {

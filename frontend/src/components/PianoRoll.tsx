@@ -1,4 +1,8 @@
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   ChevronDown,
   Layers,
   Loader2,
@@ -6,7 +10,9 @@ import {
   Magnet,
   Maximize2,
   Minimize2,
+  Minus,
   Music,
+  Plus,
   Undo2,
   Wand2,
   X,
@@ -128,6 +134,9 @@ function remapSelectionToFinalized(
 
 const TOOL_BUTTON_BASE =
   "inline-flex h-[22px] items-center gap-1 rounded-[3px] border px-2 text-[10px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40";
+
+const NOTE_ACTION_BUTTON_CLASS =
+  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] text-[#c4c4cc] transition hover:bg-[#32323a] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function PianoRoll({
   track,
@@ -282,6 +291,104 @@ export function PianoRoll({
     trackBeats,
   ]);
 
+  const handleNudgeSelected = useCallback(
+    (direction: -1 | 1, fine = false) => {
+      if (isBusy || selectedIndices.size === 0) {
+        return;
+      }
+      const useGrid = snapEnabled && !fine;
+      const delta = direction * (useGrid ? stepBeats : FINE_NUDGE_BEATS);
+      const result = nudgeSelectedNotes(activeNotes, selectedIndices, delta, trackBeats);
+      if (result.changed) {
+        onCommitNotes(track.id, result.notes);
+        setSelectedIndices(
+          remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
+        );
+      }
+    },
+    [
+      activeNotes,
+      isBusy,
+      onCommitNotes,
+      selectedIndices,
+      setSelectedIndices,
+      snapEnabled,
+      stepBeats,
+      track.id,
+      trackBeats,
+    ],
+  );
+
+  const handleTransposeSelected = useCallback(
+    (semitones: number) => {
+      if (isBusy || selectedIndices.size === 0 || semitones === 0) {
+        return;
+      }
+      const result = transposeSelectedNotes(activeNotes, selectedIndices, semitones);
+      if (result.changed) {
+        const anchorIdx = selectedIndices.values().next().value;
+        const movedAnchor = anchorIdx !== undefined ? result.movedNotes[anchorIdx] : undefined;
+        onCommitNotes(track.id, result.notes);
+        if (movedAnchor) {
+          onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity);
+        }
+        setSelectedIndices(
+          remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
+        );
+      }
+    },
+    [
+      activeNotes,
+      isBusy,
+      onCommitNotes,
+      onPreviewNote,
+      selectedIndices,
+      setSelectedIndices,
+      track.id,
+      track.instrument_id,
+    ],
+  );
+
+  const handleResizeSelectedDuration = useCallback(
+    (direction: -1 | 1, fine = false) => {
+      if (isBusy || selectedIndices.size === 0) {
+        return;
+      }
+      const anchorIdx = selectedIndices.values().next().value;
+      if (anchorIdx === undefined) {
+        return;
+      }
+      const anchor = activeNotes[anchorIdx];
+      if (!anchor) {
+        return;
+      }
+      const useGrid = snapEnabled && !fine;
+      const delta = direction * (useGrid ? stepBeats : FINE_NUDGE_BEATS);
+      const targetEndBeat = anchor.start_beat + anchor.duration_beats + delta;
+      const resized = resizeSelectedNotes(activeNotes, selectedIndices, anchorIdx, targetEndBeat, {
+        snap: useGrid,
+        stepBeats,
+        trackBeats,
+      });
+      const finalized = deduplicateAndSortNotes(resized);
+      if (!notesEqual(activeNotes, finalized)) {
+        onCommitNotes(track.id, finalized);
+        setSelectedIndices(remapSelectionToFinalized(resized, selectedIndices, finalized));
+      }
+    },
+    [
+      activeNotes,
+      isBusy,
+      onCommitNotes,
+      selectedIndices,
+      setSelectedIndices,
+      snapEnabled,
+      stepBeats,
+      track.id,
+      trackBeats,
+    ],
+  );
+
   // Global keyboard shortcuts while Piano Roll is open (never intercept Space).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -342,33 +449,25 @@ export function PianoRoll({
 
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        const useGrid = snapEnabled && !event.altKey;
-        const delta = (event.key === "ArrowRight" ? 1 : -1) * (useGrid ? stepBeats : FINE_NUDGE_BEATS);
-        const result = nudgeSelectedNotes(activeNotes, selectedIndices, delta, trackBeats);
-        if (result.changed) {
-          onCommitNotes(track.id, result.notes);
-          setSelectedIndices(
-            remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
-          );
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        if (event.shiftKey) {
+          handleResizeSelectedDuration(direction, event.altKey);
+        } else {
+          handleNudgeSelected(direction, event.altKey);
         }
+        return;
+      }
+
+      if (event.key === "[" || event.key === "]") {
+        event.preventDefault();
+        handleResizeSelectedDuration(event.key === "]" ? 1 : -1, event.altKey);
         return;
       }
 
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
         const semitones = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 12 : 1);
-        const result = transposeSelectedNotes(activeNotes, selectedIndices, semitones);
-        if (result.changed) {
-          const anchorIdx = selectedIndices.values().next().value;
-          const movedAnchor = anchorIdx !== undefined ? result.movedNotes[anchorIdx] : undefined;
-          onCommitNotes(track.id, result.notes);
-          if (movedAnchor) {
-            onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity);
-          }
-          setSelectedIndices(
-            remapSelectionToFinalized(result.movedNotes, selectedIndices, result.notes),
-          );
-        }
+        handleTransposeSelected(semitones);
       }
     };
 
@@ -379,20 +478,17 @@ export function PianoRoll({
     canUndo,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handleNudgeSelected,
     handleQuantize,
+    handleResizeSelectedDuration,
+    handleTransposeSelected,
     isBusy,
     isDialogOpen,
     onClose,
-    onCommitNotes,
-    onPreviewNote,
     onUndo,
     selectedIndices,
     setSelectedIndices,
-    snapEnabled,
-    stepBeats,
     track.id,
-    track.instrument_id,
-    trackBeats,
   ]);
 
   const handleNotePointerDown = (
@@ -553,6 +649,31 @@ export function PianoRoll({
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+  };
+
+  const handleNoteKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, noteIndex: number) => {
+    if (isBusy || event.key !== "Enter") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const note = activeNotes[noteIndex];
+    if (!note) {
+      return;
+    }
+    if (event.shiftKey) {
+      const next = new Set(selectedIndices);
+      if (next.has(noteIndex)) {
+        next.delete(noteIndex);
+      } else {
+        next.add(noteIndex);
+        onPreviewNote(track.instrument_id, note.midi, note.velocity);
+      }
+      setSelectedIndices(next);
+    } else {
+      setSelectedIndices(new Set([noteIndex]));
+      onPreviewNote(track.instrument_id, note.midi, note.velocity);
+    }
   };
 
   const handleNoteContextMenu = (
@@ -939,6 +1060,77 @@ export function PianoRoll({
             </div>
           )}
 
+          {selectedIndices.size > 0 && (
+            <div
+              role="group"
+              aria-label="Selected note actions"
+              className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
+            >
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Nudge selected notes left"
+                title="Nudge left (←)"
+                onClick={() => handleNudgeSelected(-1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Nudge selected notes right"
+                title="Nudge right (→)"
+                onClick={() => handleNudgeSelected(1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <span className="mx-0.5 h-3 w-px bg-[#34343c]" aria-hidden="true" />
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Transpose selected notes up"
+                title="Transpose up (↑)"
+                onClick={() => handleTransposeSelected(1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <ArrowUp className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Transpose selected notes down"
+                title="Transpose down (↓)"
+                onClick={() => handleTransposeSelected(-1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <ArrowDown className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <span className="mx-0.5 h-3 w-px bg-[#34343c]" aria-hidden="true" />
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Shorten selected notes"
+                title="Shorten duration ([)"
+                onClick={() => handleResizeSelectedDuration(-1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <Minus className="h-3 w-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label="Lengthen selected notes"
+                title="Lengthen duration (])"
+                onClick={() => handleResizeSelectedDuration(1)}
+                className={NOTE_ACTION_BUTTON_CLASS}
+              >
+                <Plus className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={!canUndo || isBusy}
@@ -1206,6 +1398,10 @@ export function PianoRoll({
                 return (
                   <div
                     key={idx}
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={isSelected}
+                    aria-label={`Note ${note.pitch}, beat ${Number((note.start_beat + 1).toFixed(2))}, duration ${Number(note.duration_beats.toFixed(2))} beats`}
                     data-testid="piano-roll-note"
                     data-note-index={idx}
                     data-midi={note.midi}
@@ -1213,6 +1409,15 @@ export function PianoRoll({
                     data-selected={isSelected ? "true" : "false"}
                     title={`${note.pitch} · vel ${note.velocity}`}
                     onPointerDown={(event) => handleNotePointerDown(event, idx)}
+                    onKeyDown={(event) => handleNoteKeyDown(event, idx)}
+                    onFocus={(event) => {
+                      if (typeof event.currentTarget.scrollIntoView === "function") {
+                        event.currentTarget.scrollIntoView({
+                          block: "nearest",
+                          inline: "nearest",
+                        });
+                      }
+                    }}
                     onContextMenu={(event) => handleNoteContextMenu(event, idx)}
                     style={{
                       top: `${topPx}px`,
@@ -1222,7 +1427,7 @@ export function PianoRoll({
                       backgroundColor: accentColor,
                       opacity,
                     }}
-                    className={`group absolute flex cursor-grab items-center rounded-[2px] px-1 text-[8.5px] font-bold leading-none text-[#111214] active:cursor-grabbing ${
+                    className={`group absolute flex cursor-grab items-center rounded-[2px] px-1 text-[8.5px] font-bold leading-none text-[#111214] focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white active:cursor-grabbing ${
                       isSelected
                         ? "ring-2 ring-white shadow-[0_0_0_1px_var(--mc-orange)] z-10"
                         : "border border-black/35"

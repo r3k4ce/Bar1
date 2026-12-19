@@ -24,11 +24,15 @@ export interface DragNumberProps {
 }
 
 const PIXELS_PER_STEP = 4;
+const DRAG_THRESHOLD_PX = 4;
+const PAGE_STEP_MULTIPLIER = 10;
 
 interface DragState {
   pointerId: number;
   startValue: number;
+  startX: number;
   startY: number;
+  didDrag: boolean;
 }
 
 export function DragNumber({
@@ -41,11 +45,13 @@ export function DragNumber({
   decimals = 0,
   suffix = "",
   className = "",
-  showSteppers = false,
+  showSteppers = true,
   onValueChange,
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const suppressClickRef = useRef(false);
+  const shouldRefocusSliderRef = useRef(false);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const formattedValue = value.toFixed(decimals);
   const isEditing = draft !== null;
@@ -54,6 +60,13 @@ export function DragNumber({
   useLayoutEffect(() => {
     wheelStateRef.current = { value, min, max, step, onValueChange };
   }, [value, min, max, step, onValueChange]);
+
+  useEffect(() => {
+    if (!isEditing && shouldRefocusSliderRef.current) {
+      shouldRefocusSliderRef.current = false;
+      elementRef.current?.focus();
+    }
+  }, [isEditing]);
 
   const commitValue = (next: number) => {
     onValueChange(clamp(next, min, max));
@@ -84,7 +97,14 @@ export function DragNumber({
     if (event.button !== 0) {
       return;
     }
-    dragRef.current = { pointerId: event.pointerId, startValue: value, startY: event.clientY };
+    suppressClickRef.current = false;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startValue: value,
+      startX: event.clientX,
+      startY: event.clientY,
+      didDrag: false,
+    };
     if (typeof event.currentTarget.setPointerCapture === "function") {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
@@ -95,7 +115,15 @@ export function DragNumber({
     if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
+    const deltaX = event.clientX - drag.startX;
     const deltaY = event.clientY - drag.startY;
+    if (!drag.didDrag) {
+      if (Math.hypot(deltaX, deltaY) < DRAG_THRESHOLD_PX) {
+        return;
+      }
+      drag.didDrag = true;
+      suppressClickRef.current = true;
+    }
     const steps = Math.round(deltaY / PIXELS_PER_STEP);
     commitValue(drag.startValue - steps * step);
   };
@@ -106,18 +134,41 @@ export function DragNumber({
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      commitValue(value + step);
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      commitValue(value - step);
-    }
-  };
-
   const beginTyping = () => {
     setDraft(formattedValue);
+  };
+
+  const handleClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    beginTyping();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") {
+      event.preventDefault();
+      commitValue(value + step);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      commitValue(value - step);
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      commitValue(value + step * PAGE_STEP_MULTIPLIER);
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      commitValue(value - step * PAGE_STEP_MULTIPLIER);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      commitValue(min);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      commitValue(max);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      beginTyping();
+    }
   };
 
   const commitDraft = () => {
@@ -133,9 +184,11 @@ export function DragNumber({
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
       event.preventDefault();
+      shouldRefocusSliderRef.current = true;
       commitDraft();
     } else if (event.key === "Escape") {
       event.preventDefault();
+      shouldRefocusSliderRef.current = true;
       setDraft(null);
     }
   };
@@ -178,10 +231,12 @@ export function DragNumber({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
+        aria-valuetext={`${formattedValue}${suffix}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onClick={handleClick}
         onKeyDown={handleKeyDown}
         onDoubleClick={beginTyping}
         className={sliderClasses}
