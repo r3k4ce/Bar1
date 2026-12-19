@@ -12,6 +12,7 @@ interface UseGlobalShortcutsOptions {
   editingTrackId: string | null;
   alternativesBarIndex: number | null;
   chordDrawerOpen: boolean;
+  musicalTypingEnabled?: boolean;
   undoByTrackId: Record<string, TrackData>;
   onSave: () => Promise<void>;
   onTogglePlay: () => void;
@@ -21,6 +22,8 @@ interface UseGlobalShortcutsOptions {
   onToggleMute: (trackId: string) => void;
   onToggleSolo: (trackId: string) => void;
   onUndoTrack: (trackId: string) => void;
+  onToggleMusicalTyping?: () => void;
+  onOpenShortcuts?: () => void;
 }
 
 function isSpaceKey(event: KeyboardEvent): boolean {
@@ -61,7 +64,11 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
 
       if (event.key === "?" && !mod && !event.altKey) {
         event.preventDefault();
-        setShortcutsOpen(true);
+        if (options.onOpenShortcuts) {
+          options.onOpenShortcuts();
+        } else {
+          setShortcutsOpen(true);
+        }
         return;
       }
 
@@ -77,7 +84,13 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         return;
       }
 
-      if (!mod && !event.altKey && !event.shiftKey) {
+      if (!mod && !event.altKey && event.shiftKey && keyLower === "k" && options.onToggleMusicalTyping) {
+        event.preventDefault();
+        options.onToggleMusicalTyping();
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && !options.musicalTypingEnabled) {
         if (keyLower === "d") {
           event.preventDefault();
           options.onToggleDrums();

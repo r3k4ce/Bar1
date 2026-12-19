@@ -817,4 +817,86 @@ describe("LoopAudioEngine", () => {
       compileDrumSpy.mockRestore();
     }
   });
+
+  it("supports polyphonic liveNoteOn/liveNoteOff with sustained voices, re-triggers, and stopAllLiveNotes", async () => {
+    const stopHandle60 = vi.fn();
+    const stopHandle64 = vi.fn();
+    const sf = createMockSoundfont();
+    sf.start.mockImplementation((opts: { note: number }) => {
+      if (opts.note === 60) {
+        return stopHandle60;
+      }
+      if (opts.note === 64) {
+        return stopHandle64;
+      }
+      return undefined; // test sf.stop({ stopId }) fallback for note 67
+    });
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    await engine.liveNoteOn("acoustic_grand_piano", 60, 100);
+    await engine.liveNoteOn("acoustic_grand_piano", 64, 92);
+    await engine.liveNoteOn("acoustic_grand_piano", 67, 88);
+
+    expect(sf.start).toHaveBeenCalledTimes(3);
+    expect(sf.start).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ note: 60, velocity: 100, stopId: "live-1" }),
+    );
+    expect(sf.start).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ note: 64, velocity: 92, stopId: "live-2" }),
+    );
+    expect(sf.start).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ note: 67, velocity: 88, stopId: "live-3" }),
+    );
+
+    // Releasing note 60 stops only note 60 via its stopHandle
+    engine.liveNoteOff("acoustic_grand_piano", 60);
+    expect(stopHandle60).toHaveBeenCalledTimes(1);
+    expect(stopHandle64).not.toHaveBeenCalled();
+
+    // Releasing note 67 falls back to sf.stop({ stopId })
+    engine.liveNoteOff("acoustic_grand_piano", 67);
+    expect(sf.stop).toHaveBeenCalledWith({ stopId: "live-3" });
+
+    // Re-triggering note 64 releases the previous voice before starting a new one
+    await engine.liveNoteOn("acoustic_grand_piano", 64, 110);
+    expect(stopHandle64).toHaveBeenCalledTimes(1);
+
+    // stopAllLiveNotes stops all remaining voices
+    engine.stopAllLiveNotes();
+    expect(stopHandle64).toHaveBeenCalledTimes(2);
+
+    engine.dispose();
+  });
+
+  it("cancels in-flight liveNoteOn if released or stopped before instrument finishes loading", async () => {
+    let resolveReady!: () => void;
+    const baseSf = createMockSoundfont();
+    const sf = {
+      ...baseSf,
+      ready: new Promise<void>((resolve) => {
+        resolveReady = resolve;
+      }),
+    } as typeof baseSf;
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const pending = engine.liveNoteOn("electric_piano_1", 60, 95);
+    // Release key before soundfont finishes loading
+    engine.liveNoteOff("electric_piano_1", 60);
+    resolveReady();
+    await pending;
+
+    expect(sf.start).not.toHaveBeenCalled();
+    engine.dispose();
+  });
 });

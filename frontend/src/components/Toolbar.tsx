@@ -1,9 +1,11 @@
 import {
   ChevronDown,
+  Circle,
   Download,
   Drum,
   FolderOpen,
   HelpCircle,
+  Keyboard,
   Lock,
   Play,
   RefreshCw,
@@ -11,8 +13,15 @@ import {
   Save,
   Square,
   Unlock,
+  Usb,
 } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  MAX_TYPING_OCTAVE,
+  MIN_TYPING_OCTAVE,
+  type MidiAccessStatus,
+  type MidiInputDeviceInfo,
+} from "../audio/liveInput";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
 import type {
@@ -50,7 +59,19 @@ export interface ToolbarProps {
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
+  isRecordArmed?: boolean;
+  isRecording?: boolean;
+  musicalTypingEnabled?: boolean;
+  typingOctave?: number;
+  midiStatus?: MidiAccessStatus;
+  midiDevices?: readonly MidiInputDeviceInfo[];
+  selectedMidiDeviceId?: string;
   onTogglePlay(): void;
+  onToggleRecordArm?(): void;
+  onToggleMusicalTyping?(): void;
+  onShiftTypingOctave?(delta: -1 | 1): void;
+  onEnableMidi?(): void;
+  onSelectMidiDevice?(deviceId: string): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
   onSelectGenre(genreId: string): void;
   onToggleDrums(): void;
@@ -206,7 +227,19 @@ export function Toolbar({
   isDirty = false,
   savedCount = 0,
   isSaving = false,
+  isRecordArmed = false,
+  isRecording = false,
+  musicalTypingEnabled = false,
+  typingOctave = 4,
+  midiStatus,
+  midiDevices = [],
+  selectedMidiDeviceId = "all",
   onTogglePlay,
+  onToggleRecordArm,
+  onToggleMusicalTyping,
+  onShiftTypingOctave,
+  onEnableMidi,
+  onSelectMidiDevice,
   onUpdateSettings,
   onSelectGenre,
   onToggleDrums,
@@ -292,6 +325,42 @@ export function Toolbar({
               </>
             )}
           </button>
+
+          {onToggleRecordArm && (
+            <button
+              type="button"
+              disabled={!hasTracks}
+              aria-pressed={isRecordArmed}
+              aria-label={isRecording ? "Recording armed (active)" : isRecordArmed ? "Disarm record" : "Arm record"}
+              title={
+                !hasTracks
+                  ? "Add a track to record live notes"
+                  : isRecordArmed
+                    ? "Record armed — play loop and use QWERTY or MIDI to capture notes"
+                    : "Arm recording for active track"
+              }
+              onClick={onToggleRecordArm}
+              className={`inline-flex h-[26px] items-center justify-center gap-1.5 rounded-[5px] border px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                isRecording
+                  ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
+                  : isRecordArmed
+                    ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    : "border-[#2c2c34] bg-[#19191e] text-[#b4b4bd] hover:border-rose-500/50 hover:text-rose-200"
+              }`}
+            >
+              <Circle
+                className={`h-2.5 w-2.5 fill-current ${
+                  isRecording
+                    ? "animate-pulse text-white"
+                    : isRecordArmed
+                      ? "text-rose-400"
+                      : "text-rose-500/70"
+                }`}
+                aria-hidden="true"
+              />
+              Rec
+            </button>
+          )}
 
           <PlaybackBeatDisplay
             playheadStore={playheadStore}
@@ -623,6 +692,137 @@ export function Toolbar({
             })}
           </div>
         </div>
+
+        {(onToggleMusicalTyping || midiStatus !== undefined) && (
+          <>
+            <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              {onToggleMusicalTyping && (
+                <div className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1">
+                  <button
+                    type="button"
+                    aria-pressed={musicalTypingEnabled}
+                    aria-label="Musical Typing"
+                    title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+                    onClick={onToggleMusicalTyping}
+                    className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                      musicalTypingEnabled
+                        ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
+                        : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
+                    }`}
+                  >
+                    <Keyboard className="h-3 w-3" aria-hidden="true" />
+                    Keys
+                  </button>
+                  {musicalTypingEnabled && onShiftTypingOctave && (
+                    <div
+                      role="group"
+                      aria-label="Typing octave"
+                      className="inline-flex h-[22px] items-center rounded-[4px] border border-[#26262c] bg-[#101014] px-0.5 text-[10px]"
+                    >
+                      <button
+                        type="button"
+                        aria-label="Octave down"
+                        title="Shift typing octave down (Z)"
+                        disabled={typingOctave <= MIN_TYPING_OCTAVE}
+                        onClick={() => onShiftTypingOctave(-1)}
+                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        -
+                      </button>
+                      <span
+                        data-testid="typing-octave-badge"
+                        className="mc-mono px-1 text-[10px] font-semibold text-[#e8c47a]"
+                      >
+                        C{typingOctave}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Octave up"
+                        title="Shift typing octave up (X)"
+                        disabled={typingOctave >= MAX_TYPING_OCTAVE}
+                        onClick={() => onShiftTypingOctave(1)}
+                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {midiStatus === "unsupported" && (
+                <span
+                  data-testid="midi-unavailable"
+                  title="Web MIDI is unavailable in this browser; QWERTY musical typing remains available"
+                  className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#28282f] bg-[#151519] px-2 text-[10.5px] font-medium text-[#7c7c86]"
+                >
+                  <Usb className="h-3 w-3 opacity-60" aria-hidden="true" />
+                  MIDI N/A
+                </span>
+              )}
+
+              {midiStatus &&
+                midiStatus !== "unsupported" &&
+                midiStatus !== "ready" &&
+                onEnableMidi && (
+                  <button
+                    type="button"
+                    disabled={midiStatus === "requesting"}
+                    onClick={onEnableMidi}
+                    title={
+                      midiStatus === "denied"
+                        ? "Web MIDI permission denied — click to retry"
+                        : "Connect a hardware Web MIDI controller"
+                    }
+                    className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border px-2 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
+                      midiStatus === "denied"
+                        ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:border-amber-400/60"
+                        : "border-[#2e2e34] bg-[var(--mc-header-control)] text-[#c4c4cc] hover:border-[#44444e] hover:text-white"
+                    }`}
+                  >
+                    <Usb className="h-3 w-3" aria-hidden="true" />
+                    {midiStatus === "requesting"
+                      ? "MIDI..."
+                      : midiStatus === "denied"
+                        ? "MIDI Blocked"
+                        : "MIDI"}
+                  </button>
+                )}
+
+              {midiStatus === "ready" && onSelectMidiDevice && (
+                <div className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] pl-2 transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      midiDevices.length > 0 ? "bg-[var(--mc-green)]" : "bg-[#52525b]"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <SelectTrigger
+                    id="midi-input-select"
+                    name="midi_input"
+                    label="MIDI input device"
+                    value={selectedMidiDeviceId}
+                    title="Select Web MIDI input device"
+                    selectClassName="h-full max-w-[150px] truncate"
+                    onChange={onSelectMidiDevice}
+                  >
+                    <option value="all">
+                      {midiDevices.length > 0
+                        ? `All MIDI (${midiDevices.length})`
+                        : "No MIDI devices"}
+                    </option>
+                    {midiDevices.map((device) => (
+                      <option key={device.id} value={device.id}>
+                        {device.name}
+                      </option>
+                    ))}
+                  </SelectTrigger>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <ModalDialog

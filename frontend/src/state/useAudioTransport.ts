@@ -11,6 +11,7 @@ interface UseAudioTransportOptions {
   drumVariation: DrumVariation;
   drumVolume: number;
   onBeforeStart?: () => void;
+  onBeforeStop?: () => void;
   setErrorMessage: (message: string | null) => void;
 }
 
@@ -21,17 +22,18 @@ export function useAudioTransport({
   drumVariation,
   drumVolume,
   onBeforeStart,
+  onBeforeStop,
   setErrorMessage,
 }: UseAudioTransportOptions) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const playheadStore = useMemo(() => createPlayheadStore(0), []);
   const engineRef = useRef<LoopAudioEngine | null>(null);
-  const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart });
+  const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop });
 
   useLayoutEffect(() => {
-    latestRef.current = { tracks, drumsEnabled, isPlaying, onBeforeStart };
-  }, [tracks, drumsEnabled, isPlaying, onBeforeStart]);
+    latestRef.current = { tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop };
+  }, [tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop]);
 
   const getEngine = useCallback((): LoopAudioEngine => {
     if (engineRef.current == null) {
@@ -102,6 +104,7 @@ export function useAudioTransport({
   }, [getEngine, setErrorMessage]);
 
   const handleStop = useCallback(() => {
+    latestRef.current.onBeforeStop?.();
     getEngine().stop();
     setIsPlaying(false);
     playheadStore.setBeat(0);
