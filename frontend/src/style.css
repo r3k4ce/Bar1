@@ -32,6 +32,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* WCAG 2.2 SC 2.5.8 / Technique C42: enforce 24x24 CSS px minimum pointer target */
+.mc-hit-target {
+  min-width: 24px;
+  min-height: 24px;
+}
+
 @supports (appearance: base-select) {
   .mc-select,
   .mc-select::picker(select) {

@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { IconButton } from "./IconButton";
 
 export interface ToastMessage {
   id: number;
@@ -32,19 +33,18 @@ export function ToastBar({ toast, onDismiss }: ToastBarProps) {
             toast.onAction?.();
             onDismiss();
           }}
-          className="rounded-[3px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[10px] font-bold text-[#161618] transition hover:bg-[#ffb057]"
+          className="mc-hit-target inline-flex min-h-6 items-center rounded-[3px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[10px] font-bold text-[#161618] transition hover:bg-[#ffb057]"
         >
           {toast.actionLabel}
         </button>
       )}
-      <button
-        type="button"
+      <IconButton
         aria-label="Dismiss notification"
         onClick={onDismiss}
-        className="rounded-[3px] p-0.5 text-[#8c8c94] transition hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+        className="text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
       >
         <X className="h-3 w-3" aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   );
 }

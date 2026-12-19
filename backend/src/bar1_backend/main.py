@@ -39,8 +39,10 @@ from bar1_backend.catalog import (
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS_BY_GENRE,
     CHORD_PROGRESSIONS_BY_ID,
+    ChordProgressionPreset,
     infer_genre_from_settings,
     list_progressions,
+    shortlist_auto_genre_presets,
     suggest_progression,
     transform_chords,
 )
@@ -76,7 +78,12 @@ from bar1_backend.openrouter import (
     splice_track_locked_bars,
 )
 from bar1_backend.prompts import resolve_refine_musical_role
-from bar1_backend.references import ReferenceClipMeta, ReferenceLibrary
+from bar1_backend.references import (
+    MAX_REFERENCE_BYTES,
+    MAX_REFERENCE_NAME_LENGTH,
+    ReferenceClipMeta,
+    ReferenceLibrary,
+)
 from bar1_backend.schemas import (
     AppConfigResponse,
     ChordAlternativesRequest,
@@ -144,6 +151,32 @@ async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Bar1", lifespan=_lifespan)
 logger = logging.getLogger(__name__)
+
+_MAX_REFERENCE_MULTIPART_OVERHEAD_BYTES = 16 * 1024
+_MAX_REFERENCE_UPLOAD_BODY_BYTES = MAX_REFERENCE_BYTES + _MAX_REFERENCE_MULTIPART_OVERHEAD_BYTES
+_REFERENCE_UPLOAD_CHUNK_BYTES = 64 * 1024
+_REFERENCE_UPLOAD_SIZE_ERROR = "Reference MIDI file must be between 1 byte and 256 KB."
+
+
+@app.middleware("http")
+async def _limit_reference_upload_content_length(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    if request.method == "POST" and request.url.path == "/api/references/upload":
+        raw_content_length = request.headers.get("content-length")
+        if raw_content_length is not None:
+            try:
+                content_length = int(raw_content_length)
+            except ValueError:
+                content_length = -1
+            if content_length > _MAX_REFERENCE_UPLOAD_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": _REFERENCE_UPLOAD_SIZE_ERROR},
+                )
+    return await call_next(request)
+
 
 _STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES: frozenset[str] = frozenset({"same-origin", "none"})
@@ -654,12 +687,19 @@ async def assist_chords(request: ChordAssistRequest) -> ChordAssistResponse:
     http_client = _get_http_client()
     jev_client = JevClient(http_client=http_client)
     jev_decision: JevChordDecision | None = None
-    if not request.force_llm or settings.genre == "auto":
-        candidate_presets = (
-            list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
-            if settings.genre in GENRES_BY_ID
-            else None
-        )
+    if not request.force_llm:
+        candidate_presets: list[ChordProgressionPreset] | None
+        if settings.genre in GENRES_BY_ID:
+            candidate_presets = list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
+        elif not normalized_locks:
+            candidate_presets = shortlist_auto_genre_presets(
+                bpm=settings.bpm,
+                key_mode=settings.key_mode,
+                spice=request.spice,
+                prompt=request.prompt,
+            )
+        else:
+            candidate_presets = None
         jev_decision = await jev_client.plan_chord_assist(
             settings=settings,
             prompt=request.prompt,
@@ -848,16 +888,35 @@ def list_references() -> list[ReferenceClipMeta]:
     return _get_reference_library().list_references()
 
 
+async def _read_bounded_upload(file: UploadFile, max_bytes: int) -> bytes:
+    """Read an uploaded file in bounded chunks, rejecting payloads over `max_bytes`."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            remaining = max_bytes - total + 1
+            chunk = await file.read(min(_REFERENCE_UPLOAD_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail=_REFERENCE_UPLOAD_SIZE_ERROR)
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
+
 @app.post("/api/references/upload", response_model=ReferenceClipMeta)
 async def upload_reference(
     file: Annotated[UploadFile, File(...)],
     genre_id: Annotated[str | None, Form()] = None,
-    name: Annotated[str | None, Form()] = None,
+    name: Annotated[str | None, Form(max_length=MAX_REFERENCE_NAME_LENGTH)] = None,
     role: Annotated[str | None, Form()] = None,
 ) -> ReferenceClipMeta:
     """Upload a reference .mid file for genre-anchored RAG prompting."""
     parsed_role = _parse_optional_role(role)
-    raw_bytes = await file.read()
+    raw_bytes = await _read_bounded_upload(file, MAX_REFERENCE_BYTES)
     try:
         return await asyncio.to_thread(
             _save_uploaded_reference_sync,

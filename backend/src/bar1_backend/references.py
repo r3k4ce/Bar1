@@ -32,7 +32,7 @@ from bar1_backend.catalog import (
 from bar1_backend.genres import GENRES_BY_ID
 from bar1_backend.midi_compiler import build_starter_midi_bytes
 from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS, StarterSpec
-from bar1_backend.schemas import ReferenceClipMeta
+from bar1_backend.schemas import MAX_REFERENCE_NAME_LENGTH, ReferenceClipMeta
 from bar1_backend.theory import (
     BEATS_PER_BAR,
     LOOP_BARS,
@@ -45,7 +45,6 @@ from bar1_backend.theory import (
 MAX_REFERENCE_BYTES = 256 * 1024
 MAX_REFERENCE_BARS = 4
 MAX_REFERENCE_NOTES = 48
-MAX_REFERENCE_NAME_LENGTH = 80
 _MAX_UPLOAD_CLIP_CACHE_SIZE = 64
 
 
@@ -504,6 +503,13 @@ class ReferenceLibrary:
         clips: list[ReferenceClipMeta] = []
         for entry in entries:
             try:
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    sanitized_name = _sanitize_reference_name(entry["name"])
+                    if sanitized_name != entry["name"]:
+                        entry = {
+                            **entry,
+                            "name": sanitized_name or "Uploaded MIDI",
+                        }
                 clips.append(ReferenceClipMeta.model_validate(entry))
             except Exception:
                 continue

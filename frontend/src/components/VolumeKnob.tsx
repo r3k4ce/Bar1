@@ -116,17 +116,21 @@ export function VolumeKnob({
         commitPercent(Math.round(defaultVolume * 100));
       }}
       onKeyDown={handleKeyDown}
-      className="relative h-[14px] w-[14px] shrink-0 cursor-ns-resize touch-none select-none rounded-full border border-[#232323] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
-      style={{
-        background: "radial-gradient(circle at 35% 35%, #6e6e6e, #3a3a3a)",
-      }}
+      className="mc-hit-target relative inline-flex h-6 w-6 shrink-0 cursor-ns-resize touch-none select-none items-center justify-center rounded-[4px] transition hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0"
-        style={{ transform: `rotate(${notchAngle}deg)` }}
+        className="pointer-events-none relative block h-[14px] w-[14px] rounded-full border border-[#232323]"
+        style={{
+          background: "radial-gradient(circle at 35% 35%, #6e6e6e, #3a3a3a)",
+        }}
       >
-        <span className="absolute left-1/2 top-[1px] h-[4px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#d8d8d8]" />
+        <span
+          className="pointer-events-none absolute inset-0"
+          style={{ transform: `rotate(${notchAngle}deg)` }}
+        >
+          <span className="absolute left-1/2 top-[1px] h-[4px] w-[1.5px] -translate-x-1/2 rounded-full bg-[#d8d8d8]" />
+        </span>
       </span>
     </div>
   );

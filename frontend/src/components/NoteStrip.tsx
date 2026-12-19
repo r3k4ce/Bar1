@@ -8,6 +8,7 @@ import {
 import { barsToBeats } from "../audio/scheduler";
 import { getLockedBarState } from "../music/barLocks";
 import type { LoopBars, NoteEvent } from "../types/music";
+import { IconButton } from "./IconButton";
 
 interface NoteStripProps {
   trackName?: string;
@@ -245,8 +246,7 @@ export const NoteStrip = memo(function NoteStrip({
             const labelPrefix = isLocked ? "Unlock" : "Lock";
             return (
               <div key={idx} className="relative">
-                <button
-                  type="button"
+                <IconButton
                   disabled={isBusy}
                   aria-pressed={isLocked}
                   aria-label={`${labelPrefix} Bar ${idx + 1} of ${trackName ?? "track"}`}
@@ -260,14 +260,23 @@ export const NoteStrip = memo(function NoteStrip({
                     onToggleBarLock(idx);
                   }}
                   onDoubleClick={(event) => event.stopPropagation()}
-                  className={`pointer-events-auto absolute right-0.5 top-0.5 inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`group/lock pointer-events-auto absolute right-0 top-0 disabled:opacity-40 ${
                     isLocked
-                      ? "border-amber-500/60 bg-[#3a2d18]/90 text-[#f5c163] hover:border-amber-400 hover:text-[#ffd98a]"
-                      : "border-[#3a3a3a]/80 bg-[#1e1e22]/85 text-[#8a8a8a] opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:!opacity-100 hover:border-[#6a6a6a] hover:text-[#e2e2e2]"
+                      ? ""
+                      : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:!opacity-100"
                   }`}
                 >
-                  <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                </button>
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border transition ${
+                      isLocked
+                        ? "border-amber-500/60 bg-[#3a2d18]/90 text-[#f5c163] group-hover/lock:border-amber-400 group-hover/lock:text-[#ffd98a]"
+                        : "border-[#3a3a3a]/80 bg-[#1e1e22]/85 text-[#8a8a8a] group-hover/lock:border-[#6a6a6a] group-hover/lock:text-[#e2e2e2]"
+                    }`}
+                  >
+                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                  </span>
+                </IconButton>
               </div>
             );
           })}
