@@ -5,6 +5,7 @@ import {
   FolderOpen,
   HelpCircle,
   Lock,
+  MoreVertical,
   Play,
   RefreshCw,
   RotateCcw,
@@ -12,7 +13,7 @@ import {
   Square,
   Unlock,
 } from "lucide-react";
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
 import type {
@@ -101,7 +102,7 @@ function SelectTrigger({
         {children}
       </select>
       <ChevronDown
-        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[#71717a]"
+        className="mc-select-chevron pointer-events-none absolute right-2 h-3 w-3 text-[var(--mc-text-placeholder)]"
         aria-hidden="true"
       />
     </span>
@@ -124,11 +125,11 @@ function ToolbarSelect({
     <div className="inline-flex w-full min-w-0 max-w-full items-center gap-1.5 sm:w-auto">
       <label
         htmlFor={id}
-        className="shrink-0 text-[0.625rem] font-semibold tracking-[0.03em] text-[#8e8e96]"
+        className="shrink-0 text-[0.625rem] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]"
       >
         {label}
       </label>
-      <div className="inline-flex min-h-[1.75rem] min-w-0 flex-1 items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45] sm:flex-initial">
+      <div className="inline-flex min-h-[1.75rem] min-w-0 flex-1 items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)] sm:flex-initial">
         <SelectTrigger
           id={id}
           name={name}
@@ -145,10 +146,11 @@ function ToolbarSelect({
   );
 }
 
-const SECTION_LABEL_CLASS = "text-[0.625rem] font-semibold tracking-[0.03em] text-[#8e8e96]";
+const SECTION_LABEL_CLASS =
+  "text-[0.625rem] font-semibold tracking-[0.03em] text-[var(--mc-text-secondary)]";
 const ROW_DIVIDER_CLASS = "hidden h-4 w-px bg-[#2c2c32] sm:block";
 const SEGMENT_GROUP_CLASS =
-  "inline-flex min-h-[1.75rem] flex-wrap items-center rounded-[6px] border border-[#2b2b30] bg-[#121214] p-[2px]";
+  "inline-flex min-h-[1.875rem] flex-wrap items-center gap-0.5 rounded-[6px] border border-[var(--mc-control-border-header)] bg-[#121214] p-[2px]";
 
 interface PlaybackBeatDisplayProps {
   playheadStore?: PlayheadStore;
@@ -175,12 +177,13 @@ function PlaybackBeatDisplay({
   const beatIndex = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   return (
-    <div
+    <output
       className="mc-mono inline-flex min-h-[1.625rem] min-w-[4.625rem] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 py-0.5 text-xs font-semibold leading-none text-[var(--mc-green)]"
       aria-label="Loop playback position"
+      aria-live="off"
     >
       {isLoadingAudio ? "Loading audio..." : formatBarBeat(beatIndex, displayBeats)}
-    </div>
+    </output>
   );
 }
 
@@ -223,6 +226,38 @@ export function Toolbar({
 }: ToolbarProps) {
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isParamsOpen, setIsParamsOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isMoreOpen) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setIsMoreOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isMoreOpen]);
+
+  const activeModeLabel = modeLabels[settings.key_mode] ?? settings.key_mode;
+  const activeGenreLabel =
+    settings.genre === "auto"
+      ? "Auto"
+      : (genres.find((genre) => genre.id === settings.genre)?.label ?? settings.genre);
+  const swingPercent = Math.round(settings.swing * 100);
 
   const openResetDialog = () => {
     if (!hasTracks) {
@@ -253,16 +288,16 @@ export function Toolbar({
           {activeArrangementName && (
             <span
               title={activeArrangementName}
-              className="inline-flex max-w-full items-center gap-1 rounded-[5px] border border-[#2c2c34] bg-[#16161a] px-2 py-0.5 text-[0.6875rem] font-medium text-[#d4d4d8] sm:max-w-[11.25rem]"
+              className="inline-flex max-w-[7.5rem] items-center gap-1 rounded-[5px] border border-[#2c2c34] bg-[#16161a] px-2 py-0.5 text-[0.6875rem] font-medium text-[#d4d4d8] xl:max-w-[11.25rem]"
             >
               <span className="truncate">{activeArrangementName}</span>
               {isDirty && (
                 <span
-                  aria-label="Unsaved changes"
                   title="Unsaved changes"
                   className="shrink-0 font-bold text-[var(--mc-orange)]"
                 >
-                  *
+                  <span aria-hidden="true">*</span>
+                  <span className="sr-only">Unsaved changes</span>
                 </span>
               )}
             </span>
@@ -274,7 +309,7 @@ export function Toolbar({
             type="button"
             disabled={!isPlaying && !hasTracks && !drumsEnabled}
             onClick={onTogglePlay}
-            className={`inline-flex min-h-[1.625rem] min-w-[4rem] items-center justify-center gap-1.5 rounded-[5px] border px-2.5 py-0.5 text-[0.6875rem] transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            className={`inline-flex min-h-[1.625rem] min-w-[4rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-[5px] border px-2.5 py-0.5 text-[0.6875rem] transition disabled:cursor-not-allowed disabled:opacity-40 ${
               isPlaying
                 ? "border-[var(--mc-header-border-strong)] bg-[#232327] font-semibold text-[#f4f4f5] hover:border-[#4b4b56] hover:bg-[#2d2d33]"
                 : "border-[#e0861c] bg-[var(--mc-orange)] font-bold text-[#161618] hover:bg-[#ffb057]"
@@ -311,7 +346,7 @@ export function Toolbar({
               max={200}
               decimals={1}
               showSteppers
-              className="min-h-[1.375rem] w-[3.25rem] border-0 bg-transparent px-1 py-0.5 text-[0.8125rem] font-bold text-[var(--mc-orange)]"
+              className="min-h-6 w-[3.25rem] border-0 bg-transparent px-1 py-0.5 text-[0.8125rem] font-bold text-[var(--mc-orange)]"
               onValueChange={(value) => onUpdateSettings({ bpm: Math.round(value) })}
             />
             <span className="pr-1 text-[0.59375rem] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
@@ -326,7 +361,7 @@ export function Toolbar({
               type="button"
               aria-pressed={drumsEnabled}
               onClick={onToggleDrums}
-              className={`inline-flex min-h-[1.375rem] items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
+              className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
                 drumsEnabled
                   ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
                   : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
@@ -345,7 +380,7 @@ export function Toolbar({
             <div
               role="group"
               aria-label="Drum variation"
-              className="inline-flex min-h-[1.375rem] items-center rounded-[4px] border border-[#26262c] bg-[#101014] p-0.5"
+              className="inline-flex min-h-[1.75rem] items-center gap-0.5 rounded-[4px] border border-[#26262c] bg-[#101014] p-0.5"
             >
               {(["A", "B"] as const).map((variation) => {
                 const active = drumVariation === variation;
@@ -355,7 +390,7 @@ export function Toolbar({
                     type="button"
                     aria-pressed={active}
                     onClick={() => onChangeDrumVariation(variation)}
-                    className={`inline-flex min-h-[1.125rem] min-w-[1.25rem] items-center justify-center rounded-[3px] px-1.5 py-0.5 text-[0.625rem] font-semibold transition ${
+                    className={`mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[3px] px-1.5 py-0.5 text-[0.625rem] font-semibold transition ${
                       active
                         ? "bg-[#2a2a33] text-[var(--mc-orange)]"
                         : "text-[#8a8a94] hover:text-[#d4d4d8]"
@@ -383,9 +418,9 @@ export function Toolbar({
               disabled={!hasTracks || isSaving}
               onClick={onSave}
               title={hasTracks ? "Save current arrangement" : "Add at least one track to save"}
-              className="inline-flex min-h-[1.75rem] items-center gap-1.5 rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 py-0.5 text-[0.6875rem] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 py-1 text-[0.6875rem] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <Save className="h-3 w-3" aria-hidden="true" />
+              <Save className="h-3 w-3 shrink-0" aria-hidden="true" />
               Save
             </button>
           )}
@@ -393,9 +428,9 @@ export function Toolbar({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="inline-flex min-h-[1.75rem] items-center gap-1.5 rounded-[6px] border border-[#323238] bg-[#1d1d22] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[#d4d4d8] transition hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
+              className="inline-flex min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#323238] bg-[#1d1d22] px-2.5 py-1 text-[0.6875rem] font-medium text-[#d4d4d8] transition hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
             >
-              <FolderOpen className="h-3 w-3" aria-hidden="true" />
+              <FolderOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
               {savedCount > 0 ? `Library (${savedCount})` : "Library"}
             </button>
           )}
@@ -403,17 +438,17 @@ export function Toolbar({
             type="button"
             disabled={!hasTracks}
             onClick={onExportFullMidi}
-            className="inline-flex min-h-[1.75rem] items-center gap-1.5 rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 py-0.5 text-[0.6875rem] font-semibold text-[#ececef] transition hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
+            className="hidden min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 py-1 text-[0.6875rem] font-semibold text-[#ececef] transition hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40 xl:inline-flex"
           >
-            <Download className="h-3 w-3" aria-hidden="true" />
+            <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
             Export Full MIDI
           </button>
           <button
             type="button"
             onClick={openResetDialog}
-            className="inline-flex min-h-[1.75rem] items-center gap-1.5 rounded-[6px] border border-[#2d2d32] bg-transparent px-2.5 py-0.5 text-[0.6875rem] font-medium text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2]"
+            className="hidden min-h-[1.75rem] items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#2d2d32] bg-transparent px-2.5 py-1 text-[0.6875rem] font-medium text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2] xl:inline-flex"
           >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
             New Loop
           </button>
           {onOpenShortcuts && (
@@ -422,16 +457,108 @@ export function Toolbar({
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
               onClick={onOpenShortcuts}
-              className="inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center rounded-[6px] border border-[#2d2d32] bg-transparent text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2]"
+              className="hidden min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border border-[#2d2d32] bg-transparent text-[#a1a1aa] transition hover:border-[#3e3e46] hover:bg-[#222227] hover:text-[#f0f0f2] xl:inline-flex"
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
+          <div ref={moreMenuRef} className="relative xl:hidden">
+            <button
+              type="button"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={isMoreOpen}
+              title="More"
+              onClick={() => setIsMoreOpen((open) => !open)}
+              className={`inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border transition ${
+                isMoreOpen
+                  ? "border-[var(--mc-orange)]/70 bg-[#26262c] text-[#f4f4f5]"
+                  : "border-[#323238] bg-[#1d1d22] text-[#d4d4d8] hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
+              }`}
+            >
+              <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            {isMoreOpen && (
+              <div
+                role="menu"
+                aria-label="More toolbar actions"
+                className="absolute right-0 top-full z-40 mt-1 min-w-[172px] rounded-[6px] border border-[#34343a] bg-[#1a1a1f] p-1 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!hasTracks}
+                  onClick={() => {
+                    setIsMoreOpen(false);
+                    onExportFullMidi();
+                  }}
+                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#ececef] transition hover:bg-[#2a2a32] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+                  Export Full MIDI
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMoreOpen(false);
+                    openResetDialog();
+                  }}
+                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+                  New Loop
+                </button>
+                {onOpenShortcuts && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title="Keyboard shortcuts (?)"
+                    onClick={() => {
+                      setIsMoreOpen(false);
+                      onOpenShortcuts();
+                    }}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+                    Keyboard shortcuts
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Tier 2: Session Musical Parameters */}
-      <div className="flex min-h-[2.5rem] flex-wrap items-center justify-start gap-x-3 gap-y-1.5 bg-[var(--mc-header-sub)] px-3 py-1.5 sm:justify-center">
+      <button
+        type="button"
+        aria-expanded={isParamsOpen}
+        aria-controls="toolbar-session-params"
+        onClick={() => setIsParamsOpen((open) => !open)}
+        className="flex w-full items-center justify-between gap-2 bg-[var(--mc-header-sub)] px-3 py-1.5 text-left transition hover:bg-[#1a1a1f] sm:hidden"
+      >
+        <span className="sr-only">Session parameters: </span>
+        <span className="mc-mono min-w-0 truncate text-[0.6875rem] text-[#d4d4d8]">
+          {settings.bars} Bars <span className="text-[#62626c]">·</span> {settings.key_root}{" "}
+          {activeModeLabel} <span className="text-[#62626c]">·</span> {activeGenreLabel}{" "}
+          <span className="text-[#62626c]">·</span>{" "}
+          <span className="text-[var(--mc-orange)]">{swingPercent}%</span>
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-[#8e8e96] transition-transform ${
+            isParamsOpen ? "rotate-180" : ""
+          }`}
+          aria-hidden="true"
+        />
+      </button>
+
+      <div
+        id="toolbar-session-params"
+        className={`${
+          isParamsOpen ? "flex border-t border-[#26262c]" : "hidden"
+        } min-h-[2.5rem] flex-wrap items-center justify-start gap-x-3 gap-y-1.5 bg-[var(--mc-header-sub)] px-3 py-1.5 sm:flex sm:justify-center sm:border-t-0`}
+      >
         <div className="inline-flex max-w-full flex-wrap items-center gap-1.5">
           <span className={SECTION_LABEL_CLASS}>Bars</span>
           <div role="group" aria-label="Loop length" className={SEGMENT_GROUP_CLASS}>
@@ -443,10 +570,10 @@ export function Toolbar({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateSettings({ bars: barCount })}
-                  className={`min-h-[1.375rem] rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
+                  className={`mc-hit-target min-h-6 whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {barCount} Bars
@@ -462,7 +589,7 @@ export function Toolbar({
           <label htmlFor="key-root" className={SECTION_LABEL_CLASS}>
             Key
           </label>
-          <div className="inline-flex min-h-[1.75rem] max-w-full flex-wrap items-center rounded-[6px] border border-[#2e2e34] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-orange)] hover:border-[#3c3c45]">
+          <div className="inline-flex min-h-[1.75rem] max-w-full flex-wrap items-center rounded-[6px] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] transition focus-within:border-[var(--mc-control-border-focus)] hover:border-[var(--mc-text-secondary)]">
             <SelectTrigger
               id="key-root"
               name="key_root"
@@ -544,14 +671,14 @@ export function Toolbar({
         </ToolbarSelect>
 
         {(onToggleAutoGroove || onRegenerateStarter) && (
-          <div className="inline-flex min-h-[1.75rem] max-w-full flex-wrap items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1 py-0.5">
+          <div className="inline-flex min-h-[1.875rem] max-w-full flex-wrap items-center gap-1 rounded-[6px] border border-[#2a2a30] bg-[#16161a] px-1 py-0.5">
             {onToggleAutoGroove && (
               <button
                 type="button"
                 aria-pressed={autoGrooveEnabled}
                 title="Automatically populate a starter groove when selecting a genre"
                 onClick={onToggleAutoGroove}
-                className={`inline-flex min-h-[1.375rem] items-center gap-1.5 rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
+                className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
                   autoGrooveEnabled
                     ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
                     : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
@@ -577,7 +704,7 @@ export function Toolbar({
                 }
                 disabled={settings.genre === "auto" || isGeneratingStarter}
                 onClick={onRegenerateStarter}
-                className="inline-flex min-h-[1.375rem] min-w-[1.5rem] items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${isGeneratingStarter ? "animate-spin text-[var(--mc-orange)]" : ""}`}
@@ -611,10 +738,10 @@ export function Toolbar({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateSettings({ swing_grid: grid })}
-                  className={`min-h-[1.375rem] rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
+                  className={`mc-hit-target min-h-6 rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
                     active
                       ? "bg-[#2f2f36] text-[#f4f4f5]"
-                      : "text-[#8e8e96] hover:text-[#d4d4d8]"
+                      : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
                   {grid}

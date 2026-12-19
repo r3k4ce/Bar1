@@ -582,4 +582,67 @@ describe("DrumEngine", () => {
       128,
     );
   });
+
+  it("invokes onLoadError on fetch and decode failures and suppresses late callbacks after dispose", async () => {
+    const webAudio = createMockWebAudioContext();
+    const errors: Array<{ kitId: string; error: unknown }> = [];
+    const deltas: number[] = [];
+
+    const failingFetch = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    })) as unknown as typeof fetch;
+
+    const engine1 = new DrumEngine(webAudio.context, {
+      onLoadingDelta: (d) => deltas.push(d),
+      onLoadError: (kitId, error) => errors.push({ kitId, error }),
+      fetchFn: failingFetch,
+    });
+    await expect(engine1.preloadKit("tr909")).resolves.toBeUndefined();
+    expect(engine1.isKitReady("tr909")).toBe(false);
+    expect(deltas).toEqual([1, -1]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.kitId).toBe("tr909");
+    expect(errors[0]?.error).toBeInstanceOf(Error);
+
+    const okFetch = vi.fn(async () => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(8),
+    })) as unknown as typeof fetch;
+    (webAudio.raw.decodeAudioData as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("decode failed"),
+    );
+
+    const engine2 = new DrumEngine(webAudio.context, {
+      onLoadError: (kitId, error) => errors.push({ kitId, error }),
+      fetchFn: okFetch,
+    });
+    await expect(engine2.preloadKit("linndrum")).resolves.toBeUndefined();
+    expect(errors).toHaveLength(2);
+    expect(errors[1]?.kitId).toBe("linndrum");
+    expect((errors[1]?.error as Error).message).toBe("decode failed");
+
+    // Disposing mid-fetch suppresses late onLoadError callbacks
+    let rejectPendingFetch!: (err: Error) => void;
+    const pendingFetch = vi.fn(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          rejectPendingFetch = reject;
+        }),
+    ) as unknown as typeof fetch;
+    const lateErrors = vi.fn();
+    const engine3 = new DrumEngine(webAudio.context, {
+      onLoadError: lateErrors,
+      fetchFn: pendingFetch,
+    });
+    const loadPromise = engine3.preloadKit("tr808");
+    engine3.dispose();
+    rejectPendingFetch(new Error("network aborted"));
+    await loadPromise;
+    expect(lateErrors).not.toHaveBeenCalled();
+
+    engine1.dispose();
+    engine2.dispose();
+  });
 });

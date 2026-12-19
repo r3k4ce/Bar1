@@ -29,10 +29,19 @@ const engineMocks = vi.hoisted(() => ({
   previewSingleChord: vi.fn().mockResolvedValue(true),
   previewNote: vi.fn().mockResolvedValue(undefined),
   stopPreview: vi.fn(),
+  retryFailedAudio: vi.fn().mockResolvedValue(true),
+  lastOptions: null as {
+    onLoadError?: (error: { kind: "instrument" | "drum_kit"; id: string; message: string }) => void;
+    onLoadSuccess?: (asset: { kind: "instrument" | "drum_kit"; id: string }) => void;
+  } | null,
 }));
 
 vi.mock("./audio/engine", () => ({
-  LoopAudioEngine: vi.fn(function () {
+  LoopAudioEngine: vi.fn(function (options?: {
+    onLoadError?: (error: { kind: "instrument" | "drum_kit"; id: string; message: string }) => void;
+    onLoadSuccess?: (asset: { kind: "instrument" | "drum_kit"; id: string }) => void;
+  }) {
+    engineMocks.lastOptions = options ?? null;
     return engineMocks;
   }),
 }));
@@ -351,7 +360,12 @@ describe("App studio UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
 
     // 5. Chord Drawer preview Play/Stop toggle + Esc closes Chord Drawer
-    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    const skipLink = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skipLink).toHaveAttribute("href", "#main-content");
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
+    expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     const previewCardBtn = await screen.findByRole("button", { name: "Preview Midnight Sway" });
     fireEvent.click(previewCardBtn);
     const stopCardBtn = await screen.findByRole("button", {
@@ -387,6 +401,41 @@ describe("App studio UI", () => {
     const refineInput = screen.getByLabelText("Refine Warm Rhodes");
     fireEvent.keyDown(refineInput, { key: "Escape" });
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+  });
+
+  it("displays failed audio assets in the alert banner with a Retry button and clears on recovery", async () => {
+    engineMocks.retryFailedAudio.mockClear();
+    engineMocks.retryFailedAudio.mockResolvedValueOnce(true);
+
+    render(<App />);
+    await screen.findByLabelText("Reference .mid");
+
+    const onLoadError = engineMocks.lastOptions?.onLoadError;
+    expect(onLoadError).toBeTypeOf("function");
+
+    onLoadError?.({
+      kind: "instrument",
+      id: "electric_piano_1",
+      message: "CDN 503",
+    });
+    onLoadError?.({
+      kind: "drum_kit",
+      id: "tr909",
+      message: "404 Not Found",
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Failed to load audio: Electric Piano (Rhodes), TR-909 Club Kit.");
+
+    const retryBtn = screen.getByRole("button", { name: "Retry" });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(engineMocks.retryFailedAudio).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
   });
 
 });

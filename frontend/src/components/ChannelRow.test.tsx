@@ -76,22 +76,24 @@ function SelectionHarness({ onSelect }: { onSelect: (trackId: string) => void })
 }
 
 describe("ChannelRow", () => {
-  it("mute led toggles with aria-pressed; strip dims when muted", () => {
+  it("mute button toggles with aria-pressed and non-color state; strip dims when muted", () => {
     const onToggleMute = vi.fn();
     render(<MutedHarness onToggleMute={onToggleMute} />);
 
-    const led = screen.getByLabelText("Mute Warm Rhodes");
-    const strip = screen
-      .getByLabelText("4-bar piano roll preview with 2 notes")
-      .parentElement?.parentElement;
+    const muteBtn = screen.getByRole("button", { name: "Mute Warm Rhodes" });
+    const stripImg = screen.getByRole("img", { name: "4-bar piano roll preview with 2 notes" });
+    const strip = stripImg.parentElement?.parentElement;
 
-    expect(led).toHaveAttribute("aria-pressed", "false");
+    expect(muteBtn.tagName).toBe("BUTTON");
+    expect(muteBtn).toHaveAttribute("aria-pressed", "false");
+    expect(muteBtn).not.toHaveTextContent("M");
     expect(strip).not.toHaveClass("opacity-50");
 
-    fireEvent.click(led);
+    fireEvent.click(muteBtn);
 
     expect(onToggleMute).toHaveBeenCalledWith("track-1");
-    expect(led).toHaveAttribute("aria-pressed", "true");
+    expect(muteBtn).toHaveAttribute("aria-pressed", "true");
+    expect(muteBtn).toHaveTextContent("M");
     expect(strip).toHaveClass("opacity-50");
   });
 
@@ -124,29 +126,34 @@ describe("ChannelRow", () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
-  it("click and Enter select; second call toggles via parent", () => {
+  it("select button toggles without ARIA or tabIndex on outer row div", () => {
     const onSelect = vi.fn();
-    render(<SelectionHarness onSelect={onSelect} />);
+    const { container } = render(<SelectionHarness onSelect={onSelect} />);
 
-    const row = screen.getByLabelText("Select Warm Rhodes");
-    expect(row).not.toHaveAttribute("role");
-    expect(row).toHaveAttribute("tabindex", "0");
-    expect(row).toHaveAttribute("aria-pressed", "false");
+    const outerRow = container.firstElementChild as HTMLElement;
+    expect(outerRow).not.toHaveAttribute("tabindex");
+    expect(outerRow).not.toHaveAttribute("aria-pressed");
+    expect(outerRow).not.toHaveAttribute("aria-label");
 
-    fireEvent.click(row);
+    const selectBtn = screen.getByRole("button", { name: "Select Warm Rhodes" });
+    expect(selectBtn.tagName).toBe("BUTTON");
+    expect(selectBtn).toHaveAttribute("aria-pressed", "false");
+    expect(selectBtn.querySelector("button")).toBeNull();
+
+    fireEvent.click(selectBtn);
     expect(onSelect).toHaveBeenNthCalledWith(1, "track-1");
-    expect(row).toHaveAttribute("aria-pressed", "true");
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByLabelText("Mute Warm Rhodes"));
+    fireEvent.click(screen.getByRole("button", { name: "Mute Warm Rhodes" }));
     expect(onSelect).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(row);
+    fireEvent.click(selectBtn);
     expect(onSelect).toHaveBeenNthCalledWith(2, "track-1");
-    expect(row).toHaveAttribute("aria-pressed", "false");
+    expect(selectBtn).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.click(outerRow);
     expect(onSelect).toHaveBeenNthCalledWith(3, "track-1");
-    expect(row).toHaveAttribute("aria-pressed", "true");
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
   });
 
   it("always shows regenerate, undo, download and delete controls with labels", () => {
@@ -244,14 +251,16 @@ describe("ChannelRow", () => {
 
     rerender(<ChannelRow {...props} busyMode="extend" isSelected />);
     expect(screen.getByRole("status", { name: "Extending Warm Rhodes" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    ).toBeDisabled();
   });
 
   it("shows +4 extend button on 4-bar tracks, 8B badge on 8-bar tracks, and ghosted repeat in 8-bar display", () => {
     const props = makeProps({ displayBars: 8 });
     const { rerender } = render(<ChannelRow {...props} />);
 
-    const extendBtn = screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" });
+    const extendBtn = screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" });
     expect(extendBtn).toHaveTextContent("+4");
     fireEvent.click(extendBtn);
     expect(props.onExtend).toHaveBeenCalledWith(props.track);
@@ -259,17 +268,20 @@ describe("ChannelRow", () => {
 
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
     expect(
-      screen.getByLabelText("4-bar loop repeated across 8 bars with 2 notes"),
+      screen.getByRole("img", { name: "4-bar loop repeated across 8 bars with 2 notes" }),
     ).toBeInTheDocument();
 
     rerender(<ChannelRow {...props} track={makeTrack({ bars: 8 })} displayBars={8} />);
     expect(
-      screen.queryByRole("button", { name: "Extend Warm Rhodes to 8 bars" }),
+      screen.queryByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
     ).not.toBeInTheDocument();
-    expect(screen.getByLabelText("8-bar track")).toHaveTextContent("8B");
+    const eightBarBadge = screen.getByTitle("8-bar track");
+    expect(eightBarBadge).not.toHaveAttribute("aria-label");
+    expect(eightBarBadge).toHaveTextContent("8B");
+    expect(screen.getByText("8-bar track")).toHaveClass("sr-only");
     expect(screen.queryByTestId("loop-repeat-overlay")).not.toBeInTheDocument();
     expect(
-      screen.getByLabelText("8-bar piano roll preview with 2 notes"),
+      screen.getByRole("img", { name: "8-bar piano roll preview with 2 notes" }),
     ).toBeInTheDocument();
   });
 
@@ -309,28 +321,28 @@ describe("ChannelRow", () => {
     expect(stripWrapper).toHaveClass("opacity-50");
   });
 
-  it("supports inline track rename on double-click with Enter commit and Escape cancel", () => {
+  it("supports inline track rename via keyboard button or double-click with Enter commit and Escape cancel", () => {
     const onRename = vi.fn();
     const props = makeProps({ onRename });
     render(<ChannelRow {...props} />);
 
-    const nameEl = screen.getByText("Warm Rhodes");
-    fireEvent.doubleClick(nameEl);
+    const renameBtn = screen.getByRole("button", { name: "Rename Warm Rhodes" });
+    fireEvent.click(renameBtn);
     expect(props.onSelect).not.toHaveBeenCalled();
 
-    const input = screen.getByLabelText("Rename Warm Rhodes");
+    const input = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
     fireEvent.change(input, { target: { value: "  Midnight Rhodes  " } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onRename).not.toHaveBeenCalled();
 
     fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
-    const inputAgain = screen.getByLabelText("Rename Warm Rhodes");
+    const inputAgain = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
     fireEvent.change(inputAgain, { target: { value: "   " } });
     fireEvent.blur(inputAgain);
     expect(onRename).not.toHaveBeenCalled();
 
     fireEvent.doubleClick(screen.getByText("Warm Rhodes"));
-    const inputThird = screen.getByLabelText("Rename Warm Rhodes");
+    const inputThird = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
     fireEvent.change(inputThird, { target: { value: "  Midnight Rhodes  " } });
     fireEvent.keyDown(inputThird, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("track-1", "Midnight Rhodes");
@@ -417,5 +429,23 @@ describe("ChannelRow", () => {
       />,
     );
     expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
+  });
+
+  it("uses stacked card layout classes below lg while preserving 3-column desktop classes at lg+", () => {
+    const { container } = render(<ChannelRow {...makeProps()} />);
+
+    const row = container.firstElementChild;
+    expect(row).toHaveClass("flex-col", "lg:flex-row", "lg:items-center");
+
+    const stripWrapper = screen
+      .getByLabelText("4-bar piano roll preview with 2 notes")
+      .parentElement?.parentElement;
+    expect(stripWrapper).toHaveClass("w-full", "min-w-0", "lg:w-auto", "lg:flex-1");
+
+    const extendBtn = screen.getByRole("button", {
+      name: "+4 bars, extend Warm Rhodes to 8 bars",
+    });
+    const bottomBar = extendBtn.parentElement?.parentElement?.parentElement;
+    expect(bottomBar).toHaveClass("w-full", "justify-between", "lg:w-[18.125rem]", "lg:justify-end");
   });
 });

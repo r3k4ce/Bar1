@@ -72,11 +72,11 @@ describe("responsive rack layout and reflow guardrails", () => {
     expect(layerBars.children[0]?.className).toContain(RACK_LEFT_COL);
     expect(layerBars.children[2]?.className).toContain(RACK_RIGHT_COL);
 
-    const row = screen.getByLabelText("Select Warm Rhodes");
-    expect(row.className).toContain(RACK_THREE_COL_ROW);
-    expect(row.children[0]?.className).toContain(RACK_LEFT_COL);
-    expect(row.children[1]?.className).toContain("overflow-x-auto");
-    expect(row.children[2]?.className).toContain(RACK_RIGHT_COL);
+    const row = screen.getByLabelText("Select Warm Rhodes").closest("div")?.parentElement?.parentElement?.parentElement;
+    expect(row?.className).toContain(RACK_THREE_COL_ROW);
+    expect(row?.children[0]?.className).toContain(RACK_LEFT_COL);
+    expect(row?.children[1]?.className).toContain("overflow-x-auto");
+    expect(row?.children[2]?.className).toContain(RACK_RIGHT_COL);
   });
 
   it("uses fluid full-width form wrappers in ComposerDock below sm", () => {

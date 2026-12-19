@@ -8,15 +8,15 @@
  */
 
 export const RACK_THREE_COL_ROW =
-  "flex flex-col gap-1.5 md:flex-row md:items-center";
+  "flex flex-col gap-1.5 lg:flex-row lg:items-center";
 
 export const RACK_LEFT_COL =
-  "flex w-full min-w-0 items-center gap-1.5 md:w-[13.25rem] md:shrink-0";
+  "flex w-full min-w-0 items-center gap-1 lg:w-[14.75rem] lg:shrink-0";
 
-export const RACK_CENTER_COL = "w-full min-w-0 md:flex-1";
+export const RACK_CENTER_COL = "w-full min-w-0 lg:flex-1";
 
 export const RACK_RIGHT_COL =
-  "flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 md:w-[15.125rem] md:shrink-0 md:flex-nowrap md:justify-end";
+  "flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 lg:w-[18.125rem] lg:shrink-0 lg:flex-nowrap lg:justify-end";
 
 export const RACK_CHORD_ROW =
   "flex flex-col items-stretch gap-1 md:flex-row";
