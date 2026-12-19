@@ -124,13 +124,13 @@ export const ChannelRow = memo(function ChannelRow({
   return (
     <div
       onClick={() => onSelect(track.id)}
-      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 transition-colors last:border-b-0 ${
+      className={`group relative flex cursor-pointer flex-col gap-1.5 border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:flex-row lg:items-center lg:px-1.5 lg:py-1 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
       }`}
     >
-      <div className="flex w-[236px] shrink-0 items-center gap-1">
+      <div className="flex w-full min-w-0 items-center gap-1 lg:w-[236px] lg:shrink-0">
       <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
         aria-pressed={track.muted}
@@ -271,14 +271,14 @@ export const ChannelRow = memo(function ChannelRow({
             )}
             {instruments && instruments.length > 0 && onChangeInstrument ? (
               <span className="flex shrink-0 items-center text-[var(--mc-text-secondary)]">
-                {"·"}
+                <span className="hidden lg:inline">{"·"}</span>
                 <select
                   aria-label={`Instrument for ${track.name}`}
                   value={track.instrument_id}
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="h-6 max-w-[70px] cursor-pointer truncate bg-transparent pl-0.5 text-[9.5px] text-[var(--mc-text-secondary)] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="h-6 max-w-[116px] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[10px] text-[#c4c4cc] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[70px] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[9.5px] lg:text-[var(--mc-text-secondary)]"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -288,7 +288,10 @@ export const ChannelRow = memo(function ChannelRow({
                 </select>
               </span>
             ) : (
-              <span className="truncate text-[var(--mc-text-secondary)]"> · {instrumentLabel}</span>
+              <span className="shrink-0 truncate text-[var(--mc-text-secondary)] lg:shrink">
+                <span className="hidden lg:inline">{" · "}</span>
+                {instrumentLabel}
+              </span>
             )}
           </div>
         )}
@@ -302,7 +305,7 @@ export const ChannelRow = memo(function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`relative min-w-0 flex-1 ${isSilenced ? "opacity-50" : ""}`}
+        className={`relative w-full min-w-0 lg:w-auto lg:flex-1 ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackName={track.name}
@@ -329,7 +332,8 @@ export const ChannelRow = memo(function ChannelRow({
         )}
       </div>
 
-      <div className="flex w-[290px] shrink-0 items-center justify-end gap-1.5">
+      <div className="flex w-full items-center justify-between gap-1.5 lg:w-[290px] lg:shrink-0 lg:justify-end">
+      <div className="flex shrink-0 items-center gap-1.5">
       <div
         onClick={(event) => event.stopPropagation()}
         className="flex w-[28px] shrink-0 items-center justify-center"
@@ -384,6 +388,7 @@ export const ChannelRow = memo(function ChannelRow({
         >
           +
         </IconButton>
+      </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">

@@ -107,12 +107,12 @@ export interface ChannelRackProps {
 }
 
 const CAPTION_BUTTON_BASE_CLASS =
-  "mc-hit-target inline-flex min-h-6 items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[8.5px] transition focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border px-2 py-0.5 text-[8.5px] transition focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const CAPTION_BUTTON_CLASS = `${CAPTION_BUTTON_BASE_CLASS} border-[var(--mc-control-border-caption)] text-[var(--mc-text-on-caption)] hover:border-white hover:text-white`;
 
 const RESYNC_PRIMARY_BUTTON_CLASS =
-  "mc-hit-target inline-flex min-h-6 items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const AI_RESYNC_DISABLED_TOOLTIP =
   "AI is not configured — melody re-sync unavailable";
@@ -336,14 +336,14 @@ export function ChannelRack({
         </div>
       </div>
 
-      <div className="flex items-stretch gap-1 border-b border-[var(--mc-seam-2)] bg-[#2f2f2f] px-1.5 py-1">
-        <div className="flex w-[150px] shrink-0 items-center justify-between gap-1 rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
-          <div className="flex min-w-0 flex-1 flex-col justify-center">
-            <span className="leading-none">CHORDS</span>
+      <div className="flex flex-col gap-1 border-b border-[var(--mc-seam-2)] bg-[#2f2f2f] px-1.5 py-1 md:flex-row md:items-stretch">
+        <div className="flex w-full items-center justify-between gap-1.5 rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2] md:w-[150px] md:shrink-0 md:gap-1 md:py-0">
+          <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5 md:flex-col md:items-start md:justify-center md:gap-0">
+            <span className="shrink-0 leading-none">CHORDS</span>
             {activeChordMeta?.title && (
               <span
                 title={activeChordMeta.feeling ?? undefined}
-                className="mt-0.5 truncate text-[7.5px] font-medium normal-case tracking-normal text-[#e8c47a]"
+                className="truncate text-[7.5px] font-medium normal-case tracking-normal text-[#e8c47a] md:mt-0.5 md:w-full"
               >
                 {activeChordMeta.title}
               </span>
@@ -392,13 +392,13 @@ export function ChannelRack({
                 : "—";
             return (
               <div key={idx} className="group/bar relative flex min-w-0 flex-col gap-0.5">
-                <div className="flex h-6 items-center justify-between gap-0.5 pl-1 pr-0">
+                <div className="flex h-6 items-center justify-between gap-0.5 overflow-hidden pl-1 pr-0">
                   <div className="mc-mono flex min-w-0 items-center gap-1 truncate text-[7.5px] uppercase leading-none tracking-[0.06em] text-[var(--mc-text-muted)]">
                     <label htmlFor={`chord-bar-${idx + 1}`} className="shrink-0">
                       Bar {idx + 1}
                     </label>
                     {roman && (
-                      <span className="truncate normal-case tracking-normal text-[#b59c6a]">
+                      <span className="min-w-0 truncate normal-case tracking-normal text-[#b59c6a]">
                         {roman}
                       </span>
                     )}
@@ -607,21 +607,21 @@ export function ChannelRack({
             <div
               role="region"
               aria-label="Layer bar locks"
-              className="flex items-center gap-1.5 border-b border-[#242424] bg-[#232326] px-1.5 py-1"
+              className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[#242424] bg-[#232326] px-2 py-1.5 lg:flex-nowrap lg:px-1.5 lg:py-1"
             >
-              <div className="flex w-[236px] shrink-0 items-center justify-between gap-1">
-                <span className="text-[8.5px] font-bold uppercase tracking-[0.08em] text-[var(--mc-text-muted)]">
+              <div className="order-1 flex items-center gap-1.5 lg:w-[236px] lg:shrink-0 lg:justify-between">
+                <span className="whitespace-nowrap text-[8.5px] font-bold uppercase tracking-[0.08em] text-[var(--mc-text-muted)]">
                   LAYER BARS
                 </span>
                 {hasAnyLockedLayerBar && (
-                  <span className="mc-mono rounded-[2px] border border-amber-500/40 bg-[#3a2d18] px-1 py-px text-[8px] font-semibold text-[#f5c163]">
+                  <span className="mc-mono whitespace-nowrap rounded-[2px] border border-amber-500/40 bg-[#3a2d18] px-1 py-px text-[8px] font-semibold text-[#f5c163]">
                     {totalLockedSlots} locked
                   </span>
                 )}
               </div>
 
               <div
-                className={`grid min-w-0 flex-1 gap-0.5 ${
+                className={`order-3 grid w-full min-w-0 gap-1 lg:order-2 lg:w-auto lg:flex-1 lg:gap-0.5 ${
                   displayBars === 8 ? "grid-cols-8" : "grid-cols-4"
                 }`}
               >
@@ -658,7 +658,7 @@ export function ChannelRack({
                       aria-label={ariaLabel}
                       title={title}
                       onClick={() => onToggleAllTracksBarLock?.(barIndex)}
-                      className={`mc-hit-target mc-mono relative inline-flex h-6 items-center justify-center gap-1 rounded-[2px] border text-[8.5px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35 ${
+                      className={`mc-hit-target mc-mono relative inline-flex h-6 items-center justify-center gap-0.5 rounded-[2px] border text-[8.5px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35 sm:gap-1 ${
                         state === "all"
                           ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
                           : state === "mixed"
@@ -679,7 +679,7 @@ export function ChannelRack({
                 })}
               </div>
 
-              <div className="flex w-[290px] shrink-0 items-center justify-end gap-1">
+              <div className="order-2 flex shrink-0 items-center justify-end gap-1 lg:order-3 lg:w-[290px]">
                 <button
                   type="button"
                   disabled={regenUnlockedDisabled}
@@ -688,7 +688,7 @@ export function ChannelRack({
                   onClick={() => onRegenerateUnlocked?.()}
                   className={
                     regenUnlockedDisabled
-                      ? "mc-hit-target inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[8.5px] font-semibold text-[#76767e] disabled:cursor-not-allowed disabled:opacity-50"
+                      ? "mc-hit-target inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[8.5px] font-semibold text-[#76767e] disabled:cursor-not-allowed disabled:opacity-50"
                       : RESYNC_PRIMARY_BUTTON_CLASS
                   }
                 >

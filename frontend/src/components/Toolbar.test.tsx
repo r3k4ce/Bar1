@@ -347,4 +347,101 @@ describe("Toolbar", () => {
     });
     expect(readout).toHaveTextContent("Bar 2 · Beat 2");
   });
+
+  it("uses whitespace-nowrap and min-h-[28px] on Tier 1 file buttons and groups secondary actions into More menu below xl", () => {
+    const onSave = vi.fn();
+    const onOpenLibrary = vi.fn();
+    const onExportFullMidi = vi.fn();
+    const onConfirmResetLoop = vi.fn();
+    const onOpenShortcuts = vi.fn();
+
+    renderToolbar({
+      hasTracks: true,
+      onSave,
+      onOpenLibrary,
+      onExportFullMidi,
+      onConfirmResetLoop,
+      onOpenShortcuts,
+    });
+
+    const saveBtn = screen.getByRole("button", { name: "Save" });
+    const libraryBtn = screen.getByRole("button", { name: /Library/i });
+    const inlineExportBtn = screen.getByRole("button", { name: "Export Full MIDI" });
+    const inlineNewLoopBtn = screen.getByRole("button", { name: "New Loop" });
+    const moreBtn = screen.getByRole("button", { name: "More actions" });
+
+    for (const btn of [saveBtn, libraryBtn, inlineExportBtn, inlineNewLoopBtn, moreBtn]) {
+      expect(btn).toHaveClass("whitespace-nowrap", "min-h-[28px]");
+    }
+    expect(inlineExportBtn).toHaveClass("hidden", "xl:inline-flex");
+    expect(inlineNewLoopBtn).toHaveClass("hidden", "xl:inline-flex");
+    expect(moreBtn).toHaveAttribute("aria-expanded", "false");
+
+    // Open More overflow menu
+    fireEvent.click(moreBtn);
+    expect(moreBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menu", { name: "More toolbar actions" })).toBeInTheDocument();
+
+    // Trigger Export Full MIDI from menu
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export Full MIDI" }));
+    expect(onExportFullMidi).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and trigger Keyboard shortcuts
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and close via Escape
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    // Reopen and close via outside click
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("renders a collapsible mobile Tier 2 summary toggle showing bars, key, genre, and swing", () => {
+    const { rerender, props } = renderToolbar({
+      settings: {
+        ...SETTINGS,
+        bars: 4,
+        key_root: "C",
+        key_mode: "minor",
+        genre: "auto",
+        swing: 0.35,
+      },
+    });
+
+    const toggle = screen.getByRole("button", { name: /Session parameters/i });
+    const paramsDrawer = document.getElementById("toolbar-session-params");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("4 Bars · C Minor · Auto · 35%");
+    expect(paramsDrawer).toHaveClass("hidden", "sm:flex");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(paramsDrawer).toHaveClass("flex", "sm:flex");
+    expect(paramsDrawer).not.toHaveClass("hidden");
+
+    rerender(
+      <Toolbar
+        {...props}
+        settings={{
+          ...SETTINGS,
+          bars: 8,
+          key_root: "D",
+          key_mode: "dorian",
+          genre: "lofi_neosoul",
+          swing: 0.2,
+        }}
+      />,
+    );
+    expect(toggle).toHaveTextContent("8 Bars · D Dorian · Lo-Fi / Neo-Soul · 20%");
+  });
 });
