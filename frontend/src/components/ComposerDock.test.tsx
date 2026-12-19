@@ -654,4 +654,90 @@ describe("ComposerDock", () => {
     expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
   });
+
+  it("local mode (apiKeyConfigured=false): promotes Instant controls, disables AI prompt/chips with tooltips, and toggles AI Setup disclosure", async () => {
+    const onGenerate = vi.fn(async () => {});
+    const onComposeInstant = vi.fn(async () => {});
+    const onRefreshIdeas = vi.fn();
+
+    renderDock({
+      apiKeyConfigured: false,
+      onGenerate,
+      onComposeInstant,
+      onRefreshIdeas,
+    });
+
+    expect(screen.getByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Auto (from genre)" })).toBeInTheDocument();
+
+    // Setup instructions are hidden behind the expandable Local Mode · AI Setup disclosure
+    expect(screen.queryByText(/OPENROUTER_API_KEY/i)).not.toBeInTheDocument();
+    const setupToggle = screen.getByRole("button", { name: /Local Mode · AI Setup/i });
+    expect(setupToggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(setupToggle);
+    expect(setupToggle).toHaveAttribute("aria-expanded", "true");
+    const setupRegion = screen.getByRole("region", { name: "AI setup instructions" });
+    expect(setupRegion).toHaveTextContent(/OPENROUTER_API_KEY/);
+    expect(setupRegion).toHaveTextContent(/\.env\.example/);
+    expect(setupRegion).toHaveTextContent(/uvicorn/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close AI setup instructions" }));
+    expect(screen.queryByRole("region", { name: "AI setup instructions" })).not.toBeInTheDocument();
+
+    // Promoted Instant layer buttons work with selected instrument
+    fireEvent.change(screen.getByLabelText("Instrument"), {
+      target: { value: "electric_piano_1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "+ Chords" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Pad" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Arp" }));
+    await waitFor(() => {
+      expect(onComposeInstant).toHaveBeenCalledWith("chords", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("pad", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("bass", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("arp", "electric_piano_1");
+    });
+
+    // AI controls and quick idea chips are disabled with a clear tooltip
+    const generateBtn = screen.getByRole("button", { name: "Generate Part" });
+    expect(generateBtn).toBeDisabled();
+    expect(generateBtn).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    const promptInput = screen.getByLabelText("Part Prompt");
+    expect(promptInput).toBeDisabled();
+    expect(promptInput).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    const ideaChip = screen.getByRole("button", { name: "Neo-soul chords" });
+    expect(ideaChip).toBeDisabled();
+    expect(ideaChip).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeDisabled();
+
+    // Even programmatic form submit must not invoke onGenerate
+    fireEvent.submit(generateBtn.closest("form")!);
+    expect(onGenerate).not.toHaveBeenCalled();
+  });
+
+  it("local mode (apiKeyConfigured=false): disables Refine input and button with tooltip and guards submit", () => {
+    const onRefine = vi.fn(async () => true);
+    renderDock({
+      apiKeyConfigured: false,
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+      onRefine,
+    });
+
+    const refineInput = screen.getByLabelText("Refine Warm Rhodes");
+    const refineBtn = screen.getByRole("button", { name: "Refine" });
+    expect(refineInput).toBeDisabled();
+    expect(refineBtn).toBeDisabled();
+    expect(refineBtn).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+    expect(screen.getByText(/AI refine requires an OpenRouter API key/i)).toBeInTheDocument();
+
+    fireEvent.submit(refineBtn.closest("form")!);
+    expect(onRefine).not.toHaveBeenCalled();
+  });
 });

@@ -17,9 +17,11 @@ import type {
   ChordAlternative,
   ChordProgressionItem,
   ChordSpice,
+  GenreOption,
   InstrumentOption,
   LoopBars,
   ResyncMode,
+  SymbolicRole,
   TrackData,
 } from "../types/music";
 import { normalizeLockedBars } from "../music/barLocks";
@@ -103,6 +105,11 @@ export interface ChannelRackProps {
   onToggleAllTracksBarLock?: (barIndex: number) => void;
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
+  genres?: GenreOption[];
+  isGeneratingStarter?: boolean;
+  isComposingInstant?: boolean;
+  onSelectGenre?: (genreId: string) => void;
+  onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void> | void;
 }
 
 const CAPTION_BUTTON_CLASS =
@@ -120,6 +127,51 @@ const CHORD_CELL_CLASS =
 const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
 const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
 const EMPTY_PROGRESSIONS: ChordProgressionItem[] = [];
+const EMPTY_GENRES: GenreOption[] = [];
+
+const FEATURED_GENRE_IDS = [
+  "lofi_neosoul",
+  "deep_house",
+  "synthwave",
+  "jazz_swing",
+  "funk",
+  "trap_dark_rnb",
+] as const;
+
+const STARTER_INSTANT_ROLES: readonly { role: SymbolicRole; label: string }[] = [
+  { role: "chords", label: "Chords" },
+  { role: "pad", label: "Pad" },
+  { role: "bass", label: "Bass" },
+  { role: "arp", label: "Arp" },
+];
+
+function selectFeaturedGenres(genres: GenreOption[], limit = 6): GenreOption[] {
+  if (genres.length <= limit) {
+    return genres;
+  }
+  const byId = new Map(genres.map((genre) => [genre.id, genre]));
+  const picked: GenreOption[] = [];
+  const pickedIds = new Set<string>();
+  for (const id of FEATURED_GENRE_IDS) {
+    const match = byId.get(id);
+    if (match) {
+      picked.push(match);
+      pickedIds.add(id);
+      if (picked.length >= limit) {
+        return picked;
+      }
+    }
+  }
+  for (const genre of genres) {
+    if (!pickedIds.has(genre.id)) {
+      picked.push(genre);
+      if (picked.length >= limit) {
+        break;
+      }
+    }
+  }
+  return picked;
+}
 
 export function ChannelRack({
   displayBars,
@@ -195,6 +247,11 @@ export function ChannelRack({
   onToggleAllTracksBarLock,
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
+  genres = EMPTY_GENRES,
+  isGeneratingStarter = false,
+  isComposingInstant = false,
+  onSelectGenre,
+  onComposeInstant,
 }: ChannelRackProps) {
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
   const visibleChords = chords.slice(0, displayBars);
@@ -248,11 +305,15 @@ export function ChannelRack({
   const showLayerBarControls =
     tracks.length > 0 &&
     Boolean(onToggleAllTracksBarLock || onRegenerateUnlocked || onClearAllTrackBarLocks);
+  const featuredGenres = useMemo(() => selectFeaturedGenres(genres, 6), [genres]);
+  const isStarterBusy = isGeneratingStarter || isComposingInstant;
 
   return (
     <section
       aria-labelledby="channel-rack-heading"
-      className="rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
+      className={`rounded-[4px] border border-[#242424] bg-[var(--mc-panel)] ${
+        tracks.length === 0 ? "flex flex-1 flex-col" : ""
+      }`}
     >
       <div
         className="flex flex-wrap items-center gap-2 rounded-t-[3px] border-b border-[#2c2c2c] px-2 py-1"
@@ -562,10 +623,63 @@ export function ChannelRack({
 
       {tracks.length === 0 ? (
         <div
-          data-testid="ghost-row"
-          className="m-1 rounded-[2px] border border-dashed border-[#4a4a4a] px-3 py-2 text-center text-[10px] text-[#8b8b8b]"
+          data-testid="starter-hub"
+          className="flex flex-1 items-center justify-center bg-[#18181c] px-4 py-6"
         >
-          Rack is empty — describe your first part in the composer below
+          <div className="w-full max-w-[720px] rounded-lg border border-[#34343c] bg-[#232328] p-6 shadow-xl">
+            <div className="mb-5 text-center">
+              <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
+                Start a groove — no API key needed
+              </h3>
+              <p className="mt-1 text-xs text-[#8b8b96]">
+                Pick a genre starter pack or drop in an instant layer.
+              </p>
+            </div>
+
+            {featuredGenres.length > 0 && (
+              <div className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                {featuredGenres.map((genre) => (
+                  <button
+                    key={genre.id}
+                    type="button"
+                    disabled={isStarterBusy}
+                    onClick={() => onSelectGenre?.(genre.id)}
+                    className="group flex items-center justify-between rounded-md border border-[#34343c] bg-[#1c1c21] px-3.5 py-3 text-left transition hover:border-zinc-500 hover:bg-[#26262d] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span className="text-xs font-medium text-zinc-200 group-hover:text-white">
+                      {genre.label} ·{" "}
+                      <span className="whitespace-nowrap">{genre.default_bpm} BPM</span>
+                    </span>
+                    <Play
+                      className="ml-2 h-3.5 w-3.5 shrink-0 fill-current text-[var(--mc-green)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="my-4 border-t border-[#34343c]" />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8b8b96]">
+                OR BUILD LAYER BY LAYER
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {STARTER_INSTANT_ROLES.map(({ role, label }) => (
+                  <button
+                    key={role}
+                    type="button"
+                    disabled={isStarterBusy}
+                    onClick={() => void onComposeInstant?.(role, null)}
+                    className="rounded border border-[#34343c] bg-[#2a2a30] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#34343e] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <>

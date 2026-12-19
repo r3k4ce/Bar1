@@ -169,14 +169,14 @@ describe("App track regenerate and extend", () => {
     expect(screen.getByRole("button", { name: "Delete Legacy Rhodes" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...legacyTrack, name: "Ghost Revival" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Revival")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
   });
 
   it("extends a 4-bar track independently to 8 bars with ghosted 4-bar siblings, undo, and live mixer preservation", async () => {
@@ -317,13 +317,13 @@ describe("App track regenerate and extend", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...GENERATED_TRACK, bars: 8, name: "Ghost Extended" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Extended")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
   });
 });

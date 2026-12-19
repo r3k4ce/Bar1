@@ -370,6 +370,11 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      genres={config.genres}
+      isGeneratingStarter={trackOps.isGeneratingStarter}
+      isComposingInstant={trackOps.isComposingInstant}
+      onSelectGenre={trackOps.handleSelectGenre}
+      onComposeInstant={trackOps.handleComposeInstant}
     />
   );
 
@@ -412,18 +417,6 @@ export default function App() {
         onOpenShortcuts={() => shortcuts.setShortcutsOpen(true)}
       />
 
-      {configLoaded && !config.api_key_configured && (
-        <div
-          role="status"
-          className="border-b border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] leading-tight text-amber-200"
-        >
-          <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
-          <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your key,
-          and restart uvicorn.
-        </div>
-      )}
-
       {errorMessage && (
         <div
           role="alert"
@@ -451,7 +444,7 @@ export default function App() {
               trackOps.handleClearSelection();
             }
           }}
-          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5"
         >
           {channelRackNode}
         </main>
@@ -502,6 +495,7 @@ export default function App() {
         isComposingInstant={trackOps.isComposingInstant}
         isUploadingRef={trackOps.isUploadingRef}
         isRefiningSelected={trackOps.isRefiningSelected}
+        apiKeyConfigured={configLoaded && config.api_key_configured}
         ideas={trackOps.quickIdeas}
         isSuggestingIdeas={trackOps.isSuggestingIdeas}
         onRefreshIdeas={trackOps.handleRefreshIdeas}
