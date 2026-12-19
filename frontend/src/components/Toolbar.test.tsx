@@ -358,6 +358,31 @@ describe("Toolbar", () => {
     expect(readout).toHaveTextContent("Bar 2 · Beat 2");
   });
 
+  it("renders accessible global Undo and Redo buttons whose disabled states reflect canUndo and canRedo", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    const { props, rerender } = renderToolbar({
+      canUndo: false,
+      canRedo: false,
+      onUndo,
+      onRedo,
+    });
+
+    const undoBtn = screen.getByRole("button", { name: "Undo last edit" });
+    const redoBtn = screen.getByRole("button", { name: "Redo last edit" });
+    expect(undoBtn).toBeDisabled();
+    expect(redoBtn).toBeDisabled();
+
+    rerender(<Toolbar {...props} canUndo={true} canRedo={true} onUndo={onUndo} onRedo={onRedo} />);
+    expect(undoBtn).toBeEnabled();
+    expect(redoBtn).toBeEnabled();
+
+    fireEvent.click(undoBtn);
+    fireEvent.click(redoBtn);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onRedo).toHaveBeenCalledTimes(1);
+  });
+
   it("uses whitespace-nowrap and min-h-[28px] on Tier 1 file buttons and groups secondary actions into More menu below xl", () => {
     const onSave = vi.fn();
     const onOpenLibrary = vi.fn();

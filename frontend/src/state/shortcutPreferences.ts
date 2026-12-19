@@ -75,7 +75,14 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     id: "undoSelectedTrack",
     scope: "studio",
     keys: "Ctrl/Cmd + Z",
-    description: "Undo selected track",
+    description: "Undo",
+  },
+  {
+    kind: "fixed",
+    id: "redoStudio",
+    scope: "studio",
+    keys: "Ctrl/Cmd + Shift + Z / Ctrl + Y",
+    description: "Redo",
   },
   {
     kind: "character",
@@ -169,6 +176,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     scope: "pianoRoll",
     keys: "Ctrl/Cmd + Z",
     description: "Undo",
+  },
+  {
+    kind: "fixed",
+    id: "redoPianoRoll",
+    scope: "pianoRoll",
+    keys: "Ctrl/Cmd + Shift + Z / Ctrl + Y",
+    description: "Redo",
   },
   {
     kind: "fixed",

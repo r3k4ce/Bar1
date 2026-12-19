@@ -17,7 +17,7 @@ import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
 import { useAudioTransport } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
 import { useGlobalShortcuts } from "./state/useGlobalShortcuts";
-import { useLoopStore } from "./state/useLoopStore";
+import { useLoopStore, type ArrangementSnapshot } from "./state/useLoopStore";
 import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
 import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
@@ -241,6 +241,36 @@ export default function App() {
     store.setDrumsEnabled(!store.drumsEnabled);
   }, [store]);
 
+  const applyHistoryTransition = useCallback(
+    (
+      target: ArrangementSnapshot | null,
+      perform: () => void,
+    ) => {
+      if (!target) {
+        return;
+      }
+      const nextBars = getMasterBars(target.tracks, target.settings.bars);
+      if (nextBars !== masterBars) {
+        chordStudio.stopChordPreview();
+        chordStudio.pruneChordBarStateForBars(nextBars);
+      }
+      perform();
+      trackOps.reconcileTrackSelection(target.tracks);
+      if (target.tracks.length === 0) {
+        chordStudio.setChordsDirtyForSync(false);
+      }
+    },
+    [chordStudio, masterBars, trackOps],
+  );
+
+  const handleUndo = useCallback(() => {
+    applyHistoryTransition(store.nextUndoSnapshot, store.undo);
+  }, [applyHistoryTransition, store.nextUndoSnapshot, store.undo]);
+
+  const handleRedo = useCallback(() => {
+    applyHistoryTransition(store.nextRedoSnapshot, store.redo);
+  }, [applyHistoryTransition, store.nextRedoSnapshot, store.redo]);
+
   const shortcuts = useGlobalShortcuts({
     dialogOpen: arrangementsLib.dialogMode !== "closed",
     hasTracks: store.tracks.length > 0,
@@ -251,7 +281,8 @@ export default function App() {
     editingTrackId: trackOps.editingTrackId,
     alternativesBarIndex: chordStudio.visibleAlternativesBarIndex,
     chordDrawerOpen: chordStudio.chordDrawerOpen,
-    undoByTrackId: store.undoByTrackId,
+    canUndo: store.canUndo,
+    canRedo: store.canRedo,
     onSave: arrangementsLib.handleToolbarSave,
     onTogglePlay: transport.handleTogglePlay,
     onToggleChordDrawer: chordStudio.handleToggleChordDrawer,
@@ -259,7 +290,8 @@ export default function App() {
     onToggleDrums: handleToggleDrums,
     onToggleMute: store.toggleMute,
     onToggleSolo: store.toggleSolo,
-    onUndoTrack: trackOps.handleUndoTrack,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
   });
 
   useEffect(() => {
@@ -428,6 +460,8 @@ export default function App() {
         isDirty={store.isDirty}
         savedCount={arrangementsLib.arrangements.length}
         isSaving={arrangementsLib.isSavingArrangement}
+        canUndo={store.canUndo}
+        canRedo={store.canRedo}
         onTogglePlay={transport.handleTogglePlay}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
@@ -437,6 +471,8 @@ export default function App() {
         onToggleAutoGroove={() => store.setAutoGrooveEnabled(!store.autoGrooveEnabled)}
         onToggleKeyLock={() => store.setKeyLocked(!store.keyLocked)}
         onRegenerateStarter={trackOps.handleRegenerateStarter}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
         onSave={() => void arrangementsLib.handleToolbarSave()}
         onOpenLibrary={arrangementsLib.handleOpenLibrary}
         onExportFullMidi={() => void trackOps.handleExportFullMidi()}
@@ -524,7 +560,8 @@ export default function App() {
               keyRoot={store.settings.key_root}
               keyMode={store.settings.key_mode}
               chords={store.settings.chords}
-              canUndo={Boolean(store.undoByTrackId[trackOps.editingTrack.id])}
+              canUndo={store.canUndo}
+              canRedo={store.canRedo}
               isBusy={trackOps.isEditingBusy}
               busyMode={trackOps.editingBusyMode}
               isPlaying={transport.isPlaying}
@@ -532,7 +569,8 @@ export default function App() {
               isExpanded={trackOps.pianoRollExpanded}
               isDialogOpen={arrangementsLib.dialogMode !== "closed" || shortcuts.shortcutsOpen}
               onCommitNotes={store.updateTrackNotesWithUndo}
-              onUndo={trackOps.handleUndoTrack}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
               onPreviewNote={transport.handlePreviewNote}
               onSelectEditTrack={trackOps.handleOpenPianoRoll}
               onSeekToBeat={transport.handleSeekToBeat}
