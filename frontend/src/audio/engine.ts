@@ -4,7 +4,8 @@ import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/mus
 import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
 import { getGenreDrumPreset } from "./drums/patterns";
-import type { GenreDrumPreset } from "./drums/types";
+import type { DrumKitId, GenreDrumPreset } from "./drums/types";
+import { getErrorMessage } from "../utils/errors";
 import {
   BEATS_PER_BAR,
   DEFAULT_LOOP_BARS,
@@ -33,12 +34,31 @@ interface EngineState {
   swingGrid: SwingGrid;
 }
 
-interface EngineOptions {
+export interface AudioAssetRef {
+  kind: "instrument" | "drum_kit";
+  id: string;
+}
+
+export interface AudioLoadError extends AudioAssetRef {
+  message: string;
+}
+
+interface InstrumentFailureRecord {
+  attempts: number;
+  nextRetryAt: number;
+  exhausted: boolean;
+  message: string;
+}
+
+export interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
+  onLoadError?: (error: AudioLoadError) => void;
+  onLoadSuccess?: (asset: AudioAssetRef) => void;
   createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
   createDrumEngine?: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    onLoadError: (kitId: DrumKitId, error: unknown) => void,
   ) => DrumEngineInterface;
 }
 
@@ -51,6 +71,8 @@ interface ChordPreviewOptions {
 
 const SCHEDULER_INTERVAL_MS = 25;
 const LOOKAHEAD_SECONDS = 0.1;
+const MAX_INSTRUMENT_LOAD_ATTEMPTS = 3;
+const INSTRUMENT_RETRY_BACKOFF_MS = [500, 1500] as const;
 const PREVIEW_INSTRUMENT_ID = "electric_piano_1";
 const PREVIEW_ROLL_STEP_SECONDS = 0.015;
 const PREVIEW_NOTE_DURATION_BEATS = 3.85;
@@ -113,13 +135,19 @@ export class LoopAudioEngine {
   private readonly instruments = new Map<string, Soundfont>();
   private readonly readyPromises = new Map<string, Promise<void>>();
   private readonly readyFlags = new Set<string>();
+  private readonly failedInstruments = new Map<string, InstrumentFailureRecord>();
+  private readonly failedDrumKits = new Set<DrumKitId>();
   private readonly createSoundfont: (context: AudioContext, instrumentName: string) => Soundfont;
   private readonly createDrumEngine: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    onLoadError: (kitId: DrumKitId, error: unknown) => void,
   ) => DrumEngineInterface;
   private readonly onLoadingChange?: (loadingCount: number) => void;
+  private readonly onLoadError?: (error: AudioLoadError) => void;
+  private readonly onLoadSuccess?: (asset: AudioAssetRef) => void;
   private drumEngine: DrumEngineInterface | null = null;
+  private disposed = false;
 
   private state: EngineState = {
     tracks: [],
@@ -151,16 +179,35 @@ export class LoopAudioEngine {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
     this.createDrumEngine =
       options.createDrumEngine ??
-      ((context, onLoadingDelta) => new DrumEngine(context, { onLoadingDelta }));
+      ((context, onLoadingDelta, onLoadError) =>
+        new DrumEngine(context, { onLoadingDelta, onLoadError }));
     this.onLoadingChange = options.onLoadingChange;
+    this.onLoadError = options.onLoadError;
+    this.onLoadSuccess = options.onLoadSuccess;
   }
 
   private getOrCreateDrumEngine(): DrumEngineInterface {
     const context = this.ensureContext();
     if (!this.drumEngine) {
-      this.drumEngine = this.createDrumEngine(context, (delta) => this.setLoadingDelta(delta));
+      this.drumEngine = this.createDrumEngine(
+        context,
+        (delta) => this.setLoadingDelta(delta),
+        (kitId, error) => this.handleDrumKitLoadError(kitId, error),
+      );
     }
     return this.drumEngine;
+  }
+
+  private handleDrumKitLoadError(kitId: DrumKitId, error: unknown): void {
+    if (this.disposed) {
+      return;
+    }
+    this.failedDrumKits.add(kitId);
+    this.onLoadError?.({
+      kind: "drum_kit",
+      id: kitId,
+      message: getErrorMessage(error, `Failed to load drum kit ${kitId}.`),
+    });
   }
 
   private ensureContext(): AudioContext {
@@ -174,26 +221,70 @@ export class LoopAudioEngine {
   }
 
   private setLoadingDelta(delta: number): void {
+    if (this.disposed) {
+      return;
+    }
     this.loadingCount = Math.max(0, this.loadingCount + delta);
     this.onLoadingChange?.(this.loadingCount);
   }
 
-  private getOrLoadInstrument(instrumentName: string): Soundfont {
-    const context = this.ensureContext();
+  private isInstrumentLoadBlocked(instrumentName: string): boolean {
+    const failure = this.failedInstruments.get(instrumentName);
+    if (!failure) {
+      return false;
+    }
+    return failure.exhausted || Date.now() < failure.nextRetryAt;
+  }
+
+  private getOrLoadInstrument(instrumentName: string): Soundfont | null {
+    if (this.disposed) {
+      return null;
+    }
     const existing = this.instruments.get(instrumentName);
     if (existing) {
       return existing;
     }
+    if (this.isInstrumentLoadBlocked(instrumentName)) {
+      return null;
+    }
 
+    const context = this.ensureContext();
     const sf = this.createSoundfont(context, instrumentName);
     this.instruments.set(instrumentName, sf);
     this.setLoadingDelta(1);
     const readyPromise = sf.ready
       .then(() => {
+        if (this.disposed) {
+          return;
+        }
         this.readyFlags.add(instrumentName);
+        this.failedInstruments.delete(instrumentName);
+        this.onLoadSuccess?.({ kind: "instrument", id: instrumentName });
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        if (this.disposed) {
+          return;
+        }
         this.instruments.delete(instrumentName);
+        this.readyPromises.delete(instrumentName);
+        const prev = this.failedInstruments.get(instrumentName);
+        const attempts = (prev?.attempts ?? 0) + 1;
+        const exhausted = attempts >= MAX_INSTRUMENT_LOAD_ATTEMPTS;
+        const backoffMs =
+          INSTRUMENT_RETRY_BACKOFF_MS[Math.min(attempts - 1, INSTRUMENT_RETRY_BACKOFF_MS.length - 1)] ??
+          1500;
+        const message = getErrorMessage(err, `Failed to load instrument ${instrumentName}.`);
+        this.failedInstruments.set(instrumentName, {
+          attempts,
+          nextRetryAt: exhausted ? Number.POSITIVE_INFINITY : Date.now() + backoffMs,
+          exhausted,
+          message,
+        });
+        this.onLoadError?.({
+          kind: "instrument",
+          id: instrumentName,
+          message,
+        });
       })
       .finally(() => {
         this.setLoadingDelta(-1);
@@ -203,12 +294,15 @@ export class LoopAudioEngine {
   }
 
   async preloadInstruments(instrumentNames: string[]): Promise<void> {
-    if (instrumentNames.length === 0) {
+    if (this.disposed || instrumentNames.length === 0) {
       return;
     }
     const unique = Array.from(new Set(instrumentNames));
     const promises = unique.map((name) => {
-      this.getOrLoadInstrument(name);
+      const sf = this.getOrLoadInstrument(name);
+      if (!sf) {
+        return Promise.resolve();
+      }
       return this.readyPromises.get(name) ?? Promise.resolve();
     });
     await Promise.all(promises);
@@ -229,6 +323,43 @@ export class LoopAudioEngine {
         this.audibleVolumeByTrackId.set(track.id, track.volume);
       }
     }
+  }
+
+  async retryFailedAudio(): Promise<boolean> {
+    if (this.disposed) {
+      return false;
+    }
+    const failedInstrumentIds = Array.from(this.failedInstruments.keys());
+    const failedKitIds = Array.from(this.failedDrumKits.values());
+    if (failedInstrumentIds.length === 0 && failedKitIds.length === 0) {
+      return true;
+    }
+
+    this.failedInstruments.clear();
+    this.failedDrumKits.clear();
+
+    const tasks: Array<Promise<void>> = [];
+    if (failedInstrumentIds.length > 0) {
+      tasks.push(this.preloadInstruments(failedInstrumentIds));
+    }
+    if (failedKitIds.length > 0) {
+      const drums = this.getOrCreateDrumEngine();
+      for (const kitId of failedKitIds) {
+        tasks.push(
+          drums.preloadKit(kitId).then(() => {
+            if (!this.disposed && drums.isKitReady(kitId)) {
+              this.onLoadSuccess?.({ kind: "drum_kit", id: kitId });
+            }
+          }),
+        );
+      }
+    }
+
+    await Promise.all(tasks);
+    if (this.disposed) {
+      return false;
+    }
+    return this.failedInstruments.size === 0 && this.failedDrumKits.size === 0;
   }
 
   updateState(next: EngineState): void {
@@ -302,7 +433,9 @@ export class LoopAudioEngine {
         const preset = this.cachedDrumPreset ?? getGenreDrumPreset(next.genre);
         const drums = this.getOrCreateDrumEngine();
         drums.setVolume(next.drumVolume);
-        void drums.preloadKit(preset.kitId);
+        if (!this.failedDrumKits.has(preset.kitId)) {
+          void drums.preloadKit(preset.kitId);
+        }
       }
     }
   }
@@ -494,6 +627,9 @@ export class LoopAudioEngine {
     }
 
     const sf = this.getOrLoadInstrument(instrumentId);
+    if (!sf) {
+      return;
+    }
     if (!this.readyFlags.has(instrumentId)) {
       await (this.readyPromises.get(instrumentId) ?? Promise.resolve());
     }
@@ -553,8 +689,11 @@ export class LoopAudioEngine {
         if (volume === undefined) {
           continue;
         }
+        if (this.isInstrumentLoadBlocked(item.instrumentId)) {
+          continue;
+        }
         const sf = this.getOrLoadInstrument(item.instrumentId);
-        if (!this.readyFlags.has(item.instrumentId)) {
+        if (!sf || !this.readyFlags.has(item.instrumentId)) {
           continue;
         }
         const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
@@ -604,6 +743,7 @@ export class LoopAudioEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stop();
     for (const sf of this.instruments.values()) {
       sf.dispose();
@@ -613,6 +753,9 @@ export class LoopAudioEngine {
     this.instruments.clear();
     this.readyPromises.clear();
     this.readyFlags.clear();
+    this.failedInstruments.clear();
+    this.failedDrumKits.clear();
+    this.loadingCount = 0;
     if (this.context && typeof this.context.close === "function") {
       void this.context.close();
     }

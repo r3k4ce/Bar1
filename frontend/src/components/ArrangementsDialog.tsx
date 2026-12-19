@@ -1,6 +1,7 @@
 import { Check, FolderOpen, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
+import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
 
 export type ArrangementsDialogMode = "closed" | "library" | "save-new";
@@ -58,7 +59,7 @@ function ArrangementsDialogBody({
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const handleSaveNewSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSaveNewSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = newName.trim();
     if (!clean || isBusy) {
@@ -67,7 +68,7 @@ function ArrangementsDialogBody({
     await onSaveNew(clean);
   };
 
-  const handleSaveAsSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSaveAsSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = saveAsName.trim();
     if (!clean || isBusy) {
@@ -92,7 +93,7 @@ function ArrangementsDialogBody({
     void onLoad(item.id);
   };
 
-  const handleRenameSubmit = async (event: FormEvent<HTMLFormElement>, id: string) => {
+  const handleRenameSubmit = async (event: SubmitEvent<HTMLFormElement>, id: string) => {
     event.preventDefault();
     const clean = renameDraft.trim();
     if (!clean || isBusy) {
@@ -124,14 +125,13 @@ function ArrangementsDialogBody({
           >
             Save Arrangement
           </h2>
-          <button
-            type="button"
+          <IconButton
             aria-label="Close dialog"
             onClick={onClose}
-            className="rounded-[4px] p-1 text-[#8c8c94] transition hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+            className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
         <p className="mt-1.5 text-[11.5px] text-[#a1a1aa]">
           Give this loop arrangement a name so you can load it from the Library anytime.
@@ -220,14 +220,13 @@ function ArrangementsDialogBody({
             <Plus className="h-3 w-3" aria-hidden="true" />
             Save Current As…
           </button>
-          <button
-            type="button"
+          <IconButton
             aria-label="Close dialog"
             onClick={onClose}
-            className="rounded-[4px] p-1 text-[#8c8c94] transition hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+            className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </div>
 
@@ -404,7 +403,7 @@ function ArrangementsDialogBody({
                           type="button"
                           disabled={isBusy}
                           onClick={() => setConfirmLoadId(null)}
-                          className="h-[22px] rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
+                          className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
                         </button>
@@ -413,7 +412,7 @@ function ArrangementsDialogBody({
                           disabled={isBusy}
                           aria-label={`Confirm load ${item.name}`}
                           onClick={() => void onLoad(item.id)}
-                          className="h-[22px] rounded-[4px] border border-[#e0861c] bg-[var(--mc-orange)] px-2 text-[10px] font-bold text-[#161618]"
+                          className="mc-hit-target h-6 rounded-[4px] border border-[#e0861c] bg-[var(--mc-orange)] px-2 text-[10px] font-bold text-[#161618]"
                         >
                           Load Anyway
                         </button>
@@ -429,7 +428,7 @@ function ArrangementsDialogBody({
                           type="button"
                           disabled={isBusy}
                           onClick={() => setConfirmDeleteId(null)}
-                          className="h-[22px] rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
+                          className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
                         </button>
@@ -438,7 +437,7 @@ function ArrangementsDialogBody({
                           disabled={isBusy}
                           aria-label={`Confirm delete ${item.name}`}
                           onClick={() => void handleConfirmDelete(item.id)}
-                          className="h-[22px] rounded-[4px] border border-rose-500/60 bg-rose-500 px-2 text-[10px] font-bold text-white"
+                          className="mc-hit-target h-6 rounded-[4px] border border-rose-500/60 bg-rose-500 px-2 text-[10px] font-bold text-white"
                         >
                           Delete
                         </button>
