@@ -418,4 +418,20 @@ describe("ChannelRow", () => {
     );
     expect(screen.getAllByRole("button", { name: "Regenerate Warm Rhodes" })[1]).toBeEnabled();
   });
+
+  it("uses stacked card layout classes below lg while preserving 3-column desktop classes at lg+", () => {
+    render(<ChannelRow {...makeProps()} />);
+
+    const row = screen.getByLabelText("Select Warm Rhodes");
+    expect(row).toHaveClass("flex-col", "lg:flex-row", "lg:items-center");
+
+    const stripWrapper = screen
+      .getByLabelText("4-bar piano roll preview with 2 notes")
+      .parentElement?.parentElement;
+    expect(stripWrapper).toHaveClass("w-full", "min-w-0", "lg:w-auto", "lg:flex-1");
+
+    const extendBtn = screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" });
+    const bottomBar = extendBtn.parentElement?.parentElement?.parentElement;
+    expect(bottomBar).toHaveClass("w-full", "justify-between", "lg:w-[242px]", "lg:justify-end");
+  });
 });

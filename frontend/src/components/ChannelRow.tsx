@@ -134,13 +134,13 @@ export const ChannelRow = memo(function ChannelRow({
       aria-label={`Select ${track.name}`}
       onClick={() => onSelect(track.id)}
       onKeyDown={handleRowKeyDown}
-      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+      className={`group relative flex cursor-pointer flex-col gap-1.5 border-b border-[#242424] px-2 py-2 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] lg:flex-row lg:items-center lg:px-1.5 lg:py-1 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
       }`}
     >
-      <div className="flex w-[212px] shrink-0 items-center gap-1.5">
+      <div className="flex w-full min-w-0 items-center gap-1.5 lg:w-[212px] lg:shrink-0">
       <div
         role="button"
         tabIndex={0}
@@ -237,7 +237,7 @@ export const ChannelRow = memo(function ChannelRow({
             className="h-[18px] min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 text-[10px] font-semibold text-[#f4f4f5] outline-none"
           />
         ) : (
-          <div className="min-w-0 flex-1 truncate">
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2 lg:block lg:truncate">
             <b
               onDoubleClick={(event) => {
                 if (!onRename || isBusy) {
@@ -249,20 +249,20 @@ export const ChannelRow = memo(function ChannelRow({
                 setIsRenaming(true);
               }}
               title={onRename ? "Double-click to rename" : undefined}
-              className="font-semibold"
+              className="min-w-0 truncate font-semibold lg:inline"
             >
               {track.name}
             </b>
             {instruments && instruments.length > 0 && onChangeInstrument ? (
-              <span className="text-[#8a8a8a]">
-                {" · "}
+              <span className="shrink-0 text-[#8a8a8a] lg:shrink">
+                <span className="hidden lg:inline">{" · "}</span>
                 <select
                   aria-label={`Instrument for ${track.name}`}
                   value={track.instrument_id}
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="max-w-[116px] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[10px] text-[#c4c4cc] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[78px] lg:rounded-none lg:border-0 lg:bg-transparent lg:px-0 lg:py-0 lg:text-[9.5px] lg:text-[#9a9a9a]"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -272,7 +272,10 @@ export const ChannelRow = memo(function ChannelRow({
                 </select>
               </span>
             ) : (
-              <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+              <span className="shrink-0 text-[#8a8a8a] lg:shrink">
+                <span className="hidden lg:inline">{" · "}</span>
+                {instrumentLabel}
+              </span>
             )}
           </div>
         )}
@@ -286,7 +289,7 @@ export const ChannelRow = memo(function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`relative min-w-0 flex-1 ${isSilenced ? "opacity-50" : ""}`}
+        className={`relative w-full min-w-0 lg:w-auto lg:flex-1 ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackName={track.name}
@@ -313,7 +316,8 @@ export const ChannelRow = memo(function ChannelRow({
         )}
       </div>
 
-      <div className="flex w-[242px] shrink-0 items-center justify-end gap-1.5">
+      <div className="flex w-full items-center justify-between gap-1.5 lg:w-[242px] lg:shrink-0 lg:justify-end">
+      <div className="flex shrink-0 items-center gap-1.5">
       <div
         onClick={(event) => event.stopPropagation()}
         className="flex w-[28px] shrink-0 items-center justify-center"
@@ -370,6 +374,7 @@ export const ChannelRow = memo(function ChannelRow({
         >
           +
         </button>
+      </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">

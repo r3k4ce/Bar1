@@ -793,4 +793,36 @@ describe("ChannelRack", () => {
     );
     expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
   });
+
+  it("stacks CHORDS header below md, pads bar labels from icons, and reflows LAYER BARS below lg", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Abm9", "Db9", "Gb9", "Abm9"],
+          activeChordMeta: {
+            title: "Velvet Rhodes Pocket",
+            feeling: "Warm",
+            progressionId: "p1",
+            romanNumerals: ["i9", "IV9", "bVII9", "i9"],
+          },
+          onToggleAllTracksBarLock: vi.fn(),
+          onRegenerateUnlocked: vi.fn(),
+          onClearAllTrackBarLocks: vi.fn(),
+        })}
+      />,
+    );
+
+    const chordsHeader = screen.getByText("CHORDS").parentElement?.parentElement;
+    expect(chordsHeader).toHaveClass("w-full", "md:w-[150px]");
+    expect(chordsHeader?.parentElement).toHaveClass("flex-col", "md:flex-row");
+
+    const bar1LabelRow = screen.getByText("Bar 1").parentElement;
+    expect(bar1LabelRow).toHaveClass("pr-[26px]", "overflow-hidden");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip).toHaveClass("flex-wrap", "lg:flex-nowrap");
+
+    const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all layers" });
+    expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
+  });
 });
