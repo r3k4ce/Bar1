@@ -202,6 +202,12 @@ export function ChannelRack({
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
+  const invalidChordBars = Array.from({ length: displayBars }, (_, idx) => {
+    const trimmed = (chords[idx] ?? "").trim();
+    return trimmed.length > 0 && !isValidChordBar(trimmed)
+      ? { barNumber: idx + 1, symbol: trimmed }
+      : null;
+  }).filter((item): item is { barNumber: number; symbol: string } => item !== null);
   const hasLockedBars = Array.from(lockedChordBars).some(
     (idx) => idx >= 0 && idx < displayBars,
   );
@@ -274,7 +280,7 @@ export function ChannelRack({
         <div className="ml-auto flex items-center gap-1">
           <button
             type="button"
-            aria-label="Chord drawer"
+            aria-label="Chords drawer"
             aria-expanded={chordDrawerOpen}
             onClick={onToggleChordDrawer}
             className={
@@ -432,6 +438,7 @@ export function ChannelRack({
                   value={value}
                   data-locked={isLocked ? "true" : "false"}
                   aria-invalid={isInvalidChord ? "true" : undefined}
+                  aria-describedby={isInvalidChord ? `chord-bar-${idx + 1}-error` : undefined}
                   title={
                     isInvalidChord ? `Unrecognized chord symbol: "${value.trim()}"` : undefined
                   }
@@ -476,6 +483,22 @@ export function ChannelRack({
             );
           })}
         </div>
+      </div>
+
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className={
+          invalidChordBars.length > 0
+            ? "flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-rose-500/30 bg-[#291a1d] px-2 py-1 text-[10px] leading-tight text-rose-200"
+            : "sr-only"
+        }
+      >
+        {invalidChordBars.map(({ barNumber, symbol }) => (
+          <span key={barNumber} id={`chord-bar-${barNumber}-error`}>
+            Bar {barNumber}: Unrecognized chord symbol &ldquo;{symbol}&rdquo;
+          </span>
+        ))}
       </div>
 
       {chordDrawerOpen && (
@@ -660,7 +683,7 @@ export function ChannelRack({
                 <button
                   type="button"
                   disabled={regenUnlockedDisabled}
-                  aria-label="Regenerate unlocked bars"
+                  aria-label="Regen Unlocked bars"
                   title={regenUnlockedTitle}
                   onClick={() => onRegenerateUnlocked?.()}
                   className={

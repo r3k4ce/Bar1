@@ -73,8 +73,9 @@ describe("App starter groove and bar locking", () => {
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
 
-    // Enter does select while the row is focused.
-    fireEvent.keyDown(row, { key: "Enter" });
+    // Native select button activates on Enter/click while focused.
+    expect(row.tagName).toBe("BUTTON");
+    fireEvent.click(row);
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
   });
@@ -200,7 +201,7 @@ describe("App starter groove and bar locking", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lock Bar 2 on all layers" }));
     expect(screen.getByRole("region", { name: "Layer bar locks" })).toHaveTextContent("3 locked");
 
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate unlocked bars" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regen Unlocked bars" }));
     await waitFor(() => expect(regenUnlockedSpy).toHaveBeenCalledTimes(2));
     expect(await screen.findByText("Regenerated unlocked bars (2 layers)")).toBeInTheDocument();
     expect(screen.getByText("G4")).toBeInTheDocument();
@@ -208,7 +209,7 @@ describe("App starter groove and bar locking", () => {
 
     // Unlock All clears all locks
     fireEvent.click(screen.getByRole("button", { name: "Unlock all layer bars" }));
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
   });
 
   it("updates BPM to genre default_bpm when switching curated genres and preserves BPM on auto", async () => {

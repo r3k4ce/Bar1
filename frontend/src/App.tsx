@@ -399,6 +399,12 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded-[4px] focus:border focus:border-[var(--mc-orange)] focus:bg-[#18181c] focus:px-3 focus:py-1.5 focus:text-[12px] focus:font-semibold focus:text-[#f4f4f5] focus:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--mc-orange)]"
+      >
+        Skip to main content
+      </a>
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -486,17 +492,23 @@ export default function App() {
 
       {!trackOps.editingTrack ? (
         <main
+          id="main-content"
+          tabIndex={-1}
           onClick={(event) => {
             if (event.target === event.currentTarget && trackOps.selectedTrackId !== null) {
               trackOps.handleClearSelection();
             }
           }}
-          className="min-h-0 flex-1 overflow-y-auto p-1.5"
+          className="min-h-0 flex-1 overflow-y-auto p-1.5 outline-none"
         >
           {channelRackNode}
         </main>
       ) : (
-        <main className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-1.5">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-1.5 outline-none"
+        >
           {!trackOps.pianoRollExpanded && (
             <div className="max-h-[42%] shrink-0 overflow-y-auto">{channelRackNode}</div>
           )}

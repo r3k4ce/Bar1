@@ -163,7 +163,10 @@ describe("Toolbar", () => {
 
   it("renders Loading audio state in the position LCD", () => {
     renderToolbar({ isLoadingAudio: true });
-    expect(screen.getByLabelText("Loop playback position")).toHaveTextContent("Loading audio...");
+    const lcd = screen.getByRole("status", { name: "Loop playback position" });
+    expect(lcd.tagName).toBe("OUTPUT");
+    expect(lcd).toHaveAttribute("aria-live", "off");
+    expect(lcd).toHaveTextContent("Loading audio...");
   });
 
   it("genre select applies genre defaults via onSelectGenre", () => {
@@ -210,7 +213,9 @@ describe("Toolbar", () => {
     });
 
     expect(screen.getByText("Late Night Rhodes")).toBeInTheDocument();
-    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    const unsavedText = screen.getByText("Unsaved changes");
+    expect(unsavedText).toHaveClass("sr-only");
+    expect(unsavedText.parentElement).not.toHaveAttribute("aria-label");
 
     const saveBtn = screen.getByRole("button", { name: "Save" });
     const libBtn = screen.getByRole("button", { name: /Library/i });
@@ -233,7 +238,7 @@ describe("Toolbar", () => {
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Library/i })).toHaveTextContent("Library");
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });
 
   it("renders the Bar1 studio wordmark and logo mark", () => {
