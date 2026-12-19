@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { LoopAudioEngine } from "../audio/engine";
+import { type AudioLoadError, LoopAudioEngine } from "../audio/engine";
 import { createPlayheadStore } from "../audio/playheadStore";
 import type { DrumVariation, LoopSettings, TrackData } from "../types/music";
 import { getErrorMessage } from "../utils/errors";
@@ -27,6 +27,8 @@ export function useAudioTransport({
 }: UseAudioTransportOptions) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [failedAudioAssets, setFailedAudioAssets] = useState<AudioLoadError[]>([]);
+  const [isRetryingAudio, setIsRetryingAudio] = useState(false);
   const playheadStore = useMemo(() => createPlayheadStore(0), []);
   const engineRef = useRef<LoopAudioEngine | null>(null);
   const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop });
@@ -39,6 +41,24 @@ export function useAudioTransport({
     if (engineRef.current == null) {
       engineRef.current = new LoopAudioEngine({
         onLoadingChange: (count) => setIsLoadingAudio(count > 0),
+        onLoadError: (loadError) => {
+          setFailedAudioAssets((prev) => {
+            const idx = prev.findIndex(
+              (item) => item.kind === loadError.kind && item.id === loadError.id,
+            );
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = loadError;
+              return next;
+            }
+            return [...prev, loadError];
+          });
+        },
+        onLoadSuccess: ({ kind, id }) => {
+          setFailedAudioAssets((prev) =>
+            prev.filter((item) => !(item.kind === kind && item.id === id)),
+          );
+        },
       });
     }
     return engineRef.current;
@@ -152,9 +172,27 @@ export function useAudioTransport({
     [getEngine],
   );
 
+  const handleRetryFailedAudio = useCallback(async () => {
+    setIsRetryingAudio(true);
+    try {
+      const recovered = await getEngine().retryFailedAudio();
+      if (recovered) {
+        setFailedAudioAssets([]);
+      }
+    } finally {
+      setIsRetryingAudio(false);
+    }
+  }, [getEngine]);
+
+  const handleDismissAudioLoadError = useCallback(() => {
+    setFailedAudioAssets([]);
+  }, []);
+
   return {
     isPlaying,
     isLoadingAudio,
+    failedAudioAssets,
+    isRetryingAudio,
     playheadStore,
     engineRef,
     getEngine,
@@ -163,5 +201,7 @@ export function useAudioTransport({
     handleTogglePlay,
     handleSeekToBeat,
     handlePreviewNote,
+    handleRetryFailedAudio,
+    handleDismissAudioLoadError,
   };
 }

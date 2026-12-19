@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { TrackData } from "../types/music";
-import { isEditableEventTarget } from "../utils/dom";
+import { isEditableEventTarget, isInteractiveEventTarget } from "../utils/dom";
+import {
+  getEffectiveBinding,
+  hasRequiredModifier,
+  matchesShortcutBinding,
+  useShortcutPreferences,
+} from "./shortcutPreferences";
 
 interface UseGlobalShortcutsOptions {
   dialogOpen: boolean;
@@ -13,7 +18,8 @@ interface UseGlobalShortcutsOptions {
   alternativesBarIndex: number | null;
   chordDrawerOpen: boolean;
   musicalTypingEnabled?: boolean;
-  undoByTrackId: Record<string, TrackData>;
+  canUndo: boolean;
+  canRedo: boolean;
   onSave: () => Promise<void>;
   onTogglePlay: () => void;
   onToggleChordDrawer: () => void;
@@ -21,7 +27,8 @@ interface UseGlobalShortcutsOptions {
   onToggleDrums: () => void;
   onToggleMute: (trackId: string) => void;
   onToggleSolo: (trackId: string) => void;
-  onUndoTrack: (trackId: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onToggleMusicalTyping?: () => void;
   onOpenShortcuts?: () => void;
 }
@@ -32,7 +39,7 @@ function isSpaceKey(event: KeyboardEvent): boolean {
 
 export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const spaceHandledRef = useRef(false);
+  const { preferences } = useShortcutPreferences();
   const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
 
   useLayoutEffect(() => {
@@ -48,21 +55,45 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         return;
       }
 
-      if (options.dialogOpen || shortcutsOpen || isEditableEventTarget(event.target)) {
+      if (options.dialogOpen || shortcutsOpen || event.defaultPrevented || isEditableEventTarget(event.target)) {
         return;
       }
 
+      const interactiveTarget = isInteractiveEventTarget(event.target);
+
       if (isSpaceKey(event)) {
+        if (mod || event.altKey || interactiveTarget) {
+          return;
+        }
         if (!options.hasTracks && !options.drumsEnabled && !options.isPlaying) {
           return;
         }
-        spaceHandledRef.current = true;
         event.preventDefault();
         options.onTogglePlay();
         return;
       }
 
-      if (event.key === "?" && !mod && !event.altKey) {
+      const canTriggerCharacterShortcut = (
+        id: "showShortcuts" | "toggleDrums" | "muteTrack" | "soloTrack",
+      ) => {
+        if (!matchesShortcutBinding(event, id, preferences)) {
+          return false;
+        }
+        const binding = getEffectiveBinding(id, preferences);
+        if (!hasRequiredModifier(binding) && interactiveTarget) {
+          return false;
+        }
+        if (
+          id !== "showShortcuts" &&
+          options.musicalTypingEnabled &&
+          !hasRequiredModifier(binding)
+        ) {
+          return false;
+        }
+        return true;
+      };
+
+      if (canTriggerCharacterShortcut("showShortcuts")) {
         event.preventDefault();
         if (options.onOpenShortcuts) {
           options.onOpenShortcuts();
@@ -90,34 +121,50 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         return;
       }
 
-      if (!mod && !event.altKey && !event.shiftKey && !options.musicalTypingEnabled) {
-        if (keyLower === "d") {
-          event.preventDefault();
-          options.onToggleDrums();
-          return;
-        }
-        if (keyLower === "m" && options.selectedTrackId && !options.editingTrackId) {
-          event.preventDefault();
-          options.onToggleMute(options.selectedTrackId);
-          return;
-        }
-        if (keyLower === "s" && options.selectedTrackId && !options.editingTrackId) {
-          event.preventDefault();
-          options.onToggleSolo(options.selectedTrackId);
-          return;
-        }
+      if (canTriggerCharacterShortcut("toggleDrums")) {
+        event.preventDefault();
+        options.onToggleDrums();
+        return;
       }
 
       if (
-        mod &&
-        !event.shiftKey &&
-        keyLower === "z" &&
-        !options.editingTrackId &&
+        canTriggerCharacterShortcut("muteTrack") &&
         options.selectedTrackId &&
-        options.undoByTrackId[options.selectedTrackId]
+        !options.editingTrackId
       ) {
         event.preventDefault();
-        options.onUndoTrack(options.selectedTrackId);
+        options.onToggleMute(options.selectedTrackId);
+        return;
+      }
+
+      if (
+        canTriggerCharacterShortcut("soloTrack") &&
+        options.selectedTrackId &&
+        !options.editingTrackId
+      ) {
+        event.preventDefault();
+        options.onToggleSolo(options.selectedTrackId);
+        return;
+      }
+
+      if (!options.editingTrackId && mod && !event.altKey) {
+        if (!event.shiftKey && keyLower === "z") {
+          event.preventDefault();
+          if (options.canUndo) {
+            options.onUndo();
+          }
+          return;
+        }
+        if (
+          (event.shiftKey && keyLower === "z") ||
+          (event.ctrlKey && !event.metaKey && !event.shiftKey && keyLower === "y")
+        ) {
+          event.preventDefault();
+          if (options.canRedo) {
+            options.onRedo();
+          }
+          return;
+        }
       }
     };
   });
@@ -127,22 +174,9 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
       keyDownHandlerRef.current(event);
     };
 
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (!isSpaceKey(event) || !spaceHandledRef.current) {
-        return;
-      }
-      spaceHandledRef.current = false;
-      const target = event.target as HTMLElement | null;
-      if (target?.tagName === "BUTTON") {
-        event.preventDefault();
-      }
-    };
-
     document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("keyup", handleKeyUp);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("keyup", handleKeyUp);
     };
   }, []);
 
