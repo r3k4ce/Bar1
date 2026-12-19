@@ -77,7 +77,7 @@ export function ChordDrawer({
   return (
     <section
       aria-label="Chord progression drawer"
-      className="border-t border-[#2e2e2e] bg-[var(--mc-panel)] px-2 py-2 text-[#e8e8e8]"
+      className="border-t border-[var(--mc-seam-2)] bg-[var(--mc-panel)] px-2 py-2 text-[#e8e8e8]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -108,7 +108,7 @@ export function ChordDrawer({
           <div
             role="group"
             aria-label="Harmonic spice"
-            className="inline-flex overflow-hidden rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)]"
+            className="inline-flex overflow-hidden rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)]"
           >
             {SPICE_OPTIONS.map((opt) => {
               const active = spice === opt.value;
@@ -139,7 +139,7 @@ export function ChordDrawer({
                 ? "Re-harmonize current unlocked bars at the selected spice level"
                 : "Add or apply chords first to re-spice"
             }
-            className="mc-hit-target inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#3e3e44] bg-[var(--mc-lane)] px-2 text-[9.5px] font-semibold text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="mc-hit-target inline-flex h-6 items-center gap-1 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 text-[9.5px] font-semibold text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isTransforming ? (
               <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -160,7 +160,7 @@ export function ChordDrawer({
           <span>Loading progressions…</span>
         </div>
       ) : progressions.length === 0 ? (
-        <div className="rounded-[3px] border border-dashed border-[#4a4a4a] bg-[var(--mc-lane)] px-3 py-4 text-center text-[10.5px] text-[#8b8b8b]">
+        <div className="rounded-[3px] border border-dashed border-[#4a4a4a] bg-[var(--mc-lane)] px-3 py-4 text-center text-[10.5px] text-[var(--mc-text-muted)]">
           No progressions available for this key and spice.
         </div>
       ) : (
@@ -247,7 +247,7 @@ export function ChordDrawer({
                       {item.roman_numerals.map((roman, idx) => (
                         <span
                           key={`${item.id}-rn-${idx}`}
-                          className="mc-mono text-[8.5px] text-[#7c7c86]"
+                          className="mc-mono text-[8.5px] text-[var(--mc-text-muted)]"
                         >
                           {roman}
                         </span>
@@ -275,12 +275,12 @@ export function ChordDrawer({
           onChange={(event) => setPrompt(event.target.value)}
           disabled={isAssisting}
           placeholder="Describe a harmonic vibe or reharmonize (e.g. darker neo-soul turnaround)…"
-          className="h-[24px] min-w-[200px] flex-1 rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-2 text-[10.5px] text-[#e8e8e8] placeholder:text-[#6a6a6a] outline-none focus-visible:border-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-45"
+          className="h-[24px] min-w-[200px] flex-1 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 text-[10.5px] text-[#e8e8e8] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45"
         />
         <button
           type="submit"
           disabled={isAssisting || !trimmedPrompt}
-          className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[2px] border border-[#3e3e44] bg-[#303036] px-2.5 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[2px] border border-[var(--mc-control-border)] bg-[#303036] px-2.5 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           Apply
         </button>
@@ -303,7 +303,7 @@ export function ChordDrawer({
           AI Invent
         </button>
         {!apiKeyConfigured && (
-          <span className="text-[9px] text-[#8b8b8b]">
+          <span className="text-[9px] text-[var(--mc-text-muted)]">
             AI is not configured — AI Invent disabled
           </span>
         )}

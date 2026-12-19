@@ -174,7 +174,7 @@ export const NoteStrip = memo(function NoteStrip({
               y1={0}
               x2={x}
               y2={VIEW_HEIGHT}
-              stroke={isBarStart ? "#383838" : "#2e2e2e"}
+              stroke={isBarStart ? "#383838" : "var(--mc-seam-2)"}
               strokeWidth={isBarStart ? 1 : 0.75}
             />
           );
@@ -189,7 +189,7 @@ export const NoteStrip = memo(function NoteStrip({
               key={idx}
               x={x}
               y={11}
-              fill={isRepeatBar ? "#606060" : "#8b8b8b"}
+              fill={isRepeatBar ? "var(--mc-text-placeholder)" : "var(--mc-text-muted)"}
               fontSize="8"
               fontFamily="ui-monospace, monospace"
             >
@@ -271,7 +271,7 @@ export const NoteStrip = memo(function NoteStrip({
                     className={`inline-flex h-[14px] w-[14px] items-center justify-center rounded-[2px] border transition ${
                       isLocked
                         ? "border-amber-500/60 bg-[#3a2d18]/90 text-[#f5c163] group-hover/lock:border-amber-400 group-hover/lock:text-[#ffd98a]"
-                        : "border-[#3a3a3a]/80 bg-[#1e1e22]/85 text-[#8a8a8a] group-hover/lock:border-[#6a6a6a] group-hover/lock:text-[#e2e2e2]"
+                        : "border-[var(--mc-control-border)]/80 bg-[#1e1e22]/85 text-[var(--mc-text-muted)] group-hover/lock:border-[var(--mc-control-border)] group-hover/lock:text-[#e2e2e2]"
                     }`}
                   >
                     <Lock className="h-2.5 w-2.5" aria-hidden="true" />

@@ -25,6 +25,14 @@
   --mc-header-control: #141417;
   --mc-header-border: #27272a;
   --mc-header-border-strong: #34343a;
+  --mc-text-secondary: #c4c4cc;
+  --mc-text-muted: #b0b0b8;
+  --mc-text-on-caption: #e8e8ee;
+  --mc-text-placeholder: #9e9ea8;
+  --mc-control-border: #8a8a94;
+  --mc-control-border-header: #787884;
+  --mc-control-border-caption: #c4c4cc;
+  --mc-control-border-focus: #ff9e2c;
 }
 
 .mc-mono {
@@ -56,7 +64,7 @@
   }
 
   .mc-select::picker-icon {
-    color: #71717a;
+    color: var(--mc-text-placeholder);
     font-size: 0.65rem;
     margin-inline-start: auto;
     transition: rotate 150ms ease;

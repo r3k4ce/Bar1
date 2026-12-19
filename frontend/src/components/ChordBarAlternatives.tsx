@@ -96,7 +96,7 @@ export function ChordBarAlternatives({
             </span>
           )}
           {trimmedNext && (
-            <span className="mc-mono truncate text-[9px] text-[#a1a1aa]">
+            <span className="mc-mono truncate text-[9px] text-[var(--mc-text-on-caption)]">
               → {trimmedNext}
             </span>
           )}
@@ -104,7 +104,7 @@ export function ChordBarAlternatives({
         <IconButton
           aria-label="Close alternatives"
           onClick={onClose}
-          className="rounded-[2px] text-[#bdbdbd] hover:bg-[#3a3a40] hover:text-white"
+          className="rounded-[2px] text-[var(--mc-text-on-caption)] hover:bg-[#3a3a40] hover:text-white"
         >
           <X className="h-3 w-3" aria-hidden="true" />
         </IconButton>
@@ -117,7 +117,7 @@ export function ChordBarAlternatives({
             <span>Finding alternatives…</span>
           </div>
         ) : alternatives.length === 0 ? (
-          <p className="py-3 text-center text-[10.5px] text-[#8b8b8b]">
+          <p className="py-3 text-center text-[10.5px] text-[var(--mc-text-muted)]">
             No alternatives available for this bar.
           </p>
         ) : (
