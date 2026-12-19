@@ -2106,6 +2106,216 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
     assert llm_explicit_res.json()["usage"]["routed_via"] == "llm"
 
 
+def test_chord_assist_auto_genre_single_hop_fallback_and_force_llm_skip(
+    monkeypatch, api_client: TestClient
+) -> None:
+    import json
+
+    import httpx
+
+    from bar1_backend import main as main_module
+    from bar1_backend.chord_engine import CHORD_PROGRESSIONS_BY_GENRE
+    from bar1_backend.jev import JevClient
+    from bar1_backend.openrouter import ComposedChordsResult, OpenRouterClient
+    from bar1_backend.schemas import UsageStats
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENROUTER_JEV_ENABLED", "true")
+
+    # 1. Single-hop mock-transport test: genre="auto" + route="pick_curated" completes
+    #    with exactly 1 HTTP call to Jev Decisions and 0 calls to pick_chord_preset.
+    http_calls: list[dict[str, object]] = []
+
+    def single_hop_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        http_calls.append(body)
+        preset_criteria = body["questions"]["preset_id"]["criteria"]
+        assert 12 <= len(preset_criteria) <= 18
+        chosen_id = next(pid for pid in preset_criteria if pid.startswith("deep_house_"))
+        assert preset_criteria[chosen_id].startswith("[Deep House] ")
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.90},
+                    "transform": {"type": "choice", "choice": "none", "confidence": 0.95},
+                    "genre": {"type": "choice", "choice": "deep_house", "confidence": 0.92},
+                    "preset_id": {"type": "choice", "choice": chosen_id, "confidence": 0.86},
+                },
+                "usage": {"prompt_tokens": 165, "cost": 0.000006},
+            },
+        )
+
+    async def fail_pick_preset(*_args, **_kwargs):
+        raise AssertionError("pick_chord_preset should not be called on single-hop hit")
+
+    async def fail_compose(*_args, **_kwargs):
+        raise AssertionError("compose_chords should not be called on curated hit")
+
+    single_hop_http = httpx.AsyncClient(transport=httpx.MockTransport(single_hop_handler))
+    monkeypatch.setattr(main_module, "_get_http_client", lambda: single_hop_http)
+    monkeypatch.setattr(JevClient, "pick_chord_preset", fail_pick_preset)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
+
+    res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "dorian",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "warm hypnotic club groove",
+            "spice": "lush",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert len(http_calls) == 1
+    assert body["genre_used"] == "deep_house"
+    assert body["progression_id"].startswith("deep_house_")
+    assert body["usage"]["routed_via"] == "jev_deterministic"
+    assert body["usage"]["prompt_tokens"] == 165
+
+    # 2. Fallback test: Hop 1 returns route="pick_curated" with preset_id=None (e.g. inferred
+    #    genre outside the tempo shortlist) -> calls pick_chord_preset on Hop 2.
+    reggae_preset = CHORD_PROGRESSIONS_BY_GENRE["reggae_dub"][0]
+    fallback_calls: list[dict[str, object]] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        req_body = json.loads(request.content)
+        fallback_calls.append(req_body)
+        if "route" in req_body["questions"]:
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.89},
+                        "transform": {"type": "choice", "choice": "none", "confidence": 0.94},
+                        "genre": {"type": "choice", "choice": "reggae_dub", "confidence": 0.91},
+                        "preset_id": {
+                            "type": "choice",
+                            "choice": next(iter(req_body["questions"]["preset_id"]["criteria"])),
+                            "confidence": 0.60,
+                        },
+                    },
+                    "usage": {"prompt_tokens": 160, "cost": 0.000006},
+                },
+            )
+        assert req_body["state"]["genre"] == "reggae_dub"
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "preset_id": {
+                        "type": "choice",
+                        "choice": reggae_preset.id,
+                        "confidence": 0.88,
+                    },
+                },
+                "usage": {"prompt_tokens": 90, "cost": 0.000003},
+            },
+        )
+
+    fallback_http = httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler))
+    monkeypatch.undo()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENROUTER_JEV_ENABLED", "true")
+    monkeypatch.setattr(main_module, "_get_http_client", lambda: fallback_http)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
+
+    fallback_res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "C",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "sunny Kingston island groove",
+            "spice": "classic",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert fallback_res.status_code == 200
+    fallback_body = fallback_res.json()
+    assert len(fallback_calls) == 2
+    assert fallback_body["genre_used"] == "reggae_dub"
+    assert fallback_body["progression_id"] == reggae_preset.id
+    assert fallback_body["usage"]["routed_via"] == "jev_deterministic"
+    assert fallback_body["usage"]["prompt_tokens"] == 250
+
+    # 3. force_llm=True with genre="auto" skips plan_chord_assist and invokes compose_chords
+    async def fail_plan_chord_assist(*_args, **_kwargs):
+        raise AssertionError("plan_chord_assist must not be called when force_llm=True")
+
+    compose_calls: list[str | None] = []
+
+    async def fake_compose_chords(
+        self,
+        settings,
+        prompt,
+        spice,
+        locked_bars,
+        existing_tracks,
+        model=None,
+        genre=None,
+    ):
+        compose_calls.append(genre.id if genre is not None else None)
+        return (
+            ComposedChordsResult(
+                title="Direct Compose",
+                feeling="Custom progression without Jev hop",
+                chords=["Am9", "Fmaj9", "Dm9", "E7#9"],
+                roman_numerals=["i9", "bVImaj9", "iv9", "V7#9"],
+            ),
+            UsageStats(
+                model=model or "deepseek/deepseek-v4.1-flash",
+                prompt_tokens=280,
+                completion_tokens=65,
+                total_tokens=345,
+                cost_usd=0.00010,
+                routed_via="llm",
+            ),
+        )
+
+    monkeypatch.setattr(JevClient, "plan_chord_assist", fail_plan_chord_assist)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fake_compose_chords)
+
+    force_res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "custom dark progression",
+            "spice": "adventurous",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": True,
+        },
+    )
+    assert force_res.status_code == 200
+    force_body = force_res.json()
+    assert compose_calls == ["deep_house"]
+    assert force_body["genre_used"] == "deep_house"
+    assert force_body["usage"]["routed_via"] == "llm"
+    assert force_body["usage"]["prompt_tokens"] == 280
+
+
 def test_resync_tracks_backing_only_unclassified_and_partial_failure(
     monkeypatch, api_client: TestClient
 ) -> None:
