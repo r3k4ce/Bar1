@@ -849,3 +849,219 @@ def test_upload_reference_allows_same_origin_local_env_and_non_browser_requests(
         data={"genre_id": "lofi_neosoul", "name": "Env Origin Upload"},
     )
     assert resp_env.status_code == 200
+
+
+def test_uploaded_clip_cache_hits_after_upload_and_cold_load(
+    monkeypatch: pytest.MonkeyPatch,
+    builtin_ref_dir: Path,
+    tmp_path: Path,
+) -> None:
+    uploads_dir = tmp_path / "uploads"
+    lib = ReferenceLibrary(builtin_dir=builtin_ref_dir, uploads_dir=uploads_dir)
+    raw = make_test_midi(key="Dm", notes=[(62, 0, 480), (65, 480, 480), (69, 960, 480)])
+
+    uploaded = lib.save_uploaded_reference(
+        "warm_hit.mid",
+        raw,
+        genre_id="lofi_neosoul",
+        custom_name="Warm Hit",
+    )
+
+    parse_calls = 0
+    read_bytes_calls = 0
+    orig_parse = parse_midi_reference_bytes
+    orig_read_bytes = Path.read_bytes
+
+    def spy_parse(data: bytes, max_bars: int = 4):
+        nonlocal parse_calls
+        parse_calls += 1
+        return orig_parse(data, max_bars=max_bars)
+
+    def spy_read_bytes(path_self: Path) -> bytes:
+        nonlocal read_bytes_calls
+        if path_self.parent == uploads_dir:
+            read_bytes_calls += 1
+        return orig_read_bytes(path_self)
+
+    monkeypatch.setattr("bar1_backend.references.parse_midi_reference_bytes", spy_parse)
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+
+    # Immediately warm after save_uploaded_reference: zero disk reads and zero MIDI re-parses.
+    first_name, first_json = lib.retrieve_reference_context(
+        genre_id="lofi_neosoul",
+        reference_id=uploaded.id,
+        target_key_root="A",
+    )
+    second_name, second_json = lib.retrieve_reference_context(
+        genre_id="lofi_neosoul",
+        reference_id=uploaded.id,
+        target_key_root="A",
+    )
+    assert first_name == "Warm Hit"
+    assert first_json is not None
+    assert (first_name, first_json) == (second_name, second_json)
+    assert parse_calls == 0
+    assert read_bytes_calls == 0
+
+    # A fresh ReferenceLibrary loads from disk once, then serves subsequent calls from cache.
+    cold_lib = ReferenceLibrary(builtin_dir=builtin_ref_dir, uploads_dir=uploads_dir)
+    for _ in range(3):
+        name, bars_json = cold_lib.retrieve_reference_context(
+            genre_id="lofi_neosoul",
+            reference_id=uploaded.id,
+            target_key_root="A",
+        )
+        assert name == "Warm Hit"
+        assert bars_json == first_json
+    assert parse_calls == 1
+    assert read_bytes_calls == 1
+
+
+def test_upload_index_and_clip_caches_invalidate_on_external_disk_edits(
+    monkeypatch: pytest.MonkeyPatch,
+    ref_library: ReferenceLibrary,
+) -> None:
+    lib = ref_library
+    raw_c = make_test_midi(key="C", notes=[(60, 0, 480), (64, 480, 480)])
+    uploaded = lib.save_uploaded_reference(
+        "disk_watch.mid",
+        raw_c,
+        genre_id="funk",
+        custom_name="Disk Watch",
+    )
+
+    index_reads = 0
+    orig_read_text = Path.read_text
+
+    def spy_read_text(path_self: Path, *args, **kwargs) -> str:
+        nonlocal index_reads
+        if path_self == lib._index_path():
+            index_reads += 1
+        return orig_read_text(path_self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+
+    # Warm index cache: repeated list_references() avoids reading index.json from disk.
+    assert any(c.id == uploaded.id for c in lib.list_references())
+    assert any(c.id == uploaded.id for c in lib.list_references())
+    assert index_reads == 0
+
+    # External edit to uploads/index.json (legacy entry) invalidates cache immediately.
+    legacy_raw = make_test_midi(key="G", notes=[(67, 0, 480), (71, 480, 480)])
+    (lib._uploads_dir / "up-external99.mid").write_bytes(legacy_raw)
+    existing_entries = json.loads(orig_read_text(lib._index_path(), encoding="utf-8"))
+    existing_entries.append(
+        {
+            "id": "up-external99",
+            "name": "External Legacy Clip",
+            "genre_id": "funk",
+            "key_root": "G",
+            "note_count": 2,
+            "source": "upload",
+        }
+    )
+    lib._index_path().write_text(json.dumps(existing_entries, indent=2), encoding="utf-8")
+
+    refreshed = lib.list_references()
+    assert any(c.id == "up-external99" for c in refreshed)
+    assert index_reads == 1
+    # Next call hits the refreshed cache.
+    assert any(c.id == "up-external99" for c in lib.list_references())
+    assert index_reads == 1
+
+    # External edit to the uploaded .mid file invalidates the parsed clip cache.
+    _, before_json = lib.retrieve_reference_context(
+        genre_id="funk", reference_id=uploaded.id, target_key_root="C"
+    )
+    raw_d_more_notes = make_test_midi(
+        key="C",
+        notes=[(62, 0, 480), (66, 480, 480), (69, 960, 480)],
+    )
+    (lib._uploads_dir / f"{uploaded.id}.mid").write_bytes(raw_d_more_notes)
+    _, after_json = lib.retrieve_reference_context(
+        genre_id="funk", reference_id=uploaded.id, target_key_root="C"
+    )
+    assert before_json is not None
+    assert after_json is not None
+    assert after_json != before_json
+    assert "D4" in after_json
+
+
+def test_uploaded_clip_cache_lru_eviction_and_delete_eviction(
+    builtin_ref_dir: Path,
+    tmp_path: Path,
+) -> None:
+    lib = ReferenceLibrary(
+        builtin_dir=builtin_ref_dir,
+        uploads_dir=tmp_path / "uploads",
+        max_cached_uploads=2,
+    )
+    raw = make_test_midi(key="C", notes=[(60, 0, 480), (64, 480, 480)])
+
+    c1 = lib.save_uploaded_reference("c1.mid", raw, genre_id="funk", custom_name="Clip 1")
+    c2 = lib.save_uploaded_reference("c2.mid", raw, genre_id="funk", custom_name="Clip 2")
+    c3 = lib.save_uploaded_reference("c3.mid", raw, genre_id="funk", custom_name="Clip 3")
+
+    assert list(lib._clip_cache.keys()) == [c2.id, c3.id]
+
+    # Touch c2 so c3 becomes LRU, then load c1 -> evicts c3, retains c2 and c1.
+    lib.retrieve_reference_context(genre_id="funk", reference_id=c2.id, target_key_root="C")
+    lib.retrieve_reference_context(genre_id="funk", reference_id=c1.id, target_key_root="C")
+    assert list(lib._clip_cache.keys()) == [c2.id, c1.id]
+
+    # Deleting c1 evicts it from the clip cache and removes it from retrieval.
+    assert lib.delete_uploaded_reference(c1.id) is True
+    assert c1.id not in lib._clip_cache
+    assert lib.retrieve_reference_context(
+        genre_id="funk", reference_id=c1.id, target_key_root="C"
+    ) == (
+        None,
+        None,
+    )
+
+
+def test_concurrent_save_and_delete_preserve_valid_upload_index(
+    ref_library: ReferenceLibrary,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    lib = ref_library
+    raw = make_test_midi(key="Am", notes=[(57, 0, 480), (60, 480, 480), (64, 960, 480)])
+
+    def _upload_one(idx: int) -> str:
+        meta = lib.save_uploaded_reference(
+            f"concurrent_{idx}.mid",
+            raw,
+            genre_id="lofi_neosoul",
+            custom_name=f"Concurrent {idx}",
+        )
+        return meta.id
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        uploaded_ids = list(pool.map(_upload_one, range(12)))
+
+    to_delete = set(uploaded_ids[:5])
+    to_keep = set(uploaded_ids[5:])
+
+    def _delete_or_read(idx: int) -> None:
+        if idx < 5:
+            assert lib.delete_uploaded_reference(uploaded_ids[idx]) is True
+        else:
+            lib.list_references()
+            lib.retrieve_reference_context(
+                genre_id="lofi_neosoul",
+                reference_id=uploaded_ids[idx],
+                target_key_root="C",
+            )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_delete_or_read, range(12)))
+
+    persisted = json.loads(lib._index_path().read_text(encoding="utf-8"))
+    persisted_ids = {item["id"] for item in persisted}
+    assert persisted_ids == to_keep
+    assert persisted_ids.isdisjoint(to_delete)
+    assert not list(lib._uploads_dir.glob("*.tmp"))
+
+    listed_upload_ids = {c.id for c in lib.list_references() if c.source == "upload"}
+    assert listed_upload_ids == to_keep

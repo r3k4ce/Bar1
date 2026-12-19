@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -415,19 +415,76 @@ def _resolve_genre_and_reference(
     genre_id_override: str | None = None,
     prompt: str = "",
     density_label: str | None = None,
+    clips: Sequence[ReferenceClipMeta] | None = None,
 ) -> tuple[GenrePack | None, str | None, str | None]:
     effective_genre_id = settings.genre if settings.genre != "auto" else genre_id_override
     genre_pack = GENRES_BY_ID.get(effective_genre_id) if effective_genre_id else None
-    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
-        genre_id=effective_genre_id,
-        reference_id=reference_id,
-        target_key_root=settings.key_root,
+    ref_lib = _get_reference_library()
+    if clips is None:
+        ref_name, ref_bars_json = ref_lib.retrieve_reference_context(
+            genre_id=effective_genre_id,
+            reference_id=reference_id,
+            target_key_root=settings.key_root,
+            role=role,
+            key_mode=settings.key_mode,
+            prompt=prompt,
+            density_label=density_label,
+        )
+    else:
+        ref_name, ref_bars_json = ref_lib.retrieve_reference_context(
+            genre_id=effective_genre_id,
+            reference_id=reference_id,
+            target_key_root=settings.key_root,
+            role=role,
+            key_mode=settings.key_mode,
+            prompt=prompt,
+            density_label=density_label,
+            clips=clips,
+        )
+    return genre_pack, ref_name, ref_bars_json
+
+
+async def _resolve_genre_and_reference_async(
+    settings: LoopSettings,
+    reference_id: str | None,
+    *,
+    role: MusicalRole | None,
+    genre_id_override: str | None = None,
+    prompt: str = "",
+    density_label: str | None = None,
+    clips: Sequence[ReferenceClipMeta] | None = None,
+) -> tuple[GenrePack | None, str | None, str | None]:
+    return await asyncio.to_thread(
+        _resolve_genre_and_reference,
+        settings,
+        reference_id,
         role=role,
-        key_mode=settings.key_mode,
+        genre_id_override=genre_id_override,
         prompt=prompt,
         density_label=density_label,
+        clips=clips,
     )
-    return genre_pack, ref_name, ref_bars_json
+
+
+def _save_uploaded_reference_sync(
+    *,
+    filename: str,
+    raw_bytes: bytes,
+    genre_id: str | None,
+    custom_name: str | None,
+    role: MusicalRole | None,
+) -> ReferenceClipMeta:
+    return _get_reference_library().save_uploaded_reference(
+        filename=filename,
+        raw_bytes=raw_bytes,
+        genre_id=genre_id,
+        custom_name=custom_name,
+        role=role,
+    )
+
+
+def _list_references_snapshot_sync() -> tuple[ReferenceClipMeta, ...]:
+    return tuple(_get_reference_library().list_references())
 
 
 @app.get("/api/health")
@@ -802,7 +859,8 @@ async def upload_reference(
     parsed_role = _parse_optional_role(role)
     raw_bytes = await file.read()
     try:
-        return _get_reference_library().save_uploaded_reference(
+        return await asyncio.to_thread(
+            _save_uploaded_reference_sync,
             filename=file.filename or "reference.mid",
             raw_bytes=raw_bytes,
             genre_id=genre_id,
@@ -934,7 +992,7 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
     instrument = INSTRUMENTS_BY_ID.get(resolved_instrument_id) if resolved_instrument_id else None
     jev_role = jev_plan.musical_role if jev_plan is not None else None
     resolved_role = resolve_musical_role(jev_role, request.prompt, instrument)
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1041,7 +1099,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             ),
         )
 
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1094,7 +1152,7 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
     resolved_role = request.target_track.role or resolve_musical_role(
         None, request.target_track.prompt, instrument
     )
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1350,12 +1408,21 @@ async def _run_track_batch(
     tracks: list[TrackData],
     settings: LoopSettings,
     target_track_ids: list[str] | None,
+    reference_id: str | None,
     run_ai: bool,
     base_variation: int,
     jev_action: str,
     failure_verb: str,
     ai_worker_factory: Callable[
-        [OpenRouterClient, list[TrackData], list[MusicalRole | None], str, GenrePack, bool],
+        [
+            OpenRouterClient,
+            list[TrackData],
+            list[MusicalRole | None],
+            str,
+            GenrePack,
+            bool,
+            tuple[ReferenceClipMeta, ...] | None,
+        ],
         Callable[[int], Awaitable[tuple[TrackData, UsageStats]]],
     ],
 ) -> tuple[list[TrackData], list[str], list[str], list[str], list[str], UsageStats]:
@@ -1424,6 +1491,11 @@ async def _run_track_batch(
     if not run_ai:
         skipped_set.update(ai_indices)
     elif ai_indices:
+        reference_clips = (
+            None
+            if reference_id == "none"
+            else await asyncio.to_thread(_list_references_snapshot_sync)
+        )
         llm_client = OpenRouterClient(http_client=_get_http_client())
         worker = ai_worker_factory(
             llm_client,
@@ -1432,6 +1504,7 @@ async def _run_track_batch(
             resolved_genre_id,
             genre_pack,
             has_explicit_chords,
+            reference_clips,
         )
         failed_set, warnings, ai_usages, ai_clamped = await _gather_ai_track_batch(
             ai_indices=ai_indices,
@@ -1476,6 +1549,7 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
         resolved_genre_id: str,
         genre_pack: GenrePack,
         has_explicit_chords: bool,
+        reference_clips: tuple[ReferenceClipMeta, ...] | None,
     ) -> Callable[[int], Awaitable[tuple[TrackData, UsageStats]]]:
         async def _refine_one(idx: int) -> tuple[TrackData, UsageStats]:
             orig_track = working_tracks[idx]
@@ -1496,12 +1570,13 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
                 f"in {request.settings.key_root} {request.settings.key_mode}, preserving its "
                 "rhythmic feel, phrase contour, and register."
             )
-            ref_genre, ref_name, ref_bars_json = _resolve_genre_and_reference(
+            ref_genre, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
                 request.settings,
                 request.reference_id,
                 role=track_role,
                 genre_id_override=resolved_genre_id,
                 prompt=orig_track.prompt,
+                clips=reference_clips,
             )
             return await llm_client.refine_track(
                 settings=request.settings.model_copy(update={"bars": orig_track.bars}),
@@ -1521,6 +1596,7 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
         tracks=request.tracks,
         settings=request.settings,
         target_track_ids=None,
+        reference_id=request.reference_id,
         run_ai=request.mode != "backing_only",
         base_variation=0,
         jev_action=f"resync:{request.mode}",
@@ -1561,6 +1637,7 @@ async def regenerate_unlocked_tracks(
         resolved_genre_id: str,
         genre_pack: GenrePack,
         _has_explicit_chords: bool,
+        reference_clips: tuple[ReferenceClipMeta, ...] | None,
     ) -> Callable[[int], Awaitable[tuple[TrackData, UsageStats]]]:
         async def _regen_one(idx: int) -> tuple[TrackData, UsageStats]:
             orig_track = working_tracks[idx]
@@ -1570,12 +1647,13 @@ async def regenerate_unlocked_tracks(
                 orig_track.prompt.strip() or orig_track.musical_summary.strip() or orig_track.name
             )
             track_settings = request.settings.model_copy(update={"bars": orig_track.bars})
-            ref_genre, ref_name, ref_bars_json = _resolve_genre_and_reference(
+            ref_genre, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
                 request.settings,
                 request.reference_id,
                 role=track_role,
                 genre_id_override=resolved_genre_id,
                 prompt=prompt,
+                clips=reference_clips,
             )
             effective_genre = ref_genre or genre_pack
             if orig_track.locked_bars:
@@ -1613,6 +1691,7 @@ async def regenerate_unlocked_tracks(
         tracks=request.tracks,
         settings=request.settings,
         target_track_ids=request.target_track_ids,
+        reference_id=request.reference_id,
         run_ai=True,
         base_variation=request.variation,
         jev_action="regenerate_unlocked",

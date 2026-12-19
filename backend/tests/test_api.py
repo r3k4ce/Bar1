@@ -2,8 +2,9 @@ import io
 import json
 
 import mido
+import pytest
 from fastapi.testclient import TestClient
-from helpers import make_note, make_track
+from helpers import make_note, make_test_midi, make_track
 
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
@@ -15,7 +16,7 @@ from bar1_backend.openrouter import (
     OpenRouterRequestError,
 )
 from bar1_backend.references import ReferenceLibrary
-from bar1_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
+from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def _sample_track() -> TrackData:
@@ -2345,3 +2346,191 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
 
     assert pooled.is_closed
     assert _get_http_client() is None
+
+
+def test_async_endpoints_offload_reference_io_and_batch_loads_catalog_once(
+    monkeypatch: pytest.MonkeyPatch,
+    ref_library: ReferenceLibrary,
+) -> None:
+    import asyncio
+    import threading
+    import time
+
+    import httpx
+
+    from bar1_backend.main import app
+
+    lib = ref_library
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
+
+    async def no_jev_plan(*_args, **_kwargs):
+        return None
+
+    async def no_jev_refine(*_args, **_kwargs):
+        return None
+
+    async def fake_gen(self, **_kwargs):
+        return _sample_track(), UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_refine(self, **_kwargs):
+        return _sample_track(), UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_extend(self, **_kwargs):
+        return _sample_track().model_copy(update={"bars": 8}), UsageStats(
+            model="deepseek/deepseek-v4.1-flash"
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", no_jev_plan)
+    monkeypatch.setattr(JevClient, "classify_refinement", no_jev_refine)
+    monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
+
+    raw_midi = make_test_midi(key="Am", notes=[(57, 0, 480), (60, 480, 480), (64, 960, 480)])
+
+    orig_save = lib.save_uploaded_reference
+    orig_list = lib.list_references
+    orig_retrieve = lib.retrieve_reference_context
+
+    call_threads: dict[str, list[int]] = {"save": [], "list": [], "retrieve": []}
+    upload_entered = threading.Event()
+    release_upload = threading.Event()
+
+    def spy_save(*args, **kwargs):
+        call_threads["save"].append(threading.get_ident())
+        upload_entered.set()
+        release_upload.wait(timeout=2.0)
+        return orig_save(*args, **kwargs)
+
+    def spy_list(*args, **kwargs):
+        call_threads["list"].append(threading.get_ident())
+        return orig_list(*args, **kwargs)
+
+    def spy_retrieve(*args, **kwargs):
+        call_threads["retrieve"].append(threading.get_ident())
+        return orig_retrieve(*args, **kwargs)
+
+    monkeypatch.setattr(lib, "save_uploaded_reference", spy_save)
+    monkeypatch.setattr(lib, "list_references", spy_list)
+    monkeypatch.setattr(lib, "retrieve_reference_context", spy_retrieve)
+
+    async def _run() -> None:
+        loop_thread_id = threading.get_ident()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. upload_reference runs off the event loop; /api/health stays unblocked.
+            upload_task = asyncio.create_task(
+                client.post(
+                    "/api/references/upload",
+                    files={"file": ("async_ref.mid", raw_midi, "audio/midi")},
+                    data={"genre_id": "lofi_neosoul", "name": "Async Ref"},
+                )
+            )
+            deadline = time.monotonic() + 2.0
+            while not upload_entered.is_set() and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert upload_entered.is_set(), "upload_reference did not reach worker thread"
+
+            t0 = time.perf_counter()
+            health_res = await client.get("/api/health")
+            health_ms = (time.perf_counter() - t0) * 1000.0
+            assert health_res.status_code == 200
+            assert health_ms < 200.0
+
+            release_upload.set()
+            upload_res = await upload_task
+            assert upload_res.status_code == 200
+            uploaded_id = upload_res.json()["id"]
+
+            settings = LoopSettings(
+                bpm=100,
+                key_root="A",
+                key_mode="minor",
+                bars=4,
+                genre="lofi_neosoul",
+            ).model_dump()
+            melody_a = _sample_track().model_copy(
+                update={"id": "t-mel-a", "name": "Lead A", "role": "melody"}
+            )
+            melody_b = _sample_track().model_copy(
+                update={"id": "t-mel-b", "name": "Lead B", "role": "counter_melody"}
+            )
+
+            # 2. generate_track
+            gen_res = await client.post(
+                "/api/tracks/generate",
+                json={
+                    "settings": settings,
+                    "prompt": "soulful lead melody",
+                    "instrument_id": "electric_piano_1",
+                    "existing_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert gen_res.status_code == 200
+
+            # 3. refine_track
+            ref_res = await client.post(
+                "/api/tracks/refine",
+                json={
+                    "settings": settings,
+                    "target_track": melody_a.model_dump(),
+                    "refinement_prompt": "make it more lyrical",
+                    "other_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert ref_res.status_code == 200
+
+            # 4. extend_track
+            ext_res = await client.post(
+                "/api/tracks/extend",
+                json={
+                    "settings": settings,
+                    "target_track": melody_a.model_dump(),
+                    "other_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert ext_res.status_code == 200
+
+            # 5. resync_tracks with 2 AI tracks: loads reference catalog only ONCE.
+            list_before_resync = len(call_threads["list"])
+            resync_res = await client.post(
+                "/api/tracks/resync",
+                json={
+                    "settings": settings,
+                    "tracks": [melody_a.model_dump(), melody_b.model_dump()],
+                    "mode": "all",
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert resync_res.status_code == 200
+            assert len(call_threads["list"]) - list_before_resync == 1
+
+            # 6. regenerate_unlocked_tracks with 2 AI tracks: loads reference catalog only ONCE.
+            list_before_regen = len(call_threads["list"])
+            regen_res = await client.post(
+                "/api/tracks/regenerate-unlocked",
+                json={
+                    "settings": settings,
+                    "tracks": [melody_a.model_dump(), melody_b.model_dump()],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert regen_res.status_code == 200
+            assert len(call_threads["list"]) - list_before_regen == 1
+
+        # Every ReferenceLibrary call across all six async handlers ran off the event loop thread.
+        assert len(call_threads["save"]) == 1
+        assert (
+            len(call_threads["retrieve"]) == 7
+        )  # 1 gen + 1 refine + 1 extend + 2 resync + 2 regen
+        for kind, tids in call_threads.items():
+            assert tids, f"Expected at least one {kind} call"
+            assert all(tid != loop_thread_id for tid in tids), (
+                f"{kind} ran on the asyncio event loop thread"
+            )
+
+    asyncio.run(_run())
