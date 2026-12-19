@@ -1,5 +1,5 @@
-import { Copy, Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
-import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Copy, Download, Loader2, Pencil, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { getLockedBarState } from "../music/barLocks";
 import { getTrackAccentColor } from "../music/pianoRollOps";
@@ -120,30 +120,18 @@ export const ChannelRow = memo(function ChannelRow({
     }
   };
 
-  const handleRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && event.target === event.currentTarget) {
-      event.preventDefault();
-      onSelect(track.id);
-    }
-  };
-
   return (
     <div
-      tabIndex={0}
-      aria-pressed={isSelected}
-      aria-label={`Select ${track.name}`}
       onClick={() => onSelect(track.id)}
-      onKeyDown={handleRowKeyDown}
-      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 outline-none transition-colors last:border-b-0 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+      className={`group relative flex cursor-pointer items-center gap-1.5 border-b border-[#242424] px-1.5 py-1 transition-colors last:border-b-0 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
       }`}
     >
       <div className="flex w-[212px] shrink-0 items-center gap-1.5">
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
         aria-pressed={track.muted}
         aria-label={`Mute ${track.name}`}
         data-solo-dimmed={isSoloDimmed ? "true" : undefined}
@@ -158,28 +146,22 @@ export const ChannelRow = memo(function ChannelRow({
           event.stopPropagation();
           onToggleMute(track.id);
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            onToggleMute(track.id);
-          }
-        }}
-        className={`h-[9px] w-[9px] shrink-0 cursor-pointer rounded-[2px] border outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[#9a9a9a] ${
+        className={`inline-flex h-[14px] w-[14px] shrink-0 cursor-pointer items-center justify-center rounded-[2px] border text-[8.5px] font-bold leading-none outline-none transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[#9a9a9a] ${
           track.muted
-            ? "border-[#5c2f36]"
+            ? "border-[#e06c75] bg-[#4a1f26] text-[#ffd6db]"
             : isSoloDimmed
-              ? "border-[#3a4236]"
-              : "border-[#3f6d24]"
+              ? "border-[#9aa893] bg-[#262b24] text-[#d8e2d3]"
+              : "border-[#3f6d24] bg-[#57b447] text-[#16240d] shadow-[0_0_4px_rgba(87,180,71,0.6)]"
         }`}
-        style={
-          track.muted
-            ? { backgroundColor: "#46252a" }
-            : isSoloDimmed
-              ? { backgroundColor: "#30362d" }
-              : { backgroundColor: "#57b447", boxShadow: "0 0 4px rgba(87, 180, 71, 0.6)" }
-        }
-      />
+      >
+        {track.muted ? (
+          "M"
+        ) : isSoloDimmed ? (
+          <span aria-hidden="true">−</span>
+        ) : (
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#16240d]" />
+        )}
+      </button>
 
       <button
         type="button"
@@ -237,8 +219,15 @@ export const ChannelRow = memo(function ChannelRow({
             className="h-[18px] min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 text-[10px] font-semibold text-[#f4f4f5] outline-none"
           />
         ) : (
-          <div className="min-w-0 flex-1 truncate">
-            <b
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
+            <button
+              type="button"
+              aria-pressed={isSelected}
+              aria-label={`Select ${track.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelect(track.id);
+              }}
               onDoubleClick={(event) => {
                 if (!onRename || isBusy) {
                   return;
@@ -248,21 +237,38 @@ export const ChannelRow = memo(function ChannelRow({
                 setNameDraft(track.name);
                 setIsRenaming(true);
               }}
-              title={onRename ? "Double-click to rename" : undefined}
-              className="font-semibold"
+              title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
+              className="min-w-0 truncate rounded-[2px] text-left font-semibold text-[#e2e2e2] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#9a9a9a]"
             >
               {track.name}
-            </b>
+            </button>
+            {onRename && (
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label={`Rename ${track.name}`}
+                title={`Rename ${track.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  cancelRenameRef.current = false;
+                  setNameDraft(track.name);
+                  setIsRenaming(true);
+                }}
+                className="inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] text-[#8a8a8a] opacity-60 transition hover:bg-[#3a3a3a] hover:text-[#e2e2e2] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#9a9a9a] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+              </button>
+            )}
             {instruments && instruments.length > 0 && onChangeInstrument ? (
-              <span className="text-[#8a8a8a]">
-                {" · "}
+              <span className="flex shrink-0 items-center text-[#8a8a8a]">
+                {"·"}
                 <select
                   aria-label={`Instrument for ${track.name}`}
                   value={track.instrument_id}
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="max-w-[78px] cursor-pointer truncate bg-transparent text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="max-w-[70px] cursor-pointer truncate bg-transparent pl-0.5 text-[9.5px] text-[#9a9a9a] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -272,7 +278,7 @@ export const ChannelRow = memo(function ChannelRow({
                 </select>
               </span>
             ) : (
-              <span className="text-[#8a8a8a]"> · {instrumentLabel}</span>
+              <span className="truncate text-[#8a8a8a]"> · {instrumentLabel}</span>
             )}
           </div>
         )}
@@ -324,18 +330,18 @@ export const ChannelRow = memo(function ChannelRow({
             disabled={isBusy}
             onClick={() => onExtend(track)}
             title="Extend to 8 bars with AI variation"
-            aria-label={`Extend ${track.name} to 8 bars`}
+            aria-label={`+4 bars, extend ${track.name} to 8 bars`}
             className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] text-[9px] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] disabled:cursor-not-allowed disabled:opacity-35"
           >
             +4
           </button>
         ) : (
           <span
-            aria-label="8-bar track"
             title="8-bar track"
             className="mc-mono inline-flex h-[18px] w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[8.5px] font-semibold leading-none text-[#8a8a8a]"
           >
-            8B
+            <span aria-hidden="true">8B</span>
+            <span className="sr-only">8-bar track</span>
           </span>
         )}
       </div>

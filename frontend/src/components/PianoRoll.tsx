@@ -1015,7 +1015,11 @@ export function PianoRoll({
                     >
                       <button
                         type="button"
-                        aria-label={`Play from Bar ${barIndex + 1}`}
+                        aria-label={
+                          barChord
+                            ? `Play from Bar ${barIndex + 1} ${barChord}`
+                            : `Play from Bar ${barIndex + 1}`
+                        }
                         title={
                           barChord
                             ? `Play from Bar ${barIndex + 1} (${barChord})`

@@ -117,6 +117,7 @@ export const NoteStrip = memo(function NoteStrip({
   return (
     <div className="relative overflow-hidden rounded-[2px] border border-[#202020] bg-[#262626]">
       <svg
+        role="img"
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
         preserveAspectRatio="none"
         className="block h-10 w-full"

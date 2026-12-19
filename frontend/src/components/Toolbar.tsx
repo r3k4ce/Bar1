@@ -175,12 +175,13 @@ function PlaybackBeatDisplay({
   const beatIndex = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   return (
-    <div
+    <output
       className="mc-mono inline-flex h-[26px] min-w-[74px] items-center justify-center rounded-[4px] border border-[#222327] bg-[#08090a] px-2 text-[12px] font-semibold leading-none text-[var(--mc-green)]"
       aria-label="Loop playback position"
+      aria-live="off"
     >
       {isLoadingAudio ? "Loading audio..." : formatBarBeat(beatIndex, displayBeats)}
-    </div>
+    </output>
   );
 }
 
@@ -258,11 +259,11 @@ export function Toolbar({
               <span className="truncate">{activeArrangementName}</span>
               {isDirty && (
                 <span
-                  aria-label="Unsaved changes"
                   title="Unsaved changes"
                   className="shrink-0 font-bold text-[var(--mc-orange)]"
                 >
-                  *
+                  <span aria-hidden="true">*</span>
+                  <span className="sr-only">Unsaved changes</span>
                 </span>
               )}
             </span>

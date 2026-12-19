@@ -351,7 +351,12 @@ describe("App studio UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
 
     // 5. Chord Drawer preview Play/Stop toggle + Esc closes Chord Drawer
-    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    const skipLink = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skipLink).toHaveAttribute("href", "#main-content");
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
+    expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     const previewCardBtn = await screen.findByRole("button", { name: "Preview Midnight Sway" });
     fireEvent.click(previewCardBtn);
     const stopCardBtn = await screen.findByRole("button", {

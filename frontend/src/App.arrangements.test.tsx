@@ -136,15 +136,15 @@ describe("App arrangements and dialogs", () => {
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Midnight Rhodes")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Library (2)" })).toBeInTheDocument();
 
     // Edit BPM -> shows unsaved marker; click Save -> overwrites directly without modal.
     fireEvent.click(screen.getByRole("button", { name: "Increase BPM" }));
-    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
 
     // Rename active arrangement in Library -> header syncs.
     fireEvent.click(screen.getByRole("button", { name: "Library (2)" }));
@@ -172,7 +172,7 @@ describe("App arrangements and dialogs", () => {
     expect(screen.queryByText("Warm Rhodes")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });
 
   it("handles 404 fallback on overwrite Save and detaches cleanly when deleting active arrangement", async () => {
