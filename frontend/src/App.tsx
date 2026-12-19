@@ -1,6 +1,6 @@
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { fetchConfig } from "./api/client";
+import { ApiError, RequestTimeoutError, fetchConfig } from "./api/client";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
@@ -17,7 +17,34 @@ import { useLoopStore } from "./state/useLoopStore";
 import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
 import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
-import { getErrorMessage } from "./utils/errors";
+
+const CONFIG_ERROR_FALLBACK =
+  "Could not connect to the studio server. Make sure the backend is running and try again.";
+
+function formatConfigLoadError(err: unknown): string {
+  if (err instanceof RequestTimeoutError) {
+    return err.message;
+  }
+  if (err instanceof ApiError) {
+    if (
+      err.message.trim() &&
+      !err.message.includes("/api/") &&
+      !(err.status >= 500 && err.message.startsWith("Request failed with status "))
+    ) {
+      return err.message;
+    }
+    return CONFIG_ERROR_FALLBACK;
+  }
+  if (
+    err instanceof Error &&
+    err.message.trim() &&
+    err.message !== "Failed to fetch" &&
+    !err.message.includes("/api/")
+  ) {
+    return err.message;
+  }
+  return CONFIG_ERROR_FALLBACK;
+}
 
 const DEFAULT_MODE_LABELS: Record<KeyMode, string> = {
   major: "Major",
@@ -65,8 +92,21 @@ export default function App() {
   const store = useLoopStore();
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [isConfigError, setIsConfigError] = useState(false);
+  const [isRetryingConfig, setIsRetryingConfig] = useState(false);
+  const [configReloadToken, setConfigReloadToken] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { toast, showToast, dismissToast } = useToast();
+
+  const setAppErrorMessage = useCallback((message: string | null) => {
+    setIsConfigError(false);
+    setErrorMessage(message);
+  }, []);
+
+  const handleRetryConfig = useCallback(() => {
+    setIsRetryingConfig(true);
+    setConfigReloadToken((token) => token + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -77,16 +117,25 @@ export default function App() {
         }
         setConfig(loaded);
         setConfigLoaded(true);
+        setIsConfigError(false);
+        setErrorMessage(null);
       })
       .catch((err: unknown) => {
+        if (!active) {
+          return;
+        }
+        setIsConfigError(true);
+        setErrorMessage(formatConfigLoadError(err));
+      })
+      .finally(() => {
         if (active) {
-          setErrorMessage(getErrorMessage(err, "Could not reach backend /api/config."));
+          setIsRetryingConfig(false);
         }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [configReloadToken]);
 
   const instrumentMap = useMemo(() => {
     const map = new Map<string, InstrumentOption>();
@@ -123,7 +172,7 @@ export default function App() {
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
     onBeforeStart: handleBeforeStartPlayback,
-    setErrorMessage,
+    setErrorMessage: setAppErrorMessage,
   });
 
   const chordStudio = useChordStudio({
@@ -141,7 +190,7 @@ export default function App() {
     setChords: store.setChords,
     updateChordBar: store.updateChordBar,
     replaceTracksWithUndo: store.replaceTracksWithUndo,
-    setErrorMessage,
+    setErrorMessage: setAppErrorMessage,
     showToast,
   });
 
@@ -177,7 +226,7 @@ export default function App() {
     pruneChordBarStateForBars: chordStudio.pruneChordBarStateForBars,
     setChordsDirtyForSync: chordStudio.setChordsDirtyForSync,
     setActiveChordMeta: chordStudio.setActiveChordMeta,
-    setErrorMessage,
+    setErrorMessage: setAppErrorMessage,
     showToast,
     onAddReference: handleAddReference,
     addTrack: store.addTrack,
@@ -199,10 +248,10 @@ export default function App() {
       trackOps.resetTrackState(resetVariations);
       chordStudio.stopChordPreview();
       transport.handleStop();
-      setErrorMessage(null);
+      setAppErrorMessage(null);
       chordStudio.resetChordUiState({ resetSpice: true });
     },
-    [chordStudio, trackOps, transport],
+    [chordStudio, setAppErrorMessage, trackOps, transport],
   );
 
   const handleResetLoop = useCallback(() => {
@@ -228,7 +277,7 @@ export default function App() {
     syncActiveArrangementName: store.syncActiveArrangementName,
     loadArrangement: store.loadArrangement,
     onBeforeLoadArrangement: handleBeforeLoadArrangement,
-    setErrorMessage,
+    setErrorMessage: setAppErrorMessage,
     showToast,
   });
 
@@ -310,6 +359,7 @@ export default function App() {
       refiningTrackIds={trackOps.refiningTrackIds}
       regeneratingTrackIds={trackOps.regeneratingTrackIds}
       extendingTrackIds={trackOps.extendingTrackIds}
+      exportingTrackIds={trackOps.exportingTrackIds}
       isPlaying={transport.isPlaying}
       playheadStore={transport.playheadStore}
       instruments={config.instruments}
@@ -370,6 +420,8 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      onCancelTrackOperation={trackOps.handleCancelTrackOperation}
+      onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
     />
   );
 
@@ -396,6 +448,8 @@ export default function App() {
         isDirty={store.isDirty}
         savedCount={arrangementsLib.arrangements.length}
         isSaving={arrangementsLib.isSavingArrangement}
+        libraryLoadFailed={arrangementsLib.libraryLoadFailed}
+        isExportingFullMidi={trackOps.isExportingFullMidi}
         onTogglePlay={transport.handleTogglePlay}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
@@ -427,20 +481,37 @@ export default function App() {
       {errorMessage && (
         <div
           role="alert"
-          className="flex items-start justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
+          className="flex items-center justify-between gap-3 border-b border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] leading-tight text-rose-200"
         >
           <div className="flex items-center gap-1.5">
             <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss error"
-            onClick={() => setErrorMessage(null)}
-            className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isConfigError && (
+              <button
+                type="button"
+                disabled={isRetryingConfig}
+                onClick={handleRetryConfig}
+                className="inline-flex items-center gap-1 rounded-[3px] border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRetryingConfig ? (
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+                {isRetryingConfig ? "Retrying…" : "Retry"}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss error"
+              onClick={() => setAppErrorMessage(null)}
+              className="rounded-[2px] p-0.5 text-rose-300 hover:bg-rose-500/20"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -510,6 +581,8 @@ export default function App() {
         onGenerate={trackOps.handleGenerateTrack}
         onComposeInstant={trackOps.handleComposeInstant}
         onRefine={trackOps.handleRefineTrack}
+        onCancelGenerate={trackOps.handleCancelGenerate}
+        onCancelRefine={trackOps.handleCancelTrackOperation}
         onClearSelection={trackOps.handleClearSelection}
       />
 
@@ -528,6 +601,7 @@ export default function App() {
         onLoad={arrangementsLib.handleLoadArrangement}
         onRename={arrangementsLib.handleRenameArrangement}
         onDelete={arrangementsLib.handleDeleteArrangement}
+        onRetryLoad={arrangementsLib.handleRetryLibrary}
       />
 
       <ShortcutsDialog

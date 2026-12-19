@@ -1,4 +1,4 @@
-import { Copy, Download, Loader2, Piano, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { Copy, Download, Loader2, Piano, RefreshCw, Trash2, Undo2, X } from "lucide-react";
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { getLockedBarState } from "../music/barLocks";
@@ -24,6 +24,7 @@ export interface ChannelRowProps {
   canUndo: boolean;
   isBusy: boolean;
   busyMode?: TrackBusyMode;
+  isExportingMidi?: boolean;
   isSelected: boolean;
   isEditingNotes?: boolean;
   isPlaying: boolean;
@@ -44,6 +45,7 @@ export interface ChannelRowProps {
   onRename?(trackId: string, name: string): void;
   onDuplicate?(trackId: string): void;
   onToggleBarLock?: (trackId: string, barIndex: number) => void;
+  onCancelBusy?: (trackId: string) => void;
 }
 
 const ACTION_BUTTON_CLASS =
@@ -62,6 +64,7 @@ export const ChannelRow = memo(function ChannelRow({
   canUndo,
   isBusy,
   busyMode = "refine",
+  isExportingMidi = false,
   isSelected,
   isEditingNotes = false,
   isPlaying,
@@ -82,6 +85,7 @@ export const ChannelRow = memo(function ChannelRow({
   onRename,
   onDuplicate,
   onToggleBarLock,
+  onCancelBusy,
 }: ChannelRowProps) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -306,9 +310,23 @@ export const ChannelRow = memo(function ChannelRow({
           <span
             role="status"
             aria-label={getTrackBusyLabel(busyMode, track.name)}
-            className="absolute inset-0 flex items-center justify-center rounded-[2px] bg-black/45"
+            className="absolute inset-0 flex items-center justify-center gap-2 rounded-[2px] bg-black/50"
           >
             <Loader2 className="h-4 w-4 animate-spin text-[var(--mc-green)]" aria-hidden="true" />
+            {onCancelBusy && (
+              <button
+                type="button"
+                aria-label={`Cancel ${track.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onCancelBusy(track.id);
+                }}
+                className="inline-flex h-[18px] items-center gap-0.5 rounded-[2px] border border-[#52525b] bg-[#1e1e24]/95 px-1.5 text-[9px] font-semibold text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+              >
+                <X className="h-2.5 w-2.5" aria-hidden="true" />
+                Cancel
+              </button>
+            )}
           </span>
         )}
       </div>
@@ -423,15 +441,21 @@ export const ChannelRow = memo(function ChannelRow({
         </button>
         <button
           type="button"
+          disabled={isExportingMidi}
+          aria-busy={isExportingMidi || undefined}
           onClick={(event) => {
             event.stopPropagation();
             onDownloadMidi(track);
           }}
-          title="Download single-track .mid"
+          title={isExportingMidi ? "Exporting MIDI…" : "Download single-track .mid"}
           aria-label={`Download MIDI for ${track.name}`}
           className={ACTION_BUTTON_CLASS}
         >
-          <Download className="h-3 w-3" aria-hidden="true" />
+          {isExportingMidi ? (
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          ) : (
+            <Download className="h-3 w-3" aria-hidden="true" />
+          )}
         </button>
         {onDuplicate && (
           <button

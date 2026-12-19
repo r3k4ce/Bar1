@@ -1,4 +1,4 @@
-import { Check, FolderOpen, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { Check, FolderOpen, Loader2, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
 import { ModalDialog } from "./ModalDialog";
@@ -20,6 +20,7 @@ export interface ArrangementsDialogProps {
   onLoad(id: string): Promise<boolean>;
   onRename(id: string, name: string): Promise<boolean>;
   onDelete(id: string): Promise<boolean>;
+  onRetryLoad?: () => void;
 }
 
 function formatSavedDate(iso: string): string {
@@ -49,6 +50,7 @@ function ArrangementsDialogBody({
   onLoad,
   onRename,
   onDelete,
+  onRetryLoad,
 }: DialogBodyProps) {
   const [newName, setNewName] = useState(defaultSaveName);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
@@ -234,9 +236,20 @@ function ArrangementsDialogBody({
       {errorMessage && (
         <div
           role="alert"
-          className="mx-4 mt-3 rounded-[5px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
+          className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-[5px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
         >
-          {errorMessage}
+          <span>{errorMessage}</span>
+          {onRetryLoad && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onRetryLoad}
+              className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] border border-rose-400/50 bg-rose-500/20 px-2 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-40"
+            >
+              <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -490,6 +503,7 @@ export function ArrangementsDialog(props: ArrangementsDialogProps) {
           onLoad={props.onLoad}
           onRename={props.onRename}
           onDelete={props.onDelete}
+          onRetryLoad={props.onRetryLoad}
         />
       )}
     </ModalDialog>

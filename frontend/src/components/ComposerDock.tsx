@@ -104,6 +104,8 @@ export interface ComposerDockProps {
   onGenerate(instrumentId: string | null, prompt: string): Promise<boolean | void>;
   onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void>;
   onRefine(track: TrackData, prompt: string): Promise<boolean>;
+  onCancelGenerate?: () => void;
+  onCancelRefine?: (trackId: string) => void;
   onClearSelection(): void;
 }
 
@@ -173,6 +175,8 @@ export function ComposerDock({
   onGenerate,
   onComposeInstant,
   onRefine,
+  onCancelGenerate,
+  onCancelRefine,
   onClearSelection,
 }: ComposerDockProps) {
   const [instrumentId, setInstrumentId] = useState("auto");
@@ -366,6 +370,16 @@ export function ComposerDock({
             )}
             {isRefiningSelected ? "Refining…" : "Refine"}
           </button>
+          {isRefiningSelected && onCancelRefine && (
+            <button
+              type="button"
+              onClick={() => onCancelRefine(selectedTrack.id)}
+              className="inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#52525b] bg-[#26262c] px-2.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+              Cancel
+            </button>
+          )}
         </form>
       ) : (
         <>
@@ -486,6 +500,16 @@ export function ComposerDock({
               )}
               {isGenerating ? "Composing…" : "Generate Part"}
             </button>
+            {isGenerating && onCancelGenerate && (
+              <button
+                type="button"
+                onClick={onCancelGenerate}
+                className="inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#52525b] bg-[#26262c] px-2.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                Cancel
+              </button>
+            )}
           </form>
 
           <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1.5">

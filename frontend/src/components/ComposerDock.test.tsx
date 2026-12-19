@@ -654,4 +654,36 @@ describe("ComposerDock", () => {
     expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
   });
+
+  it("shows Cancel buttons during active generation and refinement", () => {
+    const onCancelGenerate = vi.fn();
+    const onCancelRefine = vi.fn();
+    const { props, rerender } = renderDock({
+      isGenerating: true,
+      onCancelGenerate,
+      onCancelRefine,
+    });
+
+    const cancelGen = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelGen).toBeEnabled();
+    fireEvent.click(cancelGen);
+    expect(onCancelGenerate).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        isGenerating={false}
+        selectedTrack={TRACK}
+        selectedInstrument={INSTRUMENTS[0]}
+        isRefiningSelected
+        onCancelGenerate={onCancelGenerate}
+        onCancelRefine={onCancelRefine}
+      />,
+    );
+
+    const cancelRefine = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelRefine).toBeEnabled();
+    fireEvent.click(cancelRefine);
+    expect(onCancelRefine).toHaveBeenCalledWith(TRACK.id);
+  });
 });
