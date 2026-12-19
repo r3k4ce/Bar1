@@ -5,7 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type MutableRefObject,
+  type RefObject,
 } from "react";
 import {
   assistChords,
@@ -45,7 +45,7 @@ interface UseChordStudioOptions {
   modeLabels: Record<KeyMode, string>;
   selectedReferenceId: string;
   isPlaying: boolean;
-  engineRef: MutableRefObject<LoopAudioEngine | null>;
+  engineRef: RefObject<LoopAudioEngine | null>;
   getEngine: () => LoopAudioEngine;
   stopPlayback: () => void;
   setChords: (chords: string[]) => void;

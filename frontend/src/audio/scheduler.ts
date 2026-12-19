@@ -23,7 +23,6 @@ export function getMasterBars(
 interface ScheduledTrackNote {
   trackId: string;
   instrumentId: string;
-  volume: number;
   note: NoteEvent;
   /** Beat offset relative to windowStart (0.0 .. windowDurationBeats). */
   offsetBeats: number;
@@ -63,7 +62,6 @@ export function applySwingToBeat(beat: number, swing: number, swingGrid: SwingGr
 interface IndexedTrackNote {
   trackId: string;
   instrumentId: string;
-  volume: number;
   note: NoteEvent;
   swungBeat: number;
 }
@@ -186,14 +184,9 @@ export function compileTrackSchedule(
   swingGrid: SwingGrid = "16th",
   loopBeats = LOOP_BEATS,
 ): IndexedTrackSchedule {
-  const hasSolo = tracks.some((item) => item.solo);
   const byCycleBeats = new Map<number, IndexedTrackNote[]>();
 
   for (const track of tracks) {
-    const audible = hasSolo ? track.solo : !track.muted;
-    if (!audible || track.volume <= 0) {
-      continue;
-    }
     const trackBeats = resolveTrackCycleBeats(track, loopBeats);
     let bucket = byCycleBeats.get(trackBeats);
     if (!bucket) {
@@ -208,7 +201,6 @@ export function compileTrackSchedule(
       bucket.push({
         trackId: track.id,
         instrumentId: track.instrument_id,
-        volume: track.volume,
         note,
         swungBeat,
       });
@@ -245,7 +237,6 @@ export function collectIndexedEventsInWindow(
       (item, offsetBeats) => ({
         trackId: item.trackId,
         instrumentId: item.instrumentId,
-        volume: item.volume,
         note: item.note,
         offsetBeats,
       }),
