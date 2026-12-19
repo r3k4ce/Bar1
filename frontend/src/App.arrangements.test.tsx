@@ -257,7 +257,7 @@ describe("App arrangements and dialogs", () => {
     expect(engineMocks.start).not.toHaveBeenCalled();
   });
 
-  it("prevents Spacebar keyup button activation after global shortcut toggles focused Play/Stop button", async () => {
+  it("does not intercept Spacebar keydown or keyup on a focused Play/Stop button so native button activation works", async () => {
     generate(GENERATED_TRACK);
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
@@ -273,15 +273,18 @@ describe("App arrangements and dialogs", () => {
       expect(screen.getByRole("button", { name: /^Stop$/i })).toBeEnabled(),
     );
 
+    const stopButton = screen.getByRole("button", { name: /^Stop$/i });
+    stopButton.focus();
+
     const keyDownEvent = new KeyboardEvent("keydown", {
       key: " ",
       code: "Space",
       bubbles: true,
       cancelable: true,
     });
-    transportButton.dispatchEvent(keyDownEvent);
-    expect(keyDownEvent.defaultPrevented).toBe(true);
-    await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(1));
+    stopButton.dispatchEvent(keyDownEvent);
+    expect(keyDownEvent.defaultPrevented).toBe(false);
+    expect(engineMocks.stop).not.toHaveBeenCalled();
 
     const keyUpEvent = new KeyboardEvent("keyup", {
       key: " ",
@@ -289,8 +292,8 @@ describe("App arrangements and dialogs", () => {
       bubbles: true,
       cancelable: true,
     });
-    transportButton.dispatchEvent(keyUpEvent);
-    expect(keyUpEvent.defaultPrevented).toBe(true);
+    stopButton.dispatchEvent(keyUpEvent);
+    expect(keyUpEvent.defaultPrevented).toBe(false);
   });
 
 });

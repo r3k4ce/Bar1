@@ -389,4 +389,118 @@ describe("App studio UI", () => {
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
   });
 
+  it("allows Spacebar on focused buttons and ARIA buttons without toggling playback while preserving Spacebar on non-interactive regions", async () => {
+    generate(GENERATED_TRACK);
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    // Spacebar on a native <button> is not intercepted by global playback
+    const drumsBtn = screen.getByRole("button", { name: /Drums/i });
+    drumsBtn.focus();
+    const buttonSpaceDown = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    drumsBtn.dispatchEvent(buttonSpaceDown);
+    expect(buttonSpaceDown.defaultPrevented).toBe(false);
+    expect(engineMocks.start).not.toHaveBeenCalled();
+
+    // Spacebar on an ARIA button is not intercepted by global playback
+    const ariaBtn = document.createElement("div");
+    ariaBtn.setAttribute("role", "button");
+    ariaBtn.tabIndex = 0;
+    document.body.appendChild(ariaBtn);
+    ariaBtn.focus();
+    const ariaSpaceDown = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    ariaBtn.dispatchEvent(ariaSpaceDown);
+    expect(ariaSpaceDown.defaultPrevented).toBe(false);
+    expect(engineMocks.start).not.toHaveBeenCalled();
+    ariaBtn.remove();
+
+    // Spacebar on document.body still toggles playback
+    const bodySpaceDown = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    document.body.dispatchEvent(bodySpaceDown);
+    expect(bodySpaceDown.defaultPrevented).toBe(true);
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
+  });
+
+  it("disables single-character shortcuts across studio and Piano Roll and persists remapped bindings across reload", async () => {
+    const offGridTrack: TrackData = {
+      ...GENERATED_TRACK,
+      notes: [
+        { midi: 57, pitch: "A3", start_beat: 0.12, duration_beats: 1.5, velocity: 82 },
+        { midi: 60, pitch: "C4", start_beat: 2.11, duration_beats: 1.5, velocity: 78 },
+      ],
+    };
+    generate(offGridTrack);
+    const { unmount } = render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    // Open ShortcutsDialog via keyboard-reachable header button and turn off single-character shortcuts
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(screen.getByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Single-character shortcuts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
+
+    // ?, d, m, s are all disabled immediately
+    fireEvent.keyDown(document, { key: "?" });
+    expect(screen.queryByRole("heading", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "d" });
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(rowFor("Warm Rhodes"));
+    fireEvent.keyDown(document, { key: "m" });
+    expect(screen.getByLabelText("Mute Warm Rhodes")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(document, { key: "s" });
+    expect(screen.getByRole("button", { name: "Solo Warm Rhodes" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    // q in PianoRoll is also disabled
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    engineMocks.updateState.mockClear();
+    fireEvent.keyDown(window, { key: "q" });
+    expect(engineMocks.updateState).not.toHaveBeenCalled();
+
+    // Remap Toggle drums to Alt + D while single-character shortcuts remain off
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remap Toggle drums" }));
+    fireEvent.keyDown(window, { key: "d", altKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
+
+    // Simulate reload by unmounting and remounting App
+    unmount();
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Part/i });
+
+    // Bare d is still disabled after reload, while Alt + D activates Toggle drums
+    fireEvent.keyDown(document, { key: "d" });
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.keyDown(document, { key: "d", altKey: true });
+    expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
+  });
+
 });

@@ -45,8 +45,16 @@ import {
 } from "../music/quantize";
 import { getScalePitchClasses, isBlackKey, rootToPitchClass } from "../music/scales";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
+import {
+  formatShortcutBinding,
+  getEffectiveBinding,
+  hasRequiredModifier,
+  isCharacterShortcutActive,
+  matchesShortcutBinding,
+  useShortcutPreferences,
+} from "../state/shortcutPreferences";
 import type { InstrumentOption, KeyMode, NoteEvent, TrackData } from "../types/music";
-import { isEditableEventTarget } from "../utils/dom";
+import { isEditableEventTarget, isInteractiveEventTarget } from "../utils/dom";
 
 export interface PianoRollProps {
   track: TrackData;
@@ -155,6 +163,7 @@ export function PianoRoll({
   onToggleExpanded,
   onClose,
 }: PianoRollProps) {
+  const { preferences: shortcutPreferences } = useShortcutPreferences();
   const [grid, setGrid] = useState<QuantizeGrid>("1/16");
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [scaleHighlight, setScaleHighlight] = useState(true);
@@ -289,6 +298,7 @@ export function PianoRoll({
         return;
       }
 
+      const interactiveTarget = isInteractiveEventTarget(event.target);
       const keyLower = event.key.toLowerCase();
       const mod = event.ctrlKey || event.metaKey;
 
@@ -313,14 +323,18 @@ export function PianoRoll({
       }
 
       if (event.key === "Delete" || event.key === "Backspace") {
-        if (selectedIndices.size > 0) {
+        if (!interactiveTarget && selectedIndices.size > 0) {
           event.preventDefault();
           handleDeleteSelected();
         }
         return;
       }
 
-      if (!mod && !event.altKey && keyLower === "q") {
+      if (matchesShortcutBinding(event, "quantize", shortcutPreferences)) {
+        const quantizeBinding = getEffectiveBinding("quantize", shortcutPreferences);
+        if (!hasRequiredModifier(quantizeBinding) && interactiveTarget) {
+          return;
+        }
         event.preventDefault();
         handleQuantize();
         return;
@@ -336,7 +350,7 @@ export function PianoRoll({
         return;
       }
 
-      if (selectedIndices.size === 0) {
+      if (interactiveTarget || selectedIndices.size === 0) {
         return;
       }
 
@@ -388,6 +402,7 @@ export function PianoRoll({
     onUndo,
     selectedIndices,
     setSelectedIndices,
+    shortcutPreferences,
     snapEnabled,
     stepBeats,
     track.id,
@@ -843,7 +858,11 @@ export function PianoRoll({
             type="button"
             disabled={isBusy || activeNotes.length === 0}
             onClick={handleQuantize}
-            title="Quantize notes to active grid (Q)"
+            title={
+              isCharacterShortcutActive("quantize", shortcutPreferences)
+                ? `Quantize notes to active grid (${formatShortcutBinding(getEffectiveBinding("quantize", shortcutPreferences))})`
+                : "Quantize notes to active grid"
+            }
             className={`${TOOL_BUTTON_BASE} border-[#e0861c] bg-[var(--mc-orange)] text-[#161618] hover:bg-[#ffb057]`}
           >
             <Wand2 className="h-3 w-3" aria-hidden="true" />
