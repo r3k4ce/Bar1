@@ -446,6 +446,6 @@ describe("ChannelRow", () => {
       name: "+4 bars, extend Warm Rhodes to 8 bars",
     });
     const bottomBar = extendBtn.parentElement?.parentElement?.parentElement;
-    expect(bottomBar).toHaveClass("w-full", "justify-between", "lg:w-[290px]", "lg:justify-end");
+    expect(bottomBar).toHaveClass("w-full", "justify-between", "lg:w-[18.125rem]", "lg:justify-end");
   });
 });

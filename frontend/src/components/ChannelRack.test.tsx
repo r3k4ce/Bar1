@@ -819,7 +819,7 @@ describe("ChannelRack", () => {
     );
 
     const chordsHeader = screen.getByText("CHORDS").parentElement?.parentElement;
-    expect(chordsHeader).toHaveClass("w-full", "md:w-[150px]");
+    expect(chordsHeader).toHaveClass("w-full", "md:w-[9.375rem]");
     expect(chordsHeader?.parentElement).toHaveClass("flex-col", "md:flex-row");
 
     const bar1LabelRow = screen.getByText("Bar 1").parentElement;

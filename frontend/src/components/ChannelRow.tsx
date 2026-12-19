@@ -13,6 +13,12 @@ import type {
 import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
+import {
+  RACK_CENTER_COL,
+  RACK_LEFT_COL,
+  RACK_RIGHT_COL,
+  RACK_THREE_COL_ROW,
+} from "./rackLayout";
 import { VolumeKnob } from "./VolumeKnob";
 
 export interface ChannelRowProps {
@@ -51,7 +57,7 @@ const ACTION_BUTTON_CLASS =
   "rounded-[2px] text-[var(--mc-text-secondary)] hover:border-[var(--mc-control-border)] hover:bg-[#3a3a3a] hover:text-[#e2e2e2]";
 
 const OCTAVE_BUTTON_CLASS =
-  "mc-mono rounded-none text-[11px] leading-none text-[#bdbdbd] hover:bg-[#353535] hover:text-[#f0f0f0] disabled:opacity-30";
+  "mc-mono rounded-none text-[0.6875rem] leading-none text-[#bdbdbd] hover:bg-[#353535] hover:text-[#f0f0f0] disabled:opacity-30";
 
 export const ChannelRow = memo(function ChannelRow({
   track,
@@ -124,13 +130,13 @@ export const ChannelRow = memo(function ChannelRow({
   return (
     <div
       onClick={() => onSelect(track.id)}
-      className={`group relative flex cursor-pointer flex-col gap-1.5 border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:flex-row lg:items-center lg:px-1.5 lg:py-1 ${
+      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1 ${
         isSelected
           ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
       }`}
     >
-      <div className="flex w-full min-w-0 items-center gap-1 lg:w-[236px] lg:shrink-0">
+      <div className={RACK_LEFT_COL}>
       <div className="flex shrink-0 items-center gap-0.5">
       <IconButton
         aria-pressed={track.muted}
@@ -200,7 +206,7 @@ export const ChannelRow = memo(function ChannelRow({
       </div>
 
       <div
-        className="min-w-0 flex-1 flex items-center gap-1 text-[10px] leading-tight text-[#e2e2e2]"
+        className="flex min-w-0 flex-1 items-center gap-1 text-[0.625rem] leading-tight text-[#e2e2e2]"
         title={track.musical_summary || undefined}
       >
         {isRenaming ? (
@@ -226,7 +232,7 @@ export const ChannelRow = memo(function ChannelRow({
                 setIsRenaming(false);
               }
             }}
-            className="h-6 min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 text-[10px] font-semibold text-[#f4f4f5] outline-none"
+            className="min-h-6 min-w-0 flex-1 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1 py-0.5 text-[0.625rem] font-semibold text-[#f4f4f5] outline-none"
           />
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-0.5">
@@ -278,7 +284,7 @@ export const ChannelRow = memo(function ChannelRow({
                   disabled={isBusy}
                   onClick={(event) => event.stopPropagation()}
                   onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-                  className="h-6 max-w-[116px] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[10px] text-[#c4c4cc] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[70px] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[9.5px] lg:text-[var(--mc-text-secondary)]"
+                  className="min-h-6 max-w-[7.25rem] cursor-pointer truncate rounded-[3px] border border-[#323238] bg-[#202024] px-1.5 py-0.5 text-[0.625rem] text-[#c4c4cc] outline-none transition hover:text-[#e2e2e2] disabled:cursor-not-allowed disabled:opacity-45 lg:max-w-[4.375rem] lg:rounded-none lg:border-0 lg:bg-transparent lg:pl-0.5 lg:pr-0 lg:py-0 lg:text-[0.59375rem] lg:text-[var(--mc-text-secondary)]"
                 >
                   <InstrumentOptions
                     instruments={instruments}
@@ -305,7 +311,7 @@ export const ChannelRow = memo(function ChannelRow({
             onEditNotes?.(track.id);
           }
         }}
-        className={`relative w-full min-w-0 lg:w-auto lg:flex-1 ${isSilenced ? "opacity-50" : ""}`}
+        className={`relative ${RACK_CENTER_COL} overflow-x-auto lg:w-auto ${isSilenced ? "opacity-50" : ""}`}
       >
         <NoteStrip
           trackName={track.name}
@@ -332,11 +338,11 @@ export const ChannelRow = memo(function ChannelRow({
         )}
       </div>
 
-      <div className="flex w-full items-center justify-between gap-1.5 lg:w-[290px] lg:shrink-0 lg:justify-end">
+      <div className={RACK_RIGHT_COL}>
       <div className="flex shrink-0 items-center gap-1.5">
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex w-[28px] shrink-0 items-center justify-center"
+        className="flex min-w-[1.75rem] shrink-0 items-center justify-center"
       >
         {track.bars === 4 ? (
           <button
@@ -345,14 +351,14 @@ export const ChannelRow = memo(function ChannelRow({
             onClick={() => onExtend(track)}
             title="Extend to 8 bars with AI variation"
             aria-label={`+4 bars, extend ${track.name} to 8 bars`}
-            className="mc-hit-target mc-mono inline-flex h-6 w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] text-[9px] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+            className="mc-hit-target mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             +4
           </button>
         ) : (
           <span
             title="8-bar track"
-            className="mc-mono inline-flex h-6 w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] text-[8.5px] font-semibold leading-none text-[var(--mc-text-muted)]"
+            className="mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] px-1 py-0.5 text-[0.53125rem] font-semibold leading-none text-[var(--mc-text-muted)]"
           >
             <span aria-hidden="true">8B</span>
             <span className="sr-only">8-bar track</span>
@@ -362,7 +368,7 @@ export const ChannelRow = memo(function ChannelRow({
 
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex w-[96px] shrink-0 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
+        className="flex min-w-[6rem] shrink-0 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
       >
         <IconButton
           disabled={isBusy || !canShiftDown}
@@ -375,7 +381,7 @@ export const ChannelRow = memo(function ChannelRow({
         </IconButton>
         <span
           title={`Pitch range: ${pitchRange}`}
-          className="mc-mono min-w-0 flex-1 truncate px-0.5 text-center text-[9px] leading-none text-[#a8a8a8]"
+          className="mc-mono min-w-0 flex-1 truncate px-0.5 text-center text-[0.5625rem] leading-none text-[#a8a8a8]"
         >
           {pitchRange}
         </span>

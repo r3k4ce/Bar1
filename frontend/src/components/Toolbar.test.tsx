@@ -371,7 +371,7 @@ describe("Toolbar", () => {
     const moreBtn = screen.getByRole("button", { name: "More actions" });
 
     for (const btn of [saveBtn, libraryBtn, inlineExportBtn, inlineNewLoopBtn, moreBtn]) {
-      expect(btn).toHaveClass("whitespace-nowrap", "min-h-[28px]");
+      expect(btn).toHaveClass("whitespace-nowrap", "min-h-[1.75rem]");
     }
     expect(inlineExportBtn).toHaveClass("hidden", "xl:inline-flex");
     expect(inlineNewLoopBtn).toHaveClass("hidden", "xl:inline-flex");
