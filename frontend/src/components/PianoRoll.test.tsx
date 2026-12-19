@@ -2,6 +2,10 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createPlayheadStore } from "../audio/playheadStore";
+import {
+  setCharacterShortcutOverride,
+  setSingleKeyShortcutsEnabled,
+} from "../state/shortcutPreferences";
 import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import { PianoRoll, type PianoRollProps } from "./PianoRoll";
@@ -392,7 +396,7 @@ describe("PianoRoll", () => {
     expect(screen.getByText("Am9")).toBeInTheDocument();
     expect(screen.getByText("Fmaj7")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2 Fmaj7" }));
     expect(onSeekToBeat).toHaveBeenCalledWith(4);
 
     // Only track2's unmuted note should render as ghost note; active notes remain 1
@@ -764,5 +768,153 @@ describe("PianoRoll", () => {
     const cellsB = screen.getAllByRole("gridcell");
     expect(cellsB[0]).toHaveAttribute("tabindex", "0");
     expect(cellsB[1]).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("respects shared shortcut preferences for Quantize and ignores bare Q on focused interactive controls", () => {
+    const onCommitNotes = vi.fn();
+    render(<PianoRoll {...makeProps({ onCommitNotes })} />);
+
+    // Focusing an interactive button blocks bare q
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    snapBtn.focus();
+    fireEvent.keyDown(snapBtn, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Turning off single-character shortcuts disables bare q
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    fireEvent.keyDown(window, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Remapping quantize to Alt + Q activates quantize even when single-character shortcuts are off
+    act(() => {
+      setCharacterShortcutOverride("quantize", {
+        key: "q",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    fireEvent.keyDown(window, { key: "q", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports keyboard note selection, contextual single-click nudge/transpose/duration buttons, and duration keyboard shortcuts", () => {
+    const onCommitNotes = vi.fn();
+    const onPreviewNote = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 1, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes, onPreviewNote })} />);
+
+    // Contextual note actions are hidden before selection
+    expect(screen.queryByRole("group", { name: "Selected note actions" })).not.toBeInTheDocument();
+
+    // Notes are keyboard-focusable ARIA gridcells and selectable with Enter / Shift+Enter
+    const notes = screen.getAllByTestId("piano-roll-note");
+    expect(notes[0]).toHaveAttribute("tabindex", "0");
+    expect(notes[0]).toHaveAttribute("role", "gridcell");
+    expect(notes[0]).toHaveAttribute("aria-selected", "false");
+
+    notes[0]!.focus();
+    fireEvent.keyDown(notes[0]!, { key: "Enter" });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[0]).toHaveAttribute("aria-selected", "true");
+    expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 60, 90);
+
+    // Contextual single-click action group appears
+    expect(screen.getByRole("group", { name: "Selected note actions" })).toBeInTheDocument();
+
+    // Single-click Nudge Right (+0.25 on 1/16 grid)
+    fireEvent.click(screen.getByRole("button", { name: "Nudge selected notes right" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 1.25 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Nudge Left (-0.25)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Nudge selected notes left" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0.75 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Transpose Up (+1 semitone -> C#4=61)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Transpose selected notes up" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 61, pitch: "C#4", start_beat: 1 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Transpose Down (-1 semitone -> B3=59)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Transpose selected notes down" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 59, pitch: "B3", start_beat: 1 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Lengthen (+0.25 -> 0.75) and Shorten (-0.25 -> 0.25)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Lengthen selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Shorten selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    // Keyboard shortcuts ] / [ outside grid and Shift+ArrowRight / Shift+ArrowLeft resize duration
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "]" });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true, altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.4375 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    // Shift+Enter toggles second note into selection after stepping focus to it
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "]" });
+    expect(document.activeElement).toBe(notes[1]);
+    fireEvent.keyDown(notes[1]!, { key: "Enter", shiftKey: true });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
   });
 });
