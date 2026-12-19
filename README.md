@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/af890d65-fcc2-482c-8d75-11cfaddd85ec
 - **60 FPS Browser Audio & UI Engine** — An indexed lookahead audio scheduler (`scheduler.ts`) compiles beat-bucketed track and drum events for WebAudio (`smplr` MusyngKite SoundFonts + custom WebAudio `DrumEngine`), while an external `playheadStore` animates GPU-composited `translateX` playheads directly without triggering React tree re-renders.
 - **Deterministic Symbolic + Hybrid AI Pipeline** — Python composition modules combine deterministic harmonic/voicing engines (`symbolic.py`, `chord_engine.py`), a rule-based MIDI critic + Best-of-N melody compiler (`critic.py`, `melody_compiler.py`), blueprint prompting (`genre_blueprints.py`, `prompts.py`), and optional Jev routing (`jev.py`) so simple edits like octave shifts run without an LLM round-trip.
 - **Modular Frontend State** — Persistent studio/undo state lives in `useLoopStore` paired with six focused domain hooks (`useAudioTransport`, `useChordStudio`, `useTrackOperations`, `useArrangementsLibrary`, `useGlobalShortcuts`, `useToast`), memoized `ChannelRow` lanes, and shared native `<dialog>` primitives.
-- **Verified CI Pipeline** — GitHub Actions runs formatting, lint, static typechecking (`pyright` strict standard mode + `tsc --noEmit` + `tsc -b`), `235` backend pytest tests, and `263` frontend Vitest tests (~94% coverage).
+- **Verified CI Pipeline** — GitHub Actions runs formatting, lint, static typechecking (`pyright` strict standard mode + `tsc -b`), `235` backend pytest tests, and `263` frontend Vitest tests (~94% coverage).
 
 ---
 
