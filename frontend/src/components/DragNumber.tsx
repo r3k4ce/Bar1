@@ -132,7 +132,7 @@ export function DragNumber({
   }
 
   const stepperClass =
-    "inline-flex h-[22px] w-[20px] items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
+    "mc-hit-target inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[#8c8c94] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:bg-[#232329] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35";
 
   return (
     <div className="inline-flex items-center gap-0.5">

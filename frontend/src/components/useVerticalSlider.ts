@@ -45,14 +45,21 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
 }: UseVerticalSliderOptions): UseVerticalSliderResult<T> {
   const dragRef = useRef<DragState | null>(null);
   const elementRef = useRef<T | null>(null);
+  const lastCommittedValueRef = useRef(value);
   const wheelStateRef = useRef({ value, min, max, step, onValueChange });
 
   useLayoutEffect(() => {
+    lastCommittedValueRef.current = value;
     wheelStateRef.current = { value, min, max, step, onValueChange };
   }, [value, min, max, step, onValueChange]);
 
   const commitValue = (next: number) => {
-    onValueChange(clamp(next, min, max));
+    const clamped = clamp(next, min, max);
+    if (clamped === lastCommittedValueRef.current) {
+      return;
+    }
+    lastCommittedValueRef.current = clamped;
+    onValueChange(clamped);
   };
 
   useEffect(() => {
@@ -70,8 +77,12 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
       }
       event.preventDefault();
       const current = wheelStateRef.current;
-      const next = current.value + (event.deltaY < 0 ? current.step : -current.step);
-      current.onValueChange(clamp(next, current.min, current.max));
+      const next = clamp(current.value + (event.deltaY < 0 ? current.step : -current.step), current.min, current.max);
+      if (next === lastCommittedValueRef.current) {
+        return;
+      }
+      lastCommittedValueRef.current = next;
+      current.onValueChange(next);
     };
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => element.removeEventListener("wheel", handleWheel);
@@ -81,6 +92,7 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
     if (disabled || event.button !== 0) {
       return;
     }
+    lastCommittedValueRef.current = value;
     dragRef.current = { pointerId: event.pointerId, startValue: value, startY: event.clientY };
     if (typeof event.currentTarget.setPointerCapture === "function") {
       event.currentTarget.setPointerCapture(event.pointerId);
