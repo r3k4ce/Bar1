@@ -169,14 +169,14 @@ describe("App track regenerate and extend", () => {
     expect(screen.getByRole("button", { name: "Delete Legacy Rhodes" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...legacyTrack, name: "Ghost Revival" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Revival")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
   });
 
   it("extends a 4-bar track independently to 8 bars with ghosted 4-bar siblings, undo, and live mixer preservation", async () => {
@@ -212,7 +212,9 @@ describe("App track regenerate and extend", () => {
 
     // Select Warm Rhodes and click +4 extend.
     fireEvent.click(rowFor("Warm Rhodes"));
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
 
     expect(
       await screen.findByRole("status", { name: "Extending Warm Rhodes" }),
@@ -254,9 +256,12 @@ describe("App track regenerate and extend", () => {
 
     // Rack expands to 8 bars; Rhodes shows 8B and preserves mute; Bass stays 4b with ghosted repeat.
     expect(await screen.findByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
-    expect(screen.getByLabelText("8-bar track")).toHaveTextContent("8B");
+    expect(screen.getByText("8-bar track")).toHaveClass("sr-only");
+    expect(screen.getByTitle("8-bar track")).toHaveTextContent("8B");
     expect(screen.getByLabelText("Mute Warm Rhodes")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Extend Finger Bass to 8 bars" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "+4 bars, extend Finger Bass to 8 bars" }),
+    ).toBeEnabled();
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
     expect(screen.getByText("8 bars")).toBeInTheDocument();
 
@@ -299,31 +304,39 @@ describe("App track regenerate and extend", () => {
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Error keeps track at 4 bars and shows alert.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent("Extend failed");
     expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
 
     // Successful extend expands to 8 bars, then Undo collapses back to 4 bars.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
     expect(await screen.findByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
     expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    ).toBeEnabled();
 
     // Reset loop while extend is in flight -> late resolve is discarded cleanly.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
     expect(
       await screen.findByRole("status", { name: "Extending Warm Rhodes" }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...GENERATED_TRACK, bars: 8, name: "Ghost Extended" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Extended")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
   });
 });

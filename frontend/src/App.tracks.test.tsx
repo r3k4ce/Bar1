@@ -110,7 +110,7 @@ describe("App track actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
 
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Part Prompt/i)).toBeInTheDocument();

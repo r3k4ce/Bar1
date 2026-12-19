@@ -94,7 +94,7 @@ describe("App chord drawer and resync", () => {
     );
 
     // Open Chord Drawer -> fetches library with AbortSignal and renders cards.
-    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
     expect(librarySpy.mock.calls[0]?.[0]).toEqual({
       genre: "auto",
@@ -175,7 +175,7 @@ describe("App chord drawer and resync", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lock key" }));
 
     // Open drawer (starts request 1), then rapidly switch genre (aborts request 1, starts request 2).
-    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
     const firstLibSignal = librarySpy.mock.calls[0]?.[1];
     expect(firstLibSignal?.aborted).toBe(false);
@@ -422,7 +422,7 @@ describe("App chord drawer and resync", () => {
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
 
-    fireEvent.click(screen.getByRole("button", { name: "Chord drawer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     await screen.findByRole("region", { name: "Chord progression drawer" });
 
     fireEvent.change(screen.getByLabelText(/Harmonic vibe/i), {
@@ -618,7 +618,7 @@ describe("App chord drawer and resync", () => {
     // New Loop clears all chord UI state.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(screen.queryByText("Reset Test Title")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: /chord alternatives/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Track re-sync banner" })).not.toBeInTheDocument();

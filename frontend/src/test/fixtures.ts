@@ -134,7 +134,7 @@ export const MOCK_CONFIG: AppConfig = {
       source: "builtin",
     },
   ],
-  api_key_configured: false,
+  api_key_configured: true,
 };
 
 export const DEFAULT_USAGE: TrackGenerationResponse["usage"] = {
