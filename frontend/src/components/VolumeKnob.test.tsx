@@ -110,6 +110,104 @@ describe("VolumeKnob", () => {
     }
   });
 
+  it("supports full ARIA slider keyboard navigation and aria-valuetext", () => {
+    render(<Harness initialVolume={0.5} />);
+    const slider = screen.getByRole("slider", { name: LABEL });
+
+    expect(slider).toHaveAttribute("aria-valuetext", "50%");
+
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("aria-valuenow", "51");
+    expect(slider).toHaveAttribute("aria-valuetext", "51%");
+
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider).toHaveAttribute("aria-valuenow", "50");
+
+    fireEvent.keyDown(slider, { key: "PageUp" });
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+    expect(slider).toHaveAttribute("aria-valuetext", "60%");
+
+    fireEvent.keyDown(slider, { key: "PageDown" });
+    expect(slider).toHaveAttribute("aria-valuenow", "50");
+
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(slider).toHaveAttribute("aria-valuenow", "100");
+    expect(slider).toHaveAttribute("aria-valuetext", "100%");
+
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider).toHaveAttribute("aria-valuenow", "0");
+    expect(slider).toHaveAttribute("aria-valuetext", "0%");
+  });
+
+  it("opens anchored popover on single click without dragging, supports range/steppers/numeric/reset, and returns focus on Escape", () => {
+    render(<Harness initialVolume={0.5} />);
+    const knob = screen.getByRole("slider", { name: LABEL });
+
+    expect(knob).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+
+    // Dragging beyond threshold should adjust volume without opening popover on click
+    fireEvent.pointerDown(knob, { pointerId: 1, button: 0, clientX: 50, clientY: 100 });
+    fireEvent.pointerMove(knob, { pointerId: 1, clientX: 50, clientY: 90 });
+    fireEvent.pointerUp(knob, { pointerId: 1, clientX: 50, clientY: 90 });
+    fireEvent.click(knob);
+    expect(knob).toHaveAttribute("aria-valuenow", "55");
+    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+
+    // Single click without dragging opens popover and focuses range input
+    fireEvent.pointerDown(knob, { pointerId: 2, button: 0, clientX: 50, clientY: 100 });
+    fireEvent.pointerUp(knob, { pointerId: 2, clientX: 50, clientY: 100 });
+    fireEvent.click(knob);
+
+    const dialog = screen.getByRole("dialog", { name: `${LABEL} controls` });
+    expect(dialog).toBeInTheDocument();
+    expect(knob).toHaveAttribute("aria-expanded", "true");
+
+    const range = screen.getByRole("slider", { name: `${LABEL} slider` });
+    expect(range).toHaveFocus();
+
+    // Adjust via native range slider
+    fireEvent.change(range, { target: { value: "62" } });
+    expect(knob).toHaveAttribute("aria-valuenow", "62");
+
+    // Adjust via + and - buttons
+    fireEvent.click(screen.getByRole("button", { name: `Increase ${LABEL}` }));
+    expect(knob).toHaveAttribute("aria-valuenow", "63");
+    fireEvent.click(screen.getByRole("button", { name: `Decrease ${LABEL}` }));
+    expect(knob).toHaveAttribute("aria-valuenow", "62");
+
+    // Adjust via numeric input
+    const numeric = screen.getByRole("textbox", { name: `${LABEL} percentage` });
+    fireEvent.focus(numeric);
+    fireEvent.change(numeric, { target: { value: "35" } });
+    fireEvent.keyDown(numeric, { key: "Enter" });
+    expect(knob).toHaveAttribute("aria-valuenow", "35");
+
+    // Reset button restores defaultVolume (0.8 -> 80%)
+    fireEvent.click(screen.getByRole("button", { name: `Reset ${LABEL}` }));
+    expect(knob).toHaveAttribute("aria-valuenow", "80");
+
+    // Escape closes popover and returns focus to knob
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+    expect(knob).toHaveAttribute("aria-expanded", "false");
+    expect(knob).toHaveFocus();
+  });
+
+  it("opens popover via Enter or Space and dismisses on outside pointerdown", () => {
+    render(<Harness initialVolume={0.4} />);
+    const knob = screen.getByRole("slider", { name: LABEL });
+
+    fireEvent.keyDown(knob, { key: "Enter" });
+    expect(screen.getByRole("dialog", { name: `${LABEL} controls` })).toBeInTheDocument();
+
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(knob, { key: " ", code: "Space" });
+    expect(screen.getByRole("dialog", { name: `${LABEL} controls` })).toBeInTheDocument();
+  });
+
   it("emits onVolumeChange only when the rounded integer percentage changes during pointermove", () => {
     const onVolumeChange = vi.fn();
     function SpyHarness() {
@@ -131,18 +229,18 @@ describe("VolumeKnob", () => {
 
     fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientY: 100 });
 
-    // Sub-threshold moves that still round to 80% should not emit
+    // Sub-threshold moves (< 4px drag threshold) should not emit
     fireEvent.pointerMove(slider, { pointerId: 1, clientY: 100 });
-    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 100.4 });
-    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 99.6 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 102 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 98 });
     expect(onVolumeChange).not.toHaveBeenCalled();
 
-    // Move to 79% (deltaY = 2px -> percentDelta = 1), then jitter within 79%
-    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 102 });
-    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 102.4 });
-    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 101.6 });
+    // Cross the 4px drag threshold to 78% (deltaY = 4px -> percentDelta = 2), then jitter within 78%
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 104 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 104.4 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientY: 103.6 });
     expect(onVolumeChange).toHaveBeenCalledTimes(1);
-    expect(onVolumeChange).toHaveBeenLastCalledWith(0.79);
+    expect(onVolumeChange).toHaveBeenLastCalledWith(0.78);
 
     // Clamp at 0%: repeated moves further down should only emit 0 once
     fireEvent.pointerMove(slider, { pointerId: 1, clientY: 500 });

@@ -31,6 +31,7 @@ const PIANO_ROLL_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: "Ctrl/Cmd + D", description: "Duplicate selected" },
   { keys: "Ctrl/Cmd + Z", description: "Undo" },
   { keys: "← / →", description: "Nudge (Alt fine)" },
+  { keys: "[ / ] or Shift + ← / →", description: "Resize duration (Alt fine)" },
   { keys: "↑ / ↓", description: "Transpose (Shift octave)" },
   { keys: "Alt + Drag", description: "Free move" },
   { keys: "Click ruler", description: "Play from bar" },

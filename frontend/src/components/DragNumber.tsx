@@ -1,5 +1,5 @@
 import { Minus, Plus } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useVerticalSlider } from "./useVerticalSlider";
 
 export interface DragNumberProps {
@@ -17,6 +17,8 @@ export interface DragNumberProps {
 }
 
 const PIXELS_PER_STEP = 4;
+const DRAG_THRESHOLD_PX = 4;
+const PAGE_STEP_MULTIPLIER = 10;
 
 export function DragNumber({
   id,
@@ -28,33 +30,60 @@ export function DragNumber({
   decimals = 0,
   suffix = "",
   className = "",
-  showSteppers = false,
+  showSteppers = true,
   onValueChange,
 }: DragNumberProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const shouldRefocusSliderRef = useRef(false);
   const formattedValue = value.toFixed(decimals);
   const isEditing = draft !== null;
 
   const {
     elementRef,
     commitValue,
+    consumeDragClick,
     onPointerDown,
     onPointerMove,
     onPointerUp,
     onPointerCancel,
-    onKeyDown,
+    onKeyDown: onSliderKeyDown,
   } = useVerticalSlider({
     value,
     min,
     max,
     step,
     pixelsPerStep: PIXELS_PER_STEP,
+    pageStep: step * PAGE_STEP_MULTIPLIER,
+    dragThresholdPx: DRAG_THRESHOLD_PX,
     disabled: isEditing,
     onValueChange,
   });
 
+  useEffect(() => {
+    if (!isEditing && shouldRefocusSliderRef.current) {
+      shouldRefocusSliderRef.current = false;
+      elementRef.current?.focus();
+    }
+  }, [isEditing, elementRef]);
+
   const beginTyping = () => {
     setDraft(formattedValue);
+  };
+
+  const handleClick = () => {
+    if (consumeDragClick()) {
+      return;
+    }
+    beginTyping();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      beginTyping();
+      return;
+    }
+    onSliderKeyDown(event);
   };
 
   const commitDraft = () => {
@@ -70,9 +99,11 @@ export function DragNumber({
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
       event.preventDefault();
+      shouldRefocusSliderRef.current = true;
       commitDraft();
     } else if (event.key === "Escape") {
       event.preventDefault();
+      shouldRefocusSliderRef.current = true;
       setDraft(null);
     }
   };
@@ -115,11 +146,13 @@ export function DragNumber({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
+        aria-valuetext={`${formattedValue}${suffix}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
-        onKeyDown={onKeyDown}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
         onDoubleClick={beginTyping}
         className={sliderClasses}
       >

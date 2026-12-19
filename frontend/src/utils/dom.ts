@@ -8,5 +8,7 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || element.isContentEditable) {
     return true;
   }
-  return typeof element.closest === "function" && Boolean(element.closest("dialog"));
+  return (
+    typeof element.closest === "function" && Boolean(element.closest('dialog, [role="dialog"]'))
+  );
 }

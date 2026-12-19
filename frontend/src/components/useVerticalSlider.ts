@@ -14,6 +14,8 @@ export interface UseVerticalSliderOptions {
   max: number;
   step: number;
   pixelsPerStep: number;
+  pageStep?: number;
+  dragThresholdPx?: number;
   disabled?: boolean;
   onValueChange: (value: number) => void;
 }
@@ -21,6 +23,7 @@ export interface UseVerticalSliderOptions {
 export interface UseVerticalSliderResult<T extends HTMLElement = HTMLDivElement> {
   elementRef: RefObject<T | null>;
   commitValue: (next: number) => void;
+  consumeDragClick: () => boolean;
   onPointerDown: (event: PointerEvent<T>) => void;
   onPointerMove: (event: PointerEvent<T>) => void;
   onPointerUp: (event: PointerEvent<T>) => void;
@@ -31,7 +34,9 @@ export interface UseVerticalSliderResult<T extends HTMLElement = HTMLDivElement>
 interface DragState {
   pointerId: number;
   startValue: number;
+  startX: number;
   startY: number;
+  didDrag: boolean;
 }
 
 export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
@@ -40,10 +45,13 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
   max,
   step,
   pixelsPerStep,
+  pageStep = step * 10,
+  dragThresholdPx = 0,
   disabled = false,
   onValueChange,
 }: UseVerticalSliderOptions): UseVerticalSliderResult<T> {
   const dragRef = useRef<DragState | null>(null);
+  const suppressClickRef = useRef(false);
   const elementRef = useRef<T | null>(null);
   const lastCommittedValueRef = useRef(value);
   const wheelStateRef = useRef({ value, min, max, step, onValueChange });
@@ -60,6 +68,14 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
     }
     lastCommittedValueRef.current = clamped;
     onValueChange(clamped);
+  };
+
+  const consumeDragClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return true;
+    }
+    return false;
   };
 
   useEffect(() => {
@@ -92,8 +108,15 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
     if (disabled || event.button !== 0) {
       return;
     }
+    suppressClickRef.current = false;
     lastCommittedValueRef.current = value;
-    dragRef.current = { pointerId: event.pointerId, startValue: value, startY: event.clientY };
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startValue: value,
+      startX: event.clientX,
+      startY: event.clientY,
+      didDrag: dragThresholdPx <= 0,
+    };
     if (typeof event.currentTarget.setPointerCapture === "function") {
       event.currentTarget.setPointerCapture(event.pointerId);
     }
@@ -108,7 +131,15 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
     if (!drag || drag.pointerId !== event.pointerId) {
       return;
     }
+    const deltaX = event.clientX - drag.startX;
     const deltaY = event.clientY - drag.startY;
+    if (!drag.didDrag) {
+      if (Math.hypot(deltaX, deltaY) < dragThresholdPx) {
+        return;
+      }
+      drag.didDrag = true;
+      suppressClickRef.current = true;
+    }
     const steps = Math.round(deltaY / pixelsPerStep);
     commitValue(drag.startValue - steps * step);
   };
@@ -123,18 +154,31 @@ export function useVerticalSlider<T extends HTMLElement = HTMLDivElement>({
     if (disabled) {
       return;
     }
-    if (event.key === "ArrowUp") {
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") {
       event.preventDefault();
       commitValue(value + step);
-    } else if (event.key === "ArrowDown") {
+    } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
       event.preventDefault();
       commitValue(value - step);
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      commitValue(value + pageStep);
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      commitValue(value - pageStep);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      commitValue(min);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      commitValue(max);
     }
   };
 
   return {
     elementRef,
     commitValue,
+    consumeDragClick,
     onPointerDown,
     onPointerMove,
     onPointerUp: endDrag,
