@@ -6,10 +6,12 @@ import {
   HelpCircle,
   Lock,
   Play,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Save,
   Square,
+  Undo2,
   Unlock,
 } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -50,6 +52,8 @@ export interface ToolbarProps {
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onTogglePlay(): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
   onSelectGenre(genreId: string): void;
@@ -59,6 +63,8 @@ export interface ToolbarProps {
   onToggleAutoGroove?(): void;
   onToggleKeyLock?(): void;
   onRegenerateStarter?(): void;
+  onUndo?(): void;
+  onRedo?(): void;
   onSave?(): void;
   onOpenLibrary?(): void;
   onExportFullMidi(): void;
@@ -206,6 +212,8 @@ export function Toolbar({
   isDirty = false,
   savedCount = 0,
   isSaving = false,
+  canUndo = false,
+  canRedo = false,
   onTogglePlay,
   onUpdateSettings,
   onSelectGenre,
@@ -215,6 +223,8 @@ export function Toolbar({
   onToggleAutoGroove,
   onToggleKeyLock,
   onRegenerateStarter,
+  onUndo,
+  onRedo,
   onSave,
   onOpenLibrary,
   onExportFullMidi,
@@ -377,6 +387,34 @@ export function Toolbar({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {(onUndo || onRedo) && (
+            <div
+              role="group"
+              aria-label="Edit history"
+              className="inline-flex h-[28px] items-center rounded-[6px] border border-[#2d2d32] bg-[#16161a] p-[2px]"
+            >
+              <button
+                type="button"
+                disabled={!canUndo || !onUndo}
+                aria-label="Undo last edit"
+                title="Undo (Ctrl/Cmd+Z)"
+                onClick={onUndo}
+                className="inline-flex h-[22px] w-[24px] items-center justify-center rounded-[4px] text-[#c4c4cc] transition hover:bg-[#27272e] hover:text-[#f4f4f5] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={!canRedo || !onRedo}
+                aria-label="Redo last edit"
+                title="Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+                onClick={onRedo}
+                className="inline-flex h-[22px] w-[24px] items-center justify-center rounded-[4px] text-[#c4c4cc] transition hover:bg-[#27272e] hover:text-[#f4f4f5] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {onSave && (
             <button
               type="button"

@@ -14,7 +14,8 @@ interface ShortcutEntry {
 const STUDIO_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: "Space", description: "Play / Stop" },
   { keys: "Ctrl/Cmd + S", description: "Save arrangement" },
-  { keys: "Ctrl/Cmd + Z", description: "Undo selected track" },
+  { keys: "Ctrl/Cmd + Z", description: "Undo" },
+  { keys: "Ctrl/Cmd + Shift + Z / Ctrl + Y", description: "Redo" },
   { keys: "D", description: "Toggle drums" },
   { keys: "M", description: "Mute selected track" },
   { keys: "S", description: "Solo selected track" },
@@ -29,6 +30,7 @@ const PIANO_ROLL_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: "Ctrl/Cmd + A", description: "Select all" },
   { keys: "Ctrl/Cmd + D", description: "Duplicate selected" },
   { keys: "Ctrl/Cmd + Z", description: "Undo" },
+  { keys: "Ctrl/Cmd + Shift + Z / Ctrl + Y", description: "Redo" },
   { keys: "← / →", description: "Nudge (Alt fine)" },
   { keys: "↑ / ↓", description: "Transpose (Shift octave)" },
   { keys: "Alt + Drag", description: "Free move" },

@@ -22,6 +22,10 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByText("Piano Roll")).toBeInTheDocument();
     expect(screen.getByText("Play / Stop")).toBeInTheDocument();
     expect(screen.getByText("Duplicate selected")).toBeInTheDocument();
+    expect(screen.getAllByText("Ctrl/Cmd + Z")).toHaveLength(2);
+    expect(screen.getAllByText("Ctrl/Cmd + Shift + Z / Ctrl + Y")).toHaveLength(2);
+    expect(screen.getAllByText("Undo")).toHaveLength(2);
+    expect(screen.getAllByText("Redo")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
     expect(onClose).toHaveBeenCalledTimes(1);

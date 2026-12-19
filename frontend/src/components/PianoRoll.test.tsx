@@ -330,6 +330,18 @@ describe("PianoRoll", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
     expect(onUndo).toHaveBeenCalledTimes(2);
 
+    // Redo button disabled when canRedo is false; enabled and triggered via button, Ctrl/Cmd+Shift+Z, and Ctrl+Y
+    const redoBtn = screen.getByRole("button", { name: "Redo Warm Rhodes" });
+    expect(redoBtn).toBeDisabled();
+    const onRedo = vi.fn();
+    rerender(<PianoRoll {...props} canRedo={true} onRedo={onRedo} />);
+    expect(redoBtn).toBeEnabled();
+    fireEvent.click(redoBtn);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "z", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    expect(onRedo).toHaveBeenCalledTimes(4);
+
     // Split/Expand button toggles
     fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
     expect(onToggleExpanded).toHaveBeenCalledTimes(1);

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { TrackData } from "../types/music";
 import { isEditableEventTarget } from "../utils/dom";
 
 interface UseGlobalShortcutsOptions {
@@ -12,7 +11,8 @@ interface UseGlobalShortcutsOptions {
   editingTrackId: string | null;
   alternativesBarIndex: number | null;
   chordDrawerOpen: boolean;
-  undoByTrackId: Record<string, TrackData>;
+  canUndo: boolean;
+  canRedo: boolean;
   onSave: () => Promise<void>;
   onTogglePlay: () => void;
   onToggleChordDrawer: () => void;
@@ -20,7 +20,8 @@ interface UseGlobalShortcutsOptions {
   onToggleDrums: () => void;
   onToggleMute: (trackId: string) => void;
   onToggleSolo: (trackId: string) => void;
-  onUndoTrack: (trackId: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
 }
 
 function isSpaceKey(event: KeyboardEvent): boolean {
@@ -95,16 +96,24 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         }
       }
 
-      if (
-        mod &&
-        !event.shiftKey &&
-        keyLower === "z" &&
-        !options.editingTrackId &&
-        options.selectedTrackId &&
-        options.undoByTrackId[options.selectedTrackId]
-      ) {
-        event.preventDefault();
-        options.onUndoTrack(options.selectedTrackId);
+      if (!options.editingTrackId && mod && !event.altKey) {
+        if (!event.shiftKey && keyLower === "z") {
+          event.preventDefault();
+          if (options.canUndo) {
+            options.onUndo();
+          }
+          return;
+        }
+        if (
+          (event.shiftKey && keyLower === "z") ||
+          (event.ctrlKey && !event.metaKey && !event.shiftKey && keyLower === "y")
+        ) {
+          event.preventDefault();
+          if (options.canRedo) {
+            options.onRedo();
+          }
+          return;
+        }
       }
     };
   });

@@ -7,6 +7,7 @@ import {
   Maximize2,
   Minimize2,
   Music,
+  Redo2,
   Undo2,
   Wand2,
   X,
@@ -58,6 +59,7 @@ export interface PianoRollProps {
   keyMode: KeyMode;
   chords?: readonly string[];
   canUndo: boolean;
+  canRedo?: boolean;
   isBusy: boolean;
   busyMode?: TrackBusyMode;
   isPlaying: boolean;
@@ -67,6 +69,7 @@ export interface PianoRollProps {
   isDialogOpen: boolean;
   onCommitNotes(trackId: string, notes: NoteEvent[]): void;
   onUndo(trackId: string): void;
+  onRedo?(): void;
   onPreviewNote(instrumentId: string, midi: number, velocity?: number): void;
   onSelectEditTrack(trackId: string): void;
   onSeekToBeat?(beat: number): void;
@@ -139,6 +142,7 @@ export function PianoRoll({
   keyMode,
   chords,
   canUndo,
+  canRedo = false,
   isBusy,
   busyMode,
   isPlaying,
@@ -148,6 +152,7 @@ export function PianoRoll({
   isDialogOpen,
   onCommitNotes,
   onUndo,
+  onRedo,
   onPreviewNote,
   onSelectEditTrack,
   onSeekToBeat,
@@ -304,10 +309,21 @@ export function PianoRoll({
         return;
       }
 
-      if (mod && !event.shiftKey && keyLower === "z") {
+      if (mod && !event.shiftKey && !event.altKey && keyLower === "z") {
         event.preventDefault();
         if (canUndo) {
           onUndo(track.id);
+        }
+        return;
+      }
+
+      if (
+        (mod && event.shiftKey && !event.altKey && keyLower === "z") ||
+        (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && keyLower === "y")
+      ) {
+        event.preventDefault();
+        if (canRedo) {
+          onRedo?.();
         }
         return;
       }
@@ -376,6 +392,7 @@ export function PianoRoll({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     activeNotes,
+    canRedo,
     canUndo,
     handleDeleteSelected,
     handleDuplicateSelected,
@@ -385,6 +402,7 @@ export function PianoRoll({
     onClose,
     onCommitNotes,
     onPreviewNote,
+    onRedo,
     onUndo,
     selectedIndices,
     setSelectedIndices,
@@ -949,6 +967,18 @@ export function PianoRoll({
           >
             <Undo2 className="h-3 w-3" aria-hidden="true" />
             Undo
+          </button>
+
+          <button
+            type="button"
+            disabled={!canRedo || isBusy}
+            aria-label={`Redo ${track.name}`}
+            title="Redo last edit (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
+            onClick={() => onRedo?.()}
+            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+          >
+            <Redo2 className="h-3 w-3" aria-hidden="true" />
+            Redo
           </button>
         </div>
 
