@@ -1,6 +1,7 @@
 import { Loader2, Lock, Play, Sparkles, Square, Wand2 } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 import type { ChordProgressionItem, ChordSpice } from "../types/music";
+import { IconButton } from "./IconButton";
 
 export interface ChordDrawerProps {
   genreLabel: string;
@@ -58,7 +59,7 @@ export function ChordDrawer({
   const promptInputId = useId();
   const trimmedPrompt = prompt.trim();
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!trimmedPrompt || isAssisting) {
       return;
@@ -117,7 +118,7 @@ export function ChordDrawer({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onChangeSpice(opt.value)}
-                  className={`px-2 py-0.5 text-[9.5px] font-semibold transition ${
+                  className={`mc-hit-target inline-flex h-6 items-center justify-center px-2 text-[9.5px] font-semibold transition ${
                     active
                       ? "bg-[var(--mc-orange)] text-[#1c1c1c]"
                       : "text-[#bdbdbd] hover:bg-[#323236] hover:text-white"
@@ -138,7 +139,7 @@ export function ChordDrawer({
                 ? "Re-harmonize current unlocked bars at the selected spice level"
                 : "Add or apply chords first to re-spice"
             }
-            className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-[9.5px] font-semibold text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="mc-hit-target inline-flex h-6 items-center gap-1 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 text-[9.5px] font-semibold text-[#e4e4e7] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {isTransforming ? (
               <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -190,8 +191,7 @@ export function ChordDrawer({
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
+                    <IconButton
                       aria-pressed={isPreviewingThis}
                       aria-label={
                         isPreviewingThis
@@ -204,10 +204,10 @@ export function ChordDrawer({
                           : `Preview ${item.title}`
                       }
                       onClick={() => onPreviewProgression(item.chords)}
-                      className={`inline-flex h-[20px] w-[20px] items-center justify-center rounded-[2px] border transition ${
+                      className={`rounded-[2px] ${
                         isPreviewingThis
                           ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
-                          : "border-[#3a3a40] bg-[#303036] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                          : "border-[#3a3a40] bg-[#303036] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#303036] hover:text-[var(--mc-orange)]"
                       }`}
                     >
                       {isPreviewingThis ? (
@@ -215,12 +215,12 @@ export function ChordDrawer({
                       ) : (
                         <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                       )}
-                    </button>
+                    </IconButton>
                     <button
                       type="button"
                       aria-label={`Apply ${item.title}`}
                       onClick={() => onApplyProgression(item)}
-                      className={`inline-flex h-[20px] items-center rounded-[2px] border px-1.5 text-[9px] font-bold uppercase tracking-[0.04em] transition ${
+                      className={`mc-hit-target inline-flex h-6 items-center rounded-[2px] border px-2 text-[9px] font-bold uppercase tracking-[0.04em] transition ${
                         isActive
                           ? "border-[#c97a1d] bg-[var(--mc-orange)] text-[#1c1c1c]"
                           : "border-[#3a3a40] bg-[#34343a] text-[#e4e4e7] hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"

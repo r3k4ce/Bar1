@@ -8,7 +8,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
@@ -151,7 +151,7 @@ const PRIMARY_BUTTON_CLASS =
   "inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-3 text-[10px] font-bold uppercase tracking-[0.04em] text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
 
 const CHIP_CLASS =
-  "rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-1.5 py-0.5 text-[9px] font-medium text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-6 items-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-[9px] font-medium text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function ComposerDock({
   loopBars,
@@ -198,7 +198,7 @@ export function ComposerDock({
   const allSelectedBarsLocked =
     selectedTrack !== null && selectedLockedBars.length >= selectedTrack.bars;
 
-  const handleGenerateSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleGenerateSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const clean = addPrompt.trim();
     if (!clean || isAddBusy) {
@@ -211,7 +211,7 @@ export function ComposerDock({
     }
   };
 
-  const handleRefineSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleRefineSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedTrack || allSelectedBarsLocked) {
       return;
@@ -282,7 +282,7 @@ export function ComposerDock({
                 type="button"
                 aria-label="Back to add layer"
                 onClick={onClearSelection}
-                className="ml-1.5 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#2a2a2a]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-on-caption)] transition hover:border-white hover:text-[#ffffff] focus-visible:border-[var(--mc-control-border-focus)]"
+                className="mc-hit-target ml-1.5 inline-flex min-h-6 items-center rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#2a2a2a]/80 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-on-caption)] transition hover:border-white hover:text-[#ffffff] focus-visible:border-[var(--mc-control-border-focus)]"
               >
                 ＋ back to ADD LAYER
               </button>
@@ -291,7 +291,7 @@ export function ComposerDock({
                 aria-label="Deselect track"
                 title="Deselect track (Esc)"
                 onClick={onClearSelection}
-                className="ml-auto inline-flex items-center gap-1 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#26262b] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-white focus-visible:border-[var(--mc-control-border-focus)]"
+                className="mc-hit-target ml-auto inline-flex min-h-6 items-center gap-1 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#26262b] px-2 py-0.5 text-[9px] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-white focus-visible:border-[var(--mc-control-border-focus)]"
               >
                 <span className="mc-mono text-[8.5px] text-[var(--mc-text-muted)]">Esc</span>
                 <X className="h-3 w-3" aria-hidden="true" />
@@ -404,7 +404,7 @@ export function ComposerDock({
                   type="button"
                   disabled={isAddBusy || isUploadingRef}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#bdbdbd] transition hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="mc-hit-target inline-flex min-h-6 items-center gap-0.5 rounded-[2px] px-1 text-[9px] font-semibold uppercase tracking-[0.04em] text-[#bdbdbd] transition hover:bg-white/[0.06] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isUploadingRef ? (
                     <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -510,7 +510,7 @@ export function ComposerDock({
                 title="Refresh prompt ideas"
                 disabled={isAddBusy || isSuggestingIdeas}
                 onClick={onRefreshIdeas}
-                className="inline-flex h-[19px] items-center justify-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-1.5 text-[9px] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mc-hit-target inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] text-[9px] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-2.5 w-2.5 ${isSuggestingIdeas ? "animate-spin" : ""}`}
