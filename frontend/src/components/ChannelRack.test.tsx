@@ -66,7 +66,7 @@ describe("ChannelRack", () => {
     const props = makeProps({ chords: ["Cm9", "", "G7", ""] });
     const { rerender } = render(<ChannelRack {...props} />);
 
-    expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+    expect(screen.getByText("TRACK RACK — 4 BARS")).toBeInTheDocument();
     expect(screen.getByLabelText("Bar 1")).toHaveValue("Cm9");
     expect(screen.getByLabelText("Bar 2")).toHaveValue("");
     expect(screen.getByLabelText("Bar 4")).toHaveAttribute("placeholder", "—");
@@ -197,7 +197,7 @@ describe("ChannelRack", () => {
     expect(hub).toHaveTextContent("Start a groove — no API key needed");
     expect(screen.queryByTestId("ghost-row")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Select Warm Rhodes")).not.toBeInTheDocument();
-    expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+    expect(screen.getByText("TRACK RACK — 4 BARS")).toBeInTheDocument();
 
     // Displays up to 6 featured genre starter cards with label and default BPM
     const lofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
@@ -303,7 +303,7 @@ describe("ChannelRack", () => {
     });
     render(<ChannelRack {...props} />);
 
-    expect(screen.getByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
+    expect(screen.getByText("TRACK RACK — 8 BARS")).toBeInTheDocument();
     expect(screen.getByLabelText("Bar 5")).toHaveAttribute("placeholder", "Am9");
     expect(screen.getByLabelText("Bar 8")).toHaveAttribute("placeholder", "E7");
     expect(screen.getByRole("status", { name: "Extending Finger Bass" })).toBeInTheDocument();
@@ -433,7 +433,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const rackSection = screen.getByRole("region", { name: /channel rack/i });
+    const rackSection = screen.getByRole("region", { name: /track rack/i });
     expect(rackSection).not.toHaveClass("overflow-hidden");
 
     fireEvent.click(screen.getByRole("button", { name: "Alternatives for bar 1" }));
@@ -849,8 +849,8 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
-    expect(layerStrip).toHaveTextContent("3 locked");
+    const trackStrip = screen.getByRole("region", { name: "Track bar locks" });
+    expect(trackStrip).toHaveTextContent("3 locked");
 
     // 4-bar track in 8-bar rack renders locks only for real bars 1-4
     expect(screen.getByRole("button", { name: "Unlock Bar 1 of Warm Rhodes" })).toHaveAttribute(
@@ -871,10 +871,10 @@ describe("ChannelRack", () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(onEditNotes).not.toHaveBeenCalled();
 
-    // Aligned all-layer bar toggles show all ("true"), mixed ("mixed"), and none ("false")
-    const allBar1 = screen.getByRole("button", { name: "Unlock Bar 1 on all layers" });
-    const mixedBar2 = screen.getByRole("button", { name: "Lock Bar 2 on all layers" });
-    const noneBar3 = screen.getByRole("button", { name: "Lock Bar 3 on all layers" });
+    // Aligned all-track bar toggles show all ("true"), mixed ("mixed"), and none ("false")
+    const allBar1 = screen.getByRole("button", { name: "Unlock Bar 1 on all tracks" });
+    const mixedBar2 = screen.getByRole("button", { name: "Lock Bar 2 on all tracks" });
+    const noneBar3 = screen.getByRole("button", { name: "Lock Bar 3 on all tracks" });
     expect(allBar1).toHaveAttribute("aria-pressed", "true");
     expect(mixedBar2).toHaveAttribute("aria-pressed", "mixed");
     expect(noneBar3).toHaveAttribute("aria-pressed", "false");
@@ -884,7 +884,7 @@ describe("ChannelRack", () => {
 
     // Partial locks + unlocked bars -> Regen Unlocked & Unlock All enabled
     const regenBtn = screen.getByRole("button", { name: "Regen Unlocked bars" });
-    const unlockAllBtn = screen.getByRole("button", { name: "Unlock all layer bars" });
+    const unlockAllBtn = screen.getByRole("button", { name: "Unlock all track bars" });
     expect(regenBtn).toBeEnabled();
     expect(unlockAllBtn).toBeEnabled();
     expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toHaveAttribute(
@@ -911,7 +911,7 @@ describe("ChannelRack", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Unlock all layer bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Unlock all track bars" })).toBeDisabled();
 
     // All bars locked disables both Regen Unlocked and single-track Regenerate
     rerender(
@@ -972,14 +972,14 @@ describe("ChannelRack", () => {
     expect(bar1LabelRow).toHaveClass("min-w-0", "truncate");
     expect(bar1LabelRow?.parentElement).toHaveClass("justify-between", "overflow-hidden");
 
-    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
-    expect(layerStrip).toHaveClass("flex-wrap", "lg:flex-nowrap");
+    const trackStrip = screen.getByRole("region", { name: "Track bar locks" });
+    expect(trackStrip).toHaveClass("flex-wrap", "lg:flex-nowrap");
 
-    const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all layers" });
+    const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all tracks" });
     expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
   });
 
-  it("renders 24px native chord bar controls and aligns LAYER BARS columns with 16rem left and 18.125rem right widths", () => {
+  it("renders 24px native chord bar controls and aligns TRACK BARS columns with 16rem left and 18.125rem right widths", () => {
     render(
       <ChannelRack
         {...makeProps({
@@ -997,8 +997,8 @@ describe("ChannelRack", () => {
     expect(lockBtn).toHaveClass("h-6", "w-6");
     expect(altBtn).toHaveClass("h-6", "w-6");
 
-    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
-    expect(layerStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
-    expect(layerStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
+    const trackStrip = screen.getByRole("region", { name: "Track bar locks" });
+    expect(trackStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
+    expect(trackStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
   });
 });

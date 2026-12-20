@@ -444,6 +444,13 @@ export function uploadReferenceMidi(params: {
   });
 }
 
+export async function deleteReferenceMidi(refId: string): Promise<void> {
+  await requestResponse(`/api/references/${encodeURIComponent(refId)}`, {
+    method: "DELETE",
+    headers: { "X-Bar1-Request": "1" },
+  });
+}
+
 export interface SaveArrangementPayload {
   name: string;
   settings: LoopSettings;

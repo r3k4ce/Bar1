@@ -80,7 +80,7 @@ describe("App chord drawer and resync", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Must NOT fetch /api/chords/library on initial mount while drawer is closed.
     expect(librarySpy).not.toHaveBeenCalled();
@@ -170,7 +170,7 @@ describe("App chord drawer and resync", () => {
       .mockReturnValueOnce(secondAltPromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
     // Lock the default A minor key so genre switch doesn't randomize into C or dorian before the explicit key/mode changes below.
     fireEvent.click(screen.getByRole("button", { name: "Lock key" }));
 
@@ -357,7 +357,7 @@ describe("App chord drawer and resync", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     fireEvent.click(screen.getByRole("button", { name: "8 Bars" }));
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
@@ -420,7 +420,7 @@ describe("App chord drawer and resync", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
     await screen.findByRole("region", { name: "Chord progression drawer" });
@@ -497,10 +497,10 @@ describe("App chord drawer and resync", () => {
       .mockResolvedValueOnce(resyncCleanResponse);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(rowFor("Warm Rhodes"));
     expect(screen.getByText("Am9 to Fmaj7 progression")).toBeInTheDocument();
@@ -602,10 +602,10 @@ describe("App chord drawer and resync", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Suggest Chords/i }));
@@ -628,8 +628,8 @@ describe("App chord drawer and resync", () => {
     );
 
     // Re-add track + dirty chord UI state, then Load Arrangement -> resets chord UI state cleanly.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Suggest Chords/i }));
     expect(await screen.findByText("Reset Test Title")).toBeInTheDocument();

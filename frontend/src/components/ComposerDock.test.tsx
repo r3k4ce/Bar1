@@ -87,20 +87,22 @@ function renderDock(overrides: Partial<ComposerDockProps> = {}) {
 describe("ComposerDock", () => {
   it("add mode: generates with instrument id and prompt; disabled without prompt", async () => {
     const { props } = renderDock();
-    const generateButton = () => screen.getByRole("button", { name: "Generate Part" });
+    const generateButton = () => screen.getByRole("button", { name: "Generate Track" });
 
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(
       screen.getByRole("option", { name: "Auto (from prompt)" }),
     ).toBeInTheDocument();
     expect(generateButton()).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText("Part Prompt"), {
+    fireEvent.change(screen.getByLabelText("Track Prompt"), {
       target: { value: "warm syncopated chords" },
     });
     expect(generateButton()).toBeEnabled();
 
-    fireEvent.change(screen.getByLabelText("Instrument"), {
+    const instrumentSelect = screen.getByLabelText("Instrument");
+    expect(instrumentSelect).toHaveClass("mc-select");
+    fireEvent.change(instrumentSelect, {
       target: { value: "electric_piano_1" },
     });
     fireEvent.click(generateButton());
@@ -111,18 +113,18 @@ describe("ComposerDock", () => {
         "warm syncopated chords",
       ),
     );
-    expect(screen.getByLabelText("Part Prompt")).toHaveValue("");
+    expect(screen.getByLabelText("Track Prompt")).toHaveValue("");
     expect(screen.getByLabelText("Instrument")).toHaveValue("auto");
   });
 
-  it("add mode: preserves Part Prompt and Instrument when generation fails", async () => {
+  it("add mode: preserves Track Prompt and Instrument when generation fails", async () => {
     const onGenerate = vi.fn(async () => false);
     renderDock({ onGenerate });
 
     fireEvent.click(screen.getByRole("button", { name: "Pocket bass" }));
-    const promptInput = screen.getByLabelText("Part Prompt");
+    const promptInput = screen.getByLabelText("Track Prompt");
     fireEvent.change(promptInput, { target: { value: "keep this prompt on failure" } });
-    fireEvent.click(screen.getByRole("button", { name: "Generate Part" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate Track" }));
 
     await waitFor(() =>
       expect(onGenerate).toHaveBeenCalledWith(
@@ -140,10 +142,10 @@ describe("ComposerDock", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pocket bass" }));
 
     expect(screen.getByLabelText("Instrument")).toHaveValue("electric_bass_finger");
-    expect(screen.getByLabelText("Part Prompt")).toHaveValue(
+    expect(screen.getByLabelText("Track Prompt")).toHaveValue(
       "Grooving fingerstyle bassline locking tightly to chord roots and octaves",
     );
-    expect(screen.getByRole("button", { name: "Generate Part" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate Track" })).toBeEnabled();
     expect(props.onGenerate).not.toHaveBeenCalled();
   });
 
@@ -179,12 +181,12 @@ describe("ComposerDock", () => {
     });
 
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
-    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD TRACK")).not.toBeInTheDocument();
     expect(screen.getByText("Keys")).toBeInTheDocument();
     expect(screen.getByText("2 notes")).toBeInTheDocument();
     expect(screen.getByText("Cm9 · Fm9 · G13 · A7b9")).toBeInTheDocument();
     expect(screen.getByLabelText("Refine Warm Rhodes")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Part Prompt")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Track Prompt")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Neo-soul chords" })).not.toBeInTheDocument();
   });
 
@@ -197,7 +199,7 @@ describe("ComposerDock", () => {
     const refineInput = screen.getByLabelText("Refine Warm Rhodes");
     expect(refineInput).toHaveAttribute(
       "placeholder",
-      'Refine this part (e.g. "drop an octave", "syncopate bars 3-4", "softer")',
+      'Refine this track (e.g. "drop an octave", "syncopate bars 3-4", "softer")',
     );
 
     const refineButton = () => screen.getByRole("button", { name: "Refine" });
@@ -212,10 +214,10 @@ describe("ComposerDock", () => {
     );
     expect(screen.getByLabelText("Refine Warm Rhodes")).toHaveValue("");
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to add layer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to add track" }));
     expect(props.onClearSelection).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Back to add layer" })).toHaveTextContent(
-      "＋ back to ADD LAYER",
+    expect(screen.getByRole("button", { name: "Back to add track" })).toHaveTextContent(
+      "＋ back to ADD TRACK",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Deselect track" }));
@@ -332,7 +334,7 @@ describe("ComposerDock", () => {
   it("disables inputs while generating or refining the selected track", () => {
     const { props, rerender } = renderDock({ isGenerating: true });
 
-    expect(screen.getByLabelText("Part Prompt")).toBeDisabled();
+    expect(screen.getByLabelText("Track Prompt")).toBeDisabled();
     expect(screen.getByLabelText("Instrument")).toBeDisabled();
     expect(screen.getByLabelText("Reference .mid")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Upload .mid" })).toBeDisabled();
@@ -379,7 +381,7 @@ describe("ComposerDock", () => {
     expect(screen.getByText("8 bars")).toBeInTheDocument();
     expect(screen.getByLabelText("Refine Warm Rhodes")).toHaveAttribute(
       "placeholder",
-      'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")',
+      'Refine this track (e.g. "drop an octave", "syncopate bars 5-8", "softer")',
     );
   });
 
@@ -402,7 +404,7 @@ describe("ComposerDock", () => {
 
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Custom OpenRouter model ID/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back to add layer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to add track" })).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/\btok\b/i);
     expect(container.textContent).not.toMatch(/\$0/);
     expect(container.textContent).not.toMatch(/\bjev\b/i);
@@ -429,7 +431,7 @@ describe("ComposerDock", () => {
     fireEvent.click(chip);
 
     expect(screen.getByLabelText("Instrument")).toHaveValue("guitar_nylon");
-    expect(screen.getByLabelText("Part Prompt")).toHaveValue(
+    expect(screen.getByLabelText("Track Prompt")).toHaveValue(
       "Syncopated nylon guitar plucks on upbeats",
     );
   });
@@ -699,8 +701,8 @@ describe("ComposerDock", () => {
       onRefreshIdeas,
     });
 
-    expect(screen.getByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
-    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+    expect(screen.getByText("INSTANT COMPOSER — ADD TRACK")).toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD TRACK")).not.toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Auto (from genre)" })).toBeInTheDocument();
 
     // Setup instructions are hidden behind the expandable Local Mode · AI Setup disclosure
@@ -734,11 +736,11 @@ describe("ComposerDock", () => {
     });
 
     // AI controls and quick idea chips are disabled with a clear tooltip
-    const generateBtn = screen.getByRole("button", { name: "Generate Part" });
+    const generateBtn = screen.getByRole("button", { name: "Generate Track" });
     expect(generateBtn).toBeDisabled();
     expect(generateBtn).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
 
-    const promptInput = screen.getByLabelText("Part Prompt");
+    const promptInput = screen.getByLabelText("Track Prompt");
     expect(promptInput).toBeDisabled();
     expect(promptInput).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
 
@@ -771,5 +773,78 @@ describe("ComposerDock", () => {
 
     fireEvent.submit(refineBtn.closest("form")!);
     expect(onRefine).not.toHaveBeenCalled();
+  });
+
+  it("add mode: shows uploaded reference clips with delete controls only for uploads and disables while deleting", () => {
+    const onDeleteReference = vi.fn(async () => {});
+    const onSelectReferenceId = vi.fn();
+    const mixedReferences: ReferenceClip[] = [
+      {
+        id: "builtin-lofi",
+        name: "Starter: Neo-Soul Rhodes 9ths",
+        genre_id: "lofi_neosoul",
+        key_root: "C",
+        note_count: 14,
+        source: "builtin",
+      },
+      ...REFERENCES,
+    ];
+
+    const { props, rerender } = renderDock({
+      references: mixedReferences,
+      selectedReferenceId: "ref-1",
+      onSelectReferenceId,
+      onDeleteReference,
+    });
+
+    const region = screen.getByRole("region", { name: "Uploaded references" });
+    expect(region).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Delete uploaded reference Starter: Neo-Soul Rhodes 9ths/i }),
+    ).not.toBeInTheDocument();
+
+    const selectRef2Btn = screen.getByRole("button", {
+      name: "Jazz Turnaround",
+    });
+    expect(selectRef2Btn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Neo Soul Groove" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(selectRef2Btn);
+    expect(onSelectReferenceId).toHaveBeenCalledWith("ref-2");
+
+    const deleteRef1Btn = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    expect(deleteRef1Btn).toBeEnabled();
+    fireEvent.click(deleteRef1Btn);
+    expect(onDeleteReference).toHaveBeenCalledWith(REFERENCES[0]);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={mixedReferences}
+        selectedReferenceId="ref-1"
+        deletingReferenceIds={new Set(["ref-1"])}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Delete uploaded reference Neo Soul Groove" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Delete uploaded reference Jazz Turnaround" }),
+    ).toBeEnabled();
+
+    // Hides uploaded references strip when only built-in clips exist
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[mixedReferences[0]!]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(screen.queryByRole("region", { name: "Uploaded references" })).not.toBeInTheDocument();
   });
 });

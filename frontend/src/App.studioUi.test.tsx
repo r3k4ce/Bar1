@@ -93,7 +93,7 @@ describe("App studio UI", () => {
     });
 
     render(<App />);
-    await screen.findByText("AI — ADD LAYER");
+    await screen.findByText("AI — ADD TRACK");
     const select = (await screen.findByLabelText("Reference .mid")) as HTMLSelectElement;
     await waitFor(() => {
       expect(select.querySelector('optgroup[label="Classic Trance (Dutch)"]')).toBeInTheDocument();
@@ -118,20 +118,20 @@ describe("App studio UI", () => {
     generate(offGridTrack);
     generate(SECOND_TRACK);
     render(<App />);
-    await screen.findByText("AI — ADD LAYER");
+    await screen.findByText("AI — ADD TRACK");
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     // Opening PianoRoll enters Expanded mode by default and selects the track in ComposerDock
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
     expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
-    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/TRACK RACK/)).not.toBeInTheDocument();
     expect(screen.getByText(/AI — REFINE: Warm Rhodes/)).toBeInTheDocument();
 
     // Auditioning a piano key calls engine.previewNote
@@ -174,25 +174,25 @@ describe("App studio UI", () => {
     );
 
     // Toggle Split -> shows both ChannelRack and PianoRoll; Expand hides ChannelRack again
-    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
-    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Track Rack" }));
+    expect(screen.getByText(/TRACK RACK/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Expand piano roll" }));
-    expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/TRACK RACK/)).not.toBeInTheDocument();
 
-    // Close button returns to ChannelRack and deselects the track back to ADD LAYER
+    // Close button returns to ChannelRack and deselects the track back to ADD TRACK
     fireEvent.click(screen.getByRole("button", { name: "Close piano roll" }));
-    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
 
     // Deleting the edited track in Split mode closes PianoRoll cleanly
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
-    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Track Rack" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete Warm Rhodes" }));
     expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
-    expect(screen.getByText(/CHANNEL RACK/)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK/)).toBeInTheDocument();
 
     // Resetting loop while PianoRoll is open closes it cleanly
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Finger Bass" }));
@@ -212,18 +212,18 @@ describe("App studio UI", () => {
       .mockResolvedValueOnce(makeResponse(GENERATED_TRACK));
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
     expect(document.title).toBe("Bar1 — MIDI Idea Studio");
 
-    // 1. Failed generate preserves Part Prompt
-    const partPrompt = screen.getByLabelText(/Part Prompt/i);
+    // 1. Failed generate preserves Track Prompt
+    const partPrompt = screen.getByLabelText(/Track Prompt/i);
     fireEvent.change(partPrompt, { target: { value: "keep this on fail" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Temporary generation error")).toBeInTheDocument();
     expect(partPrompt).toHaveValue("keep this on fail");
 
-    // Succeeding clears Part Prompt and updates document.title
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    // Succeeding clears Track Prompt and updates document.title
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(partPrompt).toHaveValue("");
     await waitFor(() => expect(document.title).toBe("A Minor · 110 BPM — Bar1"));
@@ -269,7 +269,7 @@ describe("App studio UI", () => {
 
     // Esc clears selection (exits Refine mode)
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
   });
 
   it("supports Ctrl+S save and title updates, shortcuts dialog, chord drawer preview, PianoRoll seek, and quick deselect", async () => {
@@ -336,9 +336,9 @@ describe("App studio UI", () => {
     vi.spyOn(client, "fetchChordLibrary").mockResolvedValue(chordLib);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    await screen.findByRole("button", { name: /Generate Track/i });
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Ctrl+S opens Save dialog for unsaved arrangement, then saves and updates title; second Ctrl+S updates in place
@@ -392,26 +392,26 @@ describe("App studio UI", () => {
     // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
 
     fireEvent.click(rowFor("Warm Rhodes"));
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("main"));
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
 
     fireEvent.click(rowFor("Warm Rhodes"));
     const refineInput = screen.getByLabelText("Refine Warm Rhodes");
     fireEvent.keyDown(refineInput, { key: "Escape" });
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
   });
 
   it("allows Spacebar on focused buttons and ARIA buttons without toggling playback while preserving Spacebar on non-interactive regions", async () => {
     generate(GENERATED_TRACK);
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Spacebar on a native <button> is not intercepted by global playback
@@ -466,10 +466,10 @@ describe("App studio UI", () => {
     };
     generate(offGridTrack);
     const { unmount } = render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Open ShortcutsDialog via keyboard-reachable header button and turn off single-character shortcuts
@@ -509,7 +509,7 @@ describe("App studio UI", () => {
     // Simulate reload by unmounting and remounting App
     unmount();
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Bare d is still disabled after reload, while Alt + D activates Toggle drums
     fireEvent.keyDown(document, { key: "d" });

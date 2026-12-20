@@ -67,10 +67,10 @@ describe("responsive rack layout and reflow guardrails", () => {
     const chordHeader = screen.getByText("CHORDS").closest("div")?.parentElement?.parentElement;
     expect(chordHeader?.className).toContain(RACK_CHORD_ROW);
 
-    const layerBars = screen.getByRole("region", { name: "Layer bar locks" });
-    expect(layerBars.className).toContain(RACK_THREE_COL_ROW);
-    expect(layerBars.children[0]?.className).toContain(RACK_LEFT_COL);
-    expect(layerBars.children[2]?.className).toContain(RACK_RIGHT_COL);
+    const trackBars = screen.getByRole("region", { name: "Track bar locks" });
+    expect(trackBars.className).toContain(RACK_THREE_COL_ROW);
+    expect(trackBars.children[0]?.className).toContain(RACK_LEFT_COL);
+    expect(trackBars.children[2]?.className).toContain(RACK_RIGHT_COL);
 
     const row = screen.getByLabelText("Select Warm Rhodes").closest("div")?.parentElement?.parentElement?.parentElement;
     expect(row?.className).toContain(RACK_THREE_COL_ROW);
@@ -100,7 +100,7 @@ describe("responsive rack layout and reflow guardrails", () => {
 
     const instrumentWrapper = screen.getByLabelText("Instrument").closest("div");
     const referenceWrapper = screen.getByLabelText("Reference .mid").closest("div");
-    const promptWrapper = screen.getByLabelText("Part Prompt").closest("div");
+    const promptWrapper = screen.getByLabelText("Track Prompt").closest("div");
 
     expect(instrumentWrapper?.className).toContain("w-full");
     expect(instrumentWrapper?.className).toContain("min-w-0");

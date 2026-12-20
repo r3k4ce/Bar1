@@ -69,25 +69,25 @@ describe("App workflow", () => {
     render(<App />);
 
     // Config load + empty Starter Hub.
-    expect(await screen.findByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(await screen.findByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(screen.queryByText(/OPENROUTER_API_KEY/i)).not.toBeInTheDocument();
     expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export Full MIDI/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: "4 Bars" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/CHANNEL RACK — 4 Bars/i)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK — 4 Bars/i)).toBeInTheDocument();
 
     // Bars 4/8 segment flips the rack caption and the per-bar chord cells.
     fireEvent.click(screen.getByRole("button", { name: "8 Bars" }));
     expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
-    expect(screen.getByText(/CHANNEL RACK — 8 Bars/i)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK — 8 Bars/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/^Bar 8$/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "4 Bars" }));
-    expect(screen.getByText(/CHANNEL RACK — 4 Bars/i)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK — 4 Bars/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/^Bar 5$/i)).not.toBeInTheDocument();
 
     // Quick-idea chip populates instrument & prompt; Space inside the input does not toggle play.
     fireEvent.click(screen.getByRole("button", { name: /Pocket bass/i }));
-    const promptInput = screen.getByLabelText(/Part Prompt/i) as HTMLInputElement;
+    const promptInput = screen.getByLabelText(/Track Prompt/i) as HTMLInputElement;
     expect(promptInput.value).toContain("fingerstyle bassline");
     expect(screen.getByLabelText(/^Instrument$/i)).toHaveValue("electric_bass_finger");
     fireEvent.keyDown(promptInput, { key: " ", code: "Space", bubbles: true });
@@ -96,7 +96,7 @@ describe("App workflow", () => {
 
     // Generate first track via the dock.
     fireEvent.change(promptInput, { target: { value: "lush neo-soul chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
 
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(genSpy).toHaveBeenCalledTimes(1);
@@ -131,7 +131,7 @@ describe("App workflow", () => {
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
     expect(screen.getByText("Am9 to Fmaj7 progression")).toBeInTheDocument();
     expect(screen.getByText("2 notes")).toBeInTheDocument();
-    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD TRACK")).not.toBeInTheDocument();
 
     // Refine with instant transform without exposing Jev, tokens, or cost in the UI.
     fireEvent.change(screen.getByLabelText(/Refine Warm Rhodes/i), {
@@ -177,8 +177,8 @@ describe("App workflow", () => {
     expect(volumeKnob).toHaveAttribute("aria-valuenow", "81");
 
     // Back button returns the dock to ADD LAYER and clears the row selection.
-    fireEvent.click(screen.getByRole("button", { name: /Back to add layer/i }));
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Back to add track/i }));
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(rowFor("Warm Rhodes")).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -188,12 +188,12 @@ describe("App workflow", () => {
     const singleExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), {
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), {
       target: { value: "lush neo-soul chords" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Key, Mode, Genre, Swing, BPM, Drums companion, and Custom Model controls.
@@ -270,7 +270,7 @@ describe("App workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
     expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect((screen.getByLabelText(/^Bar 1$/i) as HTMLInputElement).value).toBe("");
   });
 
@@ -296,18 +296,18 @@ describe("App workflow", () => {
     vi.spyOn(client, "downloadLoopMidi").mockRejectedValueOnce(new Error("Export failed"));
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Trigger generate error and dismiss it.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Rate limited");
     fireEvent.click(screen.getByRole("button", { name: /Dismiss error/i }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     // Generate successfully (non-Jev LLM path), then select the channel.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(rowFor("Warm Rhodes"));
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
@@ -335,7 +335,7 @@ describe("App workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
     expect(closeSpy).toHaveBeenCalledWith("confirm");
     expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(engineMocks.stop).toHaveBeenCalled();
     expect(screen.getByLabelText(/^Genre$/i)).toHaveValue("auto");
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
@@ -343,14 +343,14 @@ describe("App workflow", () => {
     expect(screen.getByLabelText(/Scale mode/i)).toHaveValue("minor");
 
     // Re-add, select, and delete the selected track directly.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(rowFor("Warm Rhodes"));
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
     expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
   });
 
@@ -433,13 +433,13 @@ describe("App workflow", () => {
     generate(SECOND_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
     expect(suggestIdeasSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
 
     // Generating first track triggers background suggestIdeas with existing_tracks.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(1));
@@ -467,8 +467,8 @@ describe("App workflow", () => {
     expect(screen.queryByRole("button", { name: "Neo-soul chords" })).not.toBeInTheDocument();
 
     // Generate second track, triggering an in-flight suggestion request, then clear loop before it settles.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
     await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(2));
     const staleSignal = suggestIdeasSpy.mock.calls[1]?.[1];
@@ -533,7 +533,7 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
     fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
@@ -545,8 +545,8 @@ describe("App workflow", () => {
     expect(await screen.findByRole("button", { name: "Bouncy clav" })).toBeInTheDocument();
 
     // Generate a track -> auto-refreshes -> then delete last track -> resets back to QUICK_IDEAS.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Sub bass drop" })).toBeInTheDocument();
 

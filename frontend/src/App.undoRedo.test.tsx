@@ -43,7 +43,7 @@ describe("App global undo and redo", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     const toolbarUndo = screen.getByRole("button", { name: "Undo last edit" });
     const toolbarRedo = screen.getByRole("button", { name: "Redo last edit" });
@@ -51,8 +51,8 @@ describe("App global undo and redo", () => {
     expect(toolbarRedo).toBeDisabled();
 
     // 1. Add track
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "rhodes" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "rhodes" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(toolbarUndo).toBeEnabled();
     expect(toolbarRedo).toBeDisabled();
@@ -78,7 +78,7 @@ describe("App global undo and redo", () => {
     expect(screen.queryByText("Lush Keys")).not.toBeInTheDocument();
 
     // Shortcuts ignored while typing in an input
-    const promptInput = screen.getByLabelText(/Part Prompt/i);
+    const promptInput = screen.getByLabelText(/Track Prompt/i);
     fireEvent.keyDown(promptInput, { key: "z", ctrlKey: true });
     expect(screen.queryByText("Lush Keys")).not.toBeInTheDocument();
 
@@ -118,10 +118,10 @@ describe("App global undo and redo", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "rhodes" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "rhodes" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Open PianoRoll
@@ -191,14 +191,14 @@ describe("App global undo and redo", () => {
     vi.spyOn(client, "resyncTracks").mockResolvedValueOnce(resyncResponse);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "rhodes" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "rhodes" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     // Edit chord bar 1 to trigger resync banner, then resync all tracks

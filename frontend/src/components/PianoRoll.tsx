@@ -79,6 +79,7 @@ import {
 import type { InstrumentOption, KeyMode, NoteEvent, TrackData } from "../types/music";
 import { isEditableEventTarget, isInteractiveEventTarget } from "../utils/dom";
 import { IconButton } from "./IconButton";
+import { StudioSelect } from "./StudioSelect";
 
 export interface PianoRollProps {
   track: TrackData;
@@ -198,10 +199,10 @@ function remapSelectionToFinalized(
 }
 
 const TOOL_BUTTON_BASE =
-  "mc-hit-target inline-flex h-6 items-center gap-1 rounded-[3px] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const NOTE_ACTION_BUTTON_CLASS =
-  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] text-[#c4c4cc] transition hover:bg-[#32323a] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[var(--mc-radius-compact)] text-[var(--mc-text-secondary)] transition hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 export function PianoRoll({
   track,
@@ -1744,11 +1745,11 @@ export function PianoRoll({
   return (
     <section
       aria-label={`Piano Roll for ${track.name}`}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam)] bg-[var(--mc-panel)]"
     >
       {/* Header Bar */}
       <div
-        className="flex flex-wrap items-center gap-2 border-b border-[#2c2c2c] px-2 py-1"
+        className="flex flex-wrap items-center gap-2 border-b border-[var(--mc-seam-2)] px-2 py-1"
         style={{
           backgroundImage:
             "linear-gradient(to right, var(--mc-caption-1), var(--mc-caption-2))",
@@ -1761,58 +1762,50 @@ export function PianoRoll({
             aria-hidden="true"
           />
           {tracks.length > 1 ? (
-            <span className="relative inline-flex min-w-0 max-w-full items-center">
-              <select
-                aria-label="Edit track"
-                value={track.id}
-                onChange={(event) => onSelectEditTrack(event.target.value)}
-                className="mc-select mc-focus-ring min-h-6 max-w-full appearance-none rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] py-0.5 pl-2 pr-6 text-[0.65625rem] font-semibold text-[#ececef] focus-visible:border-[var(--mc-control-border-focus)] sm:max-w-[13.75rem]"
-              >
-                {tracks.map((item) => {
-                  const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
-                  return (
-                    <option key={item.id} value={item.id}>
-                      {item.name} · {instName}
-                    </option>
-                  );
-                })}
-              </select>
-              <ChevronDown
-                className="mc-select-chevron pointer-events-none absolute right-1.5 h-3 w-3 text-[var(--mc-text-placeholder)]"
-                aria-hidden="true"
-              />
-            </span>
+            <StudioSelect
+              size="compact"
+              variant="caption"
+              aria-label="Edit track"
+              value={track.id}
+              onChange={(event) => onSelectEditTrack(event.target.value)}
+              selectClassName="max-w-full sm:max-w-[13.75rem]"
+            >
+              {tracks.map((item) => {
+                const instName = instrumentById(item.instrument_id)?.label ?? item.instrument_id;
+                return (
+                  <option key={item.id} value={item.id}>
+                    {item.name} · {instName}
+                  </option>
+                );
+              })}
+            </StudioSelect>
           ) : (
-            <span className="truncate text-[10.5px] font-semibold text-[#ececef]">
+            <span className="truncate text-[10.5px] font-semibold text-[var(--mc-text-primary)]">
               {track.name}{" "}
               <span className="text-[var(--mc-text-on-caption)]">· {instrumentLabel}</span>
             </span>
           )}
-          <span className="mc-mono rounded-[2px] border border-[#2c2c32] bg-[#202024] px-1.5 py-0.5 text-[9px] font-semibold text-[#a8a8b2]">
+          <span className="mc-mono rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--mc-text-muted)]">
             {track.bars}B
           </span>
         </div>
 
         {/* Center Controls */}
         <div className="flex flex-wrap items-center gap-1.5 sm:mx-auto">
-          <span className="relative inline-flex items-center">
-            <select
-              aria-label="Quantize grid"
-              value={grid}
-              onChange={(event) => setGrid(event.target.value as QuantizeGrid)}
-              className="mc-select mc-focus-ring mc-mono h-6 appearance-none rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] py-0 pl-2 pr-5 text-[10px] font-semibold text-[#e4e4e7] focus-visible:border-[var(--mc-control-border-focus)]"
-            >
-              {QUANTIZE_GRIDS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="mc-select-chevron pointer-events-none absolute right-1 h-3 w-3 text-[var(--mc-text-placeholder)]"
-              aria-hidden="true"
-            />
-          </span>
+          <StudioSelect
+            size="compact"
+            variant="caption"
+            aria-label="Quantize grid"
+            value={grid}
+            onChange={(event) => setGrid(event.target.value as QuantizeGrid)}
+            selectClassName="mc-mono text-[10px]"
+          >
+            {QUANTIZE_GRIDS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </StudioSelect>
 
           <button
             type="button"
@@ -2026,7 +2019,7 @@ export function PianoRoll({
             <div
               role="group"
               aria-label="Selected note actions"
-              className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
+              className="inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-0.5 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg-elevated)] px-1 text-[10px] text-[var(--mc-text-body)]"
             >
               <button
                 type="button"
@@ -2123,9 +2116,9 @@ export function PianoRoll({
           <button
             type="button"
             aria-pressed={isExpanded}
-            aria-label={isExpanded ? "Split view with Channel Rack" : "Expand piano roll"}
+            aria-label={isExpanded ? "Split view with Track Rack" : "Expand piano roll"}
             onClick={onToggleExpanded}
-            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-body)] hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)]`}
           >
             {isExpanded ? (
               <>
@@ -2144,7 +2137,7 @@ export function PianoRoll({
             aria-label="Close piano roll"
             title="Close piano roll (Esc)"
             onClick={onClose}
-            className="border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:border-white hover:bg-[#232327] hover:text-white"
+            className="border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-text-primary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </IconButton>
@@ -2155,12 +2148,12 @@ export function PianoRoll({
       <div
         ref={scrollContainerRef}
         onScroll={handleViewportScroll}
-        className="relative min-h-0 flex-1 overflow-auto bg-[#1b1b1e] select-none"
+        className="relative min-h-0 flex-1 overflow-auto bg-[var(--mc-lane)] select-none"
       >
         <div className="min-w-[640px]">
           {/* Sticky Bar/Beat Ruler */}
-          <div className="sticky top-0 z-20 flex h-6 border-b border-[#2c2c32] bg-[#202024]">
-            <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[#2c2c32] bg-[#1c1c20] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]">
+          <div className="sticky top-0 z-20 flex h-6 border-b border-[var(--mc-seam-2)] bg-[var(--mc-row)]">
+            <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[var(--mc-seam-2)] bg-[var(--mc-header-sub)] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]">
               Pitch
             </div>
             <div className="relative flex-1">
