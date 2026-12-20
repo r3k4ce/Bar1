@@ -2549,12 +2549,12 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
     assert _get_reference_library() is _get_reference_library()
 
     # Without lifespan active (bare TestClient), _get_http_client() safely returns None.
-    bare_client = TestClient(app)
+    bare_client = TestClient(app, base_url="http://localhost:8000")
     assert _get_http_client() is None
     assert bare_client.get("/api/health").status_code == 200
 
     # With FastAPI lifespan active, a shared httpx.AsyncClient is created and closed cleanly.
-    with TestClient(app) as live_client:
+    with TestClient(app, base_url="http://localhost:8000") as live_client:
         pooled = _get_http_client()
         assert isinstance(pooled, httpx.AsyncClient)
         assert not pooled.is_closed
@@ -2634,7 +2634,9 @@ def test_async_endpoints_offload_reference_io_and_batch_loads_catalog_once(
     async def _run() -> None:
         loop_thread_id = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost:8000"
+        ) as client:
             # 1. upload_reference runs off the event loop; /api/health stays unblocked.
             upload_task = asyncio.create_task(
                 client.post(

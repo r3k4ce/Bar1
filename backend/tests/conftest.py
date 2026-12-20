@@ -29,4 +29,4 @@ def ref_library(builtin_ref_dir: Path, tmp_path: Path) -> ReferenceLibrary:
 @pytest.fixture
 def api_client() -> TestClient:
     """Return a FastAPI TestClient bound to the Bar1 app."""
-    return TestClient(app)
+    return TestClient(app, base_url="http://localhost:8000")

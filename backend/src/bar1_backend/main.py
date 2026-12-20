@@ -180,37 +180,107 @@ async def _limit_reference_upload_content_length(
 
 _STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES: frozenset[str] = frozenset({"same-origin", "none"})
+_DEFAULT_ALLOWED_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_ALLOWED_ORIGINS: frozenset[str] = frozenset(
     {
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://[::1]:5173",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "http://[::1]:8000",
     }
 )
+
+
+def _parse_host_header(raw: str) -> tuple[str, str] | None:
+    value = raw.strip()
+    if not value or any(ch.isspace() for ch in value):
+        return None
+    try:
+        parsed = urlsplit(f"http://{value}")
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or not parsed.hostname
+    ):
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+
+    hostname = parsed.hostname.lower()
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    canonical_netloc = f"{host_part}:{port}" if port is not None else host_part
+    if canonical_netloc != value.lower():
+        return None
+    return hostname, canonical_netloc
 
 
 def _normalize_origin(raw: str, *, allow_path: bool = False) -> str | None:
     value = raw.strip()
     if not value or value.lower() == "null":
         return None
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"} or not parsed.netloc:
         return None
     if not allow_path and (parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
         return None
-    return f"{scheme}://{parsed.netloc.lower()}"
+    parsed_host = _parse_host_header(parsed.netloc)
+    if parsed_host is None:
+        return None
+    _, canonical_netloc = parsed_host
+    return f"{scheme}://{canonical_netloc}"
+
+
+def _allowed_hosts() -> set[str]:
+    allowed = set(_DEFAULT_ALLOWED_HOSTS)
+
+    extra_origins = os.getenv("BAR1_ALLOWED_ORIGINS", "")
+    for raw_origin in extra_origins.split(","):
+        normalized = _normalize_origin(raw_origin)
+        if normalized is not None:
+            parsed_host = _parse_host_header(urlsplit(normalized).netloc)
+            if parsed_host is not None:
+                allowed.add(parsed_host[0])
+
+    extra_hosts = os.getenv("BAR1_ALLOWED_HOSTS", "")
+    for raw_host in extra_hosts.split(","):
+        parsed_host = _parse_host_header(raw_host)
+        if parsed_host is not None:
+            allowed.add(parsed_host[0])
+
+    return allowed
+
+
+def _parse_request_host(request: Request) -> tuple[str, str] | None:
+    host_headers = request.headers.getlist("host")
+    if len(host_headers) != 1:
+        return None
+    return _parse_host_header(host_headers[0])
 
 
 def _allowed_origins_for_request(request: Request) -> set[str]:
     allowed = set(_DEFAULT_ALLOWED_ORIGINS)
-    host = request.headers.get("host", "").strip()
-    if host:
-        scheme = request.url.scheme.lower() if request.url.scheme else "http"
-        host_origin = _normalize_origin(f"{scheme}://{host}")
-        if host_origin is not None:
-            allowed.add(host_origin)
+    trusted_hosts = _allowed_hosts()
+
+    parsed_host = _parse_request_host(request)
+    if parsed_host is not None:
+        hostname, canonical_netloc = parsed_host
+        if hostname in trusted_hosts:
+            scheme = request.url.scheme.lower() if request.url.scheme else "http"
+            host_origin = _normalize_origin(f"{scheme}://{canonical_netloc}")
+            if host_origin is not None:
+                allowed.add(host_origin)
 
     extra_origins = os.getenv("BAR1_ALLOWED_ORIGINS", "")
     for raw_origin in extra_origins.split(","):
@@ -225,6 +295,13 @@ async def _enforce_origin_and_fetch_metadata(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    parsed_host = _parse_request_host(request)
+    if parsed_host is None or parsed_host[0] not in _allowed_hosts():
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Invalid or untrusted Host header."},
+        )
+
     if request.method.upper() not in _STATE_CHANGING_METHODS:
         return await call_next(request)
 
