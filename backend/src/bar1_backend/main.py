@@ -66,6 +66,7 @@ from bar1_backend.jev import (
     JevConfig,
 )
 from bar1_backend.midi_compiler import compile_loop_midi, compile_track_midi
+from bar1_backend.midi_importer import MAX_MIDI_IMPORT_BYTES, import_midi_bytes
 from bar1_backend.openrouter import (
     GenerationParseError,
     MissingApiKeyError,
@@ -94,6 +95,7 @@ from bar1_backend.schemas import (
     ExtendTrackRequest,
     GenerateTrackRequest,
     GenreSummary,
+    ImportMidiResponse,
     LoopSettings,
     QuickIdea,
     RefineTrackRequest,
@@ -1665,3 +1667,53 @@ def export_track_midi(request: ExportTrackMidiRequest) -> Response:
         media_type="audio/midi",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+_MIDI_IMPORT_CHUNK_BYTES = 64 * 1024
+_MIDI_IMPORT_SIZE_ERROR = f"MIDI file is too large (max {MAX_MIDI_IMPORT_BYTES // 1024} KiB)."
+
+
+async def _read_bounded_upload(
+    file: UploadFile,
+    max_bytes: int,
+    *,
+    size_error: str,
+) -> bytes:
+    """Read an uploaded file in bounded chunks, rejecting payloads over `max_bytes`."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            remaining = max_bytes - total + 1
+            chunk = await file.read(min(_MIDI_IMPORT_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail=size_error)
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
+
+@app.post("/api/import/midi", response_model=ImportMidiResponse)
+async def import_midi(
+    file: Annotated[UploadFile, File(...)],
+) -> ImportMidiResponse:
+    """Parse a Standard MIDI File (.mid/.midi) into editable studio tracks."""
+    raw_bytes = await _read_bounded_upload(
+        file,
+        MAX_MIDI_IMPORT_BYTES,
+        size_error=_MIDI_IMPORT_SIZE_ERROR,
+    )
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded MIDI file is empty.")
+    try:
+        return await asyncio.to_thread(
+            import_midi_bytes,
+            raw_bytes,
+            filename=file.filename or "imported.mid",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

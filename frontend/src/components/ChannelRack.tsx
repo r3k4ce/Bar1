@@ -103,6 +103,7 @@ export interface ChannelRackProps {
   onToggleAllTracksBarLock?: (barIndex: number) => void;
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
+  onDropMidiFile?: (file: File) => void;
 }
 
 const CAPTION_BUTTON_CLASS =
@@ -195,6 +196,7 @@ export function ChannelRack({
   onToggleAllTracksBarLock,
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
+  onDropMidiFile,
 }: ChannelRackProps) {
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
   const visibleChords = chords.slice(0, displayBars);
@@ -252,6 +254,29 @@ export function ChannelRack({
   return (
     <section
       aria-labelledby="channel-rack-heading"
+      onDragOver={
+        onDropMidiFile
+          ? (event) => {
+              if (Array.from(event.dataTransfer.types).includes("Files")) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+              }
+            }
+          : undefined
+      }
+      onDrop={
+        onDropMidiFile
+          ? (event) => {
+              const file = event.dataTransfer.files?.[0];
+              if (!file) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              onDropMidiFile(file);
+            }
+          : undefined
+      }
       className="rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
     >
       <div

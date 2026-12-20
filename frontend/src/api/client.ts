@@ -8,6 +8,7 @@ import type {
   ComposeTrackResponse,
   DetectChordsResponse,
   DrumVariation,
+  ImportMidiResponse,
   KeyMode,
   LoopBars,
   LoopSettings,
@@ -330,6 +331,16 @@ export function uploadReferenceMidi(params: {
     form.append("name", params.name.trim());
   }
   return requestJson<ReferenceClip>("/api/references/upload", {
+    method: "POST",
+    headers: { "X-Bar1-Request": "1" },
+    body: form,
+  });
+}
+
+export function importMidiFile(file: File): Promise<ImportMidiResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  return requestJson<ImportMidiResponse>("/api/import/midi", {
     method: "POST",
     headers: { "X-Bar1-Request": "1" },
     body: form,

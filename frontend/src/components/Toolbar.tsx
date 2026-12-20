@@ -4,6 +4,7 @@ import {
   Drum,
   FolderOpen,
   HelpCircle,
+  Loader2,
   Lock,
   Play,
   RefreshCw,
@@ -11,8 +12,9 @@ import {
   Save,
   Square,
   Unlock,
+  Upload,
 } from "lucide-react";
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
 import type {
@@ -50,6 +52,7 @@ export interface ToolbarProps {
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
+  isImportingMidi?: boolean;
   onTogglePlay(): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
   onSelectGenre(genreId: string): void;
@@ -61,6 +64,7 @@ export interface ToolbarProps {
   onRegenerateStarter?(): void;
   onSave?(): void;
   onOpenLibrary?(): void;
+  onImportMidi?(file: File): void;
   onExportFullMidi(): void;
   onConfirmResetLoop(): void;
   onOpenShortcuts?(): void;
@@ -206,6 +210,7 @@ export function Toolbar({
   isDirty = false,
   savedCount = 0,
   isSaving = false,
+  isImportingMidi = false,
   onTogglePlay,
   onUpdateSettings,
   onSelectGenre,
@@ -217,12 +222,14 @@ export function Toolbar({
   onRegenerateStarter,
   onSave,
   onOpenLibrary,
+  onImportMidi,
   onExportFullMidi,
   onConfirmResetLoop,
   onOpenShortcuts,
 }: ToolbarProps) {
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
+  const midiImportInputRef = useRef<HTMLInputElement | null>(null);
 
   const openResetDialog = () => {
     if (!hasTracks) {
@@ -398,6 +405,38 @@ export function Toolbar({
               <FolderOpen className="h-3 w-3" aria-hidden="true" />
               {savedCount > 0 ? `Library (${savedCount})` : "Library"}
             </button>
+          )}
+          {onImportMidi && (
+            <>
+              <input
+                ref={midiImportInputRef}
+                type="file"
+                accept=".mid,.midi,audio/midi,audio/x-midi"
+                aria-label="Import MIDI file"
+                className="sr-only"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) {
+                    onImportMidi(file);
+                  }
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button
+                type="button"
+                disabled={isImportingMidi}
+                onClick={() => midiImportInputRef.current?.click()}
+                title="Import a Standard MIDI File (.mid/.midi) into editable tracks"
+                className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border border-[#38383d] bg-[#26262a] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:bg-[#313137] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isImportingMidi ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Upload className="h-3 w-3" aria-hidden="true" />
+                )}
+                Import MIDI
+              </button>
+            </>
           )}
           <button
             type="button"

@@ -1,10 +1,11 @@
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { fetchConfig } from "./api/client";
+import { fetchConfig, importMidiFile } from "./api/client";
 import { getMasterBars } from "./audio/scheduler";
 import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
+import { MidiImportDialog, type MidiImportCommitOptions } from "./components/MidiImportDialog";
 import { PianoRoll } from "./components/PianoRoll";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
@@ -16,7 +17,14 @@ import { useGlobalShortcuts } from "./state/useGlobalShortcuts";
 import { useLoopStore } from "./state/useLoopStore";
 import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
-import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
+import type {
+  AppConfig,
+  ImportMidiResponse,
+  InstrumentOption,
+  KeyMode,
+  LoopSettings,
+  ReferenceClip,
+} from "./types/music";
 import { getErrorMessage } from "./utils/errors";
 
 const DEFAULT_MODE_LABELS: Record<KeyMode, string> = {
@@ -66,6 +74,10 @@ export default function App() {
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isImportingMidi, setIsImportingMidi] = useState(false);
+  const [pendingMidiImport, setPendingMidiImport] = useState<ImportMidiResponse | null>(null);
+  const [isMidiDragOver, setIsMidiDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const { toast, showToast, dismissToast } = useToast();
 
   useEffect(() => {
@@ -236,8 +248,63 @@ export default function App() {
     store.setDrumsEnabled(!store.drumsEnabled);
   }, [store]);
 
+  const handleImportMidiFile = useCallback(
+    async (file: File) => {
+      dragDepthRef.current = 0;
+      setIsMidiDragOver(false);
+      if (!/\.midi?$/i.test(file.name)) {
+        setErrorMessage("Unsupported file type. Please choose a .mid or .midi file.");
+        return;
+      }
+      setErrorMessage(null);
+      setIsImportingMidi(true);
+      try {
+        const parsed = await importMidiFile(file);
+        setPendingMidiImport(parsed);
+      } catch (err: unknown) {
+        setErrorMessage(getErrorMessage(err, "Failed to import MIDI file."));
+      } finally {
+        setIsImportingMidi(false);
+      }
+    },
+    [],
+  );
+
+  const handleConfirmMidiImport = useCallback(
+    (options: MidiImportCommitOptions) => {
+      if (!pendingMidiImport) {
+        return;
+      }
+      chordStudio.stopChordPreview();
+      transport.handleStop();
+      setErrorMessage(null);
+      if (options.mode === "replace") {
+        trackOps.resetTrackState(false);
+        chordStudio.resetChordUiState({ resetSpice: false });
+      }
+      store.importMidiTracks({
+        tracks: pendingMidiImport.tracks,
+        mode: options.mode,
+        applyBpm: options.applyBpm,
+        bpm: pendingMidiImport.bpm,
+        applyKey: options.applyKey,
+        keyRoot: pendingMidiImport.key_root,
+        keyMode: pendingMidiImport.key_mode,
+        applyChords: options.applyChords,
+        chords: pendingMidiImport.chords,
+        bars: pendingMidiImport.bars,
+      });
+      const count = pendingMidiImport.tracks.length;
+      showToast(
+        `Imported ${count} ${count === 1 ? "track" : "tracks"} from ${pendingMidiImport.filename}`,
+      );
+      setPendingMidiImport(null);
+    },
+    [chordStudio, pendingMidiImport, showToast, store, trackOps, transport],
+  );
+
   const shortcuts = useGlobalShortcuts({
-    dialogOpen: arrangementsLib.dialogMode !== "closed",
+    dialogOpen: arrangementsLib.dialogMode !== "closed" || pendingMidiImport !== null,
     hasTracks: store.tracks.length > 0,
     isSavingArrangement: arrangementsLib.isSavingArrangement,
     isPlaying: transport.isPlaying,
@@ -370,11 +437,67 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      onDropMidiFile={(file) => void handleImportMidiFile(file)}
     />
   );
 
+  const hasDraggedFiles = (dataTransfer: DataTransfer | null): boolean =>
+    Boolean(dataTransfer && Array.from(dataTransfer.types).includes("Files"));
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]">
+    <div
+      className="relative flex h-screen flex-col overflow-hidden bg-[var(--mc-shell)] text-[#e8e8e8]"
+      onDragEnter={(event) => {
+        if (!hasDraggedFiles(event.dataTransfer)) {
+          return;
+        }
+        event.preventDefault();
+        dragDepthRef.current += 1;
+        setIsMidiDragOver(true);
+      }}
+      onDragOver={(event) => {
+        if (!hasDraggedFiles(event.dataTransfer)) {
+          return;
+        }
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(event) => {
+        if (!hasDraggedFiles(event.dataTransfer)) {
+          return;
+        }
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) {
+          setIsMidiDragOver(false);
+        }
+      }}
+      onDrop={(event) => {
+        dragDepthRef.current = 0;
+        setIsMidiDragOver(false);
+        const file = event.dataTransfer.files?.[0];
+        if (!file) {
+          return;
+        }
+        event.preventDefault();
+        void handleImportMidiFile(file);
+      }}
+    >
+      {isMidiDragOver && (
+        <div
+          data-testid="midi-drop-overlay"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-[2px]"
+        >
+          <div className="flex flex-col items-center gap-2.5 rounded-[12px] border-2 border-dashed border-[var(--mc-orange)] bg-[#1c1c22]/95 px-10 py-8 text-center shadow-2xl">
+            <Upload className="h-8 w-8 text-[var(--mc-orange)]" aria-hidden="true" />
+            <div className="text-[15px] font-bold text-[#f4f4f5]">
+              Drop .mid file to import tracks
+            </div>
+            <div className="text-[12px] text-[#a1a1aa]">
+              Multi-track Standard MIDI Files (.mid / .midi) up to 8 bars
+            </div>
+          </div>
+        </div>
+      )}
       <Toolbar
         settings={store.settings}
         displayBars={masterBars}
@@ -396,6 +519,7 @@ export default function App() {
         isDirty={store.isDirty}
         savedCount={arrangementsLib.arrangements.length}
         isSaving={arrangementsLib.isSavingArrangement}
+        isImportingMidi={isImportingMidi}
         onTogglePlay={transport.handleTogglePlay}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
@@ -407,6 +531,7 @@ export default function App() {
         onRegenerateStarter={trackOps.handleRegenerateStarter}
         onSave={() => void arrangementsLib.handleToolbarSave()}
         onOpenLibrary={arrangementsLib.handleOpenLibrary}
+        onImportMidi={(file) => void handleImportMidiFile(file)}
         onExportFullMidi={() => void trackOps.handleExportFullMidi()}
         onConfirmResetLoop={handleResetLoop}
         onOpenShortcuts={() => shortcuts.setShortcutsOpen(true)}
@@ -476,7 +601,11 @@ export default function App() {
               isPlaying={transport.isPlaying}
               playheadStore={transport.playheadStore}
               isExpanded={trackOps.pianoRollExpanded}
-              isDialogOpen={arrangementsLib.dialogMode !== "closed" || shortcuts.shortcutsOpen}
+              isDialogOpen={
+                arrangementsLib.dialogMode !== "closed" ||
+                shortcuts.shortcutsOpen ||
+                pendingMidiImport !== null
+              }
               onCommitNotes={store.updateTrackNotesWithUndo}
               onUndo={trackOps.handleUndoTrack}
               onPreviewNote={transport.handlePreviewNote}
@@ -528,6 +657,15 @@ export default function App() {
         onLoad={arrangementsLib.handleLoadArrangement}
         onRename={arrangementsLib.handleRenameArrangement}
         onDelete={arrangementsLib.handleDeleteArrangement}
+      />
+
+      <MidiImportDialog
+        result={pendingMidiImport}
+        hasExistingTracks={store.tracks.length > 0}
+        modeLabels={config.mode_labels}
+        instrumentById={instrumentById}
+        onClose={() => setPendingMidiImport(null)}
+        onConfirm={handleConfirmMidiImport}
       />
 
       <ShortcutsDialog

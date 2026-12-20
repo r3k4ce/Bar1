@@ -261,6 +261,20 @@ class ExportTrackMidiRequest(BaseModel):
     track: TrackData
 
 
+class ImportMidiResponse(BaseModel):
+    """Parsed multi-track Standard MIDI File ready to load into the studio."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    tracks: list[TrackData] = Field(min_length=1)
+    bpm: int = Field(ge=60, le=200)
+    bpm_detected: bool = False
+    key_root: KeyRoot
+    key_mode: KeyMode
+    bars: LoopBars
+    chords: list[str] = Field(default_factory=list, max_length=8)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class GenreSummary(BaseModel):
     """UI-facing summary for one curated genre pack."""
 
