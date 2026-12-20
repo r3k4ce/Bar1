@@ -74,7 +74,9 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
 
     // Open Piano Roll for the generated track
     fireEvent.click(screen.getByRole("button", { name: `Edit notes for ${GENERATED_TRACK.name}` }));
-    expect(screen.getByRole("region", { name: `Piano Roll for ${GENERATED_TRACK.name}` })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: `Piano Roll for ${GENERATED_TRACK.name}` }),
+    ).toBeInTheDocument();
 
     // Enable Musical Typing via Toolbar button
     const typingBtn = screen.getByRole("button", { name: "Musical Typing" });
@@ -90,7 +92,7 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
     // Repeat keydown should be filtered
     fireEvent.keyDown(window, { code: "KeyA", key: "a", repeat: true });
 
-    expect(engineMocks.liveNoteOn).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(engineMocks.liveNoteOn).toHaveBeenCalledTimes(3));
     expect(engineMocks.liveNoteOn).toHaveBeenNthCalledWith(1, GENERATED_TRACK.instrument_id, 60, 100);
     expect(engineMocks.liveNoteOn).toHaveBeenNthCalledWith(2, GENERATED_TRACK.instrument_id, 64, 100);
     expect(engineMocks.liveNoteOn).toHaveBeenNthCalledWith(3, GENERATED_TRACK.instrument_id, 67, 100);
@@ -175,7 +177,9 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
     act(() => {
       port.onmidimessage?.({ data: new Uint8Array([0x90, 62, 118]) });
     });
-    expect(engineMocks.liveNoteOn).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 62, 118);
+    await waitFor(() =>
+      expect(engineMocks.liveNoteOn).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 62, 118),
+    );
 
     act(() => {
       port.onmidimessage?.({ data: new Uint8Array([0x80, 62, 0]) });

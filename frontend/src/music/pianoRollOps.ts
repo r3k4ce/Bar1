@@ -409,17 +409,32 @@ export function setNoteVelocities(
   updates: ReadonlyMap<number, number>,
 ): { notes: NoteEvent[]; changed: boolean } {
   if (updates.size === 0) {
-    return { notes: notes.map((n) => ({ ...n })), changed: false };
+    return { notes: notes as NoteEvent[], changed: false };
+  }
+  let anyChanged = false;
+  for (const [idx, rawVel] of updates) {
+    const existing = notes[idx];
+    if (!existing) {
+      continue;
+    }
+    const clamped = Math.max(1, Math.min(127, Math.round(rawVel)));
+    if (existing.velocity !== clamped) {
+      anyChanged = true;
+      break;
+    }
+  }
+  if (!anyChanged) {
+    return { notes: notes as NoteEvent[], changed: false };
   }
   const updated = notes.map((note, idx) => {
     const nextVel = updates.get(idx);
     if (nextVel === undefined) {
-      return { ...note };
+      return note;
     }
     const clamped = Math.max(1, Math.min(127, Math.round(nextVel)));
-    return { ...note, velocity: clamped };
+    return note.velocity === clamped ? note : { ...note, velocity: clamped };
   });
-  return { notes: updated, changed: !notesEqual(notes, updated) };
+  return { notes: updated, changed: true };
 }
 
 /**

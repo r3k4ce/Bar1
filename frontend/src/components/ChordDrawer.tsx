@@ -1,5 +1,6 @@
 import { Loader2, Lock, Play, Sparkles, Square, Wand2 } from "lucide-react";
 import { useId, useState, type SubmitEvent } from "react";
+import { getProgressionPreviewKey } from "../music/chords";
 import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type { ChordProgressionItem, ChordSpice } from "../types/music";
 import { IconButton } from "./IconButton";
@@ -23,11 +24,6 @@ export interface ChordDrawerProps {
   onPreviewProgression(chords: string[]): void;
   onApplyProgression(item: ChordProgressionItem): void;
   onAssist(prompt: string, forceLlm: boolean): void;
-}
-
-// eslint-disable-next-line react-refresh/only-export-components -- Helper shared with App and tests.
-export function getProgressionPreviewKey(chords: readonly string[]): string {
-  return chords.join("||");
 }
 
 const SPICE_OPTIONS: readonly { value: ChordSpice; label: string }[] = [
