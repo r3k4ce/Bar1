@@ -31,7 +31,17 @@ describe("ShortcutsDialog", () => {
     expect(screen.getAllByText("Redo")).toHaveLength(2);
     expect(screen.getByText("Select / toggle note")).toBeInTheDocument();
     expect(screen.getByText("Step note focus")).toBeInTheDocument();
+    expect(screen.getByText("Shorten note duration")).toBeInTheDocument();
+    expect(screen.getByText("Lengthen note duration")).toBeInTheDocument();
     expect(screen.getByText("Resize duration (Alt fine)")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Resize duration (Alt fine)").closest("li")!).getByText(
+        "Shift + ← / →",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remap Toggle musical typing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remap Shorten note duration" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remap Lengthen note duration" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -61,6 +71,15 @@ describe("ShortcutsDialog", () => {
 
     const drumsRow = screen.getByText("Toggle drums").closest("li")!;
     expect(within(drumsRow).getByText("Off")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Toggle musical typing").closest("li")!).getByText("Off"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Shorten note duration").closest("li")!).getByText("Off"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Lengthen note duration").closest("li")!).getByText("Off"),
+    ).toBeInTheDocument();
 
     unmount();
 
@@ -104,10 +123,38 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/Cmd \+ Q/i);
     expect(within(screen.getByText("Quantize").closest("li")!).getByText("Cmd + Q")).toBeInTheDocument();
 
-    // Reset defaults restores D and Q
+    // Remap Toggle musical typing to Alt + K and Shorten/Lengthen duration to Alt + [ / Alt + ]
+    fireEvent.click(screen.getByRole("button", { name: "Remap Toggle musical typing" }));
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", altKey: true });
+    expect(
+      within(screen.getByText("Toggle musical typing").closest("li")!).getByText("Alt + K"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remap Shorten note duration" }));
+    fireEvent.keyDown(window, { key: "“", code: "BracketLeft", altKey: true });
+    expect(
+      within(screen.getByText("Shorten note duration").closest("li")!).getByText("Alt + ["),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remap Lengthen note duration" }));
+    fireEvent.keyDown(window, { key: "‘", code: "BracketRight", altKey: true });
+    expect(
+      within(screen.getByText("Lengthen note duration").closest("li")!).getByText("Alt + ]"),
+    ).toBeInTheDocument();
+
+    // Reset defaults restores D, Q, Shift + K, [, and ]
     fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
     expect(within(screen.getByText("Toggle drums").closest("li")!).getByText("D")).toBeInTheDocument();
     expect(within(screen.getByText("Quantize").closest("li")!).getByText("Q")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Toggle musical typing").closest("li")!).getByText("Shift + K"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Shorten note duration").closest("li")!).getByText("["),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Lengthen note duration").closest("li")!).getByText("]"),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset defaults" })).toBeDisabled();
   });
 
