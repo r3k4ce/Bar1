@@ -2332,12 +2332,12 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
     assert _get_reference_library() is _get_reference_library()
 
     # Without lifespan active (bare TestClient), _get_http_client() safely returns None.
-    bare_client = TestClient(app)
+    bare_client = TestClient(app, base_url="http://localhost:8000")
     assert _get_http_client() is None
     assert bare_client.get("/api/health").status_code == 200
 
     # With FastAPI lifespan active, a shared httpx.AsyncClient is created and closed cleanly.
-    with TestClient(app) as live_client:
+    with TestClient(app, base_url="http://localhost:8000") as live_client:
         pooled = _get_http_client()
         assert isinstance(pooled, httpx.AsyncClient)
         assert not pooled.is_closed
