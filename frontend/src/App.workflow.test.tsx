@@ -323,6 +323,10 @@ describe("App workflow", () => {
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Export failed");
 
+    // Start playback so Clear Loop verifies stopping the active audio engine.
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
+
     // Confirmation dialog opens when tracks exist; Cancel keeps track, Clear Loop resets.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     expect(showModalSpy).toHaveBeenCalledTimes(1);
@@ -536,7 +540,9 @@ describe("App workflow", () => {
     await screen.findByRole("button", { name: /Generate Part/i });
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
-    fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
+    const refreshBtn = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    await waitFor(() => expect(refreshBtn).toBeEnabled(), { timeout: 5000 });
+    fireEvent.click(refreshBtn);
     await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(1));
     expect(suggestIdeasSpy.mock.calls[0]?.[0]).toMatchObject({
       existing_tracks: [],

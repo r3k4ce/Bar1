@@ -130,13 +130,17 @@ describe("App studio UI", () => {
 
     // Opening PianoRoll enters Expanded mode by default and selects the track in ComposerDock
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
-    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Piano Roll for Warm Rhodes" }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/CHANNEL RACK/)).not.toBeInTheDocument();
     expect(screen.getByText(/AI — REFINE: Warm Rhodes/)).toBeInTheDocument();
 
     // Auditioning a piano key calls engine.previewNote
     fireEvent.click(screen.getByRole("button", { name: "Audition C4" }));
-    expect(engineMocks.previewNote).toHaveBeenCalledWith("electric_piano_1", 60, undefined);
+    await waitFor(() =>
+      expect(engineMocks.previewNote).toHaveBeenCalledWith("electric_piano_1", 60, undefined),
+    );
 
     // Spacebar still toggles playback while PianoRoll is open
     fireEvent.keyDown(document, { code: "Space", key: " " });
@@ -358,7 +362,7 @@ describe("App studio UI", () => {
 
     // ? opens ShortcutsDialog
     fireEvent.keyDown(document, { key: "?" });
-    expect(screen.getByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Keyboard Shortcuts" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
 
     // 5. Chord Drawer preview Play/Stop toggle + Esc closes Chord Drawer
@@ -525,6 +529,11 @@ describe("App studio UI", () => {
 
     render(<App />);
     await screen.findByLabelText("Reference .mid");
+
+    // Trigger lazy audio engine instantiation before simulating load errors.
+    fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(engineMocks.lastOptions?.onLoadError).toBeTypeOf("function"));
 
     const onLoadError = engineMocks.lastOptions?.onLoadError;
     expect(onLoadError).toBeTypeOf("function");

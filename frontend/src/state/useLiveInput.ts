@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { LoopAudioEngine } from "../audio/engine";
 import {
   DEFAULT_TYPING_OCTAVE,
@@ -25,7 +25,8 @@ export interface UseLiveInputOptions {
   dialogOpen: boolean;
   quantizeGrid: QuantizeGrid;
   snapToGrid: boolean;
-  getEngine: () => LoopAudioEngine;
+  engineRef: RefObject<LoopAudioEngine | null>;
+  getEngine: () => Promise<LoopAudioEngine>;
   onCommitNotes: (trackId: string, notes: NoteEvent[]) => void;
 }
 
@@ -35,6 +36,7 @@ export function useLiveInput({
   dialogOpen,
   quantizeGrid,
   snapToGrid,
+  engineRef,
   getEngine,
   onCommitNotes,
 }: UseLiveInputOptions) {
@@ -77,6 +79,7 @@ export function useLiveInput({
     typingOctave,
     quantizeGrid,
     snapToGrid,
+    engineRef,
     getEngine,
     onCommitNotes,
   });
@@ -91,6 +94,7 @@ export function useLiveInput({
       typingOctave,
       quantizeGrid,
       snapToGrid,
+      engineRef,
       getEngine,
       onCommitNotes,
     };
@@ -103,6 +107,7 @@ export function useLiveInput({
     typingOctave,
     quantizeGrid,
     snapToGrid,
+    engineRef,
     getEngine,
     onCommitNotes,
   ]);
@@ -131,7 +136,7 @@ export function useLiveInput({
         return;
       }
       const trackBeats = barsToBeats(targetTrack.bars);
-      const endBeat = beatOverride ?? current.getEngine().getCurrentBeat();
+      const endBeat = beatOverride ?? (current.engineRef.current?.getCurrentBeat() ?? 0);
       const captured = recorder.flush(endBeat, trackBeats);
       setRecordedPreviewNotes([]);
       if (captured.length > 0) {
@@ -144,13 +149,13 @@ export function useLiveInput({
 
   const releaseAllLiveNotes = useCallback(() => {
     getService().releaseAll();
-    latestRef.current.getEngine().stopAllLiveNotes?.();
+    latestRef.current.engineRef.current?.stopAllLiveNotes?.();
     setActiveLivePitches(new Set());
   }, [getService]);
 
   const handleBeforeStopPlayback = useCallback(() => {
     const current = latestRef.current;
-    const endBeat = current.getEngine().getCurrentBeat();
+    const endBeat = current.engineRef.current?.getCurrentBeat() ?? 0;
     flushRecordingTake(current.activeTrack, endBeat);
     releaseAllLiveNotes();
   }, [flushRecordingTake, releaseAllLiveNotes]);
@@ -161,15 +166,28 @@ export function useLiveInput({
     const unsubscribe = service.subscribe((event: LiveNoteEvent) => {
       const current = latestRef.current;
       const instrumentId = current.activeTrack?.instrument_id ?? FALLBACK_LIVE_INSTRUMENT;
-      const engine = current.getEngine();
+      const engine = current.engineRef.current;
 
       syncHeldPitches();
 
       if (event.type === "noteon") {
-        void engine.liveNoteOn?.(instrumentId, event.midi, event.velocity);
+        if (engine) {
+          void engine.liveNoteOn?.(instrumentId, event.midi, event.velocity);
+        } else {
+          void current
+            .getEngine()
+            .then((loadedEngine) => {
+              if (service.getHeldPitches().includes(event.midi)) {
+                void loadedEngine.liveNoteOn?.(instrumentId, event.midi, event.velocity);
+              }
+            })
+            .catch(() => {
+              // Ignore unmount or lazy-load failures during live input
+            });
+        }
         if (current.isPlaying && current.isRecordArmed && current.activeTrack) {
           const recorder = getRecorder();
-          recorder.noteOn(event.midi, event.velocity, engine.getCurrentBeat(), {
+          recorder.noteOn(event.midi, event.velocity, engine?.getCurrentBeat() ?? 0, {
             trackBeats: barsToBeats(current.activeTrack.bars),
             snapToGrid: current.snapToGrid,
             quantizeGrid: current.quantizeGrid,
@@ -178,12 +196,12 @@ export function useLiveInput({
         return;
       }
 
-      engine.liveNoteOff?.(instrumentId, event.midi);
+      engine?.liveNoteOff?.(instrumentId, event.midi);
       if (current.isPlaying && current.isRecordArmed && current.activeTrack) {
         const recorder = getRecorder();
         const completed = recorder.noteOff(
           event.midi,
-          engine.getCurrentBeat(),
+          engine?.getCurrentBeat() ?? 0,
           barsToBeats(current.activeTrack.bars),
         );
         if (completed) {
@@ -300,14 +318,14 @@ export function useLiveInput({
   useEffect(() => {
     if (!musicalTypingEnabled) {
       getService().releaseAll("qwerty");
-      latestRef.current.getEngine().stopAllLiveNotes?.();
+      latestRef.current.engineRef.current?.stopAllLiveNotes?.();
     }
   }, [getService, musicalTypingEnabled]);
 
   useEffect(() => {
     if (dialogOpen) {
       getService().releaseAll();
-      latestRef.current.getEngine().stopAllLiveNotes?.();
+      latestRef.current.engineRef.current?.stopAllLiveNotes?.();
     }
   }, [dialogOpen, getService]);
 
@@ -322,7 +340,7 @@ export function useLiveInput({
     ) {
       flushRecordingTake(prevTrack);
       getService().releaseAll();
-      latestRef.current.getEngine().stopAllLiveNotes?.();
+      latestRef.current.engineRef.current?.stopAllLiveNotes?.();
     }
   }, [activeTrack, flushRecordingTake, getService]);
 

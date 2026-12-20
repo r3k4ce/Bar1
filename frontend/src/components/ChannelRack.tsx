@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { Suspense, lazy, useMemo, useRef } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
@@ -29,8 +29,6 @@ import { normalizeLockedBars } from "../music/barLocks";
 import { isValidChordBar } from "../music/chords";
 import { isSymbolicBackingTrack } from "../music/trackRoles";
 import { ChannelRow } from "./ChannelRow";
-import { ChordBarAlternatives } from "./ChordBarAlternatives";
-import { ChordDrawer } from "./ChordDrawer";
 import { IconButton } from "./IconButton";
 import {
   RACK_CENTER_COL,
@@ -40,6 +38,13 @@ import {
   RACK_RIGHT_COL,
   RACK_THREE_COL_ROW,
 } from "./rackLayout";
+
+const ChordBarAlternatives = lazy(() =>
+  import("./ChordBarAlternatives").then((module) => ({ default: module.ChordBarAlternatives })),
+);
+const ChordDrawer = lazy(() =>
+  import("./ChordDrawer").then((module) => ({ default: module.ChordDrawer })),
+);
 
 export interface ChannelRackProps {
   displayBars: LoopBars;
@@ -563,24 +568,26 @@ export function ChannelRack({
                       idx >= displayBars / 2 ? "right-0" : "left-0"
                     }`}
                   >
-                    <ChordBarAlternatives
-                      barIndex={idx}
-                      currentSymbol={value}
-                      nextSymbol={chords[(idx + 1) % displayBars] ?? null}
-                      alternatives={barAlternatives}
-                      isLoading={isLoadingAlternatives}
-                      getReturnFocusElement={() => alternativesTriggerRefs.current[idx] ?? null}
-                      onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
-                      onSelectAlternative={(symbol) => {
-                        if (onSelectAlternative) {
-                          onSelectAlternative(idx, symbol);
-                        } else {
-                          onUpdateChordBar(idx, symbol);
-                          onCloseBarAlternatives?.();
-                        }
-                      }}
-                      onClose={() => onCloseBarAlternatives?.()}
-                    />
+                    <Suspense fallback={null}>
+                      <ChordBarAlternatives
+                        barIndex={idx}
+                        currentSymbol={value}
+                        nextSymbol={chords[(idx + 1) % displayBars] ?? null}
+                        alternatives={barAlternatives}
+                        isLoading={isLoadingAlternatives}
+                        getReturnFocusElement={() => alternativesTriggerRefs.current[idx] ?? null}
+                        onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
+                        onSelectAlternative={(symbol) => {
+                          if (onSelectAlternative) {
+                            onSelectAlternative(idx, symbol);
+                          } else {
+                            onUpdateChordBar(idx, symbol);
+                            onCloseBarAlternatives?.();
+                          }
+                        }}
+                        onClose={() => onCloseBarAlternatives?.()}
+                      />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -606,26 +613,28 @@ export function ChannelRack({
       </div>
 
       {chordDrawerOpen && (
-        <ChordDrawer
-          genreLabel={chordGenreLabel}
-          genreInferred={chordGenreInferred}
-          keyLabel={chordKeyLabel}
-          spice={chordSpice}
-          hasChords={hasChords}
-          hasLockedBars={hasLockedBars}
-          progressions={chordProgressions}
-          activeProgressionId={activeChordMeta?.progressionId ?? null}
-          isLoadingLibrary={isLoadingChordLibrary}
-          isTransforming={isTransformingChords}
-          isAssisting={isAssistingChords}
-          apiKeyConfigured={apiKeyConfigured}
-          previewingProgressionKey={previewingProgressionKey}
-          onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
-          onRespice={() => onRespiceChords?.()}
-          onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
-          onApplyProgression={(item) => onApplyProgression?.(item)}
-          onAssist={(prompt, forceLlm) => onAssistChords?.(prompt, forceLlm)}
-        />
+        <Suspense fallback={null}>
+          <ChordDrawer
+            genreLabel={chordGenreLabel}
+            genreInferred={chordGenreInferred}
+            keyLabel={chordKeyLabel}
+            spice={chordSpice}
+            hasChords={hasChords}
+            hasLockedBars={hasLockedBars}
+            progressions={chordProgressions}
+            activeProgressionId={activeChordMeta?.progressionId ?? null}
+            isLoadingLibrary={isLoadingChordLibrary}
+            isTransforming={isTransformingChords}
+            isAssisting={isAssistingChords}
+            apiKeyConfigured={apiKeyConfigured}
+            previewingProgressionKey={previewingProgressionKey}
+            onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
+            onRespice={() => onRespiceChords?.()}
+            onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
+            onApplyProgression={(item) => onApplyProgression?.(item)}
+            onAssist={(prompt, forceLlm) => onAssistChords?.(prompt, forceLlm)}
+          />
+        </Suspense>
       )}
 
       {showResyncBanner && tracks.length > 0 && (
