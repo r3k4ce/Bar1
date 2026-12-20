@@ -439,7 +439,7 @@ export function ComposerDock({
             </button>
           )}
           {aiDisabled && (
-            <span className="text-[10px] text-[#8b8b96]">
+            <span className="text-[10px] text-[var(--mc-text-muted)]">
               AI refine requires an OpenRouter API key.
             </span>
           )}
@@ -491,10 +491,11 @@ export function ComposerDock({
             )}
           </div>
 
-          <form
-            onSubmit={(event) => void handleGenerateSubmit(event)}
-            className="flex flex-wrap items-center gap-2 opacity-55"
-          >
+          <div className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={(event) => void handleGenerateSubmit(event)}
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-2 opacity-55"
+            >
             <div className="w-[190px] min-w-0">
               <span className="relative block">
                 <select
@@ -557,11 +558,12 @@ export function ComposerDock({
               <PlusCircle className="h-3 w-3" aria-hidden="true" />
               Generate Part
             </button>
+            </form>
 
-            <span className="text-[10.5px] text-[#9a9aa6]">
+            <span className="text-[10.5px] text-[var(--mc-text-muted)]">
               AI prompt generation requires an OpenRouter API key.
             </span>
-          </form>
+          </div>
 
           <div className="flex flex-wrap items-center gap-1 opacity-55">
             {(ideas ?? QUICK_IDEAS).map((idea, index) => (

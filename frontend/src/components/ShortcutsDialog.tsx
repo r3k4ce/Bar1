@@ -81,7 +81,7 @@ function ShortcutColumn({
                     <button
                       type="button"
                       onClick={onCancelCapture}
-                      className="rounded-[4px] border border-[#34343c] bg-[#24242a] px-1.5 py-0.5 text-[10px] text-[#c8c8d0] transition hover:border-[#4b4b56] hover:text-white"
+                      className="rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-1.5 py-0.5 text-[10px] text-[#c8c8d0] transition hover:border-[var(--mc-text-secondary)] hover:text-white"
                     >
                       Cancel
                     </button>
@@ -97,7 +97,7 @@ function ShortcutColumn({
                       className={
                         isActive
                           ? "mc-mono shrink-0 rounded-[4px] border border-[#34343c] bg-[#121215] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0f0f2]"
-                          : "mc-mono shrink-0 rounded-[4px] border border-[#2c2c34] bg-[#141418] px-1.5 py-0.5 text-[10px] font-semibold text-[#71717a]"
+                          : "mc-mono shrink-0 rounded-[4px] border border-[#2c2c34] bg-[#141418] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-muted)]"
                       }
                     >
                       {keyLabel}
@@ -106,7 +106,7 @@ function ShortcutColumn({
                       type="button"
                       aria-label={`Remap ${item.description}`}
                       onClick={() => onStartCapture(item.id)}
-                      className="rounded-[4px] border border-[#34343c] bg-[#232329] px-1.5 py-0.5 text-[10px] text-[#b4b4be] transition hover:border-[#4b4b56] hover:bg-[#2c2c34] hover:text-[#f4f4f5]"
+                      className="rounded-[4px] border border-[var(--mc-control-border)] bg-[#232329] px-1.5 py-0.5 text-[10px] text-[#b4b4be] transition hover:border-[var(--mc-text-secondary)] hover:bg-[#2c2c34] hover:text-[#f4f4f5]"
                     >
                       Remap
                     </button>
@@ -273,7 +273,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           type="button"
           onClick={handleReset}
           disabled={isAtDefaults}
-          className="inline-flex items-center gap-1 rounded-[5px] border border-[#34343c] bg-[#232329] px-2 py-1 text-[10px] font-medium text-[#d4d4d8] transition hover:border-[#4b4b56] hover:bg-[#2c2c34] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--mc-control-border)] bg-[#232329] px-2 py-1 text-[10px] font-medium text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:bg-[#2c2c34] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
           Reset defaults

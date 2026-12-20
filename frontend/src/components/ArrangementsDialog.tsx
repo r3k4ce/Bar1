@@ -234,7 +234,7 @@ function ArrangementsDialogBody({
               setSaveAsName(defaultSaveName);
               setSaveAsOpen((open) => !open);
             }}
-            className="inline-flex h-[26px] items-center gap-1 rounded-[5px] border border-[#3a3a42] bg-[#26262c] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-[26px] items-center gap-1 rounded-[5px] border border-[var(--mc-control-border)] bg-[#26262c] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />
             Save Current As…
@@ -296,7 +296,7 @@ function ArrangementsDialogBody({
             type="button"
             disabled={isBusy}
             onClick={() => setSaveAsOpen(false)}
-            className="h-[26px] rounded-[4px] border border-[#32323a] px-2 text-[10.5px] text-[#a1a1aa] hover:text-[#f4f4f5]"
+            className="h-[26px] rounded-[4px] border border-[var(--mc-control-border)] px-2 text-[10.5px] text-[#a1a1aa] hover:text-[#f4f4f5]"
           >
             Cancel
           </button>
@@ -357,7 +357,7 @@ function ArrangementsDialogBody({
                             type="button"
                             disabled={isBusy}
                             onClick={() => setRenamingId(null)}
-                            className="h-[24px] rounded-[4px] border border-[#34343c] px-2 text-[10px] text-[#a1a1aa] hover:text-[#f4f4f5]"
+                            className="h-[24px] rounded-[4px] border border-[var(--mc-control-border)] px-2 text-[10px] text-[#a1a1aa] hover:text-[#f4f4f5]"
                           >
                             Cancel
                           </button>
@@ -395,7 +395,7 @@ function ArrangementsDialogBody({
                           disabled={isBusy}
                           aria-label={`Load ${item.name}`}
                           onClick={() => handleLoadClick(item)}
-                          className="h-[24px] rounded-[4px] border border-[#3c3c46] bg-[#2c2c34] px-2.5 text-[10.5px] font-semibold text-[#f0f0f2] transition hover:border-[var(--mc-orange)] hover:bg-[#35353f] disabled:opacity-40"
+                          className="h-[24px] rounded-[4px] border border-[var(--mc-control-border)] bg-[#2c2c34] px-2.5 text-[10.5px] font-semibold text-[#f0f0f2] transition hover:border-[var(--mc-orange)] hover:bg-[#35353f] disabled:opacity-40"
                         >
                           Load
                         </button>
@@ -451,7 +451,7 @@ function ArrangementsDialogBody({
                             setConfirmLoadId(null);
                             loadButtonRefs.current.get(item.id)?.focus();
                           }}
-                          className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
+                          className="mc-hit-target h-6 rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
                         </button>
@@ -480,7 +480,7 @@ function ArrangementsDialogBody({
                             setConfirmDeleteId(null);
                             deleteButtonRefs.current.get(item.id)?.focus();
                           }}
-                          className="mc-hit-target h-6 rounded-[4px] border border-[#3a3a42] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
+                          className="mc-hit-target h-6 rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
                         >
                           Cancel
                         </button>
