@@ -533,7 +533,9 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeEnabled(),
+    );
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
     fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
