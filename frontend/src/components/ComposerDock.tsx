@@ -165,6 +165,113 @@ const AI_COMPOSER_DISABLED_TOOLTIP =
 const AI_REFINE_DISABLED_TOOLTIP =
   "AI is not configured — add OPENROUTER_API_KEY to enable AI refine";
 
+const SELECT_CHEVRON_CLASS =
+  "pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[var(--mc-text-placeholder)]";
+
+const REFRESH_IDEAS_BUTTON_CLASS =
+  "mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] text-[0.5625rem] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40";
+
+function InstrumentSelect(props: {
+  value: string;
+  instruments: InstrumentOption[];
+  autoLabel: string;
+  disabled: boolean;
+  containerClassName: string;
+  labelClassName?: string;
+  selectWrapperClassName?: string;
+  onChange: (instrumentId: string) => void;
+}) {
+  return (
+    <div className={props.containerClassName}>
+      <label htmlFor="dock-instrument" className={props.labelClassName ?? LABEL_CLASS}>Instrument</label>
+      <span className={props.selectWrapperClassName ?? "relative block"}>
+        <select id="dock-instrument" value={props.value} disabled={props.disabled} onChange={(event) => props.onChange(event.target.value)} className={SELECT_CLASS}>
+          <option value="auto">{props.autoLabel}</option>
+          <InstrumentOptions instruments={props.instruments} />
+        </select>
+        <ChevronDown className={SELECT_CHEVRON_CLASS} aria-hidden="true" />
+      </span>
+    </div>
+  );
+}
+
+function ReferenceSelect(props: {
+  value: string;
+  autoLabel: string;
+  uploadedReferences: ReferenceClip[];
+  builtinReferenceGroups: ReferenceGroup[];
+  disabled: boolean;
+  title?: string;
+  ariaLabel?: string;
+  onChange: (refId: string) => void;
+}) {
+  return (
+    <span className="relative block">
+      <select id="dock-reference" aria-label={props.ariaLabel} value={props.value} disabled={props.disabled} title={props.title} onChange={(event) => props.onChange(event.target.value)} className={SELECT_CLASS}>
+        <option value="auto">{props.autoLabel}</option>
+        <option value="none">None (prompt only)</option>
+        {props.uploadedReferences.length > 0 && (
+          <optgroup label="Uploaded">
+            {props.uploadedReferences.map((clip) => (
+              <option key={clip.id} value={clip.id}>{clip.name}</option>
+            ))}
+          </optgroup>
+        )}
+        {props.builtinReferenceGroups.map((group) => (
+          <optgroup key={group.key} label={group.label}>
+            {group.clips.map((clip) => (
+              <option key={clip.id} value={clip.id}>{clip.name}</option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <ChevronDown className={SELECT_CHEVRON_CLASS} aria-hidden="true" />
+    </span>
+  );
+}
+
+function QuickIdeaStrip(props: {
+  ideas?: QuickIdea[];
+  disabled: boolean;
+  tooltip?: string;
+  isSuggestingIdeas: boolean;
+  className: string;
+  onSelectIdea: (idea: QuickIdea) => void;
+  onRefreshIdeas?: () => void;
+}) {
+  return (
+    <div className={props.className}>
+      {(props.ideas ?? QUICK_IDEAS).map((idea, index) => (
+        <button key={`${idea.label}-${index}`} type="button" disabled={props.disabled} title={props.tooltip} onClick={() => props.onSelectIdea(idea)} className={CHIP_CLASS}>
+          {idea.label}
+        </button>
+      ))}
+      {props.onRefreshIdeas && (
+        <button type="button" aria-label="Refresh prompt ideas" title={props.tooltip ?? "Refresh prompt ideas"} disabled={props.disabled || props.isSuggestingIdeas} onClick={props.onRefreshIdeas} className={REFRESH_IDEAS_BUTTON_CLASS}>
+          <RefreshCw className={`h-2.5 w-2.5 ${props.isSuggestingIdeas ? "animate-spin" : ""}`} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function InstantRoleButtons(props: {
+  variant: "primary" | "chip";
+  disabled: boolean;
+  onSelectRole: (role: SymbolicRole) => void;
+}) {
+  const buttonClass = props.variant === "primary" ? INSTANT_PRIMARY_BUTTON_CLASS : CHIP_CLASS;
+  return (
+    <>
+      {INSTANT_ROLES.map(({ role, label }) => (
+        <button key={role} type="button" disabled={props.disabled} onClick={() => props.onSelectRole(role)} className={buttonClass}>
+          {props.variant === "primary" ? `+ ${label}` : label}
+        </button>
+      ))}
+    </>
+  );
+}
+
 export function ComposerDock({
   loopBars,
   instruments,
@@ -257,6 +364,17 @@ export function ComposerDock({
     event.target.value = "";
     if (file) {
       void onUploadReference(file);
+    }
+  };
+
+  const handleSelectIdea = (idea: QuickIdea) => {
+    setInstrumentId(idea.instrument_id);
+    setAddPrompt(idea.prompt);
+  };
+
+  const handleSelectInstantRole = (role: SymbolicRole) => {
+    if (onComposeInstant) {
+      void onComposeInstant(role, instrumentId === "auto" ? null : instrumentId);
     }
   };
 
@@ -439,7 +557,7 @@ export function ComposerDock({
             </button>
           )}
           {aiDisabled && (
-            <span className="text-[10px] text-[#8b8b96]">
+            <span className="text-[10px] text-[var(--mc-text-muted)]">
               AI refine requires an OpenRouter API key.
             </span>
           )}
@@ -447,91 +565,46 @@ export function ComposerDock({
       ) : aiDisabled ? (
         <div className="flex flex-col gap-2 px-2.5 py-2">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <label htmlFor="dock-instrument" className={LABEL_CLASS}>
-                Instrument
-              </label>
-              <span className="relative block w-[180px] min-w-0">
-                <select
-                  id="dock-instrument"
-                  value={instrumentId}
-                  disabled={isAddBusy}
-                  onChange={(event) => setInstrumentId(event.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  <option value="auto">Auto (from genre)</option>
-                  <InstrumentOptions instruments={instruments} />
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[#7f7f7f]"
-                  aria-hidden="true"
-                />
-              </span>
-            </div>
+            <InstrumentSelect
+              value={instrumentId}
+              instruments={instruments}
+              autoLabel="Auto (from genre)"
+              disabled={isAddBusy}
+              containerClassName="flex items-center gap-2"
+              selectWrapperClassName="relative block w-[180px] min-w-0"
+              onChange={setInstrumentId}
+            />
 
             {onComposeInstant && (
               <>
                 <div className="hidden h-5 w-px bg-[#34343c] sm:block" aria-hidden="true" />
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {INSTANT_ROLES.map(({ role, label }) => (
-                    <button
-                      key={role}
-                      type="button"
-                      disabled={isAddBusy}
-                      onClick={() =>
-                        void onComposeInstant(role, instrumentId === "auto" ? null : instrumentId)
-                      }
-                      className={INSTANT_PRIMARY_BUTTON_CLASS}
-                    >
-                      + {label}
-                    </button>
-                  ))}
+                  <InstantRoleButtons
+                    variant="primary"
+                    disabled={isAddBusy}
+                    onSelectRole={handleSelectInstantRole}
+                  />
                 </div>
               </>
             )}
           </div>
 
-          <form
-            onSubmit={(event) => void handleGenerateSubmit(event)}
-            className="flex flex-wrap items-center gap-2 opacity-55"
-          >
+          <div className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={(event) => void handleGenerateSubmit(event)}
+              className="flex min-w-0 flex-1 flex-wrap items-center gap-2 opacity-55"
+            >
             <div className="w-[190px] min-w-0">
-              <span className="relative block">
-                <select
-                  id="dock-reference"
-                  aria-label="Reference .mid"
-                  value={displayReferenceId}
-                  disabled
-                  title={AI_COMPOSER_DISABLED_TOOLTIP}
-                  onChange={(event) => onSelectReferenceId(event.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  <option value="auto">Reference .mid (Auto)</option>
-                  <option value="none">None (prompt only)</option>
-                  {uploadedReferences.length > 0 && (
-                    <optgroup label="Uploaded">
-                      {uploadedReferences.map((clip) => (
-                        <option key={clip.id} value={clip.id}>
-                          {clip.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {builtinReferenceGroups.map((group) => (
-                    <optgroup key={group.key} label={group.label}>
-                      {group.clips.map((clip) => (
-                        <option key={clip.id} value={clip.id}>
-                          {clip.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[#7f7f7f]"
-                  aria-hidden="true"
-                />
-              </span>
+              <ReferenceSelect
+                value={displayReferenceId}
+                autoLabel="Reference .mid (Auto)"
+                uploadedReferences={uploadedReferences}
+                builtinReferenceGroups={builtinReferenceGroups}
+                disabled
+                title={AI_COMPOSER_DISABLED_TOOLTIP}
+                ariaLabel="Reference .mid"
+                onChange={onSelectReferenceId}
+              />
             </div>
 
             <div className="min-w-[220px] flex-1">
@@ -557,41 +630,22 @@ export function ComposerDock({
               <PlusCircle className="h-3 w-3" aria-hidden="true" />
               Generate Part
             </button>
+            </form>
 
-            <span className="text-[10.5px] text-[#9a9aa6]">
+            <span className="text-[10.5px] text-[var(--mc-text-muted)]">
               AI prompt generation requires an OpenRouter API key.
             </span>
-          </form>
-
-          <div className="flex flex-wrap items-center gap-1 opacity-55">
-            {(ideas ?? QUICK_IDEAS).map((idea, index) => (
-              <button
-                key={`${idea.label}-${index}`}
-                type="button"
-                disabled
-                title={AI_COMPOSER_DISABLED_TOOLTIP}
-                onClick={() => {
-                  setInstrumentId(idea.instrument_id);
-                  setAddPrompt(idea.prompt);
-                }}
-                className={CHIP_CLASS}
-              >
-                {idea.label}
-              </button>
-            ))}
-            {onRefreshIdeas && (
-              <button
-                type="button"
-                aria-label="Refresh prompt ideas"
-                title={AI_COMPOSER_DISABLED_TOOLTIP}
-                disabled
-                onClick={onRefreshIdeas}
-                className="inline-flex h-[19px] items-center justify-center rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 text-[9px] text-[#bdbdbd] transition disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
-              </button>
-            )}
           </div>
+
+          <QuickIdeaStrip
+            ideas={ideas}
+            disabled
+            tooltip={AI_COMPOSER_DISABLED_TOOLTIP}
+            isSuggestingIdeas={false}
+            className="flex flex-wrap items-center gap-1 opacity-55"
+            onSelectIdea={handleSelectIdea}
+            onRefreshIdeas={onRefreshIdeas}
+          />
         </div>
       ) : (
         <>
@@ -599,27 +653,15 @@ export function ComposerDock({
             onSubmit={(event) => void handleGenerateSubmit(event)}
             className="flex flex-wrap items-end gap-2 px-2.5 pt-2"
           >
-            <div className="w-full min-w-0 sm:w-[11.25rem]">
-              <label htmlFor="dock-instrument" className={`mb-0.5 block ${LABEL_CLASS}`}>
-                Instrument
-              </label>
-              <span className="relative block">
-                <select
-                  id="dock-instrument"
-                  value={instrumentId}
-                  disabled={isAddBusy}
-                  onChange={(event) => setInstrumentId(event.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  <option value="auto">Auto (from prompt)</option>
-                  <InstrumentOptions instruments={instruments} />
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[var(--mc-text-placeholder)]"
-                  aria-hidden="true"
-                />
-              </span>
-            </div>
+            <InstrumentSelect
+              value={instrumentId}
+              instruments={instruments}
+              autoLabel="Auto (from prompt)"
+              disabled={isAddBusy}
+              containerClassName="w-full min-w-0 sm:w-[11.25rem]"
+              labelClassName={`mb-0.5 block ${LABEL_CLASS}`}
+              onChange={setInstrumentId}
+            />
 
             <div className="w-full min-w-0 sm:w-[13.125rem]">
               <div className="mb-0.5 flex items-center justify-between gap-1">
@@ -649,40 +691,14 @@ export function ComposerDock({
                   className="hidden"
                 />
               </div>
-              <span className="relative block">
-                <select
-                  id="dock-reference"
-                  value={displayReferenceId}
-                  disabled={isAddBusy}
-                  onChange={(event) => onSelectReferenceId(event.target.value)}
-                  className={SELECT_CLASS}
-                >
-                  <option value="auto">Auto (genre + role match)</option>
-                  <option value="none">None (prompt only)</option>
-                  {uploadedReferences.length > 0 && (
-                    <optgroup label="Uploaded">
-                      {uploadedReferences.map((clip) => (
-                        <option key={clip.id} value={clip.id}>
-                          {clip.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {builtinReferenceGroups.map((group) => (
-                    <optgroup key={group.key} label={group.label}>
-                      {group.clips.map((clip) => (
-                        <option key={clip.id} value={clip.id}>
-                          {clip.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[var(--mc-text-placeholder)]"
-                  aria-hidden="true"
-                />
-              </span>
+              <ReferenceSelect
+                value={displayReferenceId}
+                autoLabel="Auto (genre + role match)"
+                uploadedReferences={uploadedReferences}
+                builtinReferenceGroups={builtinReferenceGroups}
+                disabled={isAddBusy}
+                onChange={onSelectReferenceId}
+              />
             </div>
 
             <div className="w-full min-w-0 sm:min-w-[15rem] sm:flex-1">
@@ -724,37 +740,14 @@ export function ComposerDock({
             )}
           </form>
 
-          <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1.5">
-            {(ideas ?? QUICK_IDEAS).map((idea, index) => (
-              <button
-                key={`${idea.label}-${index}`}
-                type="button"
-                disabled={isAddBusy}
-                onClick={() => {
-                  setInstrumentId(idea.instrument_id);
-                  setAddPrompt(idea.prompt);
-                }}
-                className={CHIP_CLASS}
-              >
-                {idea.label}
-              </button>
-            ))}
-            {onRefreshIdeas && (
-              <button
-                type="button"
-                aria-label="Refresh prompt ideas"
-                title="Refresh prompt ideas"
-                disabled={isAddBusy || isSuggestingIdeas}
-                onClick={onRefreshIdeas}
-                className="mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] text-[0.5625rem] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <RefreshCw
-                  className={`h-2.5 w-2.5 ${isSuggestingIdeas ? "animate-spin" : ""}`}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-          </div>
+          <QuickIdeaStrip
+            ideas={ideas}
+            disabled={isAddBusy}
+            isSuggestingIdeas={isSuggestingIdeas}
+            className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1.5"
+            onSelectIdea={handleSelectIdea}
+            onRefreshIdeas={onRefreshIdeas}
+          />
 
           {onComposeInstant && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--mc-seam)] px-2.5 py-1.5">
@@ -762,19 +755,11 @@ export function ComposerDock({
                 <Zap className="h-2.5 w-2.5 text-[var(--mc-green)]" aria-hidden="true" />
                 Instant
               </span>
-              {INSTANT_ROLES.map(({ role, label }) => (
-                <button
-                  key={role}
-                  type="button"
-                  disabled={isAddBusy}
-                  onClick={() =>
-                    void onComposeInstant(role, instrumentId === "auto" ? null : instrumentId)
-                  }
-                  className={CHIP_CLASS}
-                >
-                  {label}
-                </button>
-              ))}
+              <InstantRoleButtons
+                variant="chip"
+                disabled={isAddBusy}
+                onSelectRole={handleSelectInstantRole}
+              />
             </div>
           )}
         </>
