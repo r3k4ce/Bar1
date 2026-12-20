@@ -1063,6 +1063,24 @@ export function PianoRoll({
         return;
       }
 
+      if (selectedIndices.size > 0) {
+        for (const [id, direction] of [
+          ["shortenDuration", -1],
+          ["lengthenDuration", 1],
+        ] as const) {
+          if (matchesShortcutBinding(event, id, shortcutPreferences)) {
+            const binding = getEffectiveBinding(id, shortcutPreferences);
+            const hasMod = hasRequiredModifier(binding);
+            if (!hasMod && (interactiveTarget || musicalTypingEnabled || isFocusInsideGrid())) {
+              return;
+            }
+            event.preventDefault();
+            handleResizeSelectedDuration(direction, false);
+            return;
+          }
+        }
+      }
+
       if (interactiveTarget || selectedIndices.size === 0) {
         return;
       }
@@ -1075,12 +1093,6 @@ export function PianoRoll({
         } else {
           handleNudgeSelected(direction, event.altKey);
         }
-        return;
-      }
-
-      if ((event.key === "[" || event.key === "]") && !isFocusInsideGrid()) {
-        event.preventDefault();
-        handleResizeSelectedDuration(event.key === "]" ? 1 : -1, event.altKey);
         return;
       }
 
@@ -2011,7 +2023,7 @@ export function PianoRoll({
             aria-label="Split selected notes"
             title="Split selected notes at playhead or midpoint (S)"
             onClick={handleSplitSelected}
-            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
           >
             <Scissors className="h-3 w-3" aria-hidden="true" />
             Split
@@ -2023,7 +2035,7 @@ export function PianoRoll({
             aria-label="Join selected notes"
             title="Join contiguous or overlapping same-pitch notes (J)"
             onClick={handleJoinSelected}
-            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
           >
             <Link2 className="h-3 w-3" aria-hidden="true" />
             Join
@@ -2038,7 +2050,7 @@ export function PianoRoll({
             className={`${TOOL_BUTTON_BASE} ${
               velocityLaneOpen
                 ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+                : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
             <SlidersVertical className="h-3 w-3" aria-hidden="true" />
@@ -2147,7 +2159,7 @@ export function PianoRoll({
                   ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
                   : isRecordArmed
                     ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
-                    : "border-[#2e2e34] bg-[#232327] text-[#b4b4bd] hover:border-rose-500/50 hover:text-rose-200"
+                    : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[#b4b4bd] hover:border-rose-500/50 hover:text-rose-200"
               }`}
             >
               <Circle
@@ -2169,12 +2181,16 @@ export function PianoRoll({
               type="button"
               aria-pressed={musicalTypingEnabled}
               aria-label="Toggle musical typing"
-              title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+              title={
+                isCharacterShortcutActive("toggleMusicalTyping", shortcutPreferences)
+                  ? `Toggle QWERTY musical typing (${formatShortcutBinding(getEffectiveBinding("toggleMusicalTyping", shortcutPreferences))}) — Z/X shifts octave`
+                  : "Toggle QWERTY musical typing — Z/X shifts octave"
+              }
               onClick={onToggleMusicalTyping}
               className={`${TOOL_BUTTON_BASE} ${
                 musicalTypingEnabled
                   ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                  : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+                  : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
               }`}
             >
               <Keyboard className="h-3 w-3" aria-hidden="true" />
@@ -2186,7 +2202,7 @@ export function PianoRoll({
             <div
               role="group"
               aria-label="Selected note actions"
-              className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
+              className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
             >
               <button
                 type="button"
@@ -2234,7 +2250,11 @@ export function PianoRoll({
                 type="button"
                 disabled={isBusy}
                 aria-label="Shorten selected notes"
-                title="Shorten duration ([)"
+                title={
+                  isCharacterShortcutActive("shortenDuration", shortcutPreferences)
+                    ? `Shorten duration (${formatShortcutBinding(getEffectiveBinding("shortenDuration", shortcutPreferences))})`
+                    : "Shorten duration"
+                }
                 onClick={() => handleResizeSelectedDuration(-1)}
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
@@ -2244,7 +2264,11 @@ export function PianoRoll({
                 type="button"
                 disabled={isBusy}
                 aria-label="Lengthen selected notes"
-                title="Lengthen duration (])"
+                title={
+                  isCharacterShortcutActive("lengthenDuration", shortcutPreferences)
+                    ? `Lengthen duration (${formatShortcutBinding(getEffectiveBinding("lengthenDuration", shortcutPreferences))})`
+                    : "Lengthen duration"
+                }
                 onClick={() => handleResizeSelectedDuration(1)}
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
@@ -2271,7 +2295,7 @@ export function PianoRoll({
             aria-label={`Redo ${track.name}`}
             title="Redo last edit (Ctrl/Cmd+Shift+Z / Ctrl+Y)"
             onClick={() => onRedo?.()}
-            className={`${TOOL_BUTTON_BASE} border-[#2e2e34] bg-[#232327] text-[#d4d4d8] hover:border-[#4b4b54] hover:text-white`}
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
           >
             <Redo2 className="h-3 w-3" aria-hidden="true" />
             Redo
@@ -2760,7 +2784,7 @@ export function PianoRoll({
           >
             <div className="flex min-w-[640px]" style={{ height: `${velocityLaneHeight}px` }}>
               {/* 48px Left Gutter aligned with Piano Keyboard */}
-              <div className="mc-mono flex w-[48px] shrink-0 flex-col justify-between border-r border-[#2c2c32] bg-[#16161a] px-1.5 py-1 text-right text-[8px] leading-none text-[#6e6e78]">
+              <div className="mc-mono flex w-[48px] shrink-0 flex-col justify-between border-r border-[#2c2c32] bg-[#16161a] px-1.5 py-1 text-right text-[8px] leading-none text-[var(--mc-text-muted)]">
                 <span>127</span>
                 <span>64</span>
                 <span>1</span>
