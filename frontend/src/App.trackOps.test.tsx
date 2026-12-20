@@ -356,7 +356,7 @@ describe("App track regenerate and extend", () => {
       .mockResolvedValueOnce(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Track/i });
+    await screen.findByText("AI — ADD TRACK");
 
     const fileInput = screen.getByLabelText("Upload reference MIDI file");
     const file = new File([new Uint8Array([77, 84, 104, 100])], "my-groove.mid", {

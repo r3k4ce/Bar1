@@ -372,7 +372,11 @@ describe("App studio UI", () => {
     expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
-    const previewCardBtn = await screen.findByRole("button", { name: "Preview Midnight Sway" });
+    const previewCardBtn = await screen.findByRole(
+      "button",
+      { name: "Preview Midnight Sway" },
+      { timeout: 5000 },
+    );
     fireEvent.click(previewCardBtn);
     const stopCardBtn = await screen.findByRole("button", {
       name: "Stop previewing Midnight Sway",
@@ -386,11 +390,11 @@ describe("App studio UI", () => {
 
     // 6. PianoRoll bar ruler click-to-seek when stopped and while playing
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 2, play from this bar" }));
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledWith(4));
     await waitFor(() => expect(document.title).toMatch(/^▶ /));
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 3, play from this bar" }));
     expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
 
     // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect
@@ -487,11 +491,11 @@ describe("App studio UI", () => {
     expect(screen.queryByRole("heading", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
-    expect(screen.getByRole("button", { name: "Musical Typing" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
-    expect(screen.getByRole("button", { name: "Musical Typing" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
       "title",
       "Toggle QWERTY musical typing — Z/X shifts octave",
     );
@@ -531,7 +535,7 @@ describe("App studio UI", () => {
     fireEvent.keyDown(document, { key: "d" });
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "false");
     fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
-    expect(screen.getByRole("button", { name: "Musical Typing" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
       "aria-pressed",
       "false",
     );
@@ -539,7 +543,7 @@ describe("App studio UI", () => {
     fireEvent.keyDown(document, { key: "d", altKey: true });
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
 
-    const typingButton = screen.getByRole("button", { name: "Musical Typing" });
+    const typingButton = screen.getByRole("button", { name: "Keys, musical typing" });
     expect(typingButton).toHaveAttribute(
       "title",
       "Toggle QWERTY musical typing (Alt + K) — Z/X shifts octave",

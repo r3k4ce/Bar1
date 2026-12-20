@@ -11,6 +11,7 @@ import type {
   LoopBars,
   TrackData,
 } from "../types/music";
+import { ButtonLabel } from "./ButtonLabel";
 import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
@@ -22,6 +23,7 @@ import {
 } from "./rackLayout";
 import { StudioSelect } from "./StudioSelect";
 import { VolumeKnob } from "./VolumeKnob";
+import { useFocusReturn } from "./useFocusReturn";
 
 export interface ChannelRowProps {
   track: TrackData;
@@ -99,6 +101,20 @@ export const ChannelRow = memo(function ChannelRow({
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const cancelRenameRef = useRef(false);
+  const renameOriginRef = useRef<"select" | "rename">("select");
+  const selectButtonRef = useRef<HTMLButtonElement | null>(null);
+  const renameButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const {
+    requestFocusReturn: requestRenameFocusReturn,
+    suppressFocusReturn: suppressRenameFocusReturn,
+  } = useFocusReturn({
+    active: isRenaming,
+    target: () =>
+      renameOriginRef.current === "rename"
+        ? (renameButtonRef.current ?? selectButtonRef.current)
+        : selectButtonRef.current,
+  });
 
   const handleToggleBarLock = useCallback(
     (barIndex: number) => {
@@ -122,11 +138,12 @@ export const ChannelRow = memo(function ChannelRow({
   const busyLabel = getTrackBusyLabel(busyMode, track.name);
   useAnnounceOnChange(isBusy, busyLabel);
 
-  const startRename = () => {
+  const startRename = (origin: "select" | "rename") => {
     if (!onRename || isBusy) {
       return;
     }
     cancelRenameRef.current = false;
+    renameOriginRef.current = origin;
     setNameDraft(track.name);
     setIsRenaming(true);
   };
@@ -237,16 +254,23 @@ export const ChannelRow = memo(function ChannelRow({
               onClick={(event) => event.stopPropagation()}
               onChange={(event) => setNameDraft(event.target.value)}
               onFocus={(event) => event.currentTarget.select()}
-              onBlur={commitRename}
+              onBlur={(event) => {
+                if (event.relatedTarget) {
+                  suppressRenameFocusReturn();
+                }
+                commitRename();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
                   event.stopPropagation();
+                  requestRenameFocusReturn();
                   commitRename();
                 } else if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
                   cancelRenameRef.current = true;
+                  requestRenameFocusReturn();
                   setIsRenaming(false);
                 }
               }}
@@ -255,6 +279,7 @@ export const ChannelRow = memo(function ChannelRow({
           ) : (
             <div className="flex min-w-0 items-center gap-1">
               <button
+                ref={selectButtonRef}
                 type="button"
                 aria-pressed={isSelected}
                 aria-label={`Select ${track.name}`}
@@ -267,7 +292,7 @@ export const ChannelRow = memo(function ChannelRow({
                     return;
                   }
                   event.stopPropagation();
-                  startRename();
+                  startRename("select");
                 }}
                 title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
                 className="min-w-0 flex-1 truncate rounded-[var(--mc-radius-compact)] text-left font-semibold text-[var(--mc-text-primary)] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
@@ -276,12 +301,13 @@ export const ChannelRow = memo(function ChannelRow({
               </button>
               {onRename && (
                 <IconButton
+                  ref={renameButtonRef}
                   disabled={isBusy}
                   aria-label={`Rename ${track.name}`}
                   title={`Rename ${track.name}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    startRename();
+                    startRename("rename");
                   }}
                   className="text-[var(--mc-text-muted)] opacity-0 transition hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100"
                 >
@@ -342,7 +368,6 @@ export const ChannelRow = memo(function ChannelRow({
         {onEditNotes && !isBusy && (
           <button
             type="button"
-            aria-label={`Open Piano Roll for ${track.name}`}
             title={`Open Piano Roll for ${track.name}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -350,7 +375,7 @@ export const ChannelRow = memo(function ChannelRow({
             }}
             className="pointer-events-none absolute right-2 top-1/2 z-10 inline-flex min-h-6 -translate-y-1/2 items-center rounded-full border border-[#4a4e5a] bg-[#1a1c22]/95 px-2.5 py-1 text-[10px] font-medium leading-none text-[#f0f0f0] opacity-0 shadow-md transition hover:border-[var(--mc-orange)]/70 hover:text-[var(--mc-orange)] group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
           >
-            Edit Notes
+            <ButtonLabel visible="Edit Notes" srSuffix={`open Piano Roll for ${track.name}`} />
           </button>
         )}
         {isBusy && (

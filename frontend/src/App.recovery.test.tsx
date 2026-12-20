@@ -149,7 +149,9 @@ describe("App recovery controls and pending states", () => {
 
     generate(GENERATED_TRACK);
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Track/i });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeEnabled(),
+    );
 
     // Manual refresh failure surfaces toast feedback
     fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));

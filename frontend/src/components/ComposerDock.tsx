@@ -9,7 +9,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
@@ -20,8 +20,10 @@ import type {
   SymbolicRole,
   TrackData,
 } from "../types/music";
+import { ButtonLabel } from "./ButtonLabel";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { StudioSelect } from "./StudioSelect";
+import { useFocusReturn } from "./useFocusReturn";
 
 const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
   "builtin-lofi": "builtin-lofi-chords",
@@ -322,10 +324,17 @@ export function ComposerDock({
   const [addPrompt, setAddPrompt] = useState("");
   const [refineDrafts, setRefineDrafts] = useState<Record<string, string>>({});
   const [aiSetupOpen, setAiSetupOpen] = useState(false);
+  const aiSetupRegionId = useId();
+  const aiSetupToggleRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
   const isAddBusy = isGenerating || isComposingInstant;
   const aiDisabled = !apiKeyConfigured;
+
+  const { requestFocusReturn: requestAiSetupFocusReturn } = useFocusReturn({
+    active: aiDisabled && aiSetupOpen,
+    target: aiSetupToggleRef,
+  });
 
   useEffect(() => {
     selectedTrackIdRef.current = selectedTrack?.id ?? null;
@@ -497,20 +506,25 @@ export function ComposerDock({
               </button>
               <button
                 type="button"
-                aria-label="Deselect track"
                 title="Deselect track (Esc)"
                 onClick={onClearSelection}
                 className="mc-hit-target ml-auto inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] px-2 py-0.5 text-[0.5625rem] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)]"
               >
-                <span className="mc-mono text-[0.53125rem] text-[var(--mc-text-muted)]">Esc</span>
+                <ButtonLabel
+                  visible="Esc"
+                  visibleClassName="mc-mono text-[0.53125rem] text-[var(--mc-text-muted)]"
+                  srSuffix="deselect track"
+                />
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
             </>
           )}
           {aiDisabled && (
             <button
+              ref={aiSetupToggleRef}
               type="button"
               aria-expanded={aiSetupOpen}
+              aria-controls={aiSetupRegionId}
               onClick={() => setAiSetupOpen((prev) => !prev)}
               className={`${selectedTrack ? "" : "ml-auto "}inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-strong)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-[9.5px] font-medium text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]`}
             >
@@ -526,6 +540,7 @@ export function ComposerDock({
 
       {aiDisabled && aiSetupOpen && (
         <div
+          id={aiSetupRegionId}
           role="region"
           aria-label="AI setup instructions"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[#262119] px-2.5 py-1.5 text-[10px] leading-snug text-amber-100"
@@ -539,7 +554,10 @@ export function ComposerDock({
           <button
             type="button"
             aria-label="Close AI setup instructions"
-            onClick={() => setAiSetupOpen(false)}
+            onClick={() => {
+              requestAiSetupFocusReturn();
+              setAiSetupOpen(false);
+            }}
             className="rounded-[var(--mc-radius-compact)] p-0.5 text-amber-200/80 hover:bg-amber-500/20 hover:text-amber-100"
           >
             <X className="h-3 w-3" aria-hidden="true" />

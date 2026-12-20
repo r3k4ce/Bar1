@@ -326,7 +326,6 @@ export function VolumeKnob({
         aria-valuenow={percent}
         aria-valuetext={`${percent}%`}
         aria-haspopup="dialog"
-        aria-expanded={isOpen}
         aria-controls={isOpen ? popoverId : undefined}
         title={`${label}: ${percent}% (double-click to reset)`}
         onPointerDown={onPointerDown}
