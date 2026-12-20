@@ -433,7 +433,7 @@ describe("App workflow", () => {
     generate(SECOND_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
     expect(suggestIdeasSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
 
