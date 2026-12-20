@@ -2634,7 +2634,9 @@ def test_async_endpoints_offload_reference_io_and_batch_loads_catalog_once(
     async def _run() -> None:
         loop_thread_id = threading.get_ident()
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost:8000"
+        ) as client:
             # 1. upload_reference runs off the event loop; /api/health stays unblocked.
             upload_task = asyncio.create_task(
                 client.post(
