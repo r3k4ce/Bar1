@@ -579,7 +579,7 @@ describe("Toolbar", () => {
       onShiftTypingOctave,
     });
 
-    const keysBtn = screen.getByRole("button", { name: "Musical Typing" });
+    const keysBtn = screen.getByRole("button", { name: "Keys, musical typing" });
     expect(keysBtn).toHaveAttribute("aria-pressed", "false");
     expect(keysBtn).toHaveClass("mc-hit-target", "min-h-6");
     expect(keysBtn).not.toHaveClass("h-[22px]");

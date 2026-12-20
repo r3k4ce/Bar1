@@ -409,7 +409,7 @@ describe("PianoRoll", () => {
     expect(screen.getByText("Am9")).toBeInTheDocument();
     expect(screen.getByText("Fmaj7")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2 Fmaj7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 2 Fmaj7, play from this bar" }));
     expect(onSeekToBeat).toHaveBeenCalledWith(4);
 
     // Only track2's unmuted note should render as ghost note; active notes remain 1
@@ -595,7 +595,7 @@ describe("PianoRoll", () => {
     expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "false");
     expect(screen.queryByTestId("velocity-lane-canvas")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Velocity lane" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vel, velocity lane" }));
     expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "true");
     expect(screen.getByTestId("velocity-lane-canvas")).toBeInTheDocument();
   });
@@ -1602,7 +1602,7 @@ describe("PianoRoll", () => {
     fireEvent.keyDown(notes[0]!, { key: "Enter" });
 
     // Default tooltips show active bindings
-    expect(screen.getByRole("button", { name: "Toggle musical typing" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Keys, toggle musical typing" })).toHaveAttribute(
       "title",
       "Toggle QWERTY musical typing (Shift + K) — Z/X shifts octave",
     );
@@ -1655,7 +1655,7 @@ describe("PianoRoll", () => {
     fireEvent.keyDown(window, { key: "]" });
     fireEvent.keyDown(window, { key: "[" });
     expect(onCommitNotes).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Toggle musical typing" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Keys, toggle musical typing" })).toHaveAttribute(
       "title",
       "Toggle QWERTY musical typing — Z/X shifts octave",
     );

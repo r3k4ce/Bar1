@@ -45,6 +45,7 @@ import type {
 } from "../types/music";
 import { ActionMenu, type ActionMenuItem } from "./ActionMenu";
 import { Bar1LogoMark } from "./Bar1LogoMark";
+import { ButtonLabel } from "./ButtonLabel";
 import { DragNumber } from "./DragNumber";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
@@ -404,7 +405,6 @@ export function Toolbar({
               type="button"
               disabled={!hasTracks}
               aria-pressed={isRecordArmed}
-              aria-label={isRecording ? "Recording armed (active)" : isRecordArmed ? "Disarm record" : "Arm record"}
               title={
                 !hasTracks
                   ? "Add a track to record live notes"
@@ -431,7 +431,16 @@ export function Toolbar({
                 }`}
                 aria-hidden="true"
               />
-              Rec
+              <ButtonLabel
+                visible="Rec"
+                srSuffix={
+                  isRecording
+                    ? "recording armed (active)"
+                    : isRecordArmed
+                      ? "disarm record"
+                      : "arm record"
+                }
+              />
             </button>
           )}
 
@@ -864,7 +873,6 @@ export function Toolbar({
                   <button
                     type="button"
                     aria-pressed={musicalTypingEnabled}
-                    aria-label="Musical Typing"
                     title={
                       isCharacterShortcutActive("toggleMusicalTyping", shortcutPreferences)
                         ? `Toggle QWERTY musical typing (${formatShortcutBinding(getEffectiveBinding("toggleMusicalTyping", shortcutPreferences))}) — Z/X shifts octave`
@@ -878,7 +886,7 @@ export function Toolbar({
                     }`}
                   >
                     <Keyboard className="h-3 w-3" aria-hidden="true" />
-                    Keys
+                    <ButtonLabel visible="Keys" srSuffix="musical typing" />
                   </button>
                   {musicalTypingEnabled && onShiftTypingOctave && (
                     <div

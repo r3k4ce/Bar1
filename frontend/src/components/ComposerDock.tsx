@@ -19,6 +19,7 @@ import type {
   SymbolicRole,
   TrackData,
 } from "../types/music";
+import { ButtonLabel } from "./ButtonLabel";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -435,12 +436,15 @@ export function ComposerDock({
               </button>
               <button
                 type="button"
-                aria-label="Deselect track"
                 title="Deselect track (Esc)"
                 onClick={onClearSelection}
                 className="mc-hit-target ml-auto inline-flex min-h-6 items-center gap-1 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#26262b] px-2 py-0.5 text-[0.5625rem] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-white focus-visible:border-[var(--mc-control-border-focus)]"
               >
-                <span className="mc-mono text-[0.53125rem] text-[var(--mc-text-muted)]">Esc</span>
+                <ButtonLabel
+                  visible="Esc"
+                  visibleClassName="mc-mono text-[0.53125rem] text-[var(--mc-text-muted)]"
+                  srSuffix="deselect track"
+                />
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
             </>
