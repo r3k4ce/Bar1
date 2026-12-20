@@ -500,4 +500,198 @@ describe("PianoRoll", () => {
     unmount();
     expect(() => playheadStore.setBeat(24)).not.toThrow();
   });
+
+  it("supports horizontal zoom presets, vertical row-height zoom, and Ctrl+wheel zoom on 8-bar tracks", () => {
+    const track = makeTrack({
+      bars: 8,
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.25, velocity: 90 }],
+    });
+    render(<PianoRoll {...makeProps({ track })} />);
+
+    const inner = screen.getByTestId("piano-roll-inner-container");
+    const scrollContainer = screen.getByTestId("piano-roll-scroll-container");
+    const grid = screen.getByTestId("piano-roll-grid");
+
+    expect(inner).toHaveAttribute("data-horizontal-zoom", "fit");
+    expect(inner).toHaveAttribute("data-row-height", "16");
+
+    // Click 2x zoom: 8-bar (32 beats) * 48px * 2 = 3072px grid + 48px keyboard = 3120px
+    // A 1/16th note is 0.25/32 = 0.78125% of 3072px = 24px (> 6px resize handle)
+    fireEvent.click(screen.getByRole("button", { name: "Horizontal zoom 2x" }));
+    expect(inner).toHaveAttribute("data-horizontal-zoom", "2x");
+    expect(inner.style.width).toBe("3120px");
+    const gridWidthAt2x = Number.parseInt(inner.style.width, 10) - 48;
+    const sixteenthWidthPx = (0.25 / 32) * gridWidthAt2x;
+    expect(sixteenthWidthPx).toBeGreaterThan(12);
+
+    // Click 4x zoom
+    fireEvent.click(screen.getByRole("button", { name: "Horizontal zoom 4x" }));
+    expect(inner).toHaveAttribute("data-horizontal-zoom", "4x");
+    expect(inner.style.width).toBe("6192px");
+
+    // Ctrl+wheel zooms out from 4x -> 2x and prevents default
+    mockGridRect(grid);
+    vi.spyOn(scrollContainer, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 848,
+      height: 400,
+      right: 848,
+      bottom: 400,
+      toJSON: () => ({}),
+    });
+    const wheelOut = new WheelEvent("wheel", {
+      deltaY: 100,
+      ctrlKey: true,
+      clientX: 400,
+      cancelable: true,
+    });
+    fireEvent(scrollContainer, wheelOut);
+    expect(wheelOut.defaultPrevented).toBe(true);
+    expect(inner).toHaveAttribute("data-horizontal-zoom", "2x");
+
+    // Vertical row-height zoom updates row height and grid total height
+    const rowHeightSelect = screen.getByLabelText("Row height");
+    fireEvent.change(rowHeightSelect, { target: { value: "26" } });
+    expect(inner).toHaveAttribute("data-row-height", "26");
+    expect(grid.style.height).toBe(`${73 * 26}px`);
+  });
+
+  it("renders collapsible velocity lane, edits single stalk or sweeps across stalks with single undo commit, and syncs header readout", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 80 },
+        { midi: 67, pitch: "G4", start_beat: 4, duration_beats: 0.5, velocity: 70 },
+      ],
+    });
+
+    // Collapsed by default in split view (isExpanded = false)
+    render(<PianoRoll {...makeProps({ track, isExpanded: false, onCommitNotes })} />);
+    expect(screen.queryByTestId("piano-roll-velocity-lane")).not.toBeInTheDocument();
+
+    const velToggle = screen.getByRole("button", { name: "Velocity lane" });
+    expect(velToggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(velToggle);
+    expect(velToggle).toHaveAttribute("aria-pressed", "true");
+
+    const lane = screen.getByTestId("piano-roll-velocity-lane");
+    vi.spyOn(lane, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 100,
+      right: 800,
+      bottom: 100,
+      toJSON: () => ({}),
+    });
+
+    const stalks = screen.getAllByTestId("piano-roll-velocity-stalk");
+    expect(stalks).toHaveLength(3);
+
+    // Drag single stalk 0 vertically to top (y=0 -> vel 127)
+    fireEvent.pointerDown(stalks[0]!, { button: 0, clientX: 0, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    // Header velocity readout syncs live with the dragged stalk
+    expect(screen.getByLabelText("Selected note velocity")).toHaveValue("127");
+    fireEvent.pointerUp(window, { clientX: 0, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 127 }),
+      expect.objectContaining({ midi: 64, velocity: 80 }),
+      expect.objectContaining({ midi: 67, velocity: 70 }),
+    ]);
+
+    // Sweep across all 3 stalks (beat 0 at x=0, beat 2 at x=100, beat 4 at x=200) from vel ~1 (y=100) to vel 127 (y=0)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(lane, { button: 0, clientX: 0, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 200, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 200, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    const committed = onCommitNotes.mock.calls[0]![1] as TrackData["notes"];
+    expect(committed[0]!.velocity).toBe(1);
+    expect(committed[1]!.velocity).toBe(64);
+    expect(committed[2]!.velocity).toBe(127);
+  });
+
+  it("seeks to sub-beats 2, 3, and 4 on ruler click and copies/pastes notes with Ctrl+C and Ctrl+V", () => {
+    const onSeekToBeat = vi.fn();
+    const onCommitNotes = vi.fn();
+    const playheadStore = createPlayheadStore(0);
+    const track = makeTrack({
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 85 },
+        { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.75, velocity: 105 },
+      ],
+    });
+
+    const { rerender } = render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          playheadStore,
+          isPlaying: false,
+          onSeekToBeat,
+          onCommitNotes,
+        })}
+      />,
+    );
+
+    // Click sub-beats 2, 3, 4 in Bar 1 and Bar 3 Beat 3 (beat 10)
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 1 Beat 2" }));
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(1);
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 1 Beat 3" }));
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(2);
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 1 Beat 4" }));
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(3);
+
+    // Select both notes, copy with Ctrl+C, seek to Bar 3 Beat 3 (beat 10), paste with Ctrl+V
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3 Beat 3" }));
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(10);
+
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 0.5, velocity: 85 }),
+      expect.objectContaining({ midi: 64, start_beat: 0.5, duration_beats: 0.75, velocity: 105 }),
+      expect.objectContaining({ midi: 60, start_beat: 10, duration_beats: 0.5, velocity: 85 }),
+      expect.objectContaining({ midi: 64, start_beat: 10.5, duration_beats: 0.75, velocity: 105 }),
+    ]);
+
+    // While playing, Ctrl+V pastes at the live playhead beat
+    onCommitNotes.mockClear();
+    playheadStore.setBeat(6);
+    rerender(
+      <PianoRoll
+        {...makeProps({
+          track,
+          playheadStore,
+          isPlaying: true,
+          onSeekToBeat,
+          onCommitNotes,
+        })}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0 }),
+      expect.objectContaining({ midi: 64, start_beat: 0.5 }),
+      expect.objectContaining({ midi: 60, start_beat: 6, duration_beats: 0.5, velocity: 85 }),
+      expect.objectContaining({ midi: 64, start_beat: 6.5, duration_beats: 0.75, velocity: 105 }),
+    ]);
+  });
 });

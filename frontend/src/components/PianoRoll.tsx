@@ -7,22 +7,25 @@ import {
   Maximize2,
   Minimize2,
   Music,
+  SlidersHorizontal,
   Undo2,
   Wand2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   formatPlayheadTransform,
   usePlayheadTransform,
   type PlayheadStore,
 } from "../audio/playheadStore";
-import { barsToBeats } from "../audio/scheduler";
+import { barsToBeats, wrapBeat } from "../audio/scheduler";
 import { getLockedBarState } from "../music/barLocks";
 import { expandChordChart } from "../music/chords";
 import {
+  type ClipboardNote,
   addNoteAt,
   computePitchRange,
+  copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
   findNotesInMarquee,
@@ -30,7 +33,9 @@ import {
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
+  pasteClipboardNotes,
   resizeSelectedNotes,
+  setNotesVelocities,
   setSelectedNotesVelocity,
   transposeSelectedNotes,
 } from "../music/pianoRollOps";
@@ -42,6 +47,7 @@ import {
   deduplicateAndSortNotes,
   getGridStepBeats,
   quantizeNotes,
+  snapBeatToGrid,
 } from "../music/quantize";
 import { getScalePitchClasses, isBlackKey, rootToPitchClass } from "../music/scales";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
@@ -82,7 +88,24 @@ interface MarqueeRect {
   currentMidi: number;
 }
 
-const ROW_HEIGHT = 16;
+const KEYBOARD_WIDTH = 48;
+const MIN_GRID_CONTAINER_WIDTH = 640;
+const BASE_PX_PER_BEAT = 48;
+const VELOCITY_LANE_HEIGHT = 76;
+
+const HORIZONTAL_ZOOM_LEVELS = ["fit", "1x", "2x", "4x"] as const;
+type HorizontalZoomLevel = (typeof HORIZONTAL_ZOOM_LEVELS)[number];
+
+const HORIZONTAL_ZOOM_MULTIPLIER: Record<Exclude<HorizontalZoomLevel, "fit">, number> = {
+  "1x": 1,
+  "2x": 2,
+  "4x": 4,
+};
+
+const ROW_HEIGHT_OPTIONS = [16, 20, 26] as const;
+type RowHeightOption = (typeof ROW_HEIGHT_OPTIONS)[number];
+
+let sessionClipboard: ClipboardNote[] = [];
 
 function clientToGridCoords(
   clientX: number,
@@ -91,15 +114,28 @@ function clientToGridCoords(
   trackBeats: number,
   minMidi: number,
   maxMidi: number,
+  rowHeight: number,
 ): { beat: number; midi: number } {
   const rowCount = maxMidi - minMidi + 1;
   const width = rect.width > 0 ? rect.width : 1;
-  const height = rect.height > 0 ? rect.height : rowCount * ROW_HEIGHT;
+  const height = rect.height > 0 ? rect.height : rowCount * rowHeight;
   const relX = Math.max(0, Math.min(width, clientX - rect.left));
   const relY = Math.max(0, Math.min(height - 1, clientY - rect.top));
   const beat = (relX / width) * trackBeats;
   const rowIndex = Math.max(0, Math.min(rowCount - 1, Math.floor((relY / height) * rowCount)));
   return { beat, midi: maxMidi - rowIndex };
+}
+
+function clientToVelocity(clientY: number, rect: DOMRect): number {
+  const height = rect.height > 0 ? rect.height : VELOCITY_LANE_HEIGHT;
+  const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / height));
+  return Math.max(1, Math.min(127, Math.round(1 + ratio * 126)));
+}
+
+function clientToLaneBeat(clientX: number, rect: DOMRect, trackBeats: number): number {
+  const width = rect.width > 0 ? rect.width : 1;
+  const relX = Math.max(0, Math.min(width, clientX - rect.left));
+  return (relX / width) * trackBeats;
 }
 
 function remapSelectionToFinalized(
@@ -159,6 +195,9 @@ export function PianoRoll({
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [scaleHighlight, setScaleHighlight] = useState(true);
   const [showGhostNotes, setShowGhostNotes] = useState(true);
+  const [horizontalZoom, setHorizontalZoom] = useState<HorizontalZoomLevel>("fit");
+  const [rowHeight, setRowHeight] = useState<RowHeightOption>(16);
+  const [velocityLaneOverride, setVelocityLaneOverride] = useState<boolean | null>(null);
   const [selectionState, setSelectionState] = useState<{
     trackId: string;
     indices: Set<number>;
@@ -172,9 +211,20 @@ export function PianoRoll({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const velocityLaneRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const velocityPlayheadRef = useRef<HTMLDivElement | null>(null);
   const velDraggingRef = useRef(false);
   const velLatestNotesRef = useRef<NoteEvent[] | null>(null);
+  const lastSeekBeatRef = useRef<number | null>(null);
+  const zoomAnchorRef = useRef<{ beat: number; viewportX: number } | null>(null);
+  const rowHeightRef = useRef<number>(rowHeight);
+
+  const showVelocityLane = velocityLaneOverride ?? isExpanded;
+
+  useLayoutEffect(() => {
+    rowHeightRef.current = rowHeight;
+  }, [rowHeight]);
 
   const selectedIndices = useMemo(
     () => (selectionState.trackId === track.id ? selectionState.indices : new Set<number>()),
@@ -223,9 +273,94 @@ export function PianoRoll({
       return;
     }
     const centerRow = pitchRange.maxMidi - pitchRange.initialCenterMidi;
-    const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
+    const targetTop = Math.max(0, centerRow * rowHeightRef.current - container.clientHeight / 2);
     container.scrollTop = targetTop;
   }, [track.id, pitchRange.initialCenterMidi, pitchRange.maxMidi]);
+
+  const zoomedGridWidthPx =
+    horizontalZoom === "fit"
+      ? null
+      : Math.round(trackBeats * BASE_PX_PER_BEAT * HORIZONTAL_ZOOM_MULTIPLIER[horizontalZoom]);
+
+  const innerContainerStyle = useMemo(
+    () =>
+      zoomedGridWidthPx === null
+        ? { minWidth: `${MIN_GRID_CONTAINER_WIDTH}px`, width: "100%" }
+        : {
+            minWidth: "100%",
+            width: `${Math.max(MIN_GRID_CONTAINER_WIDTH, KEYBOARD_WIDTH + zoomedGridWidthPx)}px`,
+          },
+    [zoomedGridWidthPx],
+  );
+
+  // Ctrl/Cmd + wheel horizontal zoom anchored on pointer beat.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+      event.preventDefault();
+      const direction = event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0;
+      if (direction === 0) {
+        return;
+      }
+      const containerRect = container.getBoundingClientRect();
+      const gridRect = gridRef.current?.getBoundingClientRect();
+      if (gridRect && gridRect.width > 0) {
+        const pointerBeat = Math.max(
+          0,
+          Math.min(trackBeats, ((event.clientX - gridRect.left) / gridRect.width) * trackBeats),
+        );
+        zoomAnchorRef.current = {
+          beat: pointerBeat,
+          viewportX: event.clientX - containerRect.left,
+        };
+      }
+      setHorizontalZoom((prev) => {
+        const currentIdx = HORIZONTAL_ZOOM_LEVELS.indexOf(prev);
+        const nextIdx = Math.max(
+          0,
+          Math.min(HORIZONTAL_ZOOM_LEVELS.length - 1, currentIdx + direction),
+        );
+        return HORIZONTAL_ZOOM_LEVELS[nextIdx] ?? prev;
+      });
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, [trackBeats]);
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    zoomAnchorRef.current = null;
+    if (!anchor) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    const gridEl = gridRef.current;
+    if (!container || !gridEl) {
+      return;
+    }
+    const nextGridWidth =
+      gridEl.clientWidth ||
+      gridEl.getBoundingClientRect().width ||
+      zoomedGridWidthPx ||
+      MIN_GRID_CONTAINER_WIDTH - KEYBOARD_WIDTH;
+    const targetBeatPx = (anchor.beat / trackBeats) * nextGridWidth;
+    container.scrollLeft = Math.max(0, KEYBOARD_WIDTH + targetBeatPx - anchor.viewportX);
+  }, [horizontalZoom, trackBeats, zoomedGridWidthPx]);
+
+  const handleSeek = useCallback(
+    (beat: number) => {
+      lastSeekBeatRef.current = beat;
+      onSeekToBeat?.(beat);
+    },
+    [onSeekToBeat],
+  );
 
   const commitNotes = useCallback(
     (candidate: NoteEvent[], nextSelection?: Set<number>) => {
@@ -282,6 +417,51 @@ export function PianoRoll({
     trackBeats,
   ]);
 
+  const handleCopySelected = useCallback(() => {
+    if (isBusy || selectedIndices.size === 0) {
+      return;
+    }
+    const copied = copySelectedNotes(activeNotes, selectedIndices);
+    if (copied.length > 0) {
+      sessionClipboard = copied;
+    }
+  }, [activeNotes, isBusy, selectedIndices]);
+
+  const handlePasteClipboard = useCallback(() => {
+    if (isBusy || sessionClipboard.length === 0) {
+      return;
+    }
+    let targetBeat: number;
+    if (isPlaying) {
+      const rawBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
+      const wrapped = wrapBeat(rawBeat, trackBeats);
+      targetBeat = snapEnabled ? snapBeatToGrid(wrapped, stepBeats, trackBeats) : wrapped;
+    } else if (lastSeekBeatRef.current !== null) {
+      targetBeat = lastSeekBeatRef.current;
+    } else if (playheadStore && playheadStore.getBeat() > 0) {
+      targetBeat = wrapBeat(playheadStore.getBeat(), trackBeats);
+    } else {
+      targetBeat = currentBeat;
+    }
+    const result = pasteClipboardNotes(activeNotes, sessionClipboard, targetBeat, trackBeats);
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      setSelectedIndices(result.pastedIndices);
+    }
+  }, [
+    activeNotes,
+    currentBeat,
+    isBusy,
+    isPlaying,
+    onCommitNotes,
+    playheadStore,
+    setSelectedIndices,
+    snapEnabled,
+    stepBeats,
+    track.id,
+    trackBeats,
+  ]);
+
   // Global keyboard shortcuts while Piano Roll is open (never intercept Space).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -295,6 +475,22 @@ export function PianoRoll({
       if (mod && keyLower === "a") {
         event.preventDefault();
         setSelectedIndices(new Set(activeNotes.map((_, idx) => idx)));
+        return;
+      }
+
+      if (mod && !event.shiftKey && keyLower === "c") {
+        if (selectedIndices.size > 0) {
+          event.preventDefault();
+          handleCopySelected();
+        }
+        return;
+      }
+
+      if (mod && !event.shiftKey && keyLower === "v") {
+        if (sessionClipboard.length > 0) {
+          event.preventDefault();
+          handlePasteClipboard();
+        }
         return;
       }
 
@@ -377,8 +573,10 @@ export function PianoRoll({
   }, [
     activeNotes,
     canUndo,
+    handleCopySelected,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handlePasteClipboard,
     handleQuantize,
     isBusy,
     isDialogOpen,
@@ -441,6 +639,7 @@ export function PianoRoll({
       trackBeats,
       pitchRange.minMidi,
       pitchRange.maxMidi,
+      rowHeight,
     );
     const snapshot = activeNotes.map((n) => ({ ...n }));
     const anchorOrig = snapshot[noteIndex]!;
@@ -456,6 +655,7 @@ export function PianoRoll({
         trackBeats,
         pitchRange.minMidi,
         pitchRange.maxMidi,
+        rowHeight,
       );
       const rawTargetBeat = anchorOrig.start_beat + (moveCoords.beat - startCoords.beat);
       const rawDeltaMidi = moveCoords.midi - startCoords.midi;
@@ -526,6 +726,7 @@ export function PianoRoll({
         trackBeats,
         pitchRange.minMidi,
         pitchRange.maxMidi,
+        rowHeight,
       );
       const nextNotes = resizeSelectedNotes(
         snapshot,
@@ -595,6 +796,7 @@ export function PianoRoll({
       trackBeats,
       pitchRange.minMidi,
       pitchRange.maxMidi,
+      rowHeight,
     );
 
     const handleMove = (moveEvent: PointerEvent) => {
@@ -606,6 +808,7 @@ export function PianoRoll({
         trackBeats,
         pitchRange.minMidi,
         pitchRange.maxMidi,
+        rowHeight,
       );
       const nextRect: MarqueeRect = {
         startBeat: startCoords.beat,
@@ -657,6 +860,7 @@ export function PianoRoll({
       trackBeats,
       pitchRange.minMidi,
       pitchRange.maxMidi,
+      rowHeight,
     );
     const added = addNoteAt(activeNotes, coords.midi, coords.beat, {
       snap: snapEnabled && !event.altKey,
@@ -671,6 +875,107 @@ export function PianoRoll({
     if (added.insertedIndex >= 0) {
       setSelectedIndices(new Set([added.insertedIndex]));
     }
+  };
+
+  const startVelocityDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    anchorNoteIndex: number | null,
+  ) => {
+    if (event.button !== 0 || isBusy) {
+      return;
+    }
+    if (anchorNoteIndex !== null) {
+      event.stopPropagation();
+    }
+    const rect = velocityLaneRef.current?.getBoundingClientRect();
+    if (!rect || activeNotes.length === 0) {
+      return;
+    }
+
+    const snapshot = activeNotes.map((n) => ({ ...n }));
+    const pendingUpdates = new Map<number, number>();
+    let latestNotes = snapshot;
+    const startClientX = event.clientX;
+    let prevBeat = clientToLaneBeat(event.clientX, rect, trackBeats);
+    let prevVel = clientToVelocity(event.clientY, rect);
+    let sweeping = anchorNoteIndex === null;
+
+    const applyPending = () => {
+      const result = setNotesVelocities(snapshot, pendingUpdates);
+      latestNotes = result.notes;
+      setDraftState({ trackId: track.id, baseNotes: track.notes, notes: result.notes });
+    };
+
+    const applySweepSegment = (
+      fromBeat: number,
+      fromVel: number,
+      toBeat: number,
+      toVel: number,
+      currentRect: DOMRect,
+    ): boolean => {
+      const minBeat = Math.min(fromBeat, toBeat);
+      const maxBeat = Math.max(fromBeat, toBeat);
+      const beatTol = (6 / Math.max(1, currentRect.width)) * trackBeats;
+      const span = toBeat - fromBeat;
+      let touched = false;
+      for (let i = 0; i < snapshot.length; i += 1) {
+        const note = snapshot[i]!;
+        if (note.start_beat >= minBeat - beatTol && note.start_beat <= maxBeat + beatTol) {
+          const t =
+            Math.abs(span) < 1e-6
+              ? 1
+              : Math.max(0, Math.min(1, (note.start_beat - fromBeat) / span));
+          const interpVel = Math.round(fromVel + (toVel - fromVel) * t);
+          pendingUpdates.set(i, Math.max(1, Math.min(127, interpVel)));
+          touched = true;
+        }
+      }
+      return touched;
+    };
+
+    if (anchorNoteIndex !== null) {
+      if (!selectedIndices.has(anchorNoteIndex)) {
+        setSelectedIndices(new Set([anchorNoteIndex]));
+      }
+      pendingUpdates.set(anchorNoteIndex, prevVel);
+      applyPending();
+    } else if (applySweepSegment(prevBeat, prevVel, prevBeat, prevVel, rect)) {
+      applyPending();
+    }
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      const currentRect = velocityLaneRef.current?.getBoundingClientRect() ?? rect;
+      const currBeat = clientToLaneBeat(moveEvent.clientX, currentRect, trackBeats);
+      const currVel = clientToVelocity(moveEvent.clientY, currentRect);
+
+      if (!sweeping && anchorNoteIndex !== null && Math.abs(moveEvent.clientX - startClientX) > 6) {
+        sweeping = true;
+      }
+
+      if (sweeping) {
+        if (applySweepSegment(prevBeat, prevVel, currBeat, currVel, currentRect)) {
+          applyPending();
+        }
+      } else if (anchorNoteIndex !== null) {
+        pendingUpdates.set(anchorNoteIndex, currVel);
+        applyPending();
+      }
+
+      prevBeat = currBeat;
+      prevVel = currVel;
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      setDraftState(null);
+      if (!notesEqual(snapshot, latestNotes)) {
+        onCommitNotes(track.id, latestNotes);
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
   };
 
   const expandedChords = useMemo(
@@ -722,9 +1027,15 @@ export function PianoRoll({
   }, [activeNotes, selectedIndices]);
 
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
-  const totalHeight = midiRows.length * ROW_HEIGHT;
+  const totalHeight = midiRows.length * rowHeight;
 
   usePlayheadTransform(playheadRef, isPlaying, playheadStore, trackBeats);
+  usePlayheadTransform(
+    velocityPlayheadRef,
+    isPlaying && showVelocityLane,
+    playheadStore,
+    trackBeats,
+  );
 
   const initialBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
   const playheadTransform = formatPlayheadTransform(initialBeat, trackBeats);
@@ -746,8 +1057,8 @@ export function PianoRoll({
     ? {
         leftPct: (Math.min(marquee.startBeat, marquee.currentBeat) / trackBeats) * 100,
         widthPct: (Math.abs(marquee.currentBeat - marquee.startBeat) / trackBeats) * 100,
-        topPx: (pitchRange.maxMidi - Math.max(marquee.startMidi, marquee.currentMidi)) * ROW_HEIGHT,
-        heightPx: (Math.abs(marquee.startMidi - marquee.currentMidi) + 1) * ROW_HEIGHT,
+        topPx: (pitchRange.maxMidi - Math.max(marquee.startMidi, marquee.currentMidi)) * rowHeight,
+        heightPx: (Math.abs(marquee.startMidi - marquee.currentMidi) + 1) * rowHeight,
       }
     : null;
 
@@ -884,6 +1195,70 @@ export function PianoRoll({
             </button>
           )}
 
+          <button
+            type="button"
+            aria-pressed={showVelocityLane}
+            aria-label="Velocity lane"
+            title="Toggle per-note velocity lane"
+            onClick={() => setVelocityLaneOverride(!showVelocityLane)}
+            className={`${TOOL_BUTTON_BASE} ${
+              showVelocityLane
+                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
+                : "border-[#2e2e34] bg-[#232327] text-[#9e9ea6] hover:text-[#e4e4e7]"
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+            Vel
+          </button>
+
+          <div
+            role="group"
+            aria-label="Horizontal zoom"
+            className="inline-flex h-[22px] items-center overflow-hidden rounded-[3px] border border-[#2f2f34] bg-[#232327]"
+          >
+            {HORIZONTAL_ZOOM_LEVELS.map((level) => {
+              const active = horizontalZoom === level;
+              const label = level === "fit" ? "Fit" : level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`Horizontal zoom ${label}`}
+                  title={`Horizontal zoom ${label} (Ctrl/Cmd + Wheel)`}
+                  onClick={() => setHorizontalZoom(level)}
+                  className={`mc-mono h-full px-1.5 text-[9.5px] font-semibold transition ${
+                    active
+                      ? "bg-[#32323a] text-[var(--mc-orange)]"
+                      : "text-[#9e9ea6] hover:text-[#e4e4e7]"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="relative inline-flex items-center">
+            <select
+              aria-label="Row height"
+              title="Vertical row height"
+              value={rowHeight}
+              onChange={(event) => setRowHeight(Number(event.target.value) as RowHeightOption)}
+              className="mc-select mc-mono h-[22px] appearance-none rounded-[3px] border border-[#2f2f34] bg-[#232327] py-0 pl-1.5 pr-5 text-[10px] font-semibold text-[#e4e4e7] outline-none"
+            >
+              {ROW_HEIGHT_OPTIONS.map((px) => (
+                <option key={px} value={px}>
+                  {px}px
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="mc-select-chevron pointer-events-none absolute right-1 h-3 w-3 text-[#8a8a93]"
+              aria-hidden="true"
+            />
+          </span>
+
           {selectedAvgVelocity !== null && (
             <div className="inline-flex h-[22px] items-center gap-1.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-2 text-[10px] text-[#d4d4d8]">
               <label
@@ -989,79 +1364,94 @@ export function PianoRoll({
       {/* Scrollable Piano Roll Viewport */}
       <div
         ref={scrollContainerRef}
+        data-testid="piano-roll-scroll-container"
         className="relative min-h-0 flex-1 overflow-auto bg-[#1b1b1e] select-none"
       >
-        <div className="min-w-[640px]">
+        <div
+          data-testid="piano-roll-inner-container"
+          data-horizontal-zoom={horizontalZoom}
+          data-row-height={rowHeight}
+          style={innerContainerStyle}
+        >
           {/* Sticky Bar/Beat Ruler */}
           <div className="sticky top-0 z-20 flex h-[22px] border-b border-[#2c2c32] bg-[#202024]">
             <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[#2c2c32] bg-[#1c1c20] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[#7a7a84]">
               Pitch
             </div>
             <div className="relative flex-1">
-              {Array.from({ length: trackBeats }, (_, beat) => {
-                const leftPct = (beat / trackBeats) * 100;
-                const isBar = beat % 4 === 0;
-                if (isBar) {
-                  const barIndex = beat / 4;
-                  const barChord = expandedChords[barIndex] ?? "";
-                  const isLocked = lockedBarSet.has(barIndex);
-                  return (
-                    <div
-                      key={beat}
-                      style={{ left: `${leftPct}%`, width: `${(4 / trackBeats) * 100}%` }}
-                      className={`mc-mono absolute top-0 bottom-0 flex items-center justify-between border-l border-[#44444d] pr-1 text-[9px] leading-[22px] ${
-                        isLocked ? "bg-[#2f2618]" : ""
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Play from Bar ${barIndex + 1}`}
-                        title={
-                          barChord
-                            ? `Play from Bar ${barIndex + 1} (${barChord})`
-                            : `Play from Bar ${barIndex + 1}`
-                        }
-                        onClick={() => onSeekToBeat?.(beat)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
-                      >
-                        <span>Bar {barIndex + 1}</span>
-                        {barChord && (
-                          <span className="font-semibold text-[#e8c47a]">{barChord}</span>
-                        )}
-                      </button>
-                      {onToggleBarLock && (
-                        <button
-                          type="button"
-                          aria-pressed={isLocked}
-                          aria-label={`${isLocked ? "Unlock" : "Lock"} Bar ${barIndex + 1} of ${track.name}`}
-                          title={
-                            isLocked
-                              ? `Unlock Bar ${barIndex + 1} (locked for AI regeneration)`
-                              : `Lock Bar ${barIndex + 1} for AI regeneration`
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onToggleBarLock(track.id, barIndex);
-                          }}
-                          className={`inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border transition ${
-                            isLocked
-                              ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
-                              : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] hover:border-[#6a6a75] hover:text-[#e4e4e7]"
-                          }`}
-                        >
-                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
+              {Array.from({ length: track.bars }, (_, barIndex) => {
+                const barStartBeat = barIndex * 4;
+                const leftPct = (barStartBeat / trackBeats) * 100;
+                const barChord = expandedChords[barIndex] ?? "";
+                const isLocked = lockedBarSet.has(barIndex);
                 return (
                   <div
-                    key={beat}
-                    style={{ left: `${leftPct}%` }}
-                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[22px] text-[#6d6d76]"
+                    key={`bar-${barIndex}`}
+                    style={{ left: `${leftPct}%`, width: `${(4 / trackBeats) * 100}%` }}
+                    className={`mc-mono absolute top-0 bottom-0 flex items-center border-l border-[#44444d] text-[9px] leading-[22px] ${
+                      isLocked ? "bg-[#2f2618]" : ""
+                    }`}
                   >
-                    {(beat % 4) + 1}
+                    <button
+                      type="button"
+                      aria-label={`Play from Bar ${barIndex + 1}`}
+                      title={
+                        barChord
+                          ? `Play from Bar ${barIndex + 1} (${barChord})`
+                          : `Play from Bar ${barIndex + 1}`
+                      }
+                      onClick={() => handleSeek(barStartBeat)}
+                      className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
+                    >
+                      <span className="shrink-0">Bar {barIndex + 1}</span>
+                      {barChord && (
+                        <span className="truncate font-semibold text-[#e8c47a]">{barChord}</span>
+                      )}
+                    </button>
+                    {[1, 2, 3].map((beatOffset) => {
+                      const beat = barStartBeat + beatOffset;
+                      const beatNum = beatOffset + 1;
+                      const isBeat4WithLock = beatOffset === 3 && Boolean(onToggleBarLock);
+                      return (
+                        <div
+                          key={beat}
+                          className="flex h-full min-w-0 flex-1 items-center border-l border-[#2b2b31]"
+                        >
+                          <button
+                            type="button"
+                            aria-label={`Play from Bar ${barIndex + 1} Beat ${beatNum}`}
+                            title={`Play from Bar ${barIndex + 1}, Beat ${beatNum}`}
+                            onClick={() => handleSeek(beat)}
+                            className="flex h-full min-w-0 flex-1 items-center pl-1 text-left text-[#6d6d76] transition hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+                          >
+                            {beatNum}
+                          </button>
+                          {isBeat4WithLock && (
+                            <button
+                              type="button"
+                              aria-pressed={isLocked}
+                              aria-label={`${isLocked ? "Unlock" : "Lock"} Bar ${barIndex + 1} of ${track.name}`}
+                              title={
+                                isLocked
+                                  ? `Unlock Bar ${barIndex + 1} (locked for AI regeneration)`
+                                  : `Lock Bar ${barIndex + 1} for AI regeneration`
+                              }
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onToggleBarLock!(track.id, barIndex);
+                              }}
+                              className={`mr-1 inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border transition ${
+                                isLocked
+                                  ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
+                                  : "border-[#3a3a44] bg-[#25252b] text-[#7c7c86] hover:border-[#6a6a75] hover:text-[#e4e4e7]"
+                              }`}
+                            >
+                              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -1083,7 +1473,7 @@ export function PianoRoll({
                     type="button"
                     aria-label={`Audition ${pitchLabel}`}
                     onClick={() => onPreviewNote(track.instrument_id, midi)}
-                    style={{ height: `${ROW_HEIGHT}px` }}
+                    style={{ height: `${rowHeight}px` }}
                     className={`flex w-full items-center justify-between border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
                       black
                         ? "bg-[#151518] text-[#7c7c86]"
@@ -1128,7 +1518,7 @@ export function PianoRoll({
                     key={midi}
                     data-midi={midi}
                     data-in-scale={inScale ? "true" : "false"}
-                    style={{ height: `${ROW_HEIGHT}px` }}
+                    style={{ height: `${rowHeight}px` }}
                     className={`border-b border-[#25252b] ${rowBg}`}
                   />
                 );
@@ -1172,7 +1562,7 @@ export function PianoRoll({
               {/* Ghost Notes from other unmuted tracks */}
               {ghostNotes.map(({ note, startBeat, color }, idx) => {
                 const rowIdx = pitchRange.maxMidi - note.midi;
-                const topPx = rowIdx * ROW_HEIGHT + 2;
+                const topPx = rowIdx * rowHeight + 2;
                 const leftPct = (startBeat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - startBeat);
                 const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
@@ -1183,7 +1573,7 @@ export function PianoRoll({
                     aria-hidden="true"
                     style={{
                       top: `${topPx}px`,
-                      height: `${ROW_HEIGHT - 4}px`,
+                      height: `${rowHeight - 4}px`,
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                       backgroundColor: color,
@@ -1198,7 +1588,7 @@ export function PianoRoll({
               {activeNotes.map((note, idx) => {
                 const isSelected = selectedIndices.has(idx);
                 const rowIdx = pitchRange.maxMidi - note.midi;
-                const topPx = rowIdx * ROW_HEIGHT + 1;
+                const topPx = rowIdx * rowHeight + 1;
                 const leftPct = (note.start_beat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
                 const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
@@ -1216,7 +1606,7 @@ export function PianoRoll({
                     onContextMenu={(event) => handleNoteContextMenu(event, idx)}
                     style={{
                       top: `${topPx}px`,
-                      height: `${ROW_HEIGHT - 2}px`,
+                      height: `${rowHeight - 2}px`,
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                       backgroundColor: accentColor,
@@ -1268,6 +1658,101 @@ export function PianoRoll({
               )}
             </div>
           </div>
+
+          {/* Collapsible Sticky Per-Note Velocity Lane */}
+          {showVelocityLane && (
+            <div
+              className="sticky bottom-0 z-20 flex border-t border-[#2c2c32] bg-[#17171b]"
+              style={{ height: `${VELOCITY_LANE_HEIGHT}px` }}
+            >
+              <div className="sticky left-0 z-30 flex w-[48px] shrink-0 flex-col items-center justify-between border-r border-[#2c2c32] bg-[#1c1c20] py-1.5 text-[8px] font-semibold uppercase tracking-[0.05em] text-[#7a7a84]">
+                <span>Vel</span>
+                <span className="mc-mono text-[7.5px] text-[#5e5e68]">127</span>
+                <span className="mc-mono text-[7.5px] text-[#5e5e68]">1</span>
+              </div>
+              <div
+                ref={velocityLaneRef}
+                data-testid="piano-roll-velocity-lane"
+                aria-label="Note velocity lane"
+                onPointerDown={(event) => startVelocityDrag(event, null)}
+                className="relative flex-1 cursor-ns-resize overflow-hidden bg-[#16161a]"
+              >
+                {/* Midline velocity guide */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-0 left-0 top-1/2 border-t border-dashed border-[#27272e]"
+                />
+
+                {/* Vertical Beat/Bar Guides */}
+                {Array.from({ length: trackBeats }, (_, beat) => {
+                  const leftPct = (beat / trackBeats) * 100;
+                  const isBar = beat % 4 === 0;
+                  return (
+                    <div
+                      key={`vel-grid-${beat}`}
+                      aria-hidden="true"
+                      style={{ left: `${leftPct}%` }}
+                      className={`pointer-events-none absolute top-0 bottom-0 border-l ${
+                        isBar ? "border-[#3c3c45]" : "border-[#24242b]"
+                      }`}
+                    />
+                  );
+                })}
+
+                {/* Per-Note Velocity Stalks */}
+                {activeNotes.map((note, idx) => {
+                  const isSelected = selectedIndices.has(idx);
+                  const leftPct = (note.start_beat / trackBeats) * 100;
+                  const heightPct = Math.max(4, (note.velocity / 127) * 100);
+                  return (
+                    <div
+                      key={`vel-stalk-${idx}`}
+                      data-testid="piano-roll-velocity-stalk"
+                      data-note-index={idx}
+                      data-velocity={note.velocity}
+                      data-selected={isSelected ? "true" : "false"}
+                      title={`${note.pitch} · vel ${note.velocity}`}
+                      onPointerDown={(event) => startVelocityDrag(event, idx)}
+                      style={{ left: `${leftPct}%` }}
+                      className={`group absolute top-0 bottom-0 -ml-[5px] flex w-[10px] cursor-ns-resize items-end justify-center ${
+                        isSelected ? "z-10" : ""
+                      }`}
+                    >
+                      <div
+                        style={{
+                          height: `${heightPct}%`,
+                          backgroundColor: isSelected ? "var(--mc-orange)" : accentColor,
+                          opacity: isSelected ? 1 : 0.78,
+                        }}
+                        className="relative w-[3px] rounded-t-[1px] transition-opacity group-hover:opacity-100"
+                      >
+                        <span
+                          style={{
+                            backgroundColor: isSelected ? "#ffffff" : accentColor,
+                          }}
+                          className={`absolute -top-[3px] left-1/2 h-[6px] w-[6px] -translate-x-1/2 rounded-full ${
+                            isSelected ? "ring-1 ring-[var(--mc-orange)]" : "border border-black/40"
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Velocity Lane Live Playhead */}
+                {isPlaying && (
+                  <div
+                    ref={velocityPlayheadRef}
+                    aria-hidden="true"
+                    style={{ transform: playheadTransform }}
+                    className="pointer-events-none absolute inset-0 z-20 will-change-transform"
+                  >
+                    <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Busy Overlay */}

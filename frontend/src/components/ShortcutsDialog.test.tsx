@@ -21,6 +21,10 @@ describe("ShortcutsDialog", () => {
     expect(screen.getByText("Studio")).toBeInTheDocument();
     expect(screen.getByText("Piano Roll")).toBeInTheDocument();
     expect(screen.getByText("Play / Stop")).toBeInTheDocument();
+    expect(screen.getByText("Copy selected")).toBeInTheDocument();
+    expect(screen.getByText("Paste at playhead")).toBeInTheDocument();
+    expect(screen.getByText("Zoom timeline")).toBeInTheDocument();
+    expect(screen.getByText("Play from bar / beat")).toBeInTheDocument();
     expect(screen.getByText("Duplicate selected")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));

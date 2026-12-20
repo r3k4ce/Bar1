@@ -320,6 +320,117 @@ export function setSelectedNotesVelocity(
   return { notes: updated, changed: !notesEqual(notes, updated) };
 }
 
+/** Update individual note velocities (1..127) by index map while preserving array order. */
+export function setNotesVelocities(
+  notes: readonly NoteEvent[],
+  velocityUpdates: ReadonlyMap<number, number>,
+): { notes: NoteEvent[]; changed: boolean } {
+  if (velocityUpdates.size === 0) {
+    return { notes: notes.map((n) => ({ ...n })), changed: false };
+  }
+  const updated = notes.map((note, idx) => {
+    const nextVel = velocityUpdates.get(idx);
+    if (nextVel === undefined) {
+      return { ...note };
+    }
+    return {
+      ...note,
+      velocity: Math.max(1, Math.min(127, Math.round(nextVel))),
+    };
+  });
+  return { notes: updated, changed: !notesEqual(notes, updated) };
+}
+
+export interface ClipboardNote {
+  midi: number;
+  pitch: string;
+  offset_beat: number;
+  duration_beats: number;
+  velocity: number;
+}
+
+/** Copy selected notes into a normalized clipboard payload relative to the earliest selected start beat. */
+export function copySelectedNotes(
+  notes: readonly NoteEvent[],
+  selectedIndices: ReadonlySet<number>,
+): ClipboardNote[] {
+  const selected = notes
+    .filter((_, idx) => selectedIndices.has(idx))
+    .sort((a, b) => a.start_beat - b.start_beat || a.midi - b.midi);
+  if (selected.length === 0) {
+    return [];
+  }
+  const minStart = selected[0]!.start_beat;
+  return selected.map((note) => ({
+    midi: note.midi,
+    pitch: midiToPitch(note.midi),
+    offset_beat: Math.max(0, roundBeat(note.start_beat - minStart)),
+    duration_beats: note.duration_beats,
+    velocity: note.velocity,
+  }));
+}
+
+/** Paste clipboard notes at targetBeat clamped within [0, trackBeats), returning sorted notes and pasted indices. */
+export function pasteClipboardNotes(
+  notes: readonly NoteEvent[],
+  clipboard: readonly ClipboardNote[],
+  targetBeat: number,
+  trackBeats: number,
+): { notes: NoteEvent[]; pastedIndices: Set<number>; changed: boolean } {
+  if (clipboard.length === 0 || trackBeats <= 0) {
+    return {
+      notes: notes.map((n) => ({ ...n })),
+      pastedIndices: new Set(),
+      changed: false,
+    };
+  }
+
+  const maxStartBeat = Math.max(0, roundBeat(trackBeats - MIN_DURATION_BEATS));
+  const baseBeat = clamp(roundBeat(targetBeat), 0, maxStartBeat);
+  const pasted: NoteEvent[] = [];
+
+  for (const item of clipboard) {
+    const startBeat = roundBeat(baseBeat + item.offset_beat);
+    if (startBeat > maxStartBeat + 1e-6) {
+      continue;
+    }
+    const clampedStart = clamp(startBeat, 0, maxStartBeat);
+    const clampedMidi = clamp(Math.round(item.midi), MIN_TRANSPOSE_MIDI, MAX_TRANSPOSE_MIDI);
+    pasted.push({
+      midi: clampedMidi,
+      pitch: midiToPitch(clampedMidi),
+      start_beat: clampedStart,
+      duration_beats: clampNoteDuration(clampedStart, item.duration_beats, trackBeats),
+      velocity: Math.max(1, Math.min(127, Math.round(item.velocity))),
+    });
+  }
+
+  if (pasted.length === 0) {
+    return {
+      notes: notes.map((n) => ({ ...n })),
+      pastedIndices: new Set(),
+      changed: false,
+    };
+  }
+
+  const finalized = deduplicateAndSortNotes([...notes, ...pasted]);
+  const pastedIndices = new Set<number>();
+  for (const clone of pasted) {
+    const matchIdx = finalized.findIndex(
+      (candidate, idx) => !pastedIndices.has(idx) && notesMatchPosition(candidate, clone),
+    );
+    if (matchIdx >= 0) {
+      pastedIndices.add(matchIdx);
+    }
+  }
+
+  return {
+    notes: finalized,
+    pastedIndices,
+    changed: !notesEqual(notes, finalized),
+  };
+}
+
 /** Duplicate selected notes immediately after their selection span (or by one grid step near loop end). */
 export function duplicateSelectedNotes(
   notes: readonly NoteEvent[],

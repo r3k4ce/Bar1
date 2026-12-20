@@ -6,13 +6,16 @@ import {
   DEFAULT_NOTE_VELOCITY,
   addNoteAt,
   computePitchRange,
+  copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
   findNotesInMarquee,
   moveSelectedNotes,
   notesEqual,
   nudgeSelectedNotes,
+  pasteClipboardNotes,
   resizeSelectedNotes,
+  setNotesVelocities,
   setSelectedNotesVelocity,
   transposeSelectedNotes,
 } from "./pianoRollOps";
@@ -249,5 +252,76 @@ describe("pianoRollOps", () => {
       { midi: 60, pitch: "C4", start_beat: 15.875, duration_beats: 0.125, velocity: 90 },
     ];
     expect(duplicateSelectedNotes(atEnd, new Set([0]), 16, 0.25).changed).toBe(false);
+  });
+
+  it("updates individual note velocities by index map with 1..127 clamping", () => {
+    const notes = [
+      makeNote(60, 0, 0.5, 90),
+      makeNote(64, 1, 0.5, 80),
+      makeNote(67, 2, 0.5, 70),
+    ];
+
+    expect(setNotesVelocities(notes, new Map()).changed).toBe(false);
+    expect(setNotesVelocities(notes, new Map([[0, 90]])).changed).toBe(false);
+
+    const updated = setNotesVelocities(
+      notes,
+      new Map([
+        [0, 0],
+        [2, 140],
+      ]),
+    );
+    expect(updated.changed).toBe(true);
+    expect(updated.notes.map((n) => n.velocity)).toEqual([1, 80, 127]);
+  });
+
+  it("copies selected notes normalized to earliest beat and pastes clamped within trackBeats", () => {
+    const notes = [
+      { midi: 60, pitch: "C4", start_beat: 1.0, duration_beats: 0.5, velocity: 88 },
+      { midi: 64, pitch: "E4", start_beat: 1.5, duration_beats: 0.75, velocity: 102 },
+      { midi: 67, pitch: "G4", start_beat: 3.0, duration_beats: 1.0, velocity: 75 },
+    ];
+
+    expect(copySelectedNotes(notes, new Set())).toEqual([]);
+    const clipboard = copySelectedNotes(notes, new Set([0, 1]));
+    expect(clipboard).toEqual([
+      { midi: 60, pitch: "C4", offset_beat: 0, duration_beats: 0.5, velocity: 88 },
+      { midi: 64, pitch: "E4", offset_beat: 0.5, duration_beats: 0.75, velocity: 102 },
+    ]);
+
+    // Paste empty clipboard is a no-op
+    expect(pasteClipboardNotes(notes, [], 8, 16).changed).toBe(false);
+
+    // Paste motif at bar 3 beat 3 (beat 10) preserving pitch, duration, velocity, and relative offsets
+    const pasted = pasteClipboardNotes(notes, clipboard, 10, 16);
+    expect(pasted.changed).toBe(true);
+    expect(pasted.notes).toHaveLength(5);
+    expect(pasted.notes[3]).toEqual({
+      midi: 60,
+      pitch: "C4",
+      start_beat: 10,
+      duration_beats: 0.5,
+      velocity: 88,
+    });
+    expect(pasted.notes[4]).toEqual({
+      midi: 64,
+      pitch: "E4",
+      start_beat: 10.5,
+      duration_beats: 0.75,
+      velocity: 102,
+    });
+    expect(Array.from(pasted.pastedIndices)).toEqual([3, 4]);
+
+    // Paste near loop end clamps duration and drops notes starting past trackBeats
+    const nearEnd = pasteClipboardNotes(notes, clipboard, 15.75, 16);
+    expect(nearEnd.changed).toBe(true);
+    expect(nearEnd.notes).toHaveLength(4);
+    expect(nearEnd.notes[3]).toEqual({
+      midi: 60,
+      pitch: "C4",
+      start_beat: 15.75,
+      duration_beats: 0.25,
+      velocity: 88,
+    });
   });
 });

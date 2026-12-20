@@ -27,12 +27,15 @@ const PIANO_ROLL_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: "Right-click / Del", description: "Delete note(s)" },
   { keys: "Q", description: "Quantize" },
   { keys: "Ctrl/Cmd + A", description: "Select all" },
+  { keys: "Ctrl/Cmd + C", description: "Copy selected" },
+  { keys: "Ctrl/Cmd + V", description: "Paste at playhead" },
   { keys: "Ctrl/Cmd + D", description: "Duplicate selected" },
   { keys: "Ctrl/Cmd + Z", description: "Undo" },
+  { keys: "Ctrl/Cmd + Wheel", description: "Zoom timeline" },
   { keys: "← / →", description: "Nudge (Alt fine)" },
   { keys: "↑ / ↓", description: "Transpose (Shift octave)" },
   { keys: "Alt + Drag", description: "Free move" },
-  { keys: "Click ruler", description: "Play from bar" },
+  { keys: "Click ruler", description: "Play from bar / beat" },
   { keys: "Esc", description: "Clear selection / Close" },
 ];
 
