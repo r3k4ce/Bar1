@@ -78,9 +78,12 @@ function makeOptions(overrides: Partial<Parameters<typeof useArrangementsLibrary
 }
 
 describe("useArrangementsLibrary", () => {
+  const listArrangementsMock = vi.mocked(apiClient.listArrangements);
+
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(apiClient.listArrangements).mockResolvedValue([INITIAL_SUMMARY]);
+    listArrangementsMock.mockReset();
+    listArrangementsMock.mockResolvedValue([INITIAL_SUMMARY]);
   });
 
   it("blocks handleSaveNewArrangement when tracks is empty", async () => {
@@ -234,5 +237,113 @@ describe("useArrangementsLibrary", () => {
     expect(result.current.arrangementBusy).toBe(false);
     expect(options.detachArrangementIfActive).toHaveBeenCalledWith("arr-1");
     expect(result.current.arrangements).toHaveLength(0);
+  });
+
+  it("skips redundant listArrangements fetches when opening the library after a clean mount", async () => {
+    const options = makeOptions({
+      tracks: [],
+      drumsEnabled: false,
+      activeArrangementId: null,
+      activeArrangementName: null,
+    });
+    const { result } = renderHook(() => useArrangementsLibrary(options));
+
+    await waitFor(() => {
+      expect(result.current.arrangements).toEqual([INITIAL_SUMMARY]);
+    });
+    expect(result.current.libraryLoadFailed).toBe(false);
+    expect(listArrangementsMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleOpenLibrary();
+    });
+    expect(result.current.dialogMode).toBe("library");
+    expect(listArrangementsMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.closeDialog();
+      result.current.handleOpenLibrary();
+    });
+    expect(result.current.dialogMode).toBe("library");
+    expect(listArrangementsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries listArrangements when opening the library after a failed mount and stops re-fetching once loaded", async () => {
+    listArrangementsMock
+      .mockRejectedValueOnce(new Error("Backend unavailable"))
+      .mockResolvedValueOnce([INITIAL_SUMMARY]);
+
+    const options = makeOptions({
+      tracks: [],
+      drumsEnabled: false,
+      activeArrangementId: null,
+      activeArrangementName: null,
+    });
+    const { result } = renderHook(() => useArrangementsLibrary(options));
+
+    await waitFor(() => {
+      expect(result.current.libraryLoadFailed).toBe(true);
+    });
+    expect(listArrangementsMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleOpenLibrary();
+    });
+
+    await waitFor(() => {
+      expect(result.current.arrangements).toEqual([INITIAL_SUMMARY]);
+      expect(result.current.libraryLoadFailed).toBe(false);
+    });
+    expect(listArrangementsMock).toHaveBeenCalledTimes(2);
+
+    // Subsequent library open does not re-fetch once loaded cleanly.
+    act(() => {
+      result.current.closeDialog();
+      result.current.handleOpenLibrary();
+    });
+    expect(listArrangementsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("fetches on library open if initial mount has not completed yet and supports manual retry on error", async () => {
+    const initial = makeDeferred<SavedArrangementSummary[]>();
+
+    listArrangementsMock
+      .mockReturnValueOnce(initial.promise)
+      .mockRejectedValueOnce(new Error("Temporary failure"))
+      .mockResolvedValueOnce([INITIAL_SUMMARY]);
+
+    const options = makeOptions({
+      tracks: [],
+      drumsEnabled: false,
+      activeArrangementId: null,
+      activeArrangementName: null,
+    });
+    const { result } = renderHook(() => useArrangementsLibrary(options));
+    expect(listArrangementsMock).toHaveBeenCalledTimes(1);
+
+    // Opening while initial load is still pending triggers a fetch.
+    act(() => {
+      result.current.handleOpenLibrary();
+    });
+    expect(listArrangementsMock).toHaveBeenCalledTimes(2);
+
+    await waitFor(() => {
+      expect(result.current.libraryLoadFailed).toBe(true);
+      expect(result.current.dialogError).toBe("Temporary failure");
+    });
+
+    // Manual retry still works on error.
+    act(() => {
+      result.current.handleRetryLibrary();
+    });
+    expect(listArrangementsMock).toHaveBeenCalledTimes(3);
+
+    await waitFor(() => {
+      expect(result.current.arrangements).toEqual([INITIAL_SUMMARY]);
+      expect(result.current.libraryLoadFailed).toBe(false);
+      expect(result.current.dialogError).toBeNull();
+    });
+
+    initial.resolve([INITIAL_SUMMARY]);
   });
 });

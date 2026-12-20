@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   createArrangement,
@@ -78,6 +78,7 @@ export function useArrangementsLibrary({
   const [arrangementBusy, setArrangementBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [libraryLoadFailed, setLibraryLoadFailed] = useState(false);
+  const libraryLoadedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -86,11 +87,13 @@ export function useArrangementsLibrary({
         if (active) {
           setArrangements(items);
           setLibraryLoadFailed(false);
+          libraryLoadedRef.current = true;
         }
       })
       .catch(() => {
         if (active) {
           setLibraryLoadFailed(true);
+          libraryLoadedRef.current = false;
         }
       });
     return () => {
@@ -172,9 +175,11 @@ export function useArrangementsLibrary({
       .then((items) => {
         setArrangements(items);
         setLibraryLoadFailed(false);
+        libraryLoadedRef.current = true;
       })
       .catch((err: unknown) => {
         setLibraryLoadFailed(true);
+        libraryLoadedRef.current = false;
         setDialogError(getErrorMessage(err, "Failed to load saved library."));
       });
   }, []);
@@ -183,7 +188,9 @@ export function useArrangementsLibrary({
     setDialogError(null);
     setSaveDefaultName(activeArrangementName || computeDefaultArrangementName());
     setDialogMode("library");
-    handleRetryLibrary();
+    if (!libraryLoadedRef.current) {
+      handleRetryLibrary();
+    }
   }, [activeArrangementName, computeDefaultArrangementName, handleRetryLibrary]);
 
   const runBusyAction = useCallback(
