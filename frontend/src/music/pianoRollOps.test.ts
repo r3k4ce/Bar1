@@ -278,6 +278,19 @@ describe("pianoRollOps", () => {
     const crescendoSelected = applyVelocityRampSegment(notes, new Set([0, 2]), 0, 30, 2, 110);
     expect(crescendoSelected.changed).toBe(true);
     expect(crescendoSelected.notes.map((n) => n.velocity)).toEqual([30, 80, 110, 80]);
+
+    // No-op velocity updates short-circuit without allocating a new array
+    const noOpEmpty = setNoteVelocities(notes, new Map());
+    expect(noOpEmpty.changed).toBe(false);
+    expect(noOpEmpty.notes).toBe(notes);
+
+    const noOpSameVel = setNoteVelocities(notes, new Map([[0, 80], [2, 80]]));
+    expect(noOpSameVel.changed).toBe(false);
+    expect(noOpSameVel.notes).toBe(notes);
+
+    const noOpRamp = applyVelocityRampSegment(notes, null, 0, 80, 3, 80);
+    expect(noOpRamp.changed).toBe(false);
+    expect(noOpRamp.notes).toBe(notes);
   });
 
   it("serializes clipboard notes and pastes with snap, track-end duration clipping, and out-of-bounds dropping", () => {

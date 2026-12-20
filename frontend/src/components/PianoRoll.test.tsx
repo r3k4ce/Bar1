@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createPlayheadStore } from "../audio/playheadStore";
 import type { NoteClipboard } from "../music/pianoRollOps";
@@ -1135,6 +1135,225 @@ describe("PianoRoll", () => {
     fireEvent.keyDown(notes[1]!, { key: "Enter", shiftKey: true });
     expect(notes[0]).toHaveAttribute("data-selected", "true");
     expect(notes[1]).toHaveAttribute("data-selected", "true");
+  });
+
+  it("caches layout reads, coalesces pointermove bursts per frame, flushes on pointerup/pointercancel, and skips no-op moves", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+
+    try {
+      const onCommitNotes = vi.fn();
+      const notes = Array.from({ length: 12 }, (_, idx) => ({
+        midi: 60 + (idx % 6),
+        pitch: ["C4", "C#4", "D4", "D#4", "E4", "F4"][idx % 6]!,
+        start_beat: idx,
+        duration_beats: 0.5,
+        velocity: 80,
+      }));
+      const track = makeTrack({ notes });
+
+      let commitCount = 0;
+      const handleRender = () => {
+        commitCount += 1;
+      };
+
+      const { unmount } = render(
+        <Profiler id="piano-roll-drag-perf" onRender={handleRender}>
+          <PianoRoll {...makeProps({ track, onCommitNotes, isExpanded: true })} />
+        </Profiler>,
+      );
+
+      const grid = screen.getByTestId("piano-roll-grid");
+      const gridRectSpy = vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 1168,
+        right: 800,
+        bottom: 1168,
+        toJSON: () => ({}),
+      });
+      const canvas = screen.getByTestId("velocity-lane-canvas");
+      const canvasRectSpy = vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 100,
+        right: 800,
+        bottom: 100,
+        toJSON: () => ({}),
+      });
+
+      // 1. Note drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final position flushed on pointerup
+      const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 5 + i * 2, clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      expect(rafCallbacks.size).toBe(1);
+
+      // Releasing before rAF fires cancels rAF and synchronously flushes the final move (x=125 -> +2.4 beats -> snaps to 2.5)
+      fireEvent.pointerUp(window, { clientX: 125, clientY: 584 });
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(0);
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect(onCommitNotes.mock.calls[0]?.[1]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 2.5 })]),
+      );
+
+      // 1b. No-op snapped note moves within same grid cell trigger 0 commits
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 5 + (i % 4), clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBe(0);
+      fireEvent.pointerCancel(window);
+      expect(onCommitNotes).not.toHaveBeenCalled();
+
+      // 2. Resize drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final resize flushed on pointerup
+      const resizeHandle = screen.getAllByTestId("note-resize-handle")[0]!;
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(resizeHandle, { button: 0, clientX: 25, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 25 + i, clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 85, clientY: 584 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect(onCommitNotes.mock.calls[0]?.[1]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1.75 })]),
+      );
+
+      // 3. Marquee drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit; resize invalidates cached rect
+      gridRectSpy.mockClear();
+      fireEvent.pointerDown(grid, { button: 0, clientX: 0, clientY: 570 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: i * 2, clientY: 605 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+
+      // Window resize marks cached rect dirty so the next rAF flush re-measures once
+      fireEvent(window, new Event("resize"));
+      const [pendingId, pendingFrame] = Array.from(rafCallbacks.entries())[0] ?? [];
+      expect(pendingFrame).toBeDefined();
+      if (pendingId !== undefined) {
+        rafCallbacks.delete(pendingId);
+      }
+      act(() => {
+        pendingFrame?.(16);
+      });
+      expect(gridRectSpy).toHaveBeenCalledTimes(2);
+      fireEvent.pointerUp(window);
+
+      // 4. Velocity stalk drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final velocity flushed
+      const stalks = screen.getAllByTestId("velocity-stalk");
+      canvasRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(stalks[0]!, { button: 0, clientX: 0, clientY: 37 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 0, clientY: Math.max(0, 37 - i) });
+      }
+      expect(canvasRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 0, clientY: 0 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect((onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"])[0]?.velocity).toBe(127);
+
+      // 5. Velocity lane drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final ramp flushed
+      canvasRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 80 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: i * 5, clientY: Math.max(0, 80 - i) });
+      }
+      expect(canvasRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 300, clientY: 20 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+
+      // 6. Unmount mid-drag cancels pending rAF and removes listeners cleanly
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      fireEvent.pointerMove(window, { clientX: 105, clientY: 584 });
+      fireEvent.pointerMove(window, { clientX: 155, clientY: 584 });
+      expect(rafCallbacks.size).toBe(1);
+      unmount();
+      expect(rafCallbacks.size).toBe(0);
+      fireEvent.pointerUp(window, { clientX: 155, clientY: 584 });
+      expect(onCommitNotes).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("triggers zero React commits when hovering across 60 velocity stalks while updating the readout", () => {
+    const notes = Array.from({ length: 60 }, (_, idx) => ({
+      midi: 60 + (idx % 12),
+      pitch: ["C4", "C#4", "D4", "D#4", "E4", "F4", "F#4", "G4", "G#4", "A4", "A#4", "B4"][
+        idx % 12
+      ]!,
+      start_beat: idx * 0.25,
+      duration_beats: 0.25,
+      velocity: 50 + (idx % 70),
+    }));
+    const track = makeTrack({ notes });
+
+    let commitCount = 0;
+    const handleRender = () => {
+      commitCount += 1;
+    };
+
+    render(
+      <Profiler id="piano-roll-hover-perf" onRender={handleRender}>
+        <PianoRoll {...makeProps({ track, isExpanded: true })} />
+      </Profiler>,
+    );
+
+    const stalks = screen.getAllByTestId("velocity-stalk");
+    const readout = screen.getByTestId("velocity-readout");
+    expect(stalks).toHaveLength(60);
+    expect(readout).toHaveTextContent("Drag across stalks to shape curve");
+
+    commitCount = 0;
+    for (let i = 0; i < stalks.length; i += 1) {
+      fireEvent.pointerEnter(stalks[i]!);
+      expect(readout).toHaveTextContent(`${notes[i]!.pitch} · vel ${notes[i]!.velocity}`);
+      expect(readout.className).toContain("text-[#e8c47a]");
+      fireEvent.pointerLeave(stalks[i]!);
+    }
+
+    expect(commitCount).toBe(0);
+    expect(readout).toHaveTextContent("Drag across stalks to shape curve");
+    expect(readout.className).toBe("");
   });
 
   it("enforces shortcut preferences and guards on bracket duration shortcuts while keeping grid note stepping active", () => {
