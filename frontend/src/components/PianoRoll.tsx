@@ -285,6 +285,11 @@ export function PianoRoll({
   const [velocityLaneOpen, setVelocityLaneOpen] = useState(() => isExpanded);
   const [scrollbarGutterPx, setScrollbarGutterPx] = useState(0);
   const [activeVelocityNoteIndex, setActiveVelocityNoteIndex] = useState<number | null>(null);
+  const [velocityFocusState, setVelocityFocusState] = useState<{
+    trackId: string;
+    activeIndex: number | null;
+    rovingIndex: number | null;
+  }>(() => ({ trackId: track.id, activeIndex: null, rovingIndex: null }));
   const [localClipboard, setLocalClipboard] = useState<NoteClipboard | null>(null);
   const [selectionState, setSelectionState] = useState<{
     trackId: string;
@@ -314,6 +319,7 @@ export function PianoRoll({
   const velocityCanvasRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const noteRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const velocityStalkRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const pendingFocusRef = useRef<{ type: "note"; index: number } | { type: "grid" } | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const velocityPlayheadRef = useRef<HTMLDivElement | null>(null);
@@ -1849,8 +1855,157 @@ export function PianoRoll({
     return count > 0 ? Math.round(total / count) : null;
   }, [activeNotes, selectedIndices]);
 
+  const velocityNavOrder = useMemo(
+    () =>
+      activeNotes
+        .map((note, idx) => ({ note, idx }))
+        .sort(
+          (a, b) =>
+            a.note.start_beat - b.note.start_beat || a.note.midi - b.note.midi || a.idx - b.idx,
+        )
+        .map((item) => item.idx),
+    [activeNotes],
+  );
+
+  const focusedVelocityNoteIndex = useMemo(() => {
+    if (
+      activeNotes.length === 0 ||
+      velocityFocusState.trackId !== track.id ||
+      velocityFocusState.activeIndex === null
+    ) {
+      return null;
+    }
+    return Math.max(0, Math.min(activeNotes.length - 1, velocityFocusState.activeIndex));
+  }, [activeNotes.length, track.id, velocityFocusState]);
+
+  const rovingVelocityNoteIndex = useMemo(() => {
+    if (velocityNavOrder.length === 0) {
+      return -1;
+    }
+    if (focusedVelocityNoteIndex !== null) {
+      return focusedVelocityNoteIndex;
+    }
+    if (
+      velocityFocusState.trackId === track.id &&
+      velocityFocusState.rovingIndex !== null &&
+      velocityFocusState.rovingIndex >= 0 &&
+      velocityFocusState.rovingIndex < activeNotes.length
+    ) {
+      return velocityFocusState.rovingIndex;
+    }
+    return velocityNavOrder[0]!;
+  }, [
+    activeNotes.length,
+    focusedVelocityNoteIndex,
+    track.id,
+    velocityFocusState,
+    velocityNavOrder,
+  ]);
+
+  const velocityStepperTargetIndices = useMemo(() => {
+    if (focusedVelocityNoteIndex !== null) {
+      return [focusedVelocityNoteIndex];
+    }
+    if (selectedIndices.size > 0) {
+      return Array.from(selectedIndices).filter((idx) => idx >= 0 && idx < activeNotes.length);
+    }
+    return [];
+  }, [activeNotes.length, focusedVelocityNoteIndex, selectedIndices]);
+
+  const canDecreaseVelocity =
+    !isBusy && velocityStepperTargetIndices.some((idx) => (activeNotes[idx]?.velocity ?? 1) > 1);
+  const canIncreaseVelocity =
+    !isBusy && velocityStepperTargetIndices.some((idx) => (activeNotes[idx]?.velocity ?? 127) < 127);
+
+  const commitSingleVelocity = useCallback(
+    (noteIndex: number, nextVelocity: number) => {
+      if (isBusy || !activeNotes[noteIndex]) {
+        return;
+      }
+      const result = setNoteVelocities(activeNotes, new Map([[noteIndex, nextVelocity]]));
+      if (result.changed) {
+        onCommitNotes(track.id, result.notes);
+      }
+    },
+    [activeNotes, isBusy, onCommitNotes, track.id],
+  );
+
+  const handleVelocityStepperStep = useCallback(
+    (delta: number) => {
+      if (isBusy || velocityStepperTargetIndices.length === 0) {
+        return;
+      }
+      const updates = new Map<number, number>();
+      for (const idx of velocityStepperTargetIndices) {
+        const note = activeNotes[idx];
+        if (note) {
+          updates.set(idx, note.velocity + delta);
+        }
+      }
+      const result = setNoteVelocities(activeNotes, updates);
+      if (result.changed) {
+        onCommitNotes(track.id, result.notes);
+      }
+    },
+    [activeNotes, isBusy, onCommitNotes, track.id, velocityStepperTargetIndices],
+  );
+
+  const handleVelocityStalkKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>, noteIndex: number) => {
+      const note = activeNotes[noteIndex];
+      if (!note) {
+        return;
+      }
+
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const currentPos = velocityNavOrder.indexOf(noteIndex);
+        if (currentPos < 0 || velocityNavOrder.length === 0) {
+          return;
+        }
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const nextPos = Math.max(0, Math.min(velocityNavOrder.length - 1, currentPos + delta));
+        const nextIdx = velocityNavOrder[nextPos]!;
+        setVelocityFocusState({ trackId: track.id, activeIndex: nextIdx, rovingIndex: nextIdx });
+        const targetEl = velocityStalkRefs.current.get(nextIdx);
+        if (targetEl) {
+          targetEl.focus();
+          if (typeof targetEl.scrollIntoView === "function") {
+            targetEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
+        }
+        return;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, note.velocity + (event.shiftKey ? 10 : 1));
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, note.velocity - (event.shiftKey ? 10 : 1));
+      } else if (event.key === "PageUp") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, note.velocity + 10);
+      } else if (event.key === "PageDown") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, note.velocity - 10);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, 1);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        commitSingleVelocity(noteIndex, 127);
+      }
+    },
+    [activeNotes, commitSingleVelocity, track.id, velocityNavOrder],
+  );
+
   const activeVelocityNote =
-    activeVelocityNoteIndex !== null ? activeNotes[activeVelocityNoteIndex] ?? null : null;
+    activeVelocityNoteIndex !== null
+      ? (activeNotes[activeVelocityNoteIndex] ?? null)
+      : focusedVelocityNoteIndex !== null
+        ? (activeNotes[focusedVelocityNoteIndex] ?? null)
+        : null;
   const defaultVelocityReadout =
     selectedIndices.size > 0
       ? `Selected (${selectedIndices.size})`
@@ -2740,15 +2895,32 @@ export function PianoRoll({
       <div
         data-testid="velocity-lane"
         data-open={velocityLaneOpen ? "true" : "false"}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setVelocityFocusState((prev) =>
+              prev.activeIndex === null ? prev : { ...prev, activeIndex: null },
+            );
+          }
+        }}
         className="shrink-0 border-t border-[#2c2c32] bg-[#18181c] select-none"
       >
-        <div className="flex h-[20px] items-center justify-between border-b border-[#24242a] bg-[#1d1d22] px-2 text-[9.5px]">
+        <div className="flex min-h-6 items-center justify-between border-b border-[#24242a] bg-[#1d1d22] px-2 text-[9.5px]">
           <button
             type="button"
             aria-expanded={velocityLaneOpen}
             aria-label="Toggle velocity lane"
-            onClick={() => setVelocityLaneOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] text-[#a8a8b2] transition hover:text-white"
+            onClick={() =>
+              setVelocityLaneOpen((prev) => {
+                const next = !prev;
+                if (!next) {
+                  setVelocityFocusState((focusPrev) =>
+                    focusPrev.activeIndex === null ? focusPrev : { ...focusPrev, activeIndex: null },
+                  );
+                }
+                return next;
+              })
+            }
+            className="mc-hit-target inline-flex items-center gap-1 font-semibold uppercase tracking-[0.06em] text-[#a8a8b2] transition hover:text-white"
           >
             {velocityLaneOpen ? (
               <ChevronDown className="h-3 w-3 text-[#8a8a93]" aria-hidden="true" />
@@ -2757,7 +2929,29 @@ export function PianoRoll({
             )}
             <span>Velocity</span>
           </button>
-          <div className="mc-mono flex items-center gap-2 text-[9px] text-[#8a8a93]">
+          <div className="mc-mono flex items-center gap-1.5 text-[9px] text-[#8a8a93]">
+            {velocityStepperTargetIndices.length > 0 && (
+              <div className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label="Decrease velocity"
+                  disabled={!canDecreaseVelocity}
+                  onClick={() => handleVelocityStepperStep(-1)}
+                  className="mc-hit-target inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--mc-text-muted)] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:bg-[#232329] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <Minus className="h-2.5 w-2.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Increase velocity"
+                  disabled={!canIncreaseVelocity}
+                  onClick={() => handleVelocityStepperStep(1)}
+                  className="mc-hit-target inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--mc-text-muted)] transition hover:bg-[#232329] hover:text-[#e4e4e7] focus-visible:bg-[#232329] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <span
               ref={velocityReadoutRef}
               data-testid="velocity-readout"
@@ -2833,67 +3027,95 @@ export function PianoRoll({
                 })}
 
                 {/* Velocity Stalks */}
-                {activeNotes.map((note, idx) => {
-                  const isSelected = selectedIndices.has(idx);
-                  const isActive = idx === activeVelocityNoteIndex;
-                  const leftPct = (note.start_beat / trackBeats) * 100;
-                  const heightPct = Math.max(4, (note.velocity / 127) * 100);
-                  const dimmed = selectedIndices.size > 0 && !isSelected && !isActive;
-                  const zIndexClass = isActive ? "z-30" : isSelected ? "z-20" : "z-10";
-                  const opacityClass = dimmed ? "opacity-[0.35] hover:opacity-100" : "opacity-100";
-                  const barBgClass = isActive
-                    ? "bg-white"
-                    : "bg-[var(--vel-accent)] group-hover:bg-white";
-                  const headBgClass =
-                    isActive || isSelected
+                <div role="group" aria-label="Note velocities" className="absolute inset-0">
+                  {activeNotes.map((note, idx) => {
+                    const isSelected = selectedIndices.has(idx);
+                    const isActive =
+                      idx === activeVelocityNoteIndex || idx === focusedVelocityNoteIndex;
+                    const leftPct = (note.start_beat / trackBeats) * 100;
+                    const heightPct = Math.max(4, (note.velocity / 127) * 100);
+                    const dimmed = selectedIndices.size > 0 && !isSelected && !isActive;
+                    const zIndexClass = isActive ? "z-30" : isSelected ? "z-20" : "z-10";
+                    const opacityClass = dimmed
+                      ? "opacity-[0.35] hover:opacity-100"
+                      : "opacity-100";
+                    const barBgClass = isActive
                       ? "bg-white"
                       : "bg-[var(--vel-accent)] group-hover:bg-white";
-                  const headShadowClass = isActive
-                    ? "shadow-[0_0_0_2px_var(--mc-orange)]"
-                    : isSelected
-                      ? "shadow-[0_0_0_1px_var(--mc-orange)] group-hover:shadow-[0_0_0_2px_var(--mc-orange)]"
-                      : "group-hover:shadow-[0_0_0_2px_var(--mc-orange)]";
-                  return (
-                    <div
-                      key={`vel-stalk-${idx}`}
-                      data-testid="velocity-stalk"
-                      data-note-index={idx}
-                      data-velocity={note.velocity}
-                      data-selected={isSelected ? "true" : "false"}
-                      data-active={isActive ? "true" : "false"}
-                      aria-label={`${note.pitch} velocity ${note.velocity}`}
-                      title={`${note.pitch} · vel ${note.velocity}`}
-                      onPointerDown={(event) => handleVelocityStalkPointerDown(event, idx)}
-                      onPointerEnter={() => {
-                        hoveredVelocityNoteIndexRef.current = idx;
-                        if (activeVelocityNoteIndex === null && velocityReadoutRef.current) {
-                          velocityReadoutRef.current.textContent = `${note.pitch} · vel ${note.velocity}`;
-                          velocityReadoutRef.current.className = "font-semibold text-[#e8c47a]";
-                        }
-                      }}
-                      onPointerLeave={() => {
-                        if (hoveredVelocityNoteIndexRef.current === idx) {
-                          hoveredVelocityNoteIndexRef.current = null;
-                          if (activeVelocityNoteIndex === null && velocityReadoutRef.current) {
-                            velocityReadoutRef.current.textContent = defaultVelocityReadout;
-                            velocityReadoutRef.current.className = "";
-                          }
-                        }
-                      }}
-                      style={{ left: `${leftPct}%` }}
-                      className={`group absolute top-0 bottom-0 -ml-[6px] flex w-[12px] cursor-ns-resize items-end justify-center pt-[5px] hover:z-30 ${zIndexClass} ${opacityClass}`}
-                    >
+                    const headBgClass =
+                      isActive || isSelected
+                        ? "bg-white"
+                        : "bg-[var(--vel-accent)] group-hover:bg-white";
+                    const headShadowClass = isActive
+                      ? "shadow-[0_0_0_2px_var(--mc-orange)]"
+                      : isSelected
+                        ? "shadow-[0_0_0_1px_var(--mc-orange)] group-hover:shadow-[0_0_0_2px_var(--mc-orange)]"
+                        : "group-hover:shadow-[0_0_0_2px_var(--mc-orange)]";
+                    return (
                       <div
-                        style={{ height: `${heightPct}%` }}
-                        className={`relative w-[2px] rounded-t-[1px] transition-[background-color] duration-75 ${barBgClass}`}
+                        key={`vel-stalk-${idx}`}
+                        ref={(el) => {
+                          if (el) {
+                            velocityStalkRefs.current.set(idx, el);
+                          } else {
+                            velocityStalkRefs.current.delete(idx);
+                          }
+                        }}
+                        data-testid="velocity-stalk"
+                        data-note-index={idx}
+                        data-velocity={note.velocity}
+                        data-selected={isSelected ? "true" : "false"}
+                        data-active={isActive ? "true" : "false"}
+                        role="slider"
+                        tabIndex={idx === rovingVelocityNoteIndex ? 0 : -1}
+                        aria-orientation="vertical"
+                        aria-valuemin={1}
+                        aria-valuemax={127}
+                        aria-valuenow={note.velocity}
+                        aria-valuetext={`${note.velocity} of 127`}
+                        aria-disabled={isBusy}
+                        aria-label={`${note.pitch}, beat ${formatBeatValue(note.start_beat)}, velocity ${note.velocity}`}
+                        title={`${note.pitch} · vel ${note.velocity}`}
+                        onFocus={() =>
+                          setVelocityFocusState({
+                            trackId: track.id,
+                            activeIndex: idx,
+                            rovingIndex: idx,
+                          })
+                        }
+                        onKeyDown={(event) => handleVelocityStalkKeyDown(event, idx)}
+                        onPointerDown={(event) => handleVelocityStalkPointerDown(event, idx)}
+                        onPointerEnter={() => {
+                          hoveredVelocityNoteIndexRef.current = idx;
+                          if (!activeVelocityNote && velocityReadoutRef.current) {
+                            velocityReadoutRef.current.textContent = `${note.pitch} · vel ${note.velocity}`;
+                            velocityReadoutRef.current.className = "font-semibold text-[#e8c47a]";
+                          }
+                        }}
+                        onPointerLeave={() => {
+                          if (hoveredVelocityNoteIndexRef.current === idx) {
+                            hoveredVelocityNoteIndexRef.current = null;
+                            if (!activeVelocityNote && velocityReadoutRef.current) {
+                              velocityReadoutRef.current.textContent = defaultVelocityReadout;
+                              velocityReadoutRef.current.className = "";
+                            }
+                          }
+                        }}
+                        style={{ left: `${leftPct}%` }}
+                        className={`mc-hit-target mc-focus-ring group absolute top-0 bottom-0 -ml-3 flex w-6 cursor-ns-resize items-end justify-center pt-[5px] hover:z-30 ${zIndexClass} ${opacityClass}`}
                       >
-                        <span
-                          className={`absolute -top-[3.5px] left-1/2 h-[7px] w-[7px] -translate-x-1/2 rounded-full border border-black/50 ${headBgClass} ${headShadowClass}`}
-                        />
+                        <div
+                          style={{ height: `${heightPct}%` }}
+                          className={`relative w-[2px] rounded-t-[1px] transition-[background-color] duration-75 ${barBgClass}`}
+                        >
+                          <span
+                            className={`absolute -top-[3.5px] left-1/2 h-[7px] w-[7px] -translate-x-1/2 rounded-full border border-black/50 ${headBgClass} ${headShadowClass}`}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
 
                 {/* Live Playhead in Velocity Lane */}
                 {isPlaying && (

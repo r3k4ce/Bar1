@@ -600,6 +600,212 @@ describe("PianoRoll", () => {
     expect(screen.getByTestId("velocity-lane-canvas")).toBeInTheDocument();
   });
 
+  it("exposes ARIA vertical slider semantics, roving focus, and keyboard velocity editing on stalks", () => {
+    const onCommitNotes = vi.fn();
+    // Unsorted order with a chord at beat 0 (E4 and C4) plus a later note at beat 2 (D4)
+    const initialTrack = makeTrack({
+      notes: [
+        { midi: 64, pitch: "E4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 62, pitch: "D4", start_beat: 2, duration_beats: 0.5, velocity: 80 },
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 100 },
+      ],
+    });
+
+    function VelocityHarness({ isBusy = false }: { isBusy?: boolean }) {
+      const [track, setTrack] = useState(initialTrack);
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            isExpanded: true,
+            isBusy,
+            onCommitNotes: (trackId, notes) => {
+              onCommitNotes(trackId, notes);
+              setTrack((prev) => ({ ...prev, notes }));
+            },
+          })}
+        />
+      );
+    }
+
+    const { rerender } = render(<VelocityHarness />);
+
+    const group = screen.getByRole("group", { name: "Note velocities" });
+    expect(group).toBeInTheDocument();
+
+    const getStalkByNoteIndex = (noteIndex: number) =>
+      screen
+        .getAllByRole("slider")
+        .find((el) => el.getAttribute("data-note-index") === String(noteIndex))!;
+
+    const c4Stalk = getStalkByNoteIndex(2);
+    const e4Stalk = getStalkByNoteIndex(0);
+    const d4Stalk = getStalkByNoteIndex(1);
+
+    // Verify ARIA slider attributes and 24px target / focus ring classes
+    expect(c4Stalk).toHaveAttribute("aria-orientation", "vertical");
+    expect(c4Stalk).toHaveAttribute("aria-valuemin", "1");
+    expect(c4Stalk).toHaveAttribute("aria-valuemax", "127");
+    expect(c4Stalk).toHaveAttribute("aria-valuenow", "100");
+    expect(c4Stalk).toHaveAttribute("aria-valuetext", "100 of 127");
+    expect(c4Stalk).toHaveAttribute("aria-disabled", "false");
+    expect(c4Stalk).toHaveAttribute("aria-label", "C4, beat 0, velocity 100");
+    expect(c4Stalk.className).toContain("mc-hit-target");
+    expect(c4Stalk.className).toContain("mc-focus-ring");
+    expect(c4Stalk.className).toContain("w-6");
+
+    // Roving tabIndex starts on the first note ordered by start_beat then midi (C4 at beat 0, midi 60)
+    expect(c4Stalk).toHaveAttribute("tabindex", "0");
+    expect(e4Stalk).toHaveAttribute("tabindex", "-1");
+    expect(d4Stalk).toHaveAttribute("tabindex", "-1");
+
+    // Focus C4 stalk -> rises to top zIndex (z-30) and shows header readout + steppers
+    fireEvent.focus(c4Stalk);
+    expect(getStalkByNoteIndex(2)).toHaveAttribute("data-active", "true");
+    expect(getStalkByNoteIndex(2).className).toContain("z-30");
+    expect(screen.getByText("C4 · vel 100")).toBeInTheDocument();
+
+    // ArrowRight moves focus across chord to E4 (beat 0, midi 64), then to D4 (beat 2, midi 62)
+    fireEvent.keyDown(getStalkByNoteIndex(2), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(0));
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("tabindex", "0");
+    expect(getStalkByNoteIndex(2)).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(1));
+
+    // ArrowLeft moves back to E4
+    fireEvent.keyDown(getStalkByNoteIndex(1), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(0));
+
+    // Keyboard velocity editing on E4 (initial velocity 90)
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "91");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp", shiftKey: true });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "100");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown", shiftKey: true });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "PageUp" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "100");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "PageDown" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "Home" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "1");
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuetext", "1 of 127");
+
+    // Clamping at lower bound (1)
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "End" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "127");
+
+    // Clamping at upper bound (127)
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Busy state ignores keyboard edits and sets aria-disabled="true"
+    rerender(<VelocityHarness isBusy={true} />);
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-disabled", "true");
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+  });
+
+  it("renders 24px velocity header steppers for focused stalks and selected notes and clamps focus on track/note changes", () => {
+    const onCommitNotes = vi.fn();
+    const trackA = makeTrack({
+      id: "t1",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 2 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 126 },
+      ],
+    });
+    const trackB = makeTrack({
+      id: "t2",
+      notes: [{ midi: 67, pitch: "G4", start_beat: 1, duration_beats: 0.5, velocity: 80 }],
+    });
+
+    const { rerender } = render(
+      <PianoRoll {...makeProps({ track: trackA, isExpanded: true, onCommitNotes })} />,
+    );
+
+    // Steppers are hidden until a stalk is focused or a note is selected
+    expect(screen.queryByRole("button", { name: "Decrease velocity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Increase velocity" })).not.toBeInTheDocument();
+
+    // Toggle button has 24px hit-target class
+    expect(screen.getByRole("button", { name: "Toggle velocity lane" }).className).toContain(
+      "mc-hit-target",
+    );
+
+    // Focus first stalk (C4, vel 2) -> header steppers appear
+    const stalks = screen.getAllByRole("slider");
+    fireEvent.focus(stalks[0]!);
+
+    const decBtn = screen.getByRole("button", { name: "Decrease velocity" });
+    const incBtn = screen.getByRole("button", { name: "Increase velocity" });
+    expect(decBtn.className).toContain("mc-hit-target");
+    expect(incBtn.className).toContain("mc-hit-target");
+
+    fireEvent.click(decBtn);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 1 }),
+      expect.objectContaining({ midi: 64, velocity: 126 }),
+    ]);
+
+    // Rerender with updated velocity 1 -> Decrease velocity button becomes disabled
+    const trackAAtMin = {
+      ...trackA,
+      notes: [
+        { ...trackA.notes[0]!, velocity: 1 },
+        { ...trackA.notes[1]!, velocity: 126 },
+      ],
+    };
+    rerender(<PianoRoll {...makeProps({ track: trackAAtMin, isExpanded: true, onCommitNotes })} />);
+    expect(screen.getByRole("button", { name: "Decrease velocity" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Increase velocity" })).not.toBeDisabled();
+
+    // Busy disables both steppers
+    rerender(
+      <PianoRoll
+        {...makeProps({ track: trackAAtMin, isExpanded: true, isBusy: true, onCommitNotes })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Decrease velocity" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Increase velocity" })).toBeDisabled();
+
+    // Switching tracks resets focused stalk and keeps tabIndex=0 on the new track's first stalk
+    rerender(<PianoRoll {...makeProps({ track: trackB, isExpanded: true, onCommitNotes })} />);
+    expect(screen.queryByRole("button", { name: "Decrease velocity" })).not.toBeInTheDocument();
+    const trackBStalks = screen.getAllByRole("slider");
+    expect(trackBStalks).toHaveLength(1);
+    expect(trackBStalks[0]).toHaveAttribute("tabindex", "0");
+    expect(trackBStalks[0]).toHaveAttribute("aria-label", "G4, beat 1, velocity 80");
+
+    // Selecting a note in the piano roll also exposes the header steppers without focusing a stalk
+    onCommitNotes.mockClear();
+    const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+    fireEvent.pointerDown(noteEl, { button: 0, clientX: 50, clientY: 500 });
+    fireEvent.pointerUp(window, { clientX: 50, clientY: 500 });
+
+    const selIncBtn = screen.getByRole("button", { name: "Increase velocity" });
+    fireEvent.click(selIncBtn);
+    expect(onCommitNotes).toHaveBeenCalledWith("t2", [
+      expect.objectContaining({ midi: 67, velocity: 81 }),
+    ]);
+  });
+
   it("supports cross-track copy/cut/paste at snapped playhead beat with persisted clipboard", () => {
     const playheadStore = createPlayheadStore(8.1);
     const trackA = makeTrack({
