@@ -1046,8 +1046,20 @@ describe("PianoRoll", () => {
     expect(notes[0]).toHaveAttribute("aria-selected", "true");
     expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 60, 90);
 
-    // Contextual single-click action group appears
-    expect(screen.getByRole("group", { name: "Selected note actions" })).toBeInTheDocument();
+    // Contextual single-click action group appears with 24x24px hit targets
+    const noteActionsGroup = screen.getByRole("group", { name: "Selected note actions" });
+    expect(noteActionsGroup).toBeInTheDocument();
+    expect(noteActionsGroup).toHaveClass("min-h-[26px]");
+    for (const label of [
+      "Nudge selected notes left",
+      "Nudge selected notes right",
+      "Transpose selected notes up",
+      "Transpose selected notes down",
+      "Shorten selected notes",
+      "Lengthen selected notes",
+    ]) {
+      expect(screen.getByRole("button", { name: label })).toHaveClass("mc-hit-target", "h-6", "w-6");
+    }
 
     // Single-click Nudge Right (+0.25 on 1/16 grid)
     fireEvent.click(screen.getByRole("button", { name: "Nudge selected notes right" }));
