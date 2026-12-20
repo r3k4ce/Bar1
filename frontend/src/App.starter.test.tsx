@@ -109,6 +109,9 @@ describe("App starter groove and bar locking", () => {
     fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
     expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     expect(engineMocks.updateState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         drumsEnabled: true,
@@ -117,9 +120,6 @@ describe("App starter groove and bar locking", () => {
         genre: "auto",
       }),
     );
-
-    fireEvent.keyDown(document, { code: "Space", key: " " });
-    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
 
     fireEvent.keyDown(document, { code: "Space", key: " " });
