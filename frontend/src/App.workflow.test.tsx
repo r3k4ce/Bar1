@@ -188,7 +188,7 @@ describe("App workflow", () => {
     const singleExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), {
       target: { value: "lush neo-soul chords" },
@@ -296,7 +296,7 @@ describe("App workflow", () => {
     vi.spyOn(client, "downloadLoopMidi").mockRejectedValueOnce(new Error("Export failed"));
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     // Trigger generate error and dismiss it.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
@@ -433,7 +433,7 @@ describe("App workflow", () => {
     generate(SECOND_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
     expect(suggestIdeasSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
 
@@ -533,7 +533,7 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
     fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
