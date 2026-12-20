@@ -1,5 +1,5 @@
 import { Check, FolderOpen, Loader2, Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from "react";
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
@@ -32,6 +32,76 @@ function formatSavedDate(iso: string): string {
   return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+type ConfirmKind = "load" | "delete";
+type PendingConfirm = { kind: ConfirmKind; id: string };
+type ConfirmTone = "warning" | "danger";
+
+const CONFIRM_TONE_STYLES: Record<ConfirmTone, { banner: string; confirmButton: string }> = {
+  warning: {
+    banner: "border-amber-500/40 bg-amber-500/10 text-amber-200",
+    confirmButton: "border-[#e0861c] bg-[var(--mc-orange)] text-[#161618]",
+  },
+  danger: {
+    banner: "border-rose-500/40 bg-rose-500/10 text-rose-200",
+    confirmButton: "border-rose-500/60 bg-rose-500 text-white",
+  },
+};
+
+function confirmTriggerKey(kind: ConfirmKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
+interface InlineConfirmBannerProps {
+  prompt: string;
+  tone: ConfirmTone;
+  confirmLabel: string;
+  confirmAriaLabel: string;
+  cancelRef: RefObject<HTMLButtonElement | null>;
+  isBusy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+function InlineConfirmBanner({
+  prompt,
+  tone,
+  confirmLabel,
+  confirmAriaLabel,
+  cancelRef,
+  isBusy,
+  onCancel,
+  onConfirm,
+}: InlineConfirmBannerProps) {
+  const styles = CONFIRM_TONE_STYLES[tone];
+  return (
+    <div
+      className={`mt-2 flex items-center justify-between gap-2 rounded-[4px] border px-2.5 py-1.5 text-[10.5px] ${styles.banner}`}
+    >
+      <span role="alert">{prompt}</span>
+      <div className="flex items-center gap-1.5">
+        <button
+          ref={cancelRef}
+          type="button"
+          disabled={isBusy}
+          onClick={onCancel}
+          className="mc-hit-target h-6 rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={isBusy}
+          aria-label={confirmAriaLabel}
+          onClick={onConfirm}
+          className={`mc-hit-target h-6 rounded-[4px] border px-2 text-[10px] font-bold ${styles.confirmButton}`}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type DialogBodyProps = Omit<ArrangementsDialogProps, "openMode"> & {
   openMode: Exclude<ArrangementsDialogMode, "closed">;
 };
@@ -56,27 +126,32 @@ function ArrangementsDialogBody({
   const [newName, setNewName] = useState(defaultSaveName);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveAsName, setSaveAsName] = useState(defaultSaveName);
-  const [confirmLoadId, setConfirmLoadId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const loadButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const confirmLoadCancelRef = useRef<HTMLButtonElement | null>(null);
-  const confirmDeleteCancelRef = useRef<HTMLButtonElement | null>(null);
+  const triggerButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (confirmLoadId) {
-      confirmLoadCancelRef.current?.focus();
+    if (pendingConfirm) {
+      confirmCancelRef.current?.focus();
     }
-  }, [confirmLoadId]);
+  }, [pendingConfirm]);
 
-  useEffect(() => {
-    if (confirmDeleteId) {
-      confirmDeleteCancelRef.current?.focus();
+  const setTriggerButtonRef = (kind: ConfirmKind, id: string, el: HTMLButtonElement | null) => {
+    const key = confirmTriggerKey(kind, id);
+    if (el) {
+      triggerButtonRefs.current.set(key, el);
+    } else {
+      triggerButtonRefs.current.delete(key);
     }
-  }, [confirmDeleteId]);
+  };
+
+  const handleCancelConfirm = (kind: ConfirmKind, id: string) => {
+    setPendingConfirm(null);
+    triggerButtonRefs.current.get(confirmTriggerKey(kind, id))?.focus();
+  };
 
   const handleSaveNewSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -104,11 +179,11 @@ function ArrangementsDialogBody({
       return;
     }
     setRenamingId(null);
-    setConfirmDeleteId(null);
     if (isDirty) {
-      setConfirmLoadId(item.id);
+      setPendingConfirm({ kind: "load", id: item.id });
       return;
     }
+    setPendingConfirm(null);
     void onLoad(item.id);
   };
 
@@ -130,7 +205,9 @@ function ArrangementsDialogBody({
     }
     const ok = await onDelete(id);
     if (ok) {
-      setConfirmDeleteId(null);
+      setPendingConfirm((current) =>
+        current?.kind === "delete" && current.id === id ? null : current,
+      );
     }
   };
 
@@ -313,8 +390,7 @@ function ArrangementsDialogBody({
             {arrangements.map((item) => {
               const isActive = item.id === activeArrangementId;
               const isRenaming = renamingId === item.id;
-              const isConfirmingLoad = confirmLoadId === item.id;
-              const isConfirmingDelete = confirmDeleteId === item.id;
+              const rowConfirm = pendingConfirm?.id === item.id ? pendingConfirm : null;
               const modeLabel = modeLabels[item.key_mode] ?? item.key_mode;
               const dateLabel = formatSavedDate(item.updated_at);
 
@@ -384,13 +460,7 @@ function ArrangementsDialogBody({
                     {!isRenaming && (
                       <div className="flex shrink-0 items-center gap-1">
                         <button
-                          ref={(el) => {
-                            if (el) {
-                              loadButtonRefs.current.set(item.id, el);
-                            } else {
-                              loadButtonRefs.current.delete(item.id);
-                            }
-                          }}
+                          ref={(el) => setTriggerButtonRef("load", item.id, el)}
                           type="button"
                           disabled={isBusy}
                           aria-label={`Load ${item.name}`}
@@ -405,8 +475,7 @@ function ArrangementsDialogBody({
                           title={`Rename ${item.name}`}
                           aria-label={`Rename ${item.name}`}
                           onClick={() => {
-                            setConfirmLoadId(null);
-                            setConfirmDeleteId(null);
+                            setPendingConfirm(null);
                             setRenamingId(item.id);
                             setRenameDraft(item.name);
                           }}
@@ -415,21 +484,14 @@ function ArrangementsDialogBody({
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                         </button>
                         <button
-                          ref={(el) => {
-                            if (el) {
-                              deleteButtonRefs.current.set(item.id, el);
-                            } else {
-                              deleteButtonRefs.current.delete(item.id);
-                            }
-                          }}
+                          ref={(el) => setTriggerButtonRef("delete", item.id, el)}
                           type="button"
                           disabled={isBusy}
                           title={`Delete ${item.name}`}
                           aria-label={`Delete ${item.name}`}
                           onClick={() => {
-                            setConfirmLoadId(null);
                             setRenamingId(null);
-                            setConfirmDeleteId(item.id);
+                            setPendingConfirm({ kind: "delete", id: item.id });
                           }}
                           className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[4px] border border-transparent text-[#9a9aa3] transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
                         >
@@ -439,62 +501,32 @@ function ArrangementsDialogBody({
                     )}
                   </div>
 
-                  {isConfirmingLoad && (
-                    <div className="mt-2 flex items-center justify-between gap-2 rounded-[4px] border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] text-amber-200">
-                      <span role="alert">Replace unsaved changes with &ldquo;{item.name}&rdquo;?</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          ref={confirmLoadCancelRef}
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setConfirmLoadId(null);
-                            loadButtonRefs.current.get(item.id)?.focus();
-                          }}
-                          className="mc-hit-target h-6 rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          aria-label={`Confirm load ${item.name}`}
-                          onClick={() => void onLoad(item.id)}
-                          className="mc-hit-target h-6 rounded-[4px] border border-[#e0861c] bg-[var(--mc-orange)] px-2 text-[10px] font-bold text-[#161618]"
-                        >
-                          Load Anyway
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {isConfirmingDelete && (
-                    <div className="mt-2 flex items-center justify-between gap-2 rounded-[4px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[10.5px] text-rose-200">
-                      <span role="alert">Delete &ldquo;{item.name}&rdquo; permanently?</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          ref={confirmDeleteCancelRef}
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            deleteButtonRefs.current.get(item.id)?.focus();
-                          }}
-                          className="mc-hit-target h-6 rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-2 text-[10px] text-[#d4d4d8]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          aria-label={`Confirm delete ${item.name}`}
-                          onClick={() => void handleConfirmDelete(item.id)}
-                          className="mc-hit-target h-6 rounded-[4px] border border-rose-500/60 bg-rose-500 px-2 text-[10px] font-bold text-white"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
+                  {rowConfirm && (
+                    <InlineConfirmBanner
+                      key={rowConfirm.kind}
+                      tone={rowConfirm.kind === "load" ? "warning" : "danger"}
+                      prompt={
+                        rowConfirm.kind === "load"
+                          ? `Replace unsaved changes with \u201C${item.name}\u201D?`
+                          : `Delete \u201C${item.name}\u201D permanently?`
+                      }
+                      confirmLabel={rowConfirm.kind === "load" ? "Load Anyway" : "Delete"}
+                      confirmAriaLabel={
+                        rowConfirm.kind === "load"
+                          ? `Confirm load ${item.name}`
+                          : `Confirm delete ${item.name}`
+                      }
+                      cancelRef={confirmCancelRef}
+                      isBusy={isBusy}
+                      onCancel={() => handleCancelConfirm(rowConfirm.kind, item.id)}
+                      onConfirm={() => {
+                        if (rowConfirm.kind === "load") {
+                          void onLoad(item.id);
+                        } else {
+                          void handleConfirmDelete(item.id);
+                        }
+                      }}
+                    />
                   )}
                 </li>
               );
