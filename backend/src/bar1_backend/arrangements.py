@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,6 +61,8 @@ class ArrangementLibrary:
 
     def __init__(self, storage_dir: Path | None = None) -> None:
         self._storage_dir = (storage_dir or _DEFAULT_STORAGE_DIR).resolve()
+        self._cache_lock = threading.Lock()
+        self._summary_cache: dict[str, tuple[tuple[int, int], SavedArrangementSummary | None]] = {}
 
     def _path_for_id(self, arrangement_id: str) -> Path:
         if not _ID_RE.match(arrangement_id):
@@ -79,7 +82,7 @@ class ArrangementLibrary:
             logger.warning("Skipping unreadable arrangement file %s: %s", path.name, exc)
             return None
 
-    def _write_atomic(self, arrangement: SavedArrangement) -> None:
+    def _write_atomic(self, arrangement: SavedArrangement) -> Path:
         self._storage_dir.mkdir(parents=True, exist_ok=True)
         target_path = self._path_for_id(arrangement.id)
         payload = arrangement.model_dump_json(indent=2)
@@ -96,10 +99,28 @@ class ArrangementLibrary:
                 tmp_file.write(payload)
                 tmp_path = Path(tmp_file.name)
             os.replace(tmp_path, target_path)
+            return target_path
         except Exception:
             if tmp_path is not None and tmp_path.exists():
                 tmp_path.unlink(missing_ok=True)
             raise
+
+    def _cache_arrangement(
+        self,
+        path: Path,
+        arrangement: SavedArrangement,
+        summary: SavedArrangementSummary | None = None,
+    ) -> None:
+        try:
+            stat_result = path.stat()
+        except OSError:
+            with self._cache_lock:
+                self._summary_cache.pop(path.name, None)
+            return
+        signature = (stat_result.st_mtime_ns, stat_result.st_size)
+        resolved_summary = summary if summary is not None else _to_summary(arrangement)
+        with self._cache_lock:
+            self._summary_cache[path.name] = (signature, resolved_summary)
 
     def _read_summary(self, path: Path) -> SavedArrangementSummary | None:
         if not path.is_file():
@@ -160,13 +181,55 @@ class ArrangementLibrary:
 
     def list_arrangements(self) -> list[SavedArrangementSummary]:
         """Return summaries for all readable arrangements sorted newest-updated first."""
-        if not self._storage_dir.exists():
+        scanned: list[tuple[str, Path, tuple[int, int]]] = []
+        try:
+            with os.scandir(self._storage_dir) as entries:
+                for entry in entries:
+                    if not entry.name.endswith(".json"):
+                        continue
+                    try:
+                        if not entry.is_file():
+                            continue
+                        stat_result = entry.stat()
+                    except OSError:
+                        continue
+                    scanned.append(
+                        (
+                            entry.name,
+                            Path(entry.path),
+                            (stat_result.st_mtime_ns, stat_result.st_size),
+                        )
+                    )
+        except FileNotFoundError:
+            with self._cache_lock:
+                self._summary_cache.clear()
             return []
+
+        with self._cache_lock:
+            cached_snapshot = dict(self._summary_cache)
+
         summaries: list[SavedArrangementSummary] = []
-        for path in self._storage_dir.glob("*.json"):
-            summary = self._read_summary(path)
+        updates: dict[str, tuple[tuple[int, int], SavedArrangementSummary | None]] = {}
+        seen_names: set[str] = set()
+
+        for filename, path, signature in scanned:
+            seen_names.add(filename)
+            cached = cached_snapshot.get(filename)
+            if cached is not None and cached[0] == signature:
+                summary = cached[1]
+            else:
+                summary = self._read_summary(path)
+                updates[filename] = (signature, summary)
             if summary is not None:
                 summaries.append(summary)
+
+        with self._cache_lock:
+            if updates:
+                self._summary_cache.update(updates)
+            stale_names = [name for name in self._summary_cache if name not in seen_names]
+            for name in stale_names:
+                del self._summary_cache[name]
+
         summaries.sort(key=lambda item: item.updated_at, reverse=True)
         return summaries
 
@@ -200,7 +263,8 @@ class ArrangementLibrary:
             drum_variation=drum_variation,
             drum_volume=drum_volume,
         )
-        self._write_atomic(arrangement)
+        target_path = self._write_atomic(arrangement)
+        self._cache_arrangement(target_path, arrangement)
         return arrangement
 
     def update_arrangement(
@@ -231,7 +295,8 @@ class ArrangementLibrary:
                 "drum_volume": drum_volume,
             }
         )
-        self._write_atomic(updated)
+        target_path = self._write_atomic(updated)
+        self._cache_arrangement(target_path, updated)
         return updated
 
     def rename_arrangement(
@@ -250,13 +315,19 @@ class ArrangementLibrary:
                 "updated_at": _utc_now_iso(),
             }
         )
-        self._write_atomic(renamed)
-        return _to_summary(renamed)
+        target_path = self._write_atomic(renamed)
+        summary = _to_summary(renamed)
+        self._cache_arrangement(target_path, renamed, summary=summary)
+        return summary
 
     def delete_arrangement(self, arrangement_id: str) -> bool:
         """Delete a saved arrangement by ID, returning True if a file was removed."""
         path = self._path_for_id(arrangement_id)
         if not path.is_file():
+            with self._cache_lock:
+                self._summary_cache.pop(path.name, None)
             return False
         path.unlink()
+        with self._cache_lock:
+            self._summary_cache.pop(path.name, None)
         return True
