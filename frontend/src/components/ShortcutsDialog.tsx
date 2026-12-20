@@ -264,7 +264,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
               Single-character shortcuts
             </div>
             <div className="text-[10px] text-[#8c8c96]">
-              Turn off bare keys (?, D, M, S, Q) for speech input, or remap them with Ctrl, Alt, or Cmd.
+              Turn off character keys (?, D, M, S, Q, Shift+K, [, ]) for speech input, or remap them with Ctrl, Alt, or Cmd.
             </div>
           </div>
         </div>
