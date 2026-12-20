@@ -961,6 +961,24 @@ export function PianoRoll({
         return;
       }
 
+      if (selectedIndices.size > 0) {
+        for (const [id, direction] of [
+          ["shortenDuration", -1],
+          ["lengthenDuration", 1],
+        ] as const) {
+          if (matchesShortcutBinding(event, id, shortcutPreferences)) {
+            const binding = getEffectiveBinding(id, shortcutPreferences);
+            const hasMod = hasRequiredModifier(binding);
+            if (!hasMod && (interactiveTarget || musicalTypingEnabled || isFocusInsideGrid())) {
+              return;
+            }
+            event.preventDefault();
+            handleResizeSelectedDuration(direction, false);
+            return;
+          }
+        }
+      }
+
       if (interactiveTarget || selectedIndices.size === 0) {
         return;
       }
@@ -973,12 +991,6 @@ export function PianoRoll({
         } else {
           handleNudgeSelected(direction, event.altKey);
         }
-        return;
-      }
-
-      if ((event.key === "[" || event.key === "]") && !isFocusInsideGrid()) {
-        event.preventDefault();
-        handleResizeSelectedDuration(event.key === "]" ? 1 : -1, event.altKey);
         return;
       }
 
@@ -2009,7 +2021,11 @@ export function PianoRoll({
               type="button"
               aria-pressed={musicalTypingEnabled}
               aria-label="Toggle musical typing"
-              title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+              title={
+                isCharacterShortcutActive("toggleMusicalTyping", shortcutPreferences)
+                  ? `Toggle QWERTY musical typing (${formatShortcutBinding(getEffectiveBinding("toggleMusicalTyping", shortcutPreferences))}) — Z/X shifts octave`
+                  : "Toggle QWERTY musical typing — Z/X shifts octave"
+              }
               onClick={onToggleMusicalTyping}
               className={`${TOOL_BUTTON_BASE} ${
                 musicalTypingEnabled
@@ -2074,7 +2090,11 @@ export function PianoRoll({
                 type="button"
                 disabled={isBusy}
                 aria-label="Shorten selected notes"
-                title="Shorten duration ([)"
+                title={
+                  isCharacterShortcutActive("shortenDuration", shortcutPreferences)
+                    ? `Shorten duration (${formatShortcutBinding(getEffectiveBinding("shortenDuration", shortcutPreferences))})`
+                    : "Shorten duration"
+                }
                 onClick={() => handleResizeSelectedDuration(-1)}
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
@@ -2084,7 +2104,11 @@ export function PianoRoll({
                 type="button"
                 disabled={isBusy}
                 aria-label="Lengthen selected notes"
-                title="Lengthen duration (])"
+                title={
+                  isCharacterShortcutActive("lengthenDuration", shortcutPreferences)
+                    ? `Lengthen duration (${formatShortcutBinding(getEffectiveBinding("lengthenDuration", shortcutPreferences))})`
+                    : "Lengthen duration"
+                }
                 onClick={() => handleResizeSelectedDuration(1)}
                 className={NOTE_ACTION_BUTTON_CLASS}
               >

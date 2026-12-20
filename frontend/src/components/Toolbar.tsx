@@ -29,6 +29,12 @@ import {
 } from "../audio/liveInput";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
+import {
+  formatShortcutBinding,
+  getEffectiveBinding,
+  isCharacterShortcutActive,
+  useShortcutPreferences,
+} from "../state/shortcutPreferences";
 import type {
   DrumVariation,
   GenreOption,
@@ -280,6 +286,7 @@ export function Toolbar({
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const { preferences: shortcutPreferences } = useShortcutPreferences();
 
   useEffect(() => {
     if (!isMoreOpen) {
@@ -895,7 +902,11 @@ export function Toolbar({
                     type="button"
                     aria-pressed={musicalTypingEnabled}
                     aria-label="Musical Typing"
-                    title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+                    title={
+                      isCharacterShortcutActive("toggleMusicalTyping", shortcutPreferences)
+                        ? `Toggle QWERTY musical typing (${formatShortcutBinding(getEffectiveBinding("toggleMusicalTyping", shortcutPreferences))}) — Z/X shifts octave`
+                        : "Toggle QWERTY musical typing — Z/X shifts octave"
+                    }
                     onClick={onToggleMusicalTyping}
                     className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                       musicalTypingEnabled

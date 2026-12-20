@@ -5,11 +5,14 @@ export const SHORTCUT_PREFERENCES_STORAGE_KEY = "bar1:shortcuts:v1";
 export type ShortcutScope = "studio" | "pianoRoll";
 
 export type CharacterShortcutId =
+  | "toggleMusicalTyping"
   | "toggleDrums"
   | "muteTrack"
   | "soloTrack"
   | "showShortcuts"
-  | "quantize";
+  | "quantize"
+  | "shortenDuration"
+  | "lengthenDuration";
 
 export interface ShortcutBinding {
   key: string;
@@ -53,11 +56,20 @@ function bareKey(key: string): ShortcutBinding {
 }
 
 export const CHARACTER_SHORTCUT_DEFAULTS: Record<CharacterShortcutId, ShortcutBinding> = {
+  toggleMusicalTyping: {
+    key: "k",
+    ctrl: false,
+    alt: false,
+    meta: false,
+    shift: true,
+  },
   toggleDrums: bareKey("d"),
   muteTrack: bareKey("m"),
   soloTrack: bareKey("s"),
   showShortcuts: bareKey("?"),
   quantize: bareKey("q"),
+  shortenDuration: bareKey("["),
+  lengthenDuration: bareKey("]"),
 };
 
 export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
@@ -85,11 +97,11 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     description: "Redo",
   },
   {
-    kind: "fixed",
+    kind: "character",
     id: "toggleMusicalTyping",
     scope: "studio",
-    keys: "Shift + K",
     description: "Toggle musical typing",
+    defaultBinding: CHARACTER_SHORTCUT_DEFAULTS.toggleMusicalTyping,
   },
   {
     kind: "fixed",
@@ -248,10 +260,24 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     description: "Nudge (Alt fine)",
   },
   {
+    kind: "character",
+    id: "shortenDuration",
+    scope: "pianoRoll",
+    description: "Shorten note duration",
+    defaultBinding: CHARACTER_SHORTCUT_DEFAULTS.shortenDuration,
+  },
+  {
+    kind: "character",
+    id: "lengthenDuration",
+    scope: "pianoRoll",
+    description: "Lengthen note duration",
+    defaultBinding: CHARACTER_SHORTCUT_DEFAULTS.lengthenDuration,
+  },
+  {
     kind: "fixed",
     id: "resizeDuration",
     scope: "pianoRoll",
-    keys: "[ / ] or Shift + ← / →",
+    keys: "Shift + ← / →",
     description: "Resize duration (Alt fine)",
   },
   {
@@ -397,6 +423,12 @@ function extractNormalizedKey(event: KeyboardEvent): string | null {
     if (event.code.startsWith("Digit") && event.code.length === 6) {
       return event.code.slice(5);
     }
+    if (event.code === "BracketLeft") {
+      return "[";
+    }
+    if (event.code === "BracketRight") {
+      return "]";
+    }
   }
   if (event.key.length === 1 && event.key.trim().length === 1) {
     return event.key.toLowerCase();
@@ -428,7 +460,7 @@ export function matchesShortcutBinding(
     if (binding.key === "?") {
       return event.key === "?";
     }
-    return !event.shiftKey && eventKey === binding.key.toLowerCase();
+    return Boolean(event.shiftKey) === binding.shift && eventKey === binding.key.toLowerCase();
   }
 
   if (
