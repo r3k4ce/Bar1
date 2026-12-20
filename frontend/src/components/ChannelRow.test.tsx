@@ -497,4 +497,32 @@ describe("ChannelRow", () => {
     const bottomBar = extendBtn.parentElement?.parentElement?.parentElement;
     expect(bottomBar).toHaveClass("w-full", "justify-between", "lg:w-[18.125rem]", "lg:justify-end");
   });
+
+  it("restores focus to track row trigger on inline rename Enter and Escape without stealing focus on blur to another control", () => {
+    const onRename = vi.fn();
+    render(<ChannelRow {...makeProps({ onRename })} />);
+
+    // Open via Rename button -> Escape returns focus to Rename button
+    fireEvent.click(screen.getByRole("button", { name: "Rename Warm Rhodes" }));
+    const renameInput = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
+    expect(renameInput).toHaveFocus();
+    fireEvent.keyDown(renameInput, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Rename Warm Rhodes" })).toHaveFocus();
+
+    // Open via double-click on Select button -> Enter returns focus to Select button
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Select Warm Rhodes" }));
+    const selectInput = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
+    fireEvent.change(selectInput, { target: { value: "Midnight Rhodes" } });
+    fireEvent.keyDown(selectInput, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("track-1", "Midnight Rhodes");
+    expect(screen.getByRole("button", { name: "Select Warm Rhodes" })).toHaveFocus();
+
+    // Blurring by focusing another control keeps focus on that clicked control
+    fireEvent.click(screen.getByRole("button", { name: "Rename Warm Rhodes" }));
+    const blurInput = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });
+    const muteBtn = screen.getByRole("button", { name: "Mute Warm Rhodes" });
+    muteBtn.focus();
+    fireEvent.blur(blurInput, { relatedTarget: muteBtn });
+    expect(muteBtn).toHaveFocus();
+  });
 });

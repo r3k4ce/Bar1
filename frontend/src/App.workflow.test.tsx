@@ -188,7 +188,7 @@ describe("App workflow", () => {
     const singleExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), {
       target: { value: "lush neo-soul chords" },
@@ -296,7 +296,7 @@ describe("App workflow", () => {
     vi.spyOn(client, "downloadLoopMidi").mockRejectedValueOnce(new Error("Export failed"));
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     // Trigger generate error and dismiss it.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
@@ -322,6 +322,10 @@ describe("App workflow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Export Full MIDI/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Export failed");
+
+    // Start playback so Clear Loop verifies stopping the active audio engine.
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
 
     // Confirmation dialog opens when tracks exist; Cancel keeps track, Clear Loop resets.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
@@ -533,10 +537,14 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByText("AI — ADD LAYER");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeEnabled(),
+    );
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
-    fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));
+    const refreshBtn = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    await waitFor(() => expect(refreshBtn).toBeEnabled(), { timeout: 5000 });
+    fireEvent.click(refreshBtn);
     await waitFor(() => expect(suggestIdeasSpy).toHaveBeenCalledTimes(1));
     expect(suggestIdeasSpy.mock.calls[0]?.[0]).toMatchObject({
       existing_tracks: [],

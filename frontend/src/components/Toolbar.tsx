@@ -20,7 +20,7 @@ import {
   Unlock,
   Usb,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -43,9 +43,11 @@ import type {
   LoopSettings,
   SwingGrid,
 } from "../types/music";
+import { ActionMenu, type ActionMenuItem } from "./ActionMenu";
 import { Bar1LogoMark } from "./Bar1LogoMark";
 import { ButtonLabel } from "./ButtonLabel";
 import { DragNumber } from "./DragNumber";
+import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
 import { VolumeKnob } from "./VolumeKnob";
 
@@ -284,32 +286,8 @@ export function Toolbar({
 }: ToolbarProps) {
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const { preferences: shortcutPreferences } = useShortcutPreferences();
-
-  useEffect(() => {
-    if (!isMoreOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
-        setIsMoreOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsMoreOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isMoreOpen]);
 
   const activeModeLabel = modeLabels[settings.key_mode] ?? settings.key_mode;
   const activeGenreLabel =
@@ -334,6 +312,41 @@ export function Toolbar({
       onConfirmResetLoop();
     }
   };
+
+  const moreMenuItems: ActionMenuItem[] = [
+    {
+      id: "export-full-midi",
+      label: "Export Full MIDI",
+      icon: isExportingFullMidi ? (
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#a1a1aa]" aria-hidden="true" />
+      ) : (
+        <Download className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+      ),
+      disabled: !hasTracks || isExportingFullMidi,
+      className:
+        "flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#ececef] transition hover:bg-[#2a2a32] focus-visible:bg-[#2a2a32] disabled:cursor-not-allowed disabled:opacity-40",
+      onSelect: onExportFullMidi,
+    },
+    {
+      id: "new-loop",
+      label: "New Loop",
+      icon: <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />,
+      opensDialog: hasTracks,
+      onSelect: openResetDialog,
+    },
+    ...(onOpenShortcuts
+      ? [
+          {
+            id: "keyboard-shortcuts",
+            label: "Keyboard shortcuts",
+            icon: <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />,
+            title: "Keyboard shortcuts (?)",
+            opensDialog: true,
+            onSelect: onOpenShortcuts,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <header className="border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] text-[#e8e8e8]">
@@ -612,71 +625,21 @@ export function Toolbar({
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          <div ref={moreMenuRef} className="relative xl:hidden">
-            <button
-              type="button"
-              aria-label="More actions"
-              aria-haspopup="menu"
-              aria-expanded={isMoreOpen}
-              title="More"
-              onClick={() => setIsMoreOpen((open) => !open)}
-              className={`inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border transition ${
-                isMoreOpen
+          <ActionMenu
+            wrapperClassName="xl:hidden"
+            triggerLabel="More actions"
+            menuLabel="More toolbar actions"
+            triggerTitle="More"
+            triggerContent={<MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />}
+            triggerClassName={(isOpen) =>
+              `inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border transition ${
+                isOpen
                   ? "border-[var(--mc-orange)]/70 bg-[#26262c] text-[#f4f4f5]"
                   : "border-[#323238] bg-[#1d1d22] text-[#d4d4d8] hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
-              }`}
-            >
-              <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            {isMoreOpen && (
-              <div
-                role="menu"
-                aria-label="More toolbar actions"
-                className="absolute right-0 top-full z-40 mt-1 min-w-[172px] rounded-[6px] border border-[#34343a] bg-[#1a1a1f] p-1 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!hasTracks}
-                  onClick={() => {
-                    setIsMoreOpen(false);
-                    onExportFullMidi();
-                  }}
-                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#ececef] transition hover:bg-[#2a2a32] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                  Export Full MIDI
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setIsMoreOpen(false);
-                    openResetDialog();
-                  }}
-                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                  New Loop
-                </button>
-                {onOpenShortcuts && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="Keyboard shortcuts (?)"
-                    onClick={() => {
-                      setIsMoreOpen(false);
-                      onOpenShortcuts();
-                    }}
-                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                    Keyboard shortcuts
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+              }`
+            }
+            items={moreMenuItems}
+          />
         </div>
       </div>
 
@@ -906,7 +869,7 @@ export function Toolbar({
             <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
             <div className="inline-flex flex-wrap items-center gap-1.5">
               {onToggleMusicalTyping && (
-                <div className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border border-[var(--mc-control-border-header)] bg-[#16161a] px-1">
+                <div className="inline-flex min-h-[28px] items-center gap-1 rounded-[6px] border border-[var(--mc-control-border-header)] bg-[#16161a] px-1 py-0.5">
                   <button
                     type="button"
                     aria-pressed={musicalTypingEnabled}
@@ -916,7 +879,7 @@ export function Toolbar({
                         : "Toggle QWERTY musical typing — Z/X shifts octave"
                     }
                     onClick={onToggleMusicalTyping}
-                    className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
+                    className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
                       musicalTypingEnabled
                         ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
                         : "border-transparent bg-transparent text-[var(--mc-text-muted)] hover:text-[#e4e4e7]"
@@ -929,34 +892,32 @@ export function Toolbar({
                     <div
                       role="group"
                       aria-label="Typing octave"
-                      className="inline-flex h-[22px] items-center rounded-[4px] border border-[#26262c] bg-[#101014] px-0.5 text-[10px]"
+                      className="inline-flex min-h-6 items-center rounded-[4px] border border-[#26262c] bg-[#101014] px-0.5 text-[10px]"
                     >
-                      <button
-                        type="button"
+                      <IconButton
                         aria-label="Octave down"
                         title="Shift typing octave down (Z)"
                         disabled={typingOctave <= MIN_TYPING_OCTAVE}
                         onClick={() => onShiftTypingOctave(-1)}
-                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                        className="text-[#a1a1aa] hover:bg-[#232329] hover:text-white"
                       >
                         -
-                      </button>
+                      </IconButton>
                       <span
                         data-testid="typing-octave-badge"
                         className="mc-mono px-1 text-[10px] font-semibold text-[#e8c47a]"
                       >
                         C{typingOctave}
                       </span>
-                      <button
-                        type="button"
+                      <IconButton
                         aria-label="Octave up"
                         title="Shift typing octave up (X)"
                         disabled={typingOctave >= MAX_TYPING_OCTAVE}
                         onClick={() => onShiftTypingOctave(1)}
-                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                        className="text-[#a1a1aa] hover:bg-[#232329] hover:text-white"
                       >
                         +
-                      </button>
+                      </IconButton>
                     </div>
                   )}
                 </div>

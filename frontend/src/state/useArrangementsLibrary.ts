@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   createArrangement,
@@ -78,6 +78,7 @@ export function useArrangementsLibrary({
   const [arrangementBusy, setArrangementBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [libraryLoadFailed, setLibraryLoadFailed] = useState(false);
+  const libraryLoadedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -86,11 +87,13 @@ export function useArrangementsLibrary({
         if (active) {
           setArrangements(items);
           setLibraryLoadFailed(false);
+          libraryLoadedRef.current = true;
         }
       })
       .catch(() => {
         if (active) {
           setLibraryLoadFailed(true);
+          libraryLoadedRef.current = false;
         }
       });
     return () => {
@@ -172,9 +175,11 @@ export function useArrangementsLibrary({
       .then((items) => {
         setArrangements(items);
         setLibraryLoadFailed(false);
+        libraryLoadedRef.current = true;
       })
       .catch((err: unknown) => {
         setLibraryLoadFailed(true);
+        libraryLoadedRef.current = false;
         setDialogError(getErrorMessage(err, "Failed to load saved library."));
       });
   }, []);
@@ -183,17 +188,37 @@ export function useArrangementsLibrary({
     setDialogError(null);
     setSaveDefaultName(activeArrangementName || computeDefaultArrangementName());
     setDialogMode("library");
-    handleRetryLibrary();
+    if (!libraryLoadedRef.current) {
+      handleRetryLibrary();
+    }
   }, [activeArrangementName, computeDefaultArrangementName, handleRetryLibrary]);
 
-  const handleSaveNewArrangement = useCallback(
-    async (name: string): Promise<boolean> => {
-      if (tracks.length === 0 || arrangementBusy) {
+  const runBusyAction = useCallback(
+    async (action: () => Promise<void>, fallbackError: string): Promise<boolean> => {
+      if (arrangementBusy) {
         return false;
       }
       setDialogError(null);
       setArrangementBusy(true);
       try {
+        await action();
+        return true;
+      } catch (err: unknown) {
+        setDialogError(getErrorMessage(err, fallbackError));
+        return false;
+      } finally {
+        setArrangementBusy(false);
+      }
+    },
+    [arrangementBusy],
+  );
+
+  const handleSaveNewArrangement = useCallback(
+    async (name: string): Promise<boolean> => {
+      if (tracks.length === 0) {
+        return false;
+      }
+      return runBusyAction(async () => {
         const saved = await createArrangement({
           name,
           settings,
@@ -206,20 +231,14 @@ export function useArrangementsLibrary({
         markArrangementSaved(saved.id, saved.name);
         setDialogMode("closed");
         showToast(`Saved "${saved.name}"`);
-        return true;
-      } catch (err: unknown) {
-        setDialogError(getErrorMessage(err, "Failed to save arrangement."));
-        return false;
-      } finally {
-        setArrangementBusy(false);
-      }
+      }, "Failed to save arrangement.");
     },
     [
-      arrangementBusy,
       drumVariation,
       drumVolume,
       drumsEnabled,
       markArrangementSaved,
+      runBusyAction,
       settings,
       showToast,
       tracks,
@@ -228,70 +247,34 @@ export function useArrangementsLibrary({
   );
 
   const handleLoadArrangement = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (arrangementBusy) {
-        return false;
-      }
-      setDialogError(null);
-      setArrangementBusy(true);
-      try {
+    (id: string): Promise<boolean> =>
+      runBusyAction(async () => {
         const loaded = await getArrangement(id);
         onBeforeLoadArrangement();
         loadArrangement(loaded);
         setDialogMode("closed");
-        return true;
-      } catch (err: unknown) {
-        setDialogError(getErrorMessage(err, "Failed to load arrangement."));
-        return false;
-      } finally {
-        setArrangementBusy(false);
-      }
-    },
-    [arrangementBusy, loadArrangement, onBeforeLoadArrangement],
+      }, "Failed to load arrangement."),
+    [loadArrangement, onBeforeLoadArrangement, runBusyAction],
   );
 
   const handleRenameArrangement = useCallback(
-    async (id: string, name: string): Promise<boolean> => {
-      if (arrangementBusy) {
-        return false;
-      }
-      setDialogError(null);
-      setArrangementBusy(true);
-      try {
+    (id: string, name: string): Promise<boolean> =>
+      runBusyAction(async () => {
         const summary = await renameArrangement(id, name);
         upsertArrangementSummary(summary);
         syncActiveArrangementName(id, summary.name);
-        return true;
-      } catch (err: unknown) {
-        setDialogError(getErrorMessage(err, "Failed to rename arrangement."));
-        return false;
-      } finally {
-        setArrangementBusy(false);
-      }
-    },
-    [arrangementBusy, syncActiveArrangementName, upsertArrangementSummary],
+      }, "Failed to rename arrangement."),
+    [runBusyAction, syncActiveArrangementName, upsertArrangementSummary],
   );
 
   const handleDeleteArrangement = useCallback(
-    async (id: string): Promise<boolean> => {
-      if (arrangementBusy) {
-        return false;
-      }
-      setDialogError(null);
-      setArrangementBusy(true);
-      try {
+    (id: string): Promise<boolean> =>
+      runBusyAction(async () => {
         await deleteArrangement(id);
         setArrangements((prev) => prev.filter((item) => item.id !== id));
         detachArrangementIfActive(id);
-        return true;
-      } catch (err: unknown) {
-        setDialogError(getErrorMessage(err, "Failed to delete arrangement."));
-        return false;
-      } finally {
-        setArrangementBusy(false);
-      }
-    },
-    [arrangementBusy, detachArrangementIfActive],
+      }, "Failed to delete arrangement."),
+    [detachArrangementIfActive, runBusyAction],
   );
 
   const closeDialog = useCallback(() => {

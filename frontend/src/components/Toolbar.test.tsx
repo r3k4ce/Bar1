@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_TYPING_OCTAVE, MIN_TYPING_OCTAVE } from "../audio/liveInput";
 import { createPlayheadStore } from "../audio/playheadStore";
 import { MOCK_GENRES, MODE_LABELS, makeSettings } from "../test/fixtures";
 import { Toolbar, type ToolbarProps } from "./Toolbar";
@@ -514,5 +515,129 @@ describe("Toolbar", () => {
       />,
     );
     expect(toggle).toHaveTextContent("8 Bars · D Dorian · Lo-Fi / Neo-Soul · 20%");
+  });
+
+  it("supports keyboard roving focus, disabled item skipping, Escape focus return, and dialog focus precedence in More actions menu", () => {
+    const onOpenShortcuts = vi.fn();
+    const { rerender, props } = renderToolbar({
+      hasTracks: false,
+      onOpenShortcuts,
+    });
+
+    const moreBtn = screen.getByRole("button", { name: "More actions" });
+
+    // With no tracks, Export Full MIDI is disabled so opening focuses New Loop
+    fireEvent.click(moreBtn);
+    const menu = screen.getByRole("menu", { name: "More toolbar actions" });
+    const exportItem = screen.getByRole("menuitem", { name: "Export Full MIDI" });
+    const newLoopItem = screen.getByRole("menuitem", { name: "New Loop" });
+    const shortcutsItem = screen.getByRole("menuitem", { name: "Keyboard shortcuts" });
+
+    expect(exportItem).toBeDisabled();
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(shortcutsItem).toHaveFocus();
+
+    // Wraps past disabled Export Full MIDI back to New Loop
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "End" });
+    expect(shortcutsItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(moreBtn).toHaveFocus();
+
+    // Activating Keyboard shortcuts does not pull focus back to More actions
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+    expect(moreBtn).not.toHaveFocus();
+
+    // With tracks present, opening focuses Export Full MIDI and activating New Loop focuses the confirm modal
+    rerender(<Toolbar {...props} hasTracks={true} onOpenShortcuts={onOpenShortcuts} />);
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menuitem", { name: "Export Full MIDI" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "New Loop" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(moreBtn).not.toHaveFocus();
+  });
+
+  it("renders Musical Typing and Typing octave buttons with 24x24px mc-hit-target primitives", () => {
+    const onToggleMusicalTyping = vi.fn();
+    const onShiftTypingOctave = vi.fn();
+    const { props, rerender } = renderToolbar({
+      musicalTypingEnabled: false,
+      typingOctave: 4,
+      onToggleMusicalTyping,
+      onShiftTypingOctave,
+    });
+
+    const keysBtn = screen.getByRole("button", { name: "Musical Typing" });
+    expect(keysBtn).toHaveAttribute("aria-pressed", "false");
+    expect(keysBtn).toHaveClass("mc-hit-target", "min-h-6");
+    expect(keysBtn).not.toHaveClass("h-[22px]");
+    expect(screen.queryByRole("group", { name: "Typing octave" })).not.toBeInTheDocument();
+
+    fireEvent.click(keysBtn);
+    expect(onToggleMusicalTyping).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        musicalTypingEnabled={true}
+        typingOctave={4}
+        onToggleMusicalTyping={onToggleMusicalTyping}
+        onShiftTypingOctave={onShiftTypingOctave}
+      />,
+    );
+
+    expect(keysBtn).toHaveAttribute("aria-pressed", "true");
+    expect(keysBtn).toHaveClass("mc-hit-target", "min-h-6");
+
+    const octaveGroup = screen.getByRole("group", { name: "Typing octave" });
+    expect(octaveGroup).toHaveClass("min-h-6");
+    expect(octaveGroup).not.toHaveClass("h-[22px]");
+
+    const octaveDown = screen.getByRole("button", { name: "Octave down" });
+    const octaveUp = screen.getByRole("button", { name: "Octave up" });
+    expect(octaveDown).toHaveClass("mc-hit-target", "h-6", "w-6");
+    expect(octaveUp).toHaveClass("mc-hit-target", "h-6", "w-6");
+    expect(screen.getByTestId("typing-octave-badge")).toHaveTextContent("C4");
+
+    fireEvent.click(octaveDown);
+    fireEvent.click(octaveUp);
+    expect(onShiftTypingOctave).toHaveBeenNthCalledWith(1, -1);
+    expect(onShiftTypingOctave).toHaveBeenNthCalledWith(2, 1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        musicalTypingEnabled={true}
+        typingOctave={MIN_TYPING_OCTAVE}
+        onToggleMusicalTyping={onToggleMusicalTyping}
+        onShiftTypingOctave={onShiftTypingOctave}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Octave down" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Octave up" })).toBeEnabled();
+
+    rerender(
+      <Toolbar
+        {...props}
+        musicalTypingEnabled={true}
+        typingOctave={MAX_TYPING_OCTAVE}
+        onToggleMusicalTyping={onToggleMusicalTyping}
+        onShiftTypingOctave={onShiftTypingOctave}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Octave down" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Octave up" })).toBeDisabled();
   });
 });

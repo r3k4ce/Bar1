@@ -299,6 +299,7 @@ def _get_reference_library() -> ReferenceLibrary:
     return ReferenceLibrary()
 
 
+@lru_cache(maxsize=1)
 def _get_arrangement_library() -> ArrangementLibrary:
     return ArrangementLibrary()
 

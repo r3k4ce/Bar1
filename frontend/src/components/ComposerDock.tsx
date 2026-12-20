@@ -8,7 +8,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
@@ -21,6 +21,7 @@ import type {
 } from "../types/music";
 import { ButtonLabel } from "./ButtonLabel";
 import { InstrumentOptions } from "./InstrumentOptions";
+import { useFocusReturn } from "./useFocusReturn";
 
 const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
   "builtin-lofi": "builtin-lofi-chords",
@@ -302,10 +303,17 @@ export function ComposerDock({
   const [addPrompt, setAddPrompt] = useState("");
   const [refineDrafts, setRefineDrafts] = useState<Record<string, string>>({});
   const [aiSetupOpen, setAiSetupOpen] = useState(false);
+  const aiSetupRegionId = useId();
+  const aiSetupToggleRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
   const isAddBusy = isGenerating || isComposingInstant;
   const aiDisabled = !apiKeyConfigured;
+
+  const { requestFocusReturn: requestAiSetupFocusReturn } = useFocusReturn({
+    active: aiDisabled && aiSetupOpen,
+    target: aiSetupToggleRef,
+  });
 
   useEffect(() => {
     selectedTrackIdRef.current = selectedTrack?.id ?? null;
@@ -443,8 +451,10 @@ export function ComposerDock({
           )}
           {aiDisabled && (
             <button
+              ref={aiSetupToggleRef}
               type="button"
               aria-expanded={aiSetupOpen}
+              aria-controls={aiSetupRegionId}
               onClick={() => setAiSetupOpen((prev) => !prev)}
               className={`${selectedTrack ? "" : "ml-auto "}inline-flex items-center gap-1 rounded-[3px] border border-[#4a4a54] bg-[#1b1b20] px-2 py-0.5 text-[9.5px] font-medium text-[#b4b4c0] transition hover:border-[#6a6a76] hover:text-zinc-100`}
             >
@@ -460,6 +470,7 @@ export function ComposerDock({
 
       {aiDisabled && aiSetupOpen && (
         <div
+          id={aiSetupRegionId}
           role="region"
           aria-label="AI setup instructions"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[#262119] px-2.5 py-1.5 text-[10px] leading-snug text-amber-100"
@@ -473,7 +484,10 @@ export function ComposerDock({
           <button
             type="button"
             aria-label="Close AI setup instructions"
-            onClick={() => setAiSetupOpen(false)}
+            onClick={() => {
+              requestAiSetupFocusReturn();
+              setAiSetupOpen(false);
+            }}
             className="rounded-[2px] p-0.5 text-amber-200/80 hover:bg-amber-500/20 hover:text-amber-100"
           >
             <X className="h-3 w-3" aria-hidden="true" />

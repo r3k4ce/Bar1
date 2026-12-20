@@ -22,6 +22,7 @@ import {
   RACK_THREE_COL_ROW,
 } from "./rackLayout";
 import { VolumeKnob } from "./VolumeKnob";
+import { useFocusReturn } from "./useFocusReturn";
 
 export interface ChannelRowProps {
   track: TrackData;
@@ -99,6 +100,20 @@ export const ChannelRow = memo(function ChannelRow({
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const cancelRenameRef = useRef(false);
+  const renameOriginRef = useRef<"select" | "rename">("select");
+  const selectButtonRef = useRef<HTMLButtonElement | null>(null);
+  const renameButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const {
+    requestFocusReturn: requestRenameFocusReturn,
+    suppressFocusReturn: suppressRenameFocusReturn,
+  } = useFocusReturn({
+    active: isRenaming,
+    target: () =>
+      renameOriginRef.current === "rename"
+        ? (renameButtonRef.current ?? selectButtonRef.current)
+        : selectButtonRef.current,
+  });
 
   const handleToggleBarLock = useCallback(
     (barIndex: number) => {
@@ -122,11 +137,12 @@ export const ChannelRow = memo(function ChannelRow({
   const busyLabel = getTrackBusyLabel(busyMode, track.name);
   useAnnounceOnChange(isBusy, busyLabel);
 
-  const startRename = () => {
+  const startRename = (origin: "select" | "rename") => {
     if (!onRename || isBusy) {
       return;
     }
     cancelRenameRef.current = false;
+    renameOriginRef.current = origin;
     setNameDraft(track.name);
     setIsRenaming(true);
   };
@@ -237,16 +253,23 @@ export const ChannelRow = memo(function ChannelRow({
               onClick={(event) => event.stopPropagation()}
               onChange={(event) => setNameDraft(event.target.value)}
               onFocus={(event) => event.currentTarget.select()}
-              onBlur={commitRename}
+              onBlur={(event) => {
+                if (event.relatedTarget) {
+                  suppressRenameFocusReturn();
+                }
+                commitRename();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
                   event.stopPropagation();
+                  requestRenameFocusReturn();
                   commitRename();
                 } else if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
                   cancelRenameRef.current = true;
+                  requestRenameFocusReturn();
                   setIsRenaming(false);
                 }
               }}
@@ -255,6 +278,7 @@ export const ChannelRow = memo(function ChannelRow({
           ) : (
             <div className="flex min-w-0 items-center gap-1">
               <button
+                ref={selectButtonRef}
                 type="button"
                 aria-pressed={isSelected}
                 aria-label={`Select ${track.name}`}
@@ -267,7 +291,7 @@ export const ChannelRow = memo(function ChannelRow({
                     return;
                   }
                   event.stopPropagation();
-                  startRename();
+                  startRename("select");
                 }}
                 title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
                 className="min-w-0 flex-1 truncate rounded-[2px] text-left font-semibold text-[#ececec] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
@@ -276,12 +300,13 @@ export const ChannelRow = memo(function ChannelRow({
               </button>
               {onRename && (
                 <IconButton
+                  ref={renameButtonRef}
                   disabled={isBusy}
                   aria-label={`Rename ${track.name}`}
                   title={`Rename ${track.name}`}
                   onClick={(event) => {
                     event.stopPropagation();
-                    startRename();
+                    startRename("rename");
                   }}
                   className="text-[var(--mc-text-muted)] opacity-0 transition hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100"
                 >
