@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   composeTrack,
+  deleteReferenceMidi,
   downloadLoopMidi,
   downloadTrackMidi,
   extendTrack,
@@ -94,6 +95,7 @@ interface UseTrackOperationsOptions {
   setErrorMessage: (message: string | null) => void;
   showToast: (text: string, options?: ToastOptions) => void;
   onAddReference: (clip: ReferenceClip) => void;
+  onRemoveReference?: (refId: string) => void;
   addTrack: (track: TrackData) => void;
   applyStarterGroove: (payload: {
     tracks: TrackData[];
@@ -137,6 +139,7 @@ export function useTrackOperations({
   setErrorMessage,
   showToast,
   onAddReference,
+  onRemoveReference,
   addTrack,
   applyStarterGroove,
   replaceTrackContentWithUndo,
@@ -159,6 +162,9 @@ export function useTrackOperations({
   const [quickIdeas, setQuickIdeas] = useState<QuickIdea[]>(QUICK_IDEAS);
   const [isSuggestingIdeas, setIsSuggestingIdeas] = useState(false);
   const [isUploadingRef, setIsUploadingRef] = useState(false);
+  const [deletingReferenceIds, setDeletingReferenceIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
   const [refiningTrackIds, setRefiningTrackIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
@@ -198,6 +204,7 @@ export function useTrackOperations({
     masterBars,
     isPlaying,
     editingTrackId,
+    deletingReferenceIds,
     refiningTrackIds,
     regeneratingTrackIds,
     extendingTrackIds,
@@ -214,6 +221,7 @@ export function useTrackOperations({
       masterBars,
       isPlaying,
       editingTrackId,
+      deletingReferenceIds,
       refiningTrackIds,
       regeneratingTrackIds,
       extendingTrackIds,
@@ -647,6 +655,29 @@ export function useTrackOperations({
     [onAddReference, setErrorMessage, setSelectedReferenceId, settings.genre],
   );
 
+  const handleDeleteReference = useCallback(
+    async (clip: ReferenceClip) => {
+      if (clip.source !== "upload" || latestRef.current.deletingReferenceIds.has(clip.id)) {
+        return;
+      }
+      setErrorMessage(null);
+      updateIdSet(setDeletingReferenceIds, clip.id, true);
+      try {
+        await deleteReferenceMidi(clip.id);
+        onRemoveReference?.(clip.id);
+        if (latestRef.current.selectedReferenceId === clip.id) {
+          setSelectedReferenceId("auto");
+        }
+        showToast(`Deleted reference "${clip.name}"`);
+      } catch (err: unknown) {
+        setErrorMessage(getErrorMessage(err, "Failed to delete reference MIDI."));
+      } finally {
+        updateIdSet(setDeletingReferenceIds, clip.id, false);
+      }
+    },
+    [onRemoveReference, setErrorMessage, setSelectedReferenceId, showToast],
+  );
+
   const handleGenerateTrack = useCallback(
     async (instrumentId: string | null, prompt: string): Promise<boolean> => {
       if (isGenerating || isComposingInstant) {
@@ -676,7 +707,7 @@ export function useTrackOperations({
         if (isAbortError(err, controller.signal)) {
           return false;
         }
-        setErrorMessage(getErrorMessage(err, "Failed to generate part."));
+        setErrorMessage(getErrorMessage(err, "Failed to generate track."));
         return false;
       } finally {
         if (generateAbortRef.current === controller) {
@@ -722,7 +753,7 @@ export function useTrackOperations({
           [role]: prev[role] + 1,
         }));
       } catch (err: unknown) {
-        setErrorMessage(getErrorMessage(err, "Failed to compose instant part."));
+        setErrorMessage(getErrorMessage(err, "Failed to compose instant track."));
       } finally {
         setIsComposingInstant(false);
       }
@@ -768,7 +799,7 @@ export function useTrackOperations({
         if (isAbortError(err, controller.signal)) {
           return false;
         }
-        setErrorMessage(getErrorMessage(err, "Failed to refine part."));
+        setErrorMessage(getErrorMessage(err, "Failed to refine track."));
         return false;
       } finally {
         if (trackOpAbortByIdRef.current.get(track.id) === controller) {
@@ -846,7 +877,7 @@ export function useTrackOperations({
           if (isAbortError(err, controller.signal)) {
             return;
           }
-          setErrorMessage(getErrorMessage(err, "Failed to regenerate part."));
+          setErrorMessage(getErrorMessage(err, "Failed to regenerate track."));
         } finally {
           if (trackOpAbortByIdRef.current.get(track.id) === controller) {
             trackOpAbortByIdRef.current.delete(track.id);
@@ -892,7 +923,7 @@ export function useTrackOperations({
       if (tracksToReplace.length > 0) {
         replaceTracksWithUndo(tracksToReplace);
         showToast(
-          `Regenerated unlocked bars (${tracksToReplace.length} ${tracksToReplace.length === 1 ? "layer" : "layers"})`,
+          `Regenerated unlocked bars (${tracksToReplace.length} ${tracksToReplace.length === 1 ? "track" : "tracks"})`,
         );
       }
       if (response.warnings.length > 0) {
@@ -963,7 +994,7 @@ export function useTrackOperations({
           if (isAbortError(err, controller.signal)) {
             return;
           }
-          setErrorMessage(getErrorMessage(err, "Failed to extend part."));
+          setErrorMessage(getErrorMessage(err, "Failed to extend track."));
         } finally {
           if (trackOpAbortByIdRef.current.get(track.id) === controller) {
             trackOpAbortByIdRef.current.delete(track.id);
@@ -1086,6 +1117,7 @@ export function useTrackOperations({
     quickIdeas,
     isSuggestingIdeas,
     isUploadingRef,
+    deletingReferenceIds,
     refiningTrackIds,
     regeneratingTrackIds,
     extendingTrackIds,
@@ -1117,6 +1149,7 @@ export function useTrackOperations({
     handleOpenPianoRoll,
     handleClosePianoRoll,
     handleUploadReference,
+    handleDeleteReference,
     handleGenerateTrack,
     handleComposeInstant,
     handleRefineTrack,

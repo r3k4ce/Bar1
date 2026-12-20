@@ -21,6 +21,7 @@ import {
   RACK_RIGHT_COL,
   RACK_THREE_COL_ROW,
 } from "./rackLayout";
+import { StudioSelect } from "./StudioSelect";
 import { VolumeKnob } from "./VolumeKnob";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -59,10 +60,10 @@ export interface ChannelRowProps {
 }
 
 const ACTION_BUTTON_CLASS =
-  "rounded-[2px] border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-secondary)] hover:border-[#52525b] hover:bg-[#3a3a3e] hover:text-[#f0f0f0]";
+  "rounded-[var(--mc-radius-compact)] border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]";
 
 const OCTAVE_BUTTON_CLASS =
-  "mc-mono rounded-none text-[0.6875rem] leading-none text-[#bdbdbd] hover:bg-[#353535] hover:text-[#f0f0f0] disabled:opacity-30";
+  "mc-mono rounded-none text-[0.6875rem] leading-none text-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:opacity-30";
 
 export const ChannelRow = memo(function ChannelRow({
   track,
@@ -163,10 +164,10 @@ export const ChannelRow = memo(function ChannelRow({
   return (
     <div
       onClick={() => onSelect(track.id)}
-      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[#242424] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1.5 ${
+      className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[var(--mc-seam)] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1.5 ${
         isSelected
-          ? "bg-[#333333] shadow-[inset_2px_0_0_var(--mc-orange)]"
-          : "bg-[#2a2a2a] hover:bg-[var(--mc-seam-2)]"
+          ? "bg-[var(--mc-row-selected)] shadow-[inset_2px_0_0_var(--mc-orange)]"
+          : "bg-[var(--mc-row)] hover:bg-[var(--mc-row-hover)]"
       }`}
     >
       <div className={RACK_LEFT_COL}>
@@ -189,7 +190,7 @@ export const ChannelRow = memo(function ChannelRow({
           >
             <span
               aria-hidden="true"
-              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[var(--mc-radius-compact)] border text-[0.5625rem] font-bold leading-none transition ${
                 track.muted
                   ? "border-[#e06c75] bg-[#4a1f26] text-[#ffd6db]"
                   : isSoloDimmed
@@ -219,10 +220,10 @@ export const ChannelRow = memo(function ChannelRow({
           >
             <span
               aria-hidden="true"
-              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border text-[0.5625rem] font-bold leading-none transition ${
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[var(--mc-radius-compact)] border text-[0.5625rem] font-bold leading-none transition ${
                 track.solo
                   ? "border-[#3f6d24] bg-[#57b447] text-[#16240d]"
-                  : "border-[var(--mc-control-border)] bg-[#3a3a3a] text-[var(--mc-text-secondary)] group-hover/solo:text-white"
+                  : "border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-secondary)] group-hover/solo:text-[var(--mc-text-primary)]"
               }`}
             >
               S
@@ -273,7 +274,7 @@ export const ChannelRow = memo(function ChannelRow({
                   setIsRenaming(false);
                 }
               }}
-              className="min-h-6 w-full min-w-0 rounded-[2px] border border-[var(--mc-orange)] bg-[#1c1c20] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[#f4f4f5] outline-none"
+              className="min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] outline-none"
             />
           ) : (
             <div className="flex min-w-0 items-center gap-1">
@@ -294,7 +295,7 @@ export const ChannelRow = memo(function ChannelRow({
                   startRename("select");
                 }}
                 title={onRename ? "Click to select, double-click to rename" : `Select ${track.name}`}
-                className="min-w-0 flex-1 truncate rounded-[2px] text-left font-semibold text-[#ececec] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
+                className="min-w-0 flex-1 truncate rounded-[var(--mc-radius-compact)] text-left font-semibold text-[var(--mc-text-primary)] outline-none transition hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
               >
                 {track.name}
               </button>
@@ -317,20 +318,22 @@ export const ChannelRow = memo(function ChannelRow({
           )}
 
           {instruments && instruments.length > 0 && onChangeInstrument ? (
-            <select
+            <StudioSelect
+              size="compact"
               aria-label={`Instrument for ${track.name}`}
               value={track.instrument_id}
               disabled={isBusy}
+              wrapperClassName="w-full"
+              selectClassName="w-full"
               onClick={(event) => event.stopPropagation()}
               onChange={(event) => onChangeInstrument(track.id, event.target.value)}
-              className="mc-focus-ring min-h-6 w-full min-w-0 cursor-pointer rounded-[2px] border border-[var(--mc-control-border)] bg-[#1e1e22] px-1.5 text-[0.65625rem] text-[#c8c8cc] outline-none transition hover:border-[#4b4b54] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <InstrumentOptions
                 instruments={instruments}
-                optgroupClassName="bg-[#18181c] text-[#a1a1aa]"
-                optionClassName="bg-[#18181c] text-[#e4e4e7]"
+                optgroupClassName="bg-[var(--mc-popover-bg)] text-[var(--mc-text-muted)]"
+                optionClassName="bg-[var(--mc-popover-bg)] text-[var(--mc-text-body)]"
               />
-            </select>
+            </StudioSelect>
           ) : (
             <span className="block truncate text-[0.65625rem] leading-tight text-[var(--mc-text-secondary)]">
               {instrumentLabel}
@@ -413,14 +416,14 @@ export const ChannelRow = memo(function ChannelRow({
             onClick={() => onExtend(track)}
             title="Extend to 8 bars with AI variation"
             aria-label={`+4 bars, extend ${track.name} to 8 bars`}
-            className="mc-hit-target mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#3a3a3a] bg-[#222222] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[#353535] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+            className="mc-hit-target mc-mono inline-flex min-h-[var(--mc-control-h-compact)] w-full items-center justify-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             +4
           </button>
         ) : (
           <span
             title="8-bar track"
-            className="mc-mono inline-flex min-h-6 w-full items-center justify-center rounded-[2px] border border-[#2a2a2a] bg-[#202020] px-1 py-0.5 text-[0.53125rem] font-semibold leading-none text-[var(--mc-text-muted)]"
+            className="mc-mono inline-flex min-h-[var(--mc-control-h-compact)] w-full items-center justify-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] px-1 py-0.5 text-[0.53125rem] font-semibold leading-none text-[var(--mc-text-muted)]"
           >
             <span aria-hidden="true">8B</span>
             <span className="sr-only">8-bar track</span>
@@ -430,7 +433,7 @@ export const ChannelRow = memo(function ChannelRow({
 
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex min-w-[6rem] shrink-0 items-center justify-between rounded-[2px] border border-[#242424] bg-[#222222]"
+        className="flex min-w-[6rem] shrink-0 items-center justify-between rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam)] bg-[var(--mc-control-bg)]"
       >
         <IconButton
           disabled={isBusy || !canShiftDown}
@@ -486,7 +489,7 @@ export const ChannelRow = memo(function ChannelRow({
               ? "All bars are locked — unlock a bar to regenerate"
               : hasLockedBars
                 ? "Regenerate unlocked bars"
-                : "Regenerate part from original prompt"
+                : "Regenerate track from original prompt"
           }
           aria-label={`Regenerate ${track.name}`}
           className={ACTION_BUTTON_CLASS}

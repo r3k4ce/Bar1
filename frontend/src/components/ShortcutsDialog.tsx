@@ -50,8 +50,8 @@ function ShortcutColumn({
                 key={item.id}
                 className="flex items-center justify-between gap-3 text-[11px]"
               >
-                <span className="text-[#c8c8d0]">{item.description}</span>
-                <kbd className="mc-mono shrink-0 rounded-[4px] border border-[#34343c] bg-[#121215] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0f0f2]">
+                <span className="text-[var(--mc-text-secondary)]">{item.description}</span>
+                <kbd className="mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-primary)]">
                   {item.keys}
                 </kbd>
               </li>
@@ -68,20 +68,20 @@ function ShortcutColumn({
               key={item.id}
               className="flex items-center justify-between gap-2 text-[11px]"
             >
-              <span className="text-[#c8c8d0]">{item.description}</span>
+              <span className="text-[var(--mc-text-secondary)]">{item.description}</span>
               <div className="flex shrink-0 items-center gap-1.5">
                 {isCapturing ? (
                   <>
                     <span
                       aria-live="polite"
-                      className="mc-mono rounded-[4px] border border-[var(--mc-orange)] bg-[var(--mc-orange)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-orange)]"
+                      className="mc-mono rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-orange)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-orange)]"
                     >
                       Press modifier + key…
                     </span>
                     <button
                       type="button"
                       onClick={onCancelCapture}
-                      className="rounded-[4px] border border-[var(--mc-control-border)] bg-[#24242a] px-1.5 py-0.5 text-[10px] text-[#c8c8d0] transition hover:border-[var(--mc-text-secondary)] hover:text-white"
+                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
                     >
                       Cancel
                     </button>
@@ -96,8 +96,8 @@ function ShortcutColumn({
                       }
                       className={
                         isActive
-                          ? "mc-mono shrink-0 rounded-[4px] border border-[#34343c] bg-[#121215] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0f0f2]"
-                          : "mc-mono shrink-0 rounded-[4px] border border-[#2c2c34] bg-[#141418] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-muted)]"
+                          ? "mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-primary)]"
+                          : "mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-muted)]"
                       }
                     >
                       {keyLabel}
@@ -106,7 +106,7 @@ function ShortcutColumn({
                       type="button"
                       aria-label={`Remap ${item.description}`}
                       onClick={() => onStartCapture(item.id)}
-                      className="rounded-[4px] border border-[var(--mc-control-border)] bg-[#232329] px-1.5 py-0.5 text-[10px] text-[#b4b4be] transition hover:border-[var(--mc-text-secondary)] hover:bg-[#2c2c34] hover:text-[#f4f4f5]"
+                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
                     >
                       Remap
                     </button>
@@ -216,14 +216,14 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
       onClose={handleClose}
       ariaLabelledBy="shortcuts-dialog-title"
       closeOnBackdropClick
-      className="m-auto w-full max-w-2xl rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-0 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
+      className="m-auto w-full max-w-2xl rounded-[var(--mc-radius-dialog)] border border-[var(--mc-border-default)] bg-[var(--mc-dialog-bg)] p-0 text-[var(--mc-text-body)] shadow-2xl backdrop:bg-black/75"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[#2c2c32] px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--mc-border-subtle)] px-4 py-3">
         <div className="flex items-center gap-2">
           <HelpCircle className="h-4 w-4 text-[var(--mc-orange)]" aria-hidden="true" />
           <h2
             id="shortcuts-dialog-title"
-            className="text-[13px] font-bold tracking-[0.02em] text-[#f4f4f5]"
+            className="text-[13px] font-bold tracking-[0.02em] text-[var(--mc-text-primary)]"
           >
             Keyboard Shortcuts
           </h2>
@@ -231,13 +231,13 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
         <IconButton
           aria-label="Close shortcuts"
           onClick={handleClose}
-          className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+          className="rounded-[var(--mc-radius-compact)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </IconButton>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2c2c32] bg-[#16161a] px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--mc-border-subtle)] bg-[var(--mc-header-top)] px-4 py-2.5">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -248,22 +248,22 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
             className={
               preferences.singleKeyShortcutsEnabled
                 ? "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--mc-orange)] transition"
-                : "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[#34343c] transition"
+                : "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--mc-border-default)] transition"
             }
           >
             <span
               className={
                 preferences.singleKeyShortcutsEnabled
-                  ? "inline-block h-3.5 w-3.5 translate-x-4.5 rounded-full bg-[#121215] transition"
-                  : "inline-block h-3.5 w-3.5 translate-x-1 rounded-full bg-[#c8c8d0] transition"
+                  ? "inline-block h-3.5 w-3.5 translate-x-4.5 rounded-full bg-[var(--mc-surface-well)] transition"
+                  : "inline-block h-3.5 w-3.5 translate-x-1 rounded-full bg-[var(--mc-text-secondary)] transition"
               }
             />
           </button>
           <div>
-            <div className="text-[11px] font-semibold text-[#f0f0f2]">
+            <div className="text-[11px] font-semibold text-[var(--mc-text-primary)]">
               Single-character shortcuts
             </div>
-            <div className="text-[10px] text-[#8c8c96]">
+            <div className="text-[10px] text-[var(--mc-text-muted)]">
               Turn off character keys (?, D, M, S, Q, Shift+K, [, ]) for speech input, or remap them with Ctrl, Alt, or Cmd.
             </div>
           </div>
@@ -273,7 +273,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           type="button"
           onClick={handleReset}
           disabled={isAtDefaults}
-          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--mc-control-border)] bg-[#232329] px-2 py-1 text-[10px] font-medium text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:bg-[#2c2c34] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
           Reset defaults

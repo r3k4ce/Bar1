@@ -119,13 +119,13 @@ describe("App arrangements and dialogs", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
     expect(await screen.findByRole("button", { name: "Library (1)" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
     // Generate a track and save it with a custom name.
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -206,9 +206,9 @@ describe("App arrangements and dialogs", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    await screen.findByRole("button", { name: /Generate Track/i });
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Initial save.
@@ -236,10 +236,10 @@ describe("App arrangements and dialogs", () => {
   it("ignores global Spacebar playback shortcut while a modal dialog is open", async () => {
     generate(GENERATED_TRACK);
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Library" }));
@@ -260,10 +260,10 @@ describe("App arrangements and dialogs", () => {
   it("does not intercept Spacebar keydown or keyup on a focused Play/Stop button so native button activation works", async () => {
     generate(GENERATED_TRACK);
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     const transportButton = screen.getByRole("button", { name: /^Play$/i });

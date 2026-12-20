@@ -4,6 +4,7 @@ import {
   PlusCircle,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
   X,
   Zap,
@@ -21,6 +22,7 @@ import type {
 } from "../types/music";
 import { ButtonLabel } from "./ButtonLabel";
 import { InstrumentOptions } from "./InstrumentOptions";
+import { StudioSelect } from "./StudioSelect";
 import { useFocusReturn } from "./useFocusReturn";
 
 const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
@@ -97,6 +99,7 @@ export interface ComposerDockProps {
   isGenerating: boolean;
   isComposingInstant?: boolean;
   isUploadingRef: boolean;
+  deletingReferenceIds?: ReadonlySet<string>;
   isRefiningSelected: boolean;
   apiKeyConfigured?: boolean;
   ideas?: QuickIdea[];
@@ -104,6 +107,7 @@ export interface ComposerDockProps {
   onRefreshIdeas?: () => void;
   onSelectReferenceId(refId: string): void;
   onUploadReference(file: File): Promise<void>;
+  onDeleteReference?: (clip: ReferenceClip) => Promise<void> | void;
   onGenerate(instrumentId: string | null, prompt: string): Promise<boolean | void>;
   onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void>;
   onRefine(track: TrackData, prompt: string): Promise<boolean>;
@@ -146,20 +150,20 @@ export const QUICK_IDEAS: QuickIdea[] = [
 const LABEL_CLASS =
   "text-[0.5625rem] font-medium uppercase tracking-[0.08em] text-[var(--mc-text-secondary)]";
 
-const SELECT_CLASS =
-  "mc-focus-ring min-h-6 w-full appearance-none rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] py-0.5 pl-1.5 pr-5 text-[0.625rem] leading-snug text-[#d6d6d6] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
-
 const PROMPT_CLASS =
-  "min-h-[1.625rem] w-full rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-xs text-[#e8e8e8] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
+  "min-h-[var(--mc-control-h-compact)] w-full rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-xs text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
 
 const PRIMARY_BUTTON_CLASS =
-  "inline-flex min-h-[1.625rem] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[var(--mc-shell)] transition hover:bg-[var(--mc-orange-hover)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const CHIP_CLASS =
-  "mc-hit-target inline-flex min-h-6 items-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-[0.5625rem] font-medium text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-[0.5625rem] font-medium text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const INSTANT_PRIMARY_BUTTON_CLASS =
-  "inline-flex h-[26px] shrink-0 items-center justify-center rounded-[3px] border border-[#2f543a] bg-[#1d3324] px-3 text-[11px] font-semibold text-[var(--mc-green)] transition hover:bg-[#25422e] disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center rounded-[var(--mc-radius-compact)] border border-[#2f543a] bg-[#1d3324] px-3 text-[11px] font-semibold text-[var(--mc-green)] transition hover:bg-[#25422e] disabled:cursor-not-allowed disabled:opacity-45";
+
+const CANCEL_BUTTON_CLASS =
+  "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-strong)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-body)] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200";
 
 const AI_COMPOSER_DISABLED_TOOLTIP =
   "AI is not configured — add OPENROUTER_API_KEY to enable AI prompt generation";
@@ -167,11 +171,8 @@ const AI_COMPOSER_DISABLED_TOOLTIP =
 const AI_REFINE_DISABLED_TOOLTIP =
   "AI is not configured — add OPENROUTER_API_KEY to enable AI refine";
 
-const SELECT_CHEVRON_CLASS =
-  "pointer-events-none absolute right-1.5 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-[var(--mc-text-placeholder)]";
-
 const REFRESH_IDEAS_BUTTON_CLASS =
-  "mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] text-[0.5625rem] text-[#bdbdbd] transition hover:border-[var(--mc-text-secondary)] hover:text-[#f0f0f0] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] text-[0.5625rem] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-40";
 
 function InstrumentSelect(props: {
   value: string;
@@ -185,14 +186,21 @@ function InstrumentSelect(props: {
 }) {
   return (
     <div className={props.containerClassName}>
-      <label htmlFor="dock-instrument" className={props.labelClassName ?? LABEL_CLASS}>Instrument</label>
-      <span className={props.selectWrapperClassName ?? "relative block"}>
-        <select id="dock-instrument" value={props.value} disabled={props.disabled} onChange={(event) => props.onChange(event.target.value)} className={SELECT_CLASS}>
-          <option value="auto">{props.autoLabel}</option>
-          <InstrumentOptions instruments={props.instruments} />
-        </select>
-        <ChevronDown className={SELECT_CHEVRON_CLASS} aria-hidden="true" />
-      </span>
+      <label htmlFor="dock-instrument" className={props.labelClassName ?? LABEL_CLASS}>
+        Instrument
+      </label>
+      <StudioSelect
+        id="dock-instrument"
+        size="compact"
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(event) => props.onChange(event.target.value)}
+        wrapperClassName={props.selectWrapperClassName ?? "w-full"}
+        selectClassName="w-full"
+      >
+        <option value="auto">{props.autoLabel}</option>
+        <InstrumentOptions instruments={props.instruments} />
+      </StudioSelect>
     </div>
   );
 }
@@ -208,27 +216,38 @@ function ReferenceSelect(props: {
   onChange: (refId: string) => void;
 }) {
   return (
-    <span className="relative block">
-      <select id="dock-reference" aria-label={props.ariaLabel} value={props.value} disabled={props.disabled} title={props.title} onChange={(event) => props.onChange(event.target.value)} className={SELECT_CLASS}>
-        <option value="auto">{props.autoLabel}</option>
-        <option value="none">None (prompt only)</option>
-        {props.uploadedReferences.length > 0 && (
-          <optgroup label="Uploaded">
-            {props.uploadedReferences.map((clip) => (
-              <option key={clip.id} value={clip.id}>{clip.name}</option>
-            ))}
-          </optgroup>
-        )}
-        {props.builtinReferenceGroups.map((group) => (
-          <optgroup key={group.key} label={group.label}>
-            {group.clips.map((clip) => (
-              <option key={clip.id} value={clip.id}>{clip.name}</option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-      <ChevronDown className={SELECT_CHEVRON_CLASS} aria-hidden="true" />
-    </span>
+    <StudioSelect
+      id="dock-reference"
+      size="compact"
+      aria-label={props.ariaLabel}
+      value={props.value}
+      disabled={props.disabled}
+      title={props.title}
+      onChange={(event) => props.onChange(event.target.value)}
+      wrapperClassName="w-full"
+      selectClassName="w-full"
+    >
+      <option value="auto">{props.autoLabel}</option>
+      <option value="none">None (prompt only)</option>
+      {props.uploadedReferences.length > 0 && (
+        <optgroup label="Uploaded">
+          {props.uploadedReferences.map((clip) => (
+            <option key={clip.id} value={clip.id}>
+              {clip.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {props.builtinReferenceGroups.map((group) => (
+        <optgroup key={group.key} label={group.label}>
+          {group.clips.map((clip) => (
+            <option key={clip.id} value={clip.id}>
+              {clip.name}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </StudioSelect>
   );
 }
 
@@ -285,6 +304,7 @@ export function ComposerDock({
   isGenerating,
   isComposingInstant = false,
   isUploadingRef,
+  deletingReferenceIds,
   isRefiningSelected,
   apiKeyConfigured = true,
   ideas,
@@ -292,6 +312,7 @@ export function ComposerDock({
   onRefreshIdeas,
   onSelectReferenceId,
   onUploadReference,
+  onDeleteReference,
   onGenerate,
   onComposeInstant,
   onRefine,
@@ -390,8 +411,8 @@ export function ComposerDock({
   const refineBars = selectedTrack?.bars ?? loopBars;
   const refinePlaceholder =
     refineBars === 4
-      ? 'Refine this part (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
-      : 'Refine this part (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
+      ? 'Refine this track (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
+      : 'Refine this track (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
 
   const uploadedReferences = references.filter((clip) => clip.source === "upload");
   const builtinReferenceGroups = groupBuiltinReferences(
@@ -400,10 +421,59 @@ export function ComposerDock({
   );
   const displayReferenceId = resolveDisplayReferenceId(selectedReferenceId, references);
 
+  const uploadedReferencesStrip =
+    uploadedReferences.length > 0 && onDeleteReference ? (
+      <div
+        role="region"
+        aria-label="Uploaded references"
+        className="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5"
+      >
+        <span className={LABEL_CLASS}>Uploaded .mid</span>
+        {uploadedReferences.map((clip) => {
+          const isActive = displayReferenceId === clip.id;
+          const isDeleting = deletingReferenceIds?.has(clip.id) ?? false;
+          return (
+            <span
+              key={clip.id}
+              className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center overflow-hidden rounded-[var(--mc-radius-compact)] border text-[0.5625rem] transition ${
+                isActive
+                  ? "border-[var(--mc-orange)]/75 bg-[var(--mc-orange)]/15 text-[var(--mc-text-primary)]"
+                  : "border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)]"
+              }`}
+            >
+              <button
+                type="button"
+                disabled={isAddBusy || isDeleting}
+                aria-pressed={isActive}
+                onClick={() => onSelectReferenceId(clip.id)}
+                className="inline-flex min-h-[var(--mc-control-h-compact)] items-center px-2 font-medium transition hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {clip.name}
+              </button>
+              <button
+                type="button"
+                disabled={isAddBusy || isDeleting}
+                aria-label={`Delete uploaded reference ${clip.name}`}
+                title={`Delete uploaded reference ${clip.name}`}
+                onClick={() => void onDeleteReference(clip)}
+                className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] items-center justify-center border-l border-[var(--mc-border-subtle)] text-[var(--mc-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isDeleting ? (
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-2.5 w-2.5" aria-hidden="true" />
+                )}
+              </button>
+            </span>
+          );
+        })}
+      </div>
+    ) : null;
+
   return (
     <section
       aria-label="AI composer"
-      className="border-t border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[#e8e8e8]"
+      className="border-t border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[var(--mc-text-body)]"
     >
       <div
         className="flex flex-wrap items-center gap-2 px-2 py-1"
@@ -417,28 +487,28 @@ export function ComposerDock({
             className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--mc-green)]"
             aria-hidden="true"
           />
-          <h2 className="min-w-0 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-[#e6e6e6]">
+          <h2 className="min-w-0 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-[var(--mc-text-on-caption)]">
             {selectedTrack
               ? `AI — REFINE: ${selectedTrack.name}`
               : aiDisabled
-                ? "INSTANT COMPOSER — ADD LAYER"
-                : "AI — ADD LAYER"}
+                ? "INSTANT COMPOSER — ADD TRACK"
+                : "AI — ADD TRACK"}
           </h2>
           {selectedTrack && (
             <>
               <button
                 type="button"
-                aria-label="Back to add layer"
+                aria-label="Back to add track"
                 onClick={onClearSelection}
-                className="mc-hit-target ml-1.5 inline-flex min-h-6 items-center rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#2a2a2a]/80 px-2 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-on-caption)] transition hover:border-white hover:text-[#ffffff] focus-visible:border-[var(--mc-control-border-focus)]"
+                className="mc-hit-target ml-1.5 inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] px-2 py-0.5 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)]"
               >
-                ＋ back to ADD LAYER
+                ＋ back to ADD TRACK
               </button>
               <button
                 type="button"
                 title="Deselect track (Esc)"
                 onClick={onClearSelection}
-                className="mc-hit-target ml-auto inline-flex min-h-6 items-center gap-1 rounded-[3px] border border-[var(--mc-control-border-caption)] bg-[#26262b] px-2 py-0.5 text-[0.5625rem] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-white focus-visible:border-[var(--mc-control-border-focus)]"
+                className="mc-hit-target ml-auto inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] px-2 py-0.5 text-[0.5625rem] font-semibold text-[var(--mc-text-on-caption)] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)]"
               >
                 <ButtonLabel
                   visible="Esc"
@@ -456,7 +526,7 @@ export function ComposerDock({
               aria-expanded={aiSetupOpen}
               aria-controls={aiSetupRegionId}
               onClick={() => setAiSetupOpen((prev) => !prev)}
-              className={`${selectedTrack ? "" : "ml-auto "}inline-flex items-center gap-1 rounded-[3px] border border-[#4a4a54] bg-[#1b1b20] px-2 py-0.5 text-[9.5px] font-medium text-[#b4b4c0] transition hover:border-[#6a6a76] hover:text-zinc-100`}
+              className={`${selectedTrack ? "" : "ml-auto "}inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-strong)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-[9.5px] font-medium text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]`}
             >
               <span>Local Mode · AI Setup</span>
               <ChevronDown
@@ -477,9 +547,9 @@ export function ComposerDock({
         >
           <span>
             <strong>OPENROUTER_API_KEY</strong> is not set on the backend yet. Copy{" "}
-            <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
-            <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your
-            key, and restart <code className="rounded-[2px] bg-[var(--mc-lane)] px-1 py-0.5">uvicorn</code>.
+            <code className="rounded-[var(--mc-radius-compact)] bg-[var(--mc-lane)] px-1 py-0.5">.env.example</code> to{" "}
+            <code className="rounded-[var(--mc-radius-compact)] bg-[var(--mc-lane)] px-1 py-0.5">.env</code>, add your
+            key, and restart <code className="rounded-[var(--mc-radius-compact)] bg-[var(--mc-lane)] px-1 py-0.5">uvicorn</code>.
           </span>
           <button
             type="button"
@@ -488,7 +558,7 @@ export function ComposerDock({
               requestAiSetupFocusReturn();
               setAiSetupOpen(false);
             }}
-            className="rounded-[2px] p-0.5 text-amber-200/80 hover:bg-amber-500/20 hover:text-amber-100"
+            className="rounded-[var(--mc-radius-compact)] p-0.5 text-amber-200/80 hover:bg-amber-500/20 hover:text-amber-100"
           >
             <X className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -498,16 +568,16 @@ export function ComposerDock({
       {selectedTrack && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-[var(--mc-seam)] bg-[var(--mc-panel)] px-2.5 py-1 text-[0.625rem] text-[var(--mc-text-secondary)]">
           {selectedInstrument && (
-            <span className="rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 py-px text-[0.5625rem] uppercase tracking-[0.06em] text-[#c8c8c8]">
+            <span className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 py-px text-[0.5625rem] uppercase tracking-[0.06em] text-[var(--mc-text-secondary)]">
               {selectedInstrument.category}
             </span>
           )}
-          <span className="mc-mono rounded-[2px] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 py-px text-[0.5625rem] text-[#c8c8c8]">
+          <span className="mc-mono rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam-2)] bg-[var(--mc-lane)] px-1.5 py-px text-[0.5625rem] text-[var(--mc-text-secondary)]">
             {selectedTrack.bars} bars
           </span>
-          <span className="mc-mono text-[#b8b8b8]">{selectedTrack.notes.length} notes</span>
+          <span className="mc-mono text-[var(--mc-text-muted)]">{selectedTrack.notes.length} notes</span>
           {selectedLockedBars.length > 0 && (
-            <span className="mc-mono rounded-[2px] border border-amber-500/45 bg-[#3a2d18] px-1.5 py-px text-[0.5625rem] text-[#f5c163]">
+            <span className="mc-mono rounded-[var(--mc-radius-compact)] border border-amber-500/45 bg-[#3a2d18] px-1.5 py-px text-[0.5625rem] text-[#f5c163]">
               {allSelectedBarsLocked
                 ? "All bars locked — unlock a bar to refine"
                 : `Keeping locked bars ${selectedLockedBars
@@ -518,7 +588,7 @@ export function ComposerDock({
             </span>
           )}
           {selectedTrack.musical_summary && (
-            <span className="min-w-0 flex-1 truncate text-[#b8b8b8]">
+            <span className="min-w-0 flex-1 truncate text-[var(--mc-text-muted)]">
               {selectedTrack.musical_summary}
             </span>
           )}
@@ -568,7 +638,7 @@ export function ComposerDock({
             <button
               type="button"
               onClick={() => onCancelRefine(selectedTrack.id)}
-              className="inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#52525b] bg-[#26262c] px-2.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+              className={CANCEL_BUTTON_CLASS}
             >
               <X className="h-3 w-3" aria-hidden="true" />
               Cancel
@@ -589,13 +659,13 @@ export function ComposerDock({
               autoLabel="Auto (from genre)"
               disabled={isAddBusy}
               containerClassName="flex items-center gap-2"
-              selectWrapperClassName="relative block w-[180px] min-w-0"
+              selectWrapperClassName="w-[180px] min-w-0"
               onChange={setInstrumentId}
             />
 
             {onComposeInstant && (
               <>
-                <div className="hidden h-5 w-px bg-[#34343c] sm:block" aria-hidden="true" />
+                <div className="hidden h-5 w-px bg-[var(--mc-border-default)] sm:block" aria-hidden="true" />
                 <div className="flex flex-wrap items-center gap-1.5">
                   <InstantRoleButtons
                     variant="primary"
@@ -627,9 +697,9 @@ export function ComposerDock({
 
             <div className="min-w-[220px] flex-1">
               <input
-                id="dock-part-prompt"
+                id="dock-track-prompt"
                 type="text"
-                aria-label="Part Prompt"
+                aria-label="Track Prompt"
                 value={addPrompt}
                 disabled
                 title={AI_COMPOSER_DISABLED_TOOLTIP}
@@ -646,7 +716,7 @@ export function ComposerDock({
               className={PRIMARY_BUTTON_CLASS}
             >
               <PlusCircle className="h-3 w-3" aria-hidden="true" />
-              Generate Part
+              Generate Track
             </button>
             </form>
 
@@ -654,6 +724,8 @@ export function ComposerDock({
               AI prompt generation requires an OpenRouter API key.
             </span>
           </div>
+
+          {uploadedReferencesStrip}
 
           <QuickIdeaStrip
             ideas={ideas}
@@ -690,7 +762,7 @@ export function ComposerDock({
                   type="button"
                   disabled={isAddBusy || isUploadingRef}
                   onClick={() => fileInputRef.current?.click()}
-                  className="mc-hit-target inline-flex min-h-6 items-center gap-0.5 rounded-[2px] px-1 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-[#bdbdbd] transition hover:bg-white/[0.06] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-0.5 rounded-[var(--mc-radius-compact)] px-1 text-[0.5625rem] font-semibold uppercase tracking-[0.04em] text-[var(--mc-text-secondary)] transition hover:bg-white/[0.06] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isUploadingRef ? (
                     <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -720,11 +792,11 @@ export function ComposerDock({
             </div>
 
             <div className="w-full min-w-0 sm:min-w-[15rem] sm:flex-1">
-              <label htmlFor="dock-part-prompt" className={`mb-0.5 block ${LABEL_CLASS}`}>
-                Part Prompt
+              <label htmlFor="dock-track-prompt" className={`mb-0.5 block ${LABEL_CLASS}`}>
+                Track Prompt
               </label>
               <input
-                id="dock-part-prompt"
+                id="dock-track-prompt"
                 type="text"
                 value={addPrompt}
                 disabled={isAddBusy}
@@ -744,19 +816,21 @@ export function ComposerDock({
               ) : (
                 <PlusCircle className="h-3 w-3" aria-hidden="true" />
               )}
-              {isGenerating ? "Composing…" : "Generate Part"}
+              {isGenerating ? "Composing…" : "Generate Track"}
             </button>
             {isGenerating && onCancelGenerate && (
               <button
                 type="button"
                 onClick={onCancelGenerate}
-                className="inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-[2px] border border-[#52525b] bg-[#26262c] px-2.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+                className={CANCEL_BUTTON_CLASS}
               >
                 <X className="h-3 w-3" aria-hidden="true" />
                 Cancel
               </button>
             )}
           </form>
+
+          {uploadedReferencesStrip}
 
           <QuickIdeaStrip
             ideas={ideas}

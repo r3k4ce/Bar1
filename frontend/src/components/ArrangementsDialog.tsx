@@ -231,26 +231,26 @@ function ArrangementsDialogBody({
         <div className="flex items-center justify-between gap-2">
           <h2
             id="arrangements-dialog-title"
-            className="text-[14px] font-bold tracking-[0.02em] text-[#f4f4f5]"
+            className="text-[14px] font-bold tracking-[0.02em] text-[var(--mc-text-primary)]"
           >
             Save Arrangement
           </h2>
           <IconButton
             aria-label="Close dialog"
             onClick={onClose}
-            className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+            className="rounded-[var(--mc-radius-compact)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </IconButton>
         </div>
-        <p className="mt-1.5 text-[11.5px] text-[#a1a1aa]">
+        <p className="mt-1.5 text-[11.5px] text-[var(--mc-text-secondary)]">
           Give this loop arrangement a name so you can load it from the Library anytime.
         </p>
 
         {errorMessage && (
           <div
             role="alert"
-            className="mt-3 rounded-[5px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
+            className="mt-3 rounded-[var(--mc-radius-standard)] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
           >
             {errorMessage}
           </div>
@@ -272,21 +272,21 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setNewName(event.target.value)}
             placeholder="e.g. Late Night Rhodes"
-            className="mt-1.5 h-[32px] w-full rounded-[6px] border border-[var(--mc-control-border)] bg-[#121215] px-2.5 text-[12px] text-[#f4f4f5] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+            className="mt-1.5 h-[var(--mc-control-h-dialog)] w-full rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2.5 text-[12px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <div className="mt-4 flex justify-end gap-2">
             <button
               type="button"
               disabled={isBusy}
               onClick={onClose}
-              className="h-[30px] rounded-[6px] border border-[#34343a] bg-[#26262b] px-3.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#303036] disabled:opacity-40"
+              className="h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3.5 text-[11px] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isBusy || !newName.trim()}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] border border-[#e0861c] bg-[var(--mc-orange)] px-3.5 text-[11px] font-bold text-[#161618] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-[var(--mc-control-h-dialog)] items-center gap-1.5 rounded-[var(--mc-radius-standard)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-3.5 text-[11px] font-bold text-[#161618] transition hover:bg-[var(--mc-orange-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isBusy ? (
                 <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -303,16 +303,16 @@ function ArrangementsDialogBody({
 
   return (
     <div className="flex max-h-[80vh] flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-[#2c2c32] px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--mc-border-subtle)] px-4 py-3">
         <div className="flex items-center gap-2">
           <FolderOpen className="h-4 w-4 text-[var(--mc-orange)]" aria-hidden="true" />
           <h2
             id="arrangements-dialog-title"
-            className="text-[13px] font-bold tracking-[0.02em] text-[#f4f4f5]"
+            className="text-[13px] font-bold tracking-[0.02em] text-[var(--mc-text-primary)]"
           >
             Saved Arrangements
           </h2>
-          <span className="mc-mono rounded-full border border-[#32323a] bg-[#232329] px-1.5 py-0.5 text-[10px] text-[#a1a1aa]">
+          <span className="mc-mono rounded-full border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)]">
             {arrangements.length}
           </span>
         </div>
@@ -325,7 +325,7 @@ function ArrangementsDialogBody({
               setSaveAsName(defaultSaveName);
               setSaveAsOpen((open) => !open);
             }}
-            className="inline-flex h-[26px] items-center gap-1 rounded-[5px] border border-[var(--mc-control-border)] bg-[#26262c] px-2.5 text-[11px] font-semibold text-[#ececef] transition hover:border-[var(--mc-orange)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />
             Save Current As…
@@ -333,7 +333,7 @@ function ArrangementsDialogBody({
           <IconButton
             aria-label="Close dialog"
             onClick={onClose}
-            className="rounded-[4px] text-[#8c8c94] hover:bg-[#2a2a30] hover:text-[#e4e4e7]"
+            className="rounded-[var(--mc-radius-compact)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </IconButton>
@@ -343,7 +343,7 @@ function ArrangementsDialogBody({
       {errorMessage && (
         <div
           role="alert"
-          className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-[5px] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
+          className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-[var(--mc-radius-standard)] border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-200"
         >
           <span>{errorMessage}</span>
           {onRetryLoad && (
@@ -351,7 +351,7 @@ function ArrangementsDialogBody({
               type="button"
               disabled={isBusy}
               onClick={onRetryLoad}
-              className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] border border-rose-400/50 bg-rose-500/20 px-2 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-40"
+              className="inline-flex h-[var(--mc-control-h-compact)] shrink-0 items-center gap-1 rounded-[var(--mc-radius-compact)] border border-rose-400/50 bg-rose-500/20 px-2 text-[10px] font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-40"
             >
               <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
               Retry
@@ -363,7 +363,7 @@ function ArrangementsDialogBody({
       {saveAsOpen && (
         <form
           onSubmit={(event) => void handleSaveAsSubmit(event)}
-          className="mx-4 mt-3 flex items-center gap-2 rounded-[6px] border border-[#36363e] bg-[#141418] p-2"
+          className="mx-4 mt-3 flex items-center gap-2 rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-surface-well)] p-2"
         >
           <input
             type="text"
@@ -374,12 +374,12 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setSaveAsName(event.target.value)}
             placeholder="Name for new copy…"
-            className="h-[26px] min-w-0 flex-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#1c1c21] px-2 text-[11.5px] text-[#f4f4f5] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+            className="h-[var(--mc-control-h-standard)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 text-[11.5px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <button
             type="submit"
             disabled={isBusy || !saveAsName.trim()}
-            className="inline-flex h-[26px] items-center gap-1 rounded-[4px] border border-[#e0861c] bg-[var(--mc-orange)] px-2.5 text-[10.5px] font-bold text-[#161618] transition hover:bg-[#ffb057] disabled:opacity-40"
+            className="inline-flex h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-2.5 text-[10.5px] font-bold text-[#161618] transition hover:bg-[var(--mc-orange-hover)] disabled:opacity-40"
           >
             Save Copy
           </button>
@@ -387,7 +387,7 @@ function ArrangementsDialogBody({
             type="button"
             disabled={isBusy}
             onClick={() => setSaveAsOpen(false)}
-            className="h-[26px] rounded-[4px] border border-[var(--mc-control-border)] px-2 text-[10.5px] text-[#a1a1aa] hover:text-[#f4f4f5]"
+            className="h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] px-2 text-[10.5px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
           >
             Cancel
           </button>
@@ -396,7 +396,7 @@ function ArrangementsDialogBody({
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {arrangements.length === 0 ? (
-          <div className="rounded-[6px] border border-dashed border-[#34343c] px-4 py-8 text-center text-[11.5px] text-[var(--mc-text-muted)]">
+          <div className="rounded-[var(--mc-radius-standard)] border border-dashed border-[var(--mc-border-default)] px-4 py-8 text-center text-[11.5px] text-[var(--mc-text-muted)]">
             No saved arrangements yet — compose a loop and click Save to keep it here.
           </div>
         ) : (
@@ -411,10 +411,10 @@ function ArrangementsDialogBody({
               return (
                 <li
                   key={item.id}
-                  className={`rounded-[6px] border px-3 py-2.5 transition ${
+                  className={`rounded-[var(--mc-radius-standard)] border px-3 py-2.5 transition ${
                     isActive
-                      ? "border-[var(--mc-orange)]/55 bg-[#24221d]"
-                      : "border-[#2c2c34] bg-[#222227]"
+                      ? "border-[var(--mc-orange)]/55 bg-[var(--mc-row-selected)]"
+                      : "border-[var(--mc-border-subtle)] bg-[var(--mc-row)]"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -440,13 +440,13 @@ function ArrangementsDialogBody({
                                 setRenamingId(null);
                               }
                             }}
-                            className="h-[24px] min-w-0 flex-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#141418] px-2 text-[11.5px] text-[#f4f4f5] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+                            className="h-[var(--mc-control-h-compact)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2 text-[11.5px] text-[var(--mc-text-primary)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
                           />
                           <button
                             type="submit"
                             aria-label="Save rename"
                             disabled={isBusy || !renameDraft.trim()}
-                            className="inline-flex h-[24px] items-center gap-1 rounded-[4px] border border-[#3f6d24] bg-[#57b447] px-2 text-[10px] font-bold text-[#111e0a] disabled:opacity-40"
+                            className="inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[#3f6d24] bg-[#57b447] px-2 text-[10px] font-bold text-[#111e0a] disabled:opacity-40"
                           >
                             <Check className="h-3 w-3" aria-hidden="true" />
                             Save
@@ -458,14 +458,14 @@ function ArrangementsDialogBody({
                               requestRenameFocusReturn();
                               setRenamingId(null);
                             }}
-                            className="h-[24px] rounded-[4px] border border-[var(--mc-control-border)] px-2 text-[10px] text-[#a1a1aa] hover:text-[#f4f4f5]"
+                            className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] px-2 text-[10px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
                           >
                             Cancel
                           </button>
                         </form>
                       ) : (
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-[12px] font-semibold text-[#f4f4f5]">
+                          <span className="truncate text-[12px] font-semibold text-[var(--mc-text-primary)]">
                             {item.name}
                           </span>
                           {isActive && (
@@ -475,7 +475,7 @@ function ArrangementsDialogBody({
                           )}
                         </div>
                       )}
-                      <div className="mc-mono mt-0.5 text-[10px] text-[#9a9aa3]">
+                      <div className="mc-mono mt-0.5 text-[10px] text-[var(--mc-text-muted)]">
                         {item.key_root} {modeLabel} · {item.bpm} BPM · {item.track_count}{" "}
                         {item.track_count === 1 ? "track" : "tracks"} · {item.bars}B
                         {dateLabel ? ` · ${dateLabel}` : ""}
@@ -490,7 +490,7 @@ function ArrangementsDialogBody({
                           disabled={isBusy}
                           aria-label={`Load ${item.name}`}
                           onClick={() => handleLoadClick(item)}
-                          className="h-[24px] rounded-[4px] border border-[var(--mc-control-border)] bg-[#2c2c34] px-2.5 text-[10.5px] font-semibold text-[#f0f0f2] transition hover:border-[var(--mc-orange)] hover:bg-[#35353f] disabled:opacity-40"
+                          className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[10.5px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
                         >
                           Load
                         </button>
@@ -512,7 +512,7 @@ function ArrangementsDialogBody({
                             setRenamingId(item.id);
                             setRenameDraft(item.name);
                           }}
-                          className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[4px] border border-transparent text-[#9a9aa3] transition hover:border-[#383842] hover:bg-[#2d2d35] hover:text-[#f0f0f2] disabled:opacity-40"
+                          className="inline-flex h-[var(--mc-control-h-compact)] w-[var(--mc-control-h-compact)] items-center justify-center rounded-[var(--mc-radius-compact)] border border-transparent text-[var(--mc-text-muted)] transition hover:border-[var(--mc-border-default)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:opacity-40"
                         >
                           <Pencil className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -527,7 +527,7 @@ function ArrangementsDialogBody({
                             setRenamingId(null);
                             setPendingConfirm({ kind: "delete", id: item.id });
                           }}
-                          className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[4px] border border-transparent text-[#9a9aa3] transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                          className="inline-flex h-[var(--mc-control-h-compact)] w-[var(--mc-control-h-compact)] items-center justify-center rounded-[var(--mc-radius-compact)] border border-transparent text-[var(--mc-text-muted)] transition hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -588,7 +588,7 @@ export function ArrangementsDialog(props: ArrangementsDialogProps) {
           input?.select();
         }
       }}
-      className="m-auto w-full max-w-lg rounded-[10px] border border-[#34343a] bg-[#1c1c20] p-0 text-[#e8e8e8] shadow-2xl backdrop:bg-black/75"
+      className="m-auto w-full max-w-lg rounded-[var(--mc-radius-dialog)] border border-[var(--mc-border-default)] bg-[var(--mc-dialog-bg)] p-0 text-[var(--mc-text-body)] shadow-2xl backdrop:bg-black/75"
     >
       {openMode !== "closed" && (
         <ArrangementsDialogBody

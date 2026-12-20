@@ -9,6 +9,7 @@ import {
   composeTrack,
   createArrangement,
   deleteArrangement,
+  deleteReferenceMidi,
   detectChords,
   downloadLoopMidi,
   downloadTrackMidi,
@@ -238,6 +239,29 @@ describe("api client", () => {
       suggestChords({ genre: "funk", key_root: "C", key_mode: "dorian", bars: 8, variation: 0 }),
     ).rejects.toThrow("Bad chords");
     await expect(uploadReferenceMidi({ file, genre_id: "auto" })).rejects.toThrow("Bad MIDI");
+  });
+
+  it("deletes uploaded reference MIDI clips via DELETE /api/references/{ref_id}", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "deleted", id: "up-1" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Reference not found" }), { status: 404 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteReferenceMidi("up-1")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/references/up-1",
+      expect.objectContaining({
+        method: "DELETE",
+        headers: { "X-Bar1-Request": "1" },
+      }),
+    );
+
+    await expect(deleteReferenceMidi("missing-ref")).rejects.toThrow("Reference not found");
   });
 
   it("posts extendTrack to /api/tracks/extend and surfaces error details", async () => {

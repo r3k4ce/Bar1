@@ -239,6 +239,13 @@ export default function App() {
     }));
   }, []);
 
+  const handleRemoveReference = useCallback((refId: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      references: prev.references.filter((clip) => clip.id !== refId),
+    }));
+  }, []);
+
   const trackOps = useTrackOperations({
     tracks: store.tracks,
     settings: store.settings,
@@ -263,6 +270,7 @@ export default function App() {
     setErrorMessage: setAppErrorMessage,
     showToast,
     onAddReference: handleAddReference,
+    onRemoveReference: handleRemoveReference,
     addTrack: store.addTrack,
     applyStarterGroove: store.applyStarterGroove,
     replaceTrackContentWithUndo: store.replaceTrackContentWithUndo,
@@ -735,6 +743,7 @@ export default function App() {
         isGenerating={trackOps.isGenerating}
         isComposingInstant={trackOps.isComposingInstant}
         isUploadingRef={trackOps.isUploadingRef}
+        deletingReferenceIds={trackOps.deletingReferenceIds}
         isRefiningSelected={trackOps.isRefiningSelected}
         apiKeyConfigured={configLoaded && config.api_key_configured}
         ideas={trackOps.quickIdeas}
@@ -742,6 +751,7 @@ export default function App() {
         onRefreshIdeas={trackOps.handleRefreshIdeas}
         onSelectReferenceId={store.setSelectedReferenceId}
         onUploadReference={trackOps.handleUploadReference}
+        onDeleteReference={trackOps.handleDeleteReference}
         onGenerate={trackOps.handleGenerateTrack}
         onComposeInstant={trackOps.handleComposeInstant}
         onRefine={trackOps.handleRefineTrack}

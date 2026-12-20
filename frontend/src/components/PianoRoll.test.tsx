@@ -349,7 +349,7 @@ describe("PianoRoll", () => {
     expect(onRedo).toHaveBeenCalledTimes(4);
 
     // Split/Expand button toggles
-    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Track Rack" }));
     expect(onToggleExpanded).toHaveBeenCalledTimes(1);
 
     // Space is never prevented by PianoRoll

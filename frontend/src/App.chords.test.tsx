@@ -42,7 +42,7 @@ describe("App chords and preview", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Disabled when no chords exist.
     expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
@@ -50,8 +50,8 @@ describe("App chords and preview", () => {
     // Enter chords and generate a track so we can test transport interaction too.
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
     fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "Fmaj7" } });
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Start main playback first, then start chord preview -> stops main playback.
@@ -153,11 +153,11 @@ describe("App chords and preview", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Loading an arrangement stops active chord preview.
@@ -206,7 +206,7 @@ describe("App chords and preview", () => {
       .mockReturnValueOnce(pendingPromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "???bad" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
@@ -249,7 +249,7 @@ describe("App chords and preview", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Am9" } });
     fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "Fmaj7" } });
@@ -319,7 +319,7 @@ describe("App chords and preview", () => {
       .mockResolvedValueOnce(instantChordsV1);
 
     render(<App />);
-    expect(await screen.findByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
+    expect(await screen.findByText("INSTANT COMPOSER — ADD TRACK")).toBeInTheDocument();
     expect(screen.queryByText(/OPENROUTER_API_KEY/i)).not.toBeInTheDocument();
 
     const chordsButton = screen.getByRole("button", { name: "Chords" });
@@ -494,11 +494,11 @@ describe("App chords and preview", () => {
     });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
     expect(screen.queryByRole("button", { name: /Detect/i })).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Detect/i }));

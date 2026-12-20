@@ -77,23 +77,23 @@ describe("App recovery controls and pending states", () => {
     const generateSpy = vi.spyOn(client, "generateTrack").mockImplementationOnce(genPending.impl);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // 1. Cancel generation
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "warm rhodes" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "warm rhodes" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByRole("button", { name: "Composing…" })).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(genPending.getSignal()?.aborted).toBe(true);
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Generate Part/i })).toBeEnabled(),
+      expect(screen.getByRole("button", { name: /Generate Track/i })).toBeEnabled(),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     // Generate a track cleanly for track-level operations
     generateSpy.mockResolvedValueOnce(makeResponse(GENERATED_TRACK));
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     await screen.findByText("Warm Rhodes");
 
     // 2. Cancel refine from ComposerDock
@@ -162,8 +162,8 @@ describe("App recovery controls and pending states", () => {
     expect(screen.queryByText("Suggestions offline")).not.toBeInTheDocument();
 
     // Generating a track triggers automatic suggestion fetch which fails silently
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     await screen.findByText("Warm Rhodes");
     await waitFor(() => expect(suggestSpy).toHaveBeenCalledTimes(2));
 
@@ -217,10 +217,10 @@ describe("App recovery controls and pending states", () => {
 
     generate(GENERATED_TRACK);
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     await screen.findByText("Warm Rhodes");
 
     const fullExportBtn = screen.getByRole("button", { name: /Export Full MIDI/i });
