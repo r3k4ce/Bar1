@@ -537,7 +537,9 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByText("AI — ADD LAYER");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeEnabled(),
+    );
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
     const refreshBtn = screen.getByRole("button", { name: "Refresh prompt ideas" });
