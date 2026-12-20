@@ -5,9 +5,8 @@ from __future__ import annotations
 import math
 import re
 import statistics
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import Literal
 
 from bar1_backend.catalog import (
     INSTRUMENTS_BY_ID,
@@ -76,6 +75,7 @@ _HARMONIZED_LEAD_RE = re.compile(
     re.IGNORECASE,
 )
 _LEAD_MONOPHONIC_ROLES: frozenset[str] = frozenset({"melody", "counter_melody"})
+_MONOPHONIC_ONSET_TOLERANCE = 0.05
 _GENRE_PROFILE_SOFT_THRESHOLD = 0.55
 
 
@@ -83,7 +83,6 @@ _GENRE_PROFILE_SOFT_THRESHOLD = 0.55
 class CriticIssue:
     """Single music-theory or stylistic diagnostic produced by the critic."""
 
-    severity: Literal["hard", "soft"]
     bar: int | None
     category: str
     message: str
@@ -339,7 +338,6 @@ def _check_octave_range(
 
     return [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="octave_range",
             message=(
@@ -349,6 +347,19 @@ def _check_octave_range(
         )
         for bar_num, pitches in sorted(bad_by_bar.items())
     ]
+
+
+def _format_polyphonic_beats(bar_notes: Sequence[NoteEvent], bar_num: int) -> str | None:
+    poly_beats = [
+        round(_beat_in_bar(cluster[0], bar_num), 2)
+        for cluster in group_onset_clusters(
+            bar_notes, _MONOPHONIC_ONSET_TOLERANCE, lambda item: item.start_beat
+        )
+        if len(cluster) > 1
+    ]
+    if not poly_beats:
+        return None
+    return ", ".join(str(beat) for beat in poly_beats)
 
 
 def _check_bass_rules(
@@ -364,16 +375,10 @@ def _check_bass_rules(
         if not bar_notes:
             continue
 
-        poly_beats = [
-            round(_beat_in_bar(cluster[0], bar_num), 2)
-            for cluster in group_onset_clusters(bar_notes, 0.05, lambda item: item.start_beat)
-            if len(cluster) > 1
-        ]
-        if poly_beats:
-            beats_text = ", ".join(str(beat) for beat in poly_beats)
+        beats_text = _format_polyphonic_beats(bar_notes, bar_num)
+        if beats_text is not None:
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=bar_num,
                     category="bass_polyphony",
                     message=(
@@ -389,7 +394,6 @@ def _check_bass_rules(
             if harmony.chord_tones and (anchor.midi % 12) not in harmony.chord_tones:
                 issues.append(
                     CriticIssue(
-                        severity="hard",
                         bar=bar_num,
                         category="chord_clash",
                         message=(
@@ -420,7 +424,6 @@ def _check_scale_clashes(
 
     hard_issues = [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="scale_clash",
             message=(
@@ -432,7 +435,6 @@ def _check_scale_clashes(
     ]
     soft_issues = [
         CriticIssue(
-            severity="soft",
             bar=bar_num,
             category="scale_clash",
             message=f"Bar {bar_num}: brief non-diatonic passing tone(s) {', '.join(pitches)}.",
@@ -463,7 +465,6 @@ def _check_genre_rhythm(
             bars_text = ", ".join(str(bar_num) for bar_num in downbeat_bars)
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=None,
                     category="genre_rhythm",
                     message=(
@@ -496,7 +497,6 @@ def _check_genre_rhythm(
                 bars_text = ", ".join(str(bar_num) for bar_num in affected_bars)
                 issues.append(
                     CriticIssue(
-                        severity="hard",
                         bar=None,
                         category="genre_rhythm",
                         message=(
@@ -529,16 +529,10 @@ def _check_lead_monophony(
         bar_notes = notes_by_bar.get(bar_num, [])
         if len(bar_notes) < 2:
             continue
-        poly_beats = [
-            round(_beat_in_bar(cluster[0], bar_num), 2)
-            for cluster in group_onset_clusters(bar_notes, 0.05, lambda item: item.start_beat)
-            if len(cluster) > 1
-        ]
-        if poly_beats:
-            beats_text = ", ".join(str(beat) for beat in poly_beats)
+        beats_text = _format_polyphonic_beats(bar_notes, bar_num)
+        if beats_text is not None:
             issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=bar_num,
                     category="lead_polyphony",
                     message=(
@@ -639,7 +633,6 @@ def _check_inter_track_clashes(
         by_bar.setdefault(_note_bar(note), []).append(note.pitch)
     return [
         CriticIssue(
-            severity="hard",
             bar=bar_num,
             category="inter_track_clash",
             message=(
@@ -705,7 +698,6 @@ def _check_register_overlap(
         if ratio > 0.65 and can_promote_crowding:
             hard_issues.append(
                 CriticIssue(
-                    severity="hard",
                     bar=None,
                     category="register_crowding",
                     message=(
@@ -717,7 +709,6 @@ def _check_register_overlap(
         elif ratio > 0.60:
             soft_issues.append(
                 CriticIssue(
-                    severity="soft",
                     bar=None,
                     category="register_masking",
                     message=(
@@ -833,7 +824,6 @@ def _check_genre_profile(
         return [], fit
     return [
         CriticIssue(
-            severity="soft",
             bar=None,
             category="genre_profile",
             message=(
@@ -857,7 +847,6 @@ def _check_sparse_bars(
     bars_text = ", ".join(str(bar_num) for bar_num in empty_bars)
     return [
         CriticIssue(
-            severity="soft",
             bar=empty_bars[0] if len(empty_bars) == 1 else None,
             category="sparse_bars",
             message=f"Empty bar(s) {bars_text} inside bars {start_bar}..{end_bar}.",
@@ -1089,10 +1078,13 @@ def _pick_bass_cluster_winner(
     return min(cluster, key=priority)
 
 
-def _clamp_bass_clusters(
+def _collapse_monophonic_clusters(
     working: list[tuple[int, NoteEvent]],
-    harmonies: dict[int, _BarHarmony],
     touched_orig_indices: set[int],
+    pick_winner: Callable[
+        [tuple[int, NoteEvent], tuple[int, NoteEvent]],
+        tuple[int, NoteEvent],
+    ],
 ) -> list[tuple[int, NoteEvent]]:
     working.sort(key=lambda item: (item[1].start_beat, item[1].midi))
     kept: list[tuple[int, NoteEvent]] = []
@@ -1100,15 +1092,27 @@ def _clamp_bass_clusters(
         if (
             kept
             and _note_bar(kept[-1][1]) == _note_bar(item[1])
-            and item[1].start_beat - kept[-1][1].start_beat <= 0.05 + 1e-9
+            and item[1].start_beat - kept[-1][1].start_beat <= _MONOPHONIC_ONSET_TOLERANCE + 1e-9
         ):
-            winner = _pick_bass_cluster_winner([kept[-1], item], harmonies)
+            winner = pick_winner(kept[-1], item)
             loser_idx = item[0] if winner[0] == kept[-1][0] else kept[-1][0]
             touched_orig_indices.add(loser_idx)
             kept[-1] = winner
         else:
             kept.append(item)
     return kept
+
+
+def _clamp_bass_clusters(
+    working: list[tuple[int, NoteEvent]],
+    harmonies: dict[int, _BarHarmony],
+    touched_orig_indices: set[int],
+) -> list[tuple[int, NoteEvent]]:
+    return _collapse_monophonic_clusters(
+        working,
+        touched_orig_indices,
+        lambda prev, curr: _pick_bass_cluster_winner([prev, curr], harmonies),
+    )
 
 
 def _clamp_bass_early_chords(
@@ -1163,20 +1167,11 @@ def _clamp_lead_monophony(
     working: list[tuple[int, NoteEvent]],
     touched_orig_indices: set[int],
 ) -> list[tuple[int, NoteEvent]]:
-    working.sort(key=lambda item: (item[1].start_beat, item[1].midi))
-    kept: list[tuple[int, NoteEvent]] = []
-    for item in working:
-        if (
-            kept
-            and _note_bar(kept[-1][1]) == _note_bar(item[1])
-            and item[1].start_beat - kept[-1][1].start_beat <= 0.05 + 1e-9
-        ):
-            winner = max([kept[-1], item], key=lambda pair: (pair[1].midi, pair[1].velocity))
-            loser_idx = item[0] if winner[0] == kept[-1][0] else kept[-1][0]
-            touched_orig_indices.add(loser_idx)
-            kept[-1] = winner
-        else:
-            kept.append(item)
+    kept = _collapse_monophonic_clusters(
+        working,
+        touched_orig_indices,
+        lambda prev, curr: max((prev, curr), key=lambda pair: (pair[1].midi, pair[1].velocity)),
+    )
 
     # Trim overlapping note tails so consecutive lead notes never sound simultaneously.
     for idx in range(len(kept) - 1):

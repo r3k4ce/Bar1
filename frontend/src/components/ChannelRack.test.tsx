@@ -87,14 +87,160 @@ describe("ChannelRack", () => {
     expect(screen.getByLabelText("Bar 3")).toHaveValue("");
   });
 
-  it("shows a ghost row when empty", () => {
-    render(<ChannelRack {...makeProps({ tracks: [], chords: [] })} />);
+  it("shows the Starter Hub with up to 6 featured genre cards and instant layer buttons when empty", () => {
+    const onSelectGenre = vi.fn();
+    const onComposeInstant = vi.fn();
+    const eightGenres = [
+      {
+        id: "bossa_nova",
+        label: "Bossa Nova",
+        description: "Bossa",
+        bpm_range: [110, 140] as [number, number],
+        default_bpm: 124,
+        recommended_modes: ["major" as const],
+        default_swing: 0.1,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96] as [number, number],
+        default_bpm: 84,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.35,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.018,
+      },
+      {
+        id: "deep_house",
+        label: "Deep House",
+        description: "House",
+        bpm_range: [118, 126] as [number, number],
+        default_bpm: 122,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.2,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "synthwave",
+        label: "Synthwave / Retrowave",
+        description: "Retro",
+        bpm_range: [96, 120] as [number, number],
+        default_bpm: 108,
+        recommended_modes: ["minor" as const],
+        default_swing: 0,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.008,
+      },
+      {
+        id: "jazz_swing",
+        label: "Jazz / Swing",
+        description: "Swing",
+        bpm_range: [105, 165] as [number, number],
+        default_bpm: 130,
+        recommended_modes: ["major" as const],
+        default_swing: 0.85,
+        default_swing_grid: "8th" as const,
+        default_humanize: 0.015,
+      },
+      {
+        id: "funk",
+        label: "Funk",
+        description: "Funk",
+        bpm_range: [98, 120] as [number, number],
+        default_bpm: 108,
+        recommended_modes: ["dorian" as const],
+        default_swing: 0.25,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.012,
+      },
+      {
+        id: "trap_dark_rnb",
+        label: "Trap / Dark R&B",
+        description: "Trap",
+        bpm_range: [120, 155] as [number, number],
+        default_bpm: 140,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.1,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+      {
+        id: "classic_trance",
+        label: "Classic Trance (Dutch)",
+        description: "Trance",
+        bpm_range: [134, 142] as [number, number],
+        default_bpm: 138,
+        recommended_modes: ["minor" as const],
+        default_swing: 0,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.005,
+      },
+    ];
 
-    expect(screen.getByTestId("ghost-row")).toHaveTextContent(
-      "Rack is empty — describe your first part in the composer below",
+    const { rerender } = render(
+      <ChannelRack
+        {...makeProps({
+          tracks: [],
+          chords: [],
+          genres: eightGenres,
+          onSelectGenre,
+          onComposeInstant,
+        })}
+      />,
     );
+
+    const hub = screen.getByTestId("starter-hub");
+    expect(hub).toHaveTextContent("Start a groove — no API key needed");
+    expect(screen.queryByTestId("ghost-row")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Select Warm Rhodes")).not.toBeInTheDocument();
     expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+
+    // Displays up to 6 featured genre starter cards with label and default BPM
+    const lofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    expect(lofiCard).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Deep House · 122 BPM" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Synthwave / Retrowave · 108 BPM" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Jazz / Swing · 130 BPM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Funk · 108 BPM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Trap / Dark R&B · 140 BPM" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Classic Trance (Dutch) · 138 BPM" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(lofiCard);
+    expect(onSelectGenre).toHaveBeenCalledWith("lofi_neosoul");
+
+    // One-click Instant Layer buttons invoke onComposeInstant(role, null)
+    fireEvent.click(screen.getByRole("button", { name: "Chords" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pad" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "Arp" }));
+    expect(onComposeInstant).toHaveBeenCalledWith("chords", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("pad", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("bass", null);
+    expect(onComposeInstant).toHaveBeenCalledWith("arp", null);
+
+    // Disables starter cards and instant buttons while generating
+    rerender(
+      <ChannelRack
+        {...makeProps({
+          tracks: [],
+          chords: [],
+          genres: eightGenres,
+          isGeneratingStarter: true,
+          onSelectGenre,
+          onComposeInstant,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
   });
 
   it("renders one row per track with instrument labels", () => {
@@ -161,7 +307,7 @@ describe("ChannelRack", () => {
     expect(screen.getByLabelText("Bar 5")).toHaveAttribute("placeholder", "Am9");
     expect(screen.getByLabelText("Bar 8")).toHaveAttribute("placeholder", "E7");
     expect(screen.getByRole("status", { name: "Extending Finger Bass" })).toBeInTheDocument();
-    expect(screen.getByLabelText("8-bar track")).toBeInTheDocument();
+    expect(screen.getByText("8-bar track")).toHaveClass("sr-only");
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
   });
 
@@ -263,7 +409,7 @@ describe("ChannelRack", () => {
     expect(onToggleChordLock).toHaveBeenCalledWith(0);
   });
 
-  it("opens bar alternatives popover without outer overflow-hidden clipping and forwards actions", () => {
+  it("opens bar alternatives popover without outer overflow-hidden clipping and forwards actions", async () => {
     const onOpenBarAlternatives = vi.fn();
     const onPreviewSingleChord = vi.fn();
     const onSelectAlternative = vi.fn();
@@ -293,7 +439,7 @@ describe("ChannelRack", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alternatives for bar 1" }));
     expect(onOpenBarAlternatives).toHaveBeenCalledWith(0);
 
-    const dialog = screen.getByRole("dialog", { name: /chord alternatives for bar 1/i });
+    const dialog = await screen.findByRole("dialog", { name: /chord alternatives for bar 1/i });
     expect(dialog).toBeInTheDocument();
     expect(dialog.parentElement).toHaveClass("left-0");
 
@@ -324,7 +470,7 @@ describe("ChannelRack", () => {
     expect(bar4Dialog.parentElement).toHaveClass("right-0");
   });
 
-  it("renders Chords drawer toggle, Detect button when tracks exist, active title badge, and ChordDrawer", () => {
+  it("renders Chords drawer toggle, Detect button when tracks exist, active title badge, and ChordDrawer", async () => {
     const onToggleChordDrawer = vi.fn();
     const onDetectChords = vi.fn();
     const onChangeChordSpice = vi.fn();
@@ -363,7 +509,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    const drawerToggle = screen.getByRole("button", { name: "Chord drawer" });
+    const drawerToggle = screen.getByRole("button", { name: "Chords drawer" });
     expect(drawerToggle).toHaveTextContent("Chords");
     expect(drawerToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /detect/i })).not.toBeInTheDocument();
@@ -403,7 +549,7 @@ describe("ChannelRack", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "Chord drawer" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Chords drawer" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
@@ -412,7 +558,9 @@ describe("ChannelRack", () => {
     fireEvent.click(detectBtn);
     expect(onDetectChords).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByRole("region", { name: "Chord progression drawer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Chord progression drawer" }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("progression-card-neo-soul-lush-1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Adventurous" }));
@@ -646,8 +794,14 @@ describe("ChannelRack", () => {
     const bar3 = screen.getByLabelText(/Bar 3/);
     const bar4 = screen.getByLabelText(/Bar 4/);
     expect(bar1).not.toHaveAttribute("aria-invalid");
+    expect(bar1).not.toHaveAttribute("aria-describedby");
     expect(bar2).toHaveAttribute("aria-invalid", "true");
+    expect(bar2).toHaveAttribute("aria-describedby", "chord-bar-2-error");
     expect(bar2).toHaveAttribute("title", 'Unrecognized chord symbol: "Hmaj7"');
+    const bar2Error = document.getElementById("chord-bar-2-error");
+    expect(bar2Error).toBeInTheDocument();
+    expect(bar2Error).toHaveTextContent('Bar 2: Unrecognized chord symbol “Hmaj7”');
+    expect(bar2Error?.parentElement).toHaveAttribute("aria-live", "polite");
     expect(bar3).not.toHaveAttribute("aria-invalid");
     expect(bar4).not.toHaveAttribute("aria-invalid");
 
@@ -731,7 +885,7 @@ describe("ChannelRack", () => {
     expect(onToggleAllTracksBarLock).toHaveBeenCalledWith(1);
 
     // Partial locks + unlocked bars -> Regen Unlocked & Unlock All enabled
-    const regenBtn = screen.getByRole("button", { name: "Regenerate unlocked bars" });
+    const regenBtn = screen.getByRole("button", { name: "Regen Unlocked bars" });
     const unlockAllBtn = screen.getByRole("button", { name: "Unlock all layer bars" });
     expect(regenBtn).toBeEnabled();
     expect(unlockAllBtn).toBeEnabled();
@@ -758,7 +912,7 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Unlock all layer bars" })).toBeDisabled();
 
     // All bars locked disables both Regen Unlocked and single-track Regenerate
@@ -774,7 +928,7 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Regenerate Warm Rhodes" })).toBeDisabled();
 
     // Missing API key disables Regen Unlocked when unlocked AI tracks exist, stays enabled for symbolic-only unlocked
@@ -791,6 +945,62 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
+  });
+
+  it("stacks CHORDS header below md, pads bar labels from icons, and reflows LAYER BARS below lg", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Abm9", "Db9", "Gb9", "Abm9"],
+          activeChordMeta: {
+            title: "Velvet Rhodes Pocket",
+            feeling: "Warm",
+            progressionId: "p1",
+            romanNumerals: ["i9", "IV9", "bVII9", "i9"],
+          },
+          onToggleAllTracksBarLock: vi.fn(),
+          onRegenerateUnlocked: vi.fn(),
+          onClearAllTrackBarLocks: vi.fn(),
+        })}
+      />,
+    );
+
+    const chordsHeader = screen.getByText("CHORDS").parentElement?.parentElement;
+    expect(chordsHeader).toHaveClass("w-full", "md:w-[9.375rem]");
+    expect(chordsHeader?.parentElement).toHaveClass("flex-col", "md:flex-row");
+
+    const bar1LabelRow = screen.getByText("Bar 1").parentElement;
+    expect(bar1LabelRow).toHaveClass("min-w-0", "truncate");
+    expect(bar1LabelRow?.parentElement).toHaveClass("justify-between", "overflow-hidden");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip).toHaveClass("flex-wrap", "lg:flex-nowrap");
+
+    const bar1Lock = screen.getByRole("button", { name: "Lock Bar 1 on all layers" });
+    expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
+  });
+
+  it("renders 24px native chord bar controls and aligns LAYER BARS columns with 16rem left and 18.125rem right widths", () => {
+    render(
+      <ChannelRack
+        {...makeProps({
+          chords: ["Am9", "Fmaj9", "Cmaj9", "Gmaj9"],
+          tracks: [TRACK_A],
+          onToggleAllTracksBarLock: vi.fn(),
+        })}
+      />,
+    );
+
+    const lockBtn = screen.getByRole("button", { name: "Lock bar 1" });
+    const altBtn = screen.getByRole("button", { name: "Alternatives for bar 1" });
+    expect(lockBtn.tagName).toBe("BUTTON");
+    expect(altBtn.tagName).toBe("BUTTON");
+    expect(lockBtn).toHaveClass("h-6", "w-6");
+    expect(altBtn).toHaveClass("h-6", "w-6");
+
+    const layerStrip = screen.getByRole("region", { name: "Layer bar locks" });
+    expect(layerStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
+    expect(layerStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
   });
 });

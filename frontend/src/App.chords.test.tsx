@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import * as client from "./api/client";
+import { MOCK_CONFIG } from "./test/fixtures";
 import {
   GENERATED_TRACK,
   SECOND_TRACK,
@@ -165,7 +166,9 @@ describe("App chords and preview", () => {
       expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Library (1)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load Saved Groove" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Load Saved Groove" }, { timeout: 5000 }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
     await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
@@ -188,7 +191,7 @@ describe("App chords and preview", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(3);
     expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeDisabled();
   });
@@ -217,6 +220,7 @@ describe("App chords and preview", () => {
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Cm9" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
     expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument();
+    await waitFor(() => expect(engineMocks.previewChords).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole("button", { name: "Clear chord chart" }));
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
@@ -305,13 +309,18 @@ describe("App chords and preview", () => {
       chords_auto_generated: true,
     };
 
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: false,
+    });
     const composeSpy = vi
       .spyOn(client, "composeTrack")
       .mockResolvedValueOnce(instantChordsV0)
       .mockResolvedValueOnce(instantChordsV1);
 
     render(<App />);
-    expect(await screen.findByText(/OPENROUTER_API_KEY/i)).toBeInTheDocument();
+    expect(await screen.findByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByText(/OPENROUTER_API_KEY/i)).not.toBeInTheDocument();
 
     const chordsButton = screen.getByRole("button", { name: "Chords" });
     expect(chordsButton).toBeEnabled();
@@ -334,13 +343,13 @@ describe("App chords and preview", () => {
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Am9");
     expect((screen.getByLabelText("Bar 4") as HTMLInputElement).value).toBe("E7alt");
 
-    // Start chord preview on the populated chart, then click Chords again -> stops preview & sends variation 1.
+    // Start chord preview on the populated chart, then click + Chords in ComposerDock -> stops preview & sends variation 1.
     fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Chords" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Chords" }));
     expect(await screen.findByText("Rhodes Chords Alt")).toBeInTheDocument();
     expect(composeSpy).toHaveBeenNthCalledWith(
       2,
@@ -417,14 +426,18 @@ describe("App chords and preview", () => {
       .mockResolvedValueOnce(bassResponse("after-reset"))
       .mockResolvedValueOnce(bassResponse("after-load"));
 
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: false,
+    });
     render(<App />);
-    await screen.findByRole("button", { name: "Bass" });
+    await screen.findByRole("button", { name: "+ Bass" });
 
     // Pre-populate chords so chords_auto_generated is false.
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Dm9" } });
     fireEvent.change(screen.getByLabelText("Bar 2"), { target: { value: "G13" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
     expect(await screen.findByText("Bass v0")).toBeInTheDocument();
     expect(composeSpy).toHaveBeenNthCalledWith(
       1,
@@ -435,11 +448,11 @@ describe("App chords and preview", () => {
     expect(engineMocks.stopPreview).not.toHaveBeenCalled();
 
     // Failed compose call displays alert and does NOT increment variation on retry.
-    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Symbolic compose failed");
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Dm9");
 
-    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
     expect(await screen.findByText("Bass v1-retry")).toBeInTheDocument();
     expect(composeSpy).toHaveBeenNthCalledWith(
       3,
@@ -449,9 +462,9 @@ describe("App chords and preview", () => {
     // Loop reset resets per-role variation back to 0.
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
     expect(await screen.findByText("Bass after-reset")).toBeInTheDocument();
     expect(composeSpy).toHaveBeenNthCalledWith(
       4,
@@ -464,7 +477,7 @@ describe("App chords and preview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
     await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
     expect(await screen.findByText("Bass after-load")).toBeInTheDocument();
     expect(composeSpy).toHaveBeenNthCalledWith(
       5,

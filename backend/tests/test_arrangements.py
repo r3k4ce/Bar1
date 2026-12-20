@@ -247,3 +247,142 @@ def test_arrangement_library_reads_legacy_metronome_json_cleanly(tmp_path: Path)
             tracks=[],
             drum_volume=1.5,
         )
+
+
+def test_arrangement_library_caches_summaries_and_handles_disk_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+    first = lib.create_arrangement(
+        name="First Groove",
+        settings=LoopSettings(key_root="A", key_mode="minor", bpm=100, bars=4),
+        tracks=[_sample_track("t1", bars=4)],
+    )
+    second = lib.create_arrangement(
+        name="Second Groove",
+        settings=LoopSettings(key_root="C", key_mode="major", bpm=120, bars=4),
+        tracks=[_sample_track("t2", bars=4)],
+    )
+    corrupt_path = tmp_path / "corrupt.json"
+    corrupt_path.write_text("{broken json", encoding="utf-8")
+
+    # Fresh library instance starts with a cold cache.
+    cold_lib = ArrangementLibrary(storage_dir=tmp_path)
+    parsed_names: list[str] = []
+    original_read_summary = ArrangementLibrary._read_summary
+
+    def spy_read_summary(self: ArrangementLibrary, path: Path):
+        parsed_names.append(path.name)
+        return original_read_summary(self, path)
+
+    monkeypatch.setattr(ArrangementLibrary, "_read_summary", spy_read_summary)
+
+    # Cold scan parses all three files (two valid + one corrupt).
+    initial = cold_lib.list_arrangements()
+    assert {s.id for s in initial} == {first.id, second.id}
+    assert sorted(parsed_names) == sorted([f"{first.id}.json", f"{second.id}.json", "corrupt.json"])
+
+    # Warm scan parses zero files (including negative-cached corrupt file).
+    parsed_names.clear()
+    warm = cold_lib.list_arrangements()
+    assert [s.id for s in warm] == [s.id for s in initial]
+    assert parsed_names == []
+
+    # Modifying one file on disk re-parses only that file.
+    first_path = tmp_path / f"{first.id}.json"
+    first_data = json.loads(first_path.read_text(encoding="utf-8"))
+    first_data["name"] = "Edited On Disk Groove"
+    first_data["updated_at"] = "2099-01-01T00:00:00+00:00"
+    first_path.write_text(json.dumps(first_data, indent=2), encoding="utf-8")
+
+    parsed_names.clear()
+    after_edit = cold_lib.list_arrangements()
+    assert parsed_names == [f"{first.id}.json"]
+    assert after_edit[0].id == first.id
+    assert after_edit[0].name == "Edited On Disk Groove"
+
+    # Deleting a file on disk drops it from cached results without re-parsing unchanged files.
+    (tmp_path / f"{second.id}.json").unlink()
+    parsed_names.clear()
+    after_delete = cold_lib.list_arrangements()
+    assert parsed_names == []
+    assert [s.id for s in after_delete] == [first.id]
+
+    # Repairing a previously negative-cached corrupt file re-parses only that file.
+    repaired_data = dict(first_data)
+    repaired_data["id"] = "arr-repaired"
+    repaired_data["name"] = "Repaired Groove"
+    repaired_data["updated_at"] = "2099-01-02T00:00:00+00:00"
+    corrupt_path.write_text(json.dumps(repaired_data, indent=2), encoding="utf-8")
+
+    parsed_names.clear()
+    after_repair = cold_lib.list_arrangements()
+    assert parsed_names == ["corrupt.json"]
+    assert [s.id for s in after_repair] == ["arr-repaired", first.id]
+
+
+def test_arrangement_library_mutations_keep_cache_accurate_without_reparsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tick = 0
+
+    def fake_now() -> str:
+        nonlocal tick
+        tick += 1
+        return f"2026-01-01T00:00:{tick:02d}+00:00"
+
+    monkeypatch.setattr("bar1_backend.arrangements._utc_now_iso", fake_now)
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+
+    parsed_names: list[str] = []
+    original_read_summary = ArrangementLibrary._read_summary
+
+    def spy_read_summary(self: ArrangementLibrary, path: Path):
+        parsed_names.append(path.name)
+        return original_read_summary(self, path)
+
+    monkeypatch.setattr(ArrangementLibrary, "_read_summary", spy_read_summary)
+
+    created = lib.create_arrangement(
+        name="Initial Beat",
+        settings=LoopSettings(key_root="A", key_mode="minor", bpm=98, bars=4),
+        tracks=[_sample_track("t1", bars=4)],
+    )
+    summaries = lib.list_arrangements()
+    assert parsed_names == []
+    assert len(summaries) == 1
+    assert summaries[0].id == created.id
+    assert summaries[0].name == "Initial Beat"
+    assert summaries[0].bpm == 98
+    assert summaries[0].bars == 4
+    assert summaries[0].track_count == 1
+
+    updated = lib.update_arrangement(
+        arrangement_id=created.id,
+        name="Updated Beat",
+        settings=LoopSettings(key_root="D", key_mode="dorian", bpm=124, bars=4),
+        tracks=[_sample_track("t1", bars=4), _sample_track("t2", bars=8)],
+    )
+    assert updated is not None
+    summaries = lib.list_arrangements()
+    assert parsed_names == []
+    assert len(summaries) == 1
+    assert summaries[0].name == "Updated Beat"
+    assert summaries[0].key_root == "D"
+    assert summaries[0].key_mode == "dorian"
+    assert summaries[0].bpm == 124
+    assert summaries[0].bars == 8
+    assert summaries[0].track_count == 2
+
+    renamed = lib.rename_arrangement(created.id, "Renamed Beat")
+    assert renamed is not None
+    summaries = lib.list_arrangements()
+    assert parsed_names == []
+    assert len(summaries) == 1
+    assert summaries[0].name == "Renamed Beat"
+    assert summaries[0].updated_at == renamed.updated_at
+
+    assert lib.delete_arrangement(created.id) is True
+    summaries = lib.list_arrangements()
+    assert parsed_names == []
+    assert summaries == []

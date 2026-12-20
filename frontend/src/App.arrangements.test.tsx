@@ -129,22 +129,22 @@ describe("App arrangements and dialogs", () => {
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const nameInput = screen.getByLabelText("Arrangement name");
+    const nameInput = await screen.findByLabelText("Arrangement name");
     expect(nameInput).toHaveValue("A Minor · 110 BPM");
     fireEvent.change(nameInput, { target: { value: "Midnight Rhodes" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Arrangement" }));
 
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Midnight Rhodes")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Library (2)" })).toBeInTheDocument();
 
     // Edit BPM -> shows unsaved marker; click Save -> overwrites directly without modal.
     fireEvent.click(screen.getByRole("button", { name: "Increase BPM" }));
-    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument());
 
     // Rename active arrangement in Library -> header syncs.
     fireEvent.click(screen.getByRole("button", { name: "Library (2)" }));
@@ -172,7 +172,7 @@ describe("App arrangements and dialogs", () => {
     expect(screen.queryByText("Warm Rhodes")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });
 
   it("handles 404 fallback on overwrite Save and detaches cleanly when deleting active arrangement", async () => {
@@ -257,7 +257,7 @@ describe("App arrangements and dialogs", () => {
     expect(engineMocks.start).not.toHaveBeenCalled();
   });
 
-  it("prevents Spacebar keyup button activation after global shortcut toggles focused Play/Stop button", async () => {
+  it("does not intercept Spacebar keydown or keyup on a focused Play/Stop button so native button activation works", async () => {
     generate(GENERATED_TRACK);
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
@@ -273,15 +273,18 @@ describe("App arrangements and dialogs", () => {
       expect(screen.getByRole("button", { name: /^Stop$/i })).toBeEnabled(),
     );
 
+    const stopButton = screen.getByRole("button", { name: /^Stop$/i });
+    stopButton.focus();
+
     const keyDownEvent = new KeyboardEvent("keydown", {
       key: " ",
       code: "Space",
       bubbles: true,
       cancelable: true,
     });
-    transportButton.dispatchEvent(keyDownEvent);
-    expect(keyDownEvent.defaultPrevented).toBe(true);
-    await waitFor(() => expect(engineMocks.stop).toHaveBeenCalledTimes(1));
+    stopButton.dispatchEvent(keyDownEvent);
+    expect(keyDownEvent.defaultPrevented).toBe(false);
+    expect(engineMocks.stop).not.toHaveBeenCalled();
 
     const keyUpEvent = new KeyboardEvent("keyup", {
       key: " ",
@@ -289,8 +292,8 @@ describe("App arrangements and dialogs", () => {
       bubbles: true,
       cancelable: true,
     });
-    transportButton.dispatchEvent(keyUpEvent);
-    expect(keyUpEvent.defaultPrevented).toBe(true);
+    stopButton.dispatchEvent(keyUpEvent);
+    expect(keyUpEvent.defaultPrevented).toBe(false);
   });
 
 });

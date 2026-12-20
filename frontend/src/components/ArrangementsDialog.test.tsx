@@ -119,4 +119,108 @@ describe("ArrangementsDialog", () => {
     rerender(<ArrangementsDialog {...props} arrangements={[]} />);
     expect(screen.getByText(/No saved arrangements yet/i)).toBeInTheDocument();
   });
+
+  it("announces inline load and delete confirmations with role=alert and manages focus on open and cancel", () => {
+    const props = makeProps({ isDirty: true });
+    render(<ArrangementsDialog {...props} />);
+
+    // Dirty load confirmation: alert role, focus moves to Cancel, returns to Load button on cancel.
+    const loadBtn = screen.getByRole("button", { name: "Load Funk Pocket" });
+    fireEvent.click(loadBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
+    const loadCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(loadCancelBtn).toHaveFocus();
+
+    fireEvent.click(loadCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(loadBtn).toHaveFocus();
+
+    // Delete confirmation: alert role, focus moves to Cancel, returns to Delete button on cancel.
+    const deleteBtn = screen.getByRole("button", { name: "Delete Funk Pocket" });
+    fireEvent.click(deleteBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Delete “Funk Pocket” permanently/i);
+    const deleteCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(deleteCancelBtn).toHaveFocus();
+
+    fireEvent.click(deleteCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(deleteBtn).toHaveFocus();
+  });
+
+  it("restores focus to the arrangement row Rename button after inline rename Cancel and Save", async () => {
+    const props = makeProps();
+    render(<ArrangementsDialog {...props} />);
+
+    // Cancel returns focus to that row's Rename button
+    fireEvent.click(screen.getByRole("button", { name: "Rename Funk Pocket" }));
+    expect(screen.getByLabelText("New name for Funk Pocket")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Rename Funk Pocket" })).toHaveFocus();
+
+    // Save returns focus to that row's Rename button after async completion
+    fireEvent.click(screen.getByRole("button", { name: "Rename Funk Pocket" }));
+    const renameInput = screen.getByLabelText("New name for Funk Pocket");
+    fireEvent.change(renameInput, { target: { value: "Tight Funk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rename" }));
+
+    await waitFor(() => expect(props.onRename).toHaveBeenCalledWith("arr-2", "Tight Funk"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Rename Funk Pocket" })).toHaveFocus(),
+    );
+  });
+
+  it("moves focus to Cancel when switching directly between load and delete confirmations on the same row and restores focus on cancel", () => {
+    const props = makeProps({ isDirty: true });
+    render(<ArrangementsDialog {...props} />);
+
+    const loadBtn = screen.getByRole("button", { name: "Load Funk Pocket" });
+    const deleteBtn = screen.getByRole("button", { name: "Delete Funk Pocket" });
+
+    // Open load confirmation, then switch directly to delete confirmation on the same row.
+    fireEvent.click(loadBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    fireEvent.click(deleteBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Delete “Funk Pocket” permanently/i);
+    const deleteCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(deleteCancelBtn).toHaveFocus();
+
+    // Canceling returns focus to the Delete button.
+    fireEvent.click(deleteCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(deleteBtn).toHaveFocus();
+
+    // Open delete confirmation, then switch directly to load confirmation on the same row.
+    fireEvent.click(deleteBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Delete “Funk Pocket” permanently/i);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+
+    fireEvent.click(loadBtn);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
+    const loadCancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(loadCancelBtn).toHaveFocus();
+
+    // Canceling returns focus to the Load button.
+    fireEvent.click(loadCancelBtn);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(loadBtn).toHaveFocus();
+  });
+
+  it("keeps active confirmation banner open when load or delete fails", async () => {
+    const onLoad = vi.fn(async () => false);
+    const onDelete = vi.fn(async () => false);
+    const props = makeProps({ isDirty: true, onLoad, onDelete });
+    render(<ArrangementsDialog {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load Funk Pocket" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm load Funk Pocket" }));
+    await waitFor(() => expect(onLoad).toHaveBeenCalledWith("arr-2"));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Funk Pocket" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete Funk Pocket" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith("arr-2"));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Delete “Funk Pocket” permanently/i);
+  });
 });

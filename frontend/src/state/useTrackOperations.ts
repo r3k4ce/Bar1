@@ -169,6 +169,10 @@ export function useTrackOperations({
     () => new Set<string>(),
   );
   const [isRegeneratingUnlocked, setIsRegeneratingUnlocked] = useState(false);
+  const [isExportingFullMidi, setIsExportingFullMidi] = useState(false);
+  const [exportingTrackIds, setExportingTrackIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [pianoRollExpanded, setPianoRollExpanded] = useState(true);
@@ -180,6 +184,10 @@ export function useTrackOperations({
   const starterAbortRef = useRef<AbortController | null>(null);
   const starterVariationByGenreRef = useRef<Record<string, number>>({});
   const regenVariationRef = useRef(1);
+  const generateAbortRef = useRef<AbortController | null>(null);
+  const trackOpAbortByIdRef = useRef<Map<string, AbortController>>(new Map());
+  const regenUnlockedAbortRef = useRef<AbortController | null>(null);
+  const regenUnlockedTargetIdsRef = useRef<string[]>([]);
 
   const latestRef = useRef({
     settings,
@@ -193,6 +201,7 @@ export function useTrackOperations({
     refiningTrackIds,
     regeneratingTrackIds,
     extendingTrackIds,
+    exportingTrackIds,
   });
 
   useLayoutEffect(() => {
@@ -208,10 +217,12 @@ export function useTrackOperations({
       refiningTrackIds,
       regeneratingTrackIds,
       extendingTrackIds,
+      exportingTrackIds,
     };
   });
 
   useEffect(() => {
+    const trackAbortMap = trackOpAbortByIdRef.current;
     return () => {
       suggestionRequestIdRef.current += 1;
       suggestionAbortRef.current?.abort();
@@ -219,6 +230,15 @@ export function useTrackOperations({
       starterRequestIdRef.current += 1;
       starterAbortRef.current?.abort();
       starterAbortRef.current = null;
+      generateAbortRef.current?.abort();
+      generateAbortRef.current = null;
+      regenUnlockedAbortRef.current?.abort();
+      regenUnlockedAbortRef.current = null;
+      regenUnlockedTargetIdsRef.current = [];
+      for (const controller of trackAbortMap.values()) {
+        controller.abort();
+      }
+      trackAbortMap.clear();
     };
   }, []);
 
@@ -226,11 +246,14 @@ export function useTrackOperations({
   const suggestionsEnabled = configLoaded && apiKeyConfigured;
 
   const startSuggestionFetch = useCallback(
-    (params: {
-      settings: LoopSettings;
-      existing_tracks: TrackData[];
-      exclude_labels?: string[];
-    }) => {
+    (
+      params: {
+        settings: LoopSettings;
+        existing_tracks: TrackData[];
+        exclude_labels?: string[];
+      },
+      source: "auto" | "manual" = "auto",
+    ) => {
       suggestionAbortRef.current?.abort();
       const controller = new AbortController();
       suggestionAbortRef.current = controller;
@@ -246,8 +269,13 @@ export function useTrackOperations({
             setQuickIdeas(response.ideas);
           }
         })
-        .catch(() => {
-          // Fail open silently: keep existing quick-idea chips on abort or transient failure.
+        .catch((err: unknown) => {
+          if (suggestionRequestIdRef.current !== requestId || isAbortError(err, controller.signal)) {
+            return;
+          }
+          if (source === "manual") {
+            showToast(getErrorMessage(err, "Could not refresh prompt ideas. Try again."));
+          }
         })
         .finally(() => {
           if (suggestionRequestIdRef.current !== requestId) {
@@ -259,7 +287,7 @@ export function useTrackOperations({
           }
         });
     },
-    [],
+    [showToast],
   );
 
   useEffect(() => {
@@ -280,10 +308,13 @@ export function useTrackOperations({
       return;
     }
 
-    startSuggestionFetch({
-      settings: latestRef.current.settings,
-      existing_tracks: latestRef.current.tracks,
-    });
+    startSuggestionFetch(
+      {
+        settings: latestRef.current.settings,
+        existing_tracks: latestRef.current.tracks,
+      },
+      "auto",
+    );
 
     return () => {
       suggestionRequestIdRef.current += 1;
@@ -293,11 +324,14 @@ export function useTrackOperations({
   }, [trackSignature, suggestionsEnabled, startSuggestionFetch]);
 
   const handleRefreshIdeas = useCallback(() => {
-    startSuggestionFetch({
-      settings,
-      existing_tracks: tracks,
-      exclude_labels: quickIdeas.map((item) => item.label),
-    });
+    startSuggestionFetch(
+      {
+        settings,
+        existing_tracks: tracks,
+        exclude_labels: quickIdeas.map((item) => item.label),
+      },
+      "manual",
+    );
   }, [quickIdeas, settings, startSuggestionFetch, tracks]);
 
   const selectedTrack = useMemo(
@@ -338,15 +372,75 @@ export function useTrackOperations({
     }
   }, []);
 
+  const handleCancelGenerate = useCallback(() => {
+    const controller = generateAbortRef.current;
+    generateAbortRef.current = null;
+    controller?.abort();
+    setIsGenerating(false);
+  }, []);
+
+  const handleCancelRegenerateUnlocked = useCallback(() => {
+    const controller = regenUnlockedAbortRef.current;
+    const targetIds = regenUnlockedTargetIdsRef.current;
+    regenUnlockedAbortRef.current = null;
+    regenUnlockedTargetIdsRef.current = [];
+    controller?.abort();
+    setIsRegeneratingUnlocked(false);
+    if (targetIds.length > 0) {
+      updateIdSet(setRegeneratingTrackIds, targetIds, false);
+    }
+  }, []);
+
+  const handleCancelTrackOperation = useCallback(
+    (trackId: string) => {
+      const controller = trackOpAbortByIdRef.current.get(trackId);
+      if (controller) {
+        trackOpAbortByIdRef.current.delete(trackId);
+        controller.abort();
+        updateIdSet(setRefiningTrackIds, trackId, false);
+        updateIdSet(setRegeneratingTrackIds, trackId, false);
+        updateIdSet(setExtendingTrackIds, trackId, false);
+        return;
+      }
+      if (
+        regenUnlockedAbortRef.current &&
+        regenUnlockedTargetIdsRef.current.includes(trackId)
+      ) {
+        handleCancelRegenerateUnlocked();
+      }
+    },
+    [handleCancelRegenerateUnlocked],
+  );
+
+  const cancelAllTrackOperations = useCallback(() => {
+    handleCancelGenerate();
+    handleCancelRegenerateUnlocked();
+    const controllers = Array.from(trackOpAbortByIdRef.current.values());
+    trackOpAbortByIdRef.current.clear();
+    for (const controller of controllers) {
+      controller.abort();
+    }
+    setRefiningTrackIds(new Set<string>());
+    setRegeneratingTrackIds(new Set<string>());
+    setExtendingTrackIds(new Set<string>());
+  }, [handleCancelGenerate, handleCancelRegenerateUnlocked]);
+
   const resetTrackState = useCallback(
     (resetVariations = false) => {
       cancelStarterGroove(resetVariations);
+      cancelAllTrackOperations();
       setSelectedTrackId(null);
       setEditingTrackId(null);
       setInstantVariationByRole(INITIAL_INSTANT_VARIATIONS);
     },
-    [cancelStarterGroove],
+    [cancelAllTrackOperations, cancelStarterGroove],
   );
+
+  const reconcileTrackSelection = useCallback((nextTracks: readonly TrackData[]) => {
+    const ids = new Set(nextTracks.map((item) => item.id));
+    setSelectedTrackId((cur) => (cur && !ids.has(cur) ? null : cur));
+    setEditingTrackId((cur) => (cur && !ids.has(cur) ? null : cur));
+  }, []);
 
   const runStarterGroove = useCallback(
     async (
@@ -558,23 +652,37 @@ export function useTrackOperations({
       if (isGenerating || isComposingInstant) {
         return false;
       }
+      const controller = new AbortController();
+      generateAbortRef.current = controller;
       setErrorMessage(null);
       setIsGenerating(true);
       try {
-        const response = await generateTrack({
-          settings,
-          prompt,
-          instrument_id: instrumentId,
-          existing_tracks: tracks,
-          reference_id: selectedReferenceId,
-        });
+        const response = await generateTrack(
+          {
+            settings,
+            prompt,
+            instrument_id: instrumentId,
+            existing_tracks: tracks,
+            reference_id: selectedReferenceId,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) {
+          return false;
+        }
         addTrack(response.track);
         return true;
       } catch (err: unknown) {
+        if (isAbortError(err, controller.signal)) {
+          return false;
+        }
         setErrorMessage(getErrorMessage(err, "Failed to generate part."));
         return false;
       } finally {
-        setIsGenerating(false);
+        if (generateAbortRef.current === controller) {
+          generateAbortRef.current = null;
+          setIsGenerating(false);
+        }
       }
     },
     [
@@ -634,25 +742,39 @@ export function useTrackOperations({
 
   const handleRefineTrack = useCallback(
     async (track: TrackData, refinementPrompt: string): Promise<boolean> => {
+      const controller = new AbortController();
+      trackOpAbortByIdRef.current.set(track.id, controller);
       setErrorMessage(null);
       updateIdSet(setRefiningTrackIds, track.id, true);
       try {
         const otherTracks = latestRef.current.tracks.filter((item) => item.id !== track.id);
-        const response = await refineTrack({
-          settings: latestRef.current.settings,
-          target_track: track,
-          refinement_prompt: refinementPrompt,
-          other_tracks: otherTracks,
-          instrument_id: track.instrument_id,
-          reference_id: latestRef.current.selectedReferenceId,
-        });
+        const response = await refineTrack(
+          {
+            settings: latestRef.current.settings,
+            target_track: track,
+            refinement_prompt: refinementPrompt,
+            other_tracks: otherTracks,
+            instrument_id: track.instrument_id,
+            reference_id: latestRef.current.selectedReferenceId,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) {
+          return false;
+        }
         updateTrackWithUndo(response.track);
         return true;
       } catch (err: unknown) {
+        if (isAbortError(err, controller.signal)) {
+          return false;
+        }
         setErrorMessage(getErrorMessage(err, "Failed to refine part."));
         return false;
       } finally {
-        updateIdSet(setRefiningTrackIds, track.id, false);
+        if (trackOpAbortByIdRef.current.get(track.id) === controller) {
+          trackOpAbortByIdRef.current.delete(track.id);
+          updateIdSet(setRefiningTrackIds, track.id, false);
+        }
       }
     },
     [setErrorMessage, updateTrackWithUndo],
@@ -670,6 +792,8 @@ export function useTrackOperations({
       ) {
         return;
       }
+      const controller = new AbortController();
+      trackOpAbortByIdRef.current.set(track.id, controller);
       setErrorMessage(null);
       updateIdSet(setRegeneratingTrackIds, track.id, true);
 
@@ -679,13 +803,19 @@ export function useTrackOperations({
           const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
           const otherTracks = snapshot.tracks.filter((item) => item.id !== track.id);
           if (lockedCount > 0) {
-            const response = await regenerateUnlockedTracks({
-              settings: { ...snapshot.settings, bars: track.bars },
-              tracks: snapshot.tracks,
-              target_track_ids: [track.id],
-              variation: regenVariationRef.current++,
-              reference_id: snapshot.selectedReferenceId,
-            });
+            const response = await regenerateUnlockedTracks(
+              {
+                settings: { ...snapshot.settings, bars: track.bars },
+                tracks: snapshot.tracks,
+                target_track_ids: [track.id],
+                variation: regenVariationRef.current++,
+                reference_id: snapshot.selectedReferenceId,
+              },
+              controller.signal,
+            );
+            if (controller.signal.aborted) {
+              return;
+            }
             const updatedTrack = response.tracks.find((item) => item.id === track.id);
             if (updatedTrack) {
               replaceTrackContentWithUndo(track.id, updatedTrack);
@@ -694,22 +824,34 @@ export function useTrackOperations({
               setErrorMessage(response.warnings.join(" "));
             }
           } else {
-            const response = await generateTrack({
-              settings: { ...snapshot.settings, bars: track.bars },
-              prompt,
-              instrument_id: track.instrument_id,
-              existing_tracks: otherTracks,
-              reference_id: snapshot.selectedReferenceId,
-            });
+            const response = await generateTrack(
+              {
+                settings: { ...snapshot.settings, bars: track.bars },
+                prompt,
+                instrument_id: track.instrument_id,
+                existing_tracks: otherTracks,
+                reference_id: snapshot.selectedReferenceId,
+              },
+              controller.signal,
+            );
+            if (controller.signal.aborted) {
+              return;
+            }
             if (response.track.bars > latestRef.current.masterBars) {
               stopChordPreview();
             }
             replaceTrackContentWithUndo(track.id, response.track);
           }
         } catch (err: unknown) {
+          if (isAbortError(err, controller.signal)) {
+            return;
+          }
           setErrorMessage(getErrorMessage(err, "Failed to regenerate part."));
         } finally {
-          updateIdSet(setRegeneratingTrackIds, track.id, false);
+          if (trackOpAbortByIdRef.current.get(track.id) === controller) {
+            trackOpAbortByIdRef.current.delete(track.id);
+            updateIdSet(setRegeneratingTrackIds, track.id, false);
+          }
         }
       })();
     },
@@ -726,16 +868,25 @@ export function useTrackOperations({
     if (targetIds.length === 0) {
       return;
     }
+    const controller = new AbortController();
+    regenUnlockedAbortRef.current = controller;
+    regenUnlockedTargetIdsRef.current = targetIds;
     setErrorMessage(null);
     setIsRegeneratingUnlocked(true);
     updateIdSet(setRegeneratingTrackIds, targetIds, true);
     try {
-      const response = await regenerateUnlockedTracks({
-        settings: { ...settings, bars: masterBars },
-        tracks,
-        variation: regenVariationRef.current++,
-        reference_id: selectedReferenceId,
-      });
+      const response = await regenerateUnlockedTracks(
+        {
+          settings: { ...settings, bars: masterBars },
+          tracks,
+          variation: regenVariationRef.current++,
+          reference_id: selectedReferenceId,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) {
+        return;
+      }
       const regenSet = new Set(response.regenerated_track_ids);
       const tracksToReplace = response.tracks.filter((item) => regenSet.has(item.id));
       if (tracksToReplace.length > 0) {
@@ -748,10 +899,17 @@ export function useTrackOperations({
         setErrorMessage(response.warnings.join(" "));
       }
     } catch (err: unknown) {
+      if (isAbortError(err, controller.signal)) {
+        return;
+      }
       setErrorMessage(getErrorMessage(err, "Failed to regenerate unlocked bars."));
     } finally {
-      setIsRegeneratingUnlocked(false);
-      updateIdSet(setRegeneratingTrackIds, targetIds, false);
+      if (regenUnlockedAbortRef.current === controller) {
+        regenUnlockedAbortRef.current = null;
+        regenUnlockedTargetIdsRef.current = [];
+        setIsRegeneratingUnlocked(false);
+        updateIdSet(setRegeneratingTrackIds, targetIds, false);
+      }
     }
   }, [
     isRegeneratingUnlocked,
@@ -776,6 +934,8 @@ export function useTrackOperations({
       ) {
         return;
       }
+      const controller = new AbortController();
+      trackOpAbortByIdRef.current.set(track.id, controller);
       setErrorMessage(null);
       updateIdSet(setExtendingTrackIds, track.id, true);
 
@@ -783,20 +943,32 @@ export function useTrackOperations({
         try {
           const snapshot = latestRef.current;
           const otherTracks = snapshot.tracks.filter((item) => item.id !== track.id);
-          const response = await extendTrack({
-            settings: snapshot.settings,
-            target_track: track,
-            other_tracks: otherTracks,
-            reference_id: snapshot.selectedReferenceId,
-          });
+          const response = await extendTrack(
+            {
+              settings: snapshot.settings,
+              target_track: track,
+              other_tracks: otherTracks,
+              reference_id: snapshot.selectedReferenceId,
+            },
+            controller.signal,
+          );
+          if (controller.signal.aborted) {
+            return;
+          }
           if (response.track.bars > latestRef.current.masterBars) {
             stopChordPreview();
           }
           replaceTrackContentWithUndo(track.id, response.track);
         } catch (err: unknown) {
+          if (isAbortError(err, controller.signal)) {
+            return;
+          }
           setErrorMessage(getErrorMessage(err, "Failed to extend part."));
         } finally {
-          updateIdSet(setExtendingTrackIds, track.id, false);
+          if (trackOpAbortByIdRef.current.get(track.id) === controller) {
+            trackOpAbortByIdRef.current.delete(track.id);
+            updateIdSet(setExtendingTrackIds, track.id, false);
+          }
         }
       })();
     },
@@ -841,6 +1013,7 @@ export function useTrackOperations({
         pruneChordBarStateForBars(nextBars);
       }
       deleteTrack(trackId);
+      handleCancelTrackOperation(trackId);
       setSelectedTrackId((cur) => (cur === trackId ? null : cur));
       setEditingTrackId((cur) => (cur === trackId ? null : cur));
       if (remaining.length === 0) {
@@ -859,6 +1032,7 @@ export function useTrackOperations({
     },
     [
       deleteTrack,
+      handleCancelTrackOperation,
       pruneChordBarStateForBars,
       restoreTrack,
       setChordsDirtyForSync,
@@ -869,24 +1043,36 @@ export function useTrackOperations({
   );
 
   const handleExportFullMidi = useCallback(async () => {
+    if (isExportingFullMidi) {
+      return;
+    }
     setErrorMessage(null);
+    setIsExportingFullMidi(true);
     try {
       await downloadLoopMidi(settings, tracks);
       showToast("Exported full loop MIDI");
     } catch (err: unknown) {
       setErrorMessage(getErrorMessage(err, "Failed to export MIDI."));
+    } finally {
+      setIsExportingFullMidi(false);
     }
-  }, [setErrorMessage, settings, showToast, tracks]);
+  }, [isExportingFullMidi, setErrorMessage, settings, showToast, tracks]);
 
   const handleExportTrackMidi = useCallback(
     (track: TrackData): void => {
+      if (latestRef.current.exportingTrackIds.has(track.id)) {
+        return;
+      }
       setErrorMessage(null);
+      updateIdSet(setExportingTrackIds, track.id, true);
       void (async () => {
         try {
           await downloadTrackMidi(latestRef.current.settings, track);
           showToast(`Exported ${track.name} MIDI`);
         } catch (err: unknown) {
           setErrorMessage(getErrorMessage(err, "Failed to export track MIDI."));
+        } finally {
+          updateIdSet(setExportingTrackIds, track.id, false);
         }
       })();
     },
@@ -904,6 +1090,8 @@ export function useTrackOperations({
     regeneratingTrackIds,
     extendingTrackIds,
     isRegeneratingUnlocked,
+    isExportingFullMidi,
+    exportingTrackIds,
     selectedTrackId,
     editingTrackId,
     pianoRollExpanded,
@@ -916,7 +1104,11 @@ export function useTrackOperations({
     isEditingBusy,
     editingBusyMode,
     cancelStarterGroove,
+    handleCancelGenerate,
+    handleCancelTrackOperation,
+    handleCancelRegenerateUnlocked,
     resetTrackState,
+    reconcileTrackSelection,
     handleRefreshIdeas,
     handleSelectGenre,
     handleRegenerateStarter,

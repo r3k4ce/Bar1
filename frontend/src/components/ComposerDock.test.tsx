@@ -218,7 +218,7 @@ describe("ComposerDock", () => {
       "＋ back to ADD LAYER",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Deselect track" }));
+    fireEvent.click(screen.getByRole("button", { name: "Esc, deselect track" }));
     expect(props.onClearSelection).toHaveBeenCalledTimes(2);
 
     fireEvent.keyDown(refineInput, { key: "Escape" });
@@ -445,6 +445,7 @@ describe("ComposerDock", () => {
     rerender(<ComposerDock {...props} onRefreshIdeas={onRefreshIdeas} />);
     const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
     expect(refreshButton).toBeEnabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
     fireEvent.click(refreshButton);
     expect(onRefreshIdeas).toHaveBeenCalledTimes(1);
 
@@ -653,5 +654,222 @@ describe("ComposerDock", () => {
     expect(screen.getByText("All bars locked — unlock a bar to refine")).toBeInTheDocument();
     expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
+  });
+
+  it("shows Cancel buttons during active generation and refinement", () => {
+    const onCancelGenerate = vi.fn();
+    const onCancelRefine = vi.fn();
+    const { props, rerender } = renderDock({
+      isGenerating: true,
+      onCancelGenerate,
+      onCancelRefine,
+    });
+
+    const cancelGen = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelGen).toBeEnabled();
+    fireEvent.click(cancelGen);
+    expect(onCancelGenerate).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        isGenerating={false}
+        selectedTrack={TRACK}
+        selectedInstrument={INSTRUMENTS[0]}
+        isRefiningSelected
+        onCancelGenerate={onCancelGenerate}
+        onCancelRefine={onCancelRefine}
+      />,
+    );
+
+    const cancelRefine = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelRefine).toBeEnabled();
+    fireEvent.click(cancelRefine);
+    expect(onCancelRefine).toHaveBeenCalledWith(TRACK.id);
+  });
+
+  it("local mode (apiKeyConfigured=false): promotes Instant controls, disables AI prompt/chips with tooltips, and toggles AI Setup disclosure", async () => {
+    const onGenerate = vi.fn(async () => {});
+    const onComposeInstant = vi.fn(async () => {});
+    const onRefreshIdeas = vi.fn();
+
+    renderDock({
+      apiKeyConfigured: false,
+      onGenerate,
+      onComposeInstant,
+      onRefreshIdeas,
+    });
+
+    expect(screen.getByText("INSTANT COMPOSER — ADD LAYER")).toBeInTheDocument();
+    expect(screen.queryByText("AI — ADD LAYER")).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Auto (from genre)" })).toBeInTheDocument();
+
+    // Setup instructions are hidden behind the expandable Local Mode · AI Setup disclosure
+    expect(screen.queryByText(/OPENROUTER_API_KEY/i)).not.toBeInTheDocument();
+    const setupToggle = screen.getByRole("button", { name: /Local Mode · AI Setup/i });
+    expect(setupToggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(setupToggle);
+    expect(setupToggle).toHaveAttribute("aria-expanded", "true");
+    const setupRegion = screen.getByRole("region", { name: "AI setup instructions" });
+    expect(setupToggle).toHaveAttribute("aria-controls", setupRegion.id);
+    expect(setupRegion).toHaveTextContent(/OPENROUTER_API_KEY/);
+    expect(setupRegion).toHaveTextContent(/\.env\.example/);
+    expect(setupRegion).toHaveTextContent(/uvicorn/);
+
+    const closeSetupBtn = screen.getByRole("button", { name: "Close AI setup instructions" });
+    closeSetupBtn.focus();
+    fireEvent.click(closeSetupBtn);
+    expect(screen.queryByRole("region", { name: "AI setup instructions" })).not.toBeInTheDocument();
+    expect(setupToggle).toHaveFocus();
+
+    // Promoted Instant layer buttons work with selected instrument
+    fireEvent.change(screen.getByLabelText("Instrument"), {
+      target: { value: "electric_piano_1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "+ Chords" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Pad" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Arp" }));
+    await waitFor(() => {
+      expect(onComposeInstant).toHaveBeenCalledWith("chords", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("pad", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("bass", "electric_piano_1");
+      expect(onComposeInstant).toHaveBeenCalledWith("arp", "electric_piano_1");
+    });
+
+    // AI controls and quick idea chips are disabled with a clear tooltip
+    const generateBtn = screen.getByRole("button", { name: "Generate Part" });
+    expect(generateBtn).toBeDisabled();
+    expect(generateBtn).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    const promptInput = screen.getByLabelText("Part Prompt");
+    expect(promptInput).toBeDisabled();
+    expect(promptInput).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    const ideaChip = screen.getByRole("button", { name: "Neo-soul chords" });
+    expect(ideaChip).toBeDisabled();
+    expect(ideaChip).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
+
+    // Even programmatic form submit must not invoke onGenerate
+    fireEvent.submit(generateBtn.closest("form")!);
+    expect(onGenerate).not.toHaveBeenCalled();
+  });
+
+  it("local mode (apiKeyConfigured=false): groups uploaded and genre-labeled built-in references", () => {
+    const genres: GenreOption[] = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96],
+        default_bpm: 84,
+        recommended_modes: ["minor"],
+        default_swing: 0.35,
+        default_swing_grid: "16th",
+        default_humanize: 0.018,
+      },
+      {
+        id: "classic_trance",
+        label: "Classic Trance (Dutch)",
+        description: "Euphoric 138 BPM trance",
+        bpm_range: [134, 142],
+        default_bpm: 138,
+        recommended_modes: ["minor"],
+        default_swing: 0,
+        default_swing_grid: "16th",
+        default_humanize: 0.005,
+      },
+    ];
+    const groupedReferences: ReferenceClip[] = [
+      {
+        id: "builtin-classic-trance-arp",
+        name: "Starter: Classic Trance 16th Arp",
+        genre_id: "classic_trance",
+        key_root: "C",
+        note_count: 32,
+        source: "builtin",
+        role: "arp",
+        mode_family: "minor",
+      },
+      {
+        id: "builtin-lofi-chords",
+        name: "Starter: Neo-Soul Rhodes 9ths",
+        genre_id: "lofi_neosoul",
+        key_root: "C",
+        note_count: 14,
+        source: "builtin",
+        role: "chords",
+        mode_family: "minor",
+      },
+      {
+        id: "up-1",
+        name: "User Arp Sketch",
+        genre_id: "classic_trance",
+        key_root: "A",
+        note_count: 16,
+        source: "upload",
+        role: "arp",
+        mode_family: "minor",
+      },
+    ];
+
+    renderDock({
+      apiKeyConfigured: false,
+      references: groupedReferences,
+      genres,
+      selectedReferenceId: "builtin-classic-trance",
+      onRefreshIdeas: vi.fn(),
+    });
+
+    const select = screen.getByLabelText("Reference .mid") as HTMLSelectElement;
+    expect(select).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Reference .mid (Auto)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "None (prompt only)" })).toBeInTheDocument();
+    expect(select.value).toBe("builtin-classic-trance-arp");
+
+    const optgroups = Array.from(select.querySelectorAll("optgroup"));
+    expect(optgroups.map((group) => group.getAttribute("label"))).toEqual([
+      "Uploaded",
+      "Lo-Fi / Neo-Soul",
+      "Classic Trance (Dutch)",
+    ]);
+    expect(
+      Array.from(optgroups[0]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["User Arp Sketch"]);
+    expect(
+      Array.from(optgroups[1]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Neo-Soul Rhodes 9ths"]);
+    expect(
+      Array.from(optgroups[2]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Classic Trance 16th Arp"]);
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
+  });
+
+  it("local mode (apiKeyConfigured=false): disables Refine input and button with tooltip and guards submit", () => {
+    const onRefine = vi.fn(async () => true);
+    renderDock({
+      apiKeyConfigured: false,
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+      onRefine,
+    });
+
+    const refineInput = screen.getByLabelText("Refine Warm Rhodes");
+    const refineBtn = screen.getByRole("button", { name: "Refine" });
+    expect(refineInput).toBeDisabled();
+    expect(refineBtn).toBeDisabled();
+    expect(refineBtn).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
+    expect(screen.getByText(/AI refine requires an OpenRouter API key/i)).toBeInTheDocument();
+
+    fireEvent.submit(refineBtn.closest("form")!);
+    expect(onRefine).not.toHaveBeenCalled();
   });
 });

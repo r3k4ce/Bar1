@@ -296,3 +296,7 @@ export function isValidChordBar(symbol: string): boolean {
     return clean.length > 0 && parseChordToMidiVoicing(clean).length > 0;
   });
 }
+
+export function getProgressionPreviewKey(chords: readonly string[]): string {
+  return chords.join("||");
+}
