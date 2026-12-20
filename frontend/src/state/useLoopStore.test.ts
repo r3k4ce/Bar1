@@ -2,7 +2,12 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
-import { PERSIST_DEBOUNCE_MS, STORAGE_KEY, useLoopStore } from "./useLoopStore";
+import {
+  computeArrangementSignature,
+  PERSIST_DEBOUNCE_MS,
+  STORAGE_KEY,
+  useLoopStore,
+} from "./useLoopStore";
 
 function makeTrack(id = "t1", name = "Rhodes"): TrackData {
   return makeBaseTrack({
@@ -289,7 +294,7 @@ describe("useLoopStore", () => {
     const { result } = renderHook(() => useLoopStore());
     expect(result.current.tracks[0]?.bars).toBe(4);
     expect(result.current.tracks[1]?.bars).toBe(8);
-    expect(result.current.undoByTrackId["legacy-8"]?.bars).toBe(4);
+    expect(result.current.undoByTrackId).toEqual({});
 
     act(() => {
       result.current.updateChordBar(5, "G13");
@@ -491,11 +496,13 @@ describe("useLoopStore", () => {
     expect(result.current.tracks[0]?.notes[0]?.midi).toBe(67);
     expect(result.current.undoByTrackId.t1?.notes[0]?.midi).toBe(62);
 
-    // LocalStorage keeps PersistedLoopState schema without leaking undoStacks
+    // LocalStorage keeps only active arrangement fields without leaking undo history
     const savedRaw = window.localStorage.getItem(STORAGE_KEY) ?? "{}";
     const saved = JSON.parse(savedRaw) as Record<string, unknown>;
     expect(saved.undoStacks).toBeUndefined();
-    expect(saved.undoByTrackId).toBeDefined();
+    expect(saved.undoByTrackId).toBeUndefined();
+    expect(saved.undoHistory).toBeUndefined();
+    expect(saved.redoHistory).toBeUndefined();
 
     act(() => {
       result.current.undoTrack("t1");
@@ -1180,7 +1187,7 @@ describe("useLoopStore", () => {
     expect(result.current.settings.chords[0]).toBe("C10");
   });
 
-  it("persists capped global history to localStorage, hydrates on reload, and falls back safely on quota errors", () => {
+  it("keeps global undo/redo in memory only, resets stacks on reload, and handles quota errors safely", () => {
     const { result, unmount } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
 
     for (let step = 1; step <= 15; step += 1) {
@@ -1190,48 +1197,37 @@ describe("useLoopStore", () => {
     }
     act(() => result.current.undo());
     expect(result.current.settings.chords[0]).toBe("Am14");
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(true);
 
-    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
-      undoHistory?: unknown[];
-      redoHistory?: unknown[];
-    };
-    expect(saved.undoHistory).toHaveLength(10);
-    expect(saved.redoHistory).toHaveLength(1);
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(saved.undoHistory).toBeUndefined();
+    expect(saved.redoHistory).toBeUndefined();
+    expect(saved.undoByTrackId).toBeUndefined();
+    expect(saved.undoStacks).toBeUndefined();
     unmount();
 
-    // Reload hydrates persisted undo and redo stacks
+    // Reload preserves active arrangement while starting with empty in-memory undo/redo stacks
     const reloaded = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
-    expect(reloaded.result.current.canUndo).toBe(true);
-    expect(reloaded.result.current.canRedo).toBe(true);
-    act(() => reloaded.result.current.redo());
-    expect(reloaded.result.current.settings.chords[0]).toBe("Am15");
-    act(() => reloaded.result.current.undo());
     expect(reloaded.result.current.settings.chords[0]).toBe("Am14");
+    expect(reloaded.result.current.canUndo).toBe(false);
+    expect(reloaded.result.current.canRedo).toBe(false);
+    expect(reloaded.result.current.undoByTrackId).toEqual({});
 
-    // Quota error on full payload falls back to saving current arrangement without history
-    const originalSetItem = Storage.prototype.setItem;
-    let firstWrite = true;
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
-      this: Storage,
-      key: string,
-      value: string,
-    ) {
-      if (firstWrite) {
-        firstWrite = false;
-        throw new DOMException("Quota exceeded", "QuotaExceededError");
-      }
-      return originalSetItem.call(this, key, value);
+    // Quota error on localStorage.setItem is caught safely without throwing
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
     });
 
-    act(() => {
-      reloaded.result.current.updateSettings({ bpm: 135 });
-    });
-    const fallbackSaved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as {
-      settings: { bpm: number };
-      undoHistory?: unknown[];
-    };
-    expect(fallbackSaved.settings.bpm).toBe(135);
-    expect(fallbackSaved.undoHistory).toBeUndefined();
+    expect(() => {
+      act(() => {
+        reloaded.result.current.updateSettings({ bpm: 135 });
+      });
+    }).not.toThrow();
+    expect(reloaded.result.current.settings.bpm).toBe(135);
   });
 
   it("computes exact isDirty structurally without JSON.stringify on mixer edits, revert-to-saved, and reload", () => {
@@ -1363,5 +1359,168 @@ describe("useLoopStore", () => {
     const { result: legacy } = renderHook(() => useLoopStore());
     expect(legacy.current.activeArrangementId).toBe("legacy-arr");
     expect(legacy.current.isDirty).toBe(true);
+  });
+
+  it("loads legacy payloads with undo history and JSON-stringified savedSignature cleanly and upgrades on save", () => {
+    const t1 = makeTrack("t1", "Rhodes");
+    const legacySettings = {
+      key_root: "A",
+      key_mode: "minor" as const,
+      bpm: 110,
+      bars: 4 as const,
+      genre: "auto",
+      swing: 0,
+      swing_grid: "16th" as const,
+      humanize: 0,
+      chords: ["Am9"],
+    };
+    const legacySavedSignature = JSON.stringify({
+      settings: legacySettings,
+      tracks: [t1],
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+    });
+
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        settings: legacySettings,
+        tracks: [t1],
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        activeArrangementId: "legacy-json-arr",
+        activeArrangementName: "Legacy JSON",
+        savedSignature: legacySavedSignature,
+        undoByTrackId: { t1 },
+        undoHistory: [
+          {
+            settings: { ...legacySettings, bpm: 100 },
+            tracks: [t1],
+            drumsEnabled: false,
+            drumVariation: "A",
+            drumVolume: 0.75,
+          },
+        ],
+        redoHistory: [
+          {
+            settings: { ...legacySettings, bpm: 120 },
+            tracks: [t1],
+            drumsEnabled: false,
+            drumVariation: "A",
+            drumVolume: 0.75,
+          },
+        ],
+      }),
+    );
+
+    const { result, unmount } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    expect(result.current.activeArrangementId).toBe("legacy-json-arr");
+    expect(result.current.isDirty).toBe(false);
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(false);
+    expect(result.current.undoByTrackId).toEqual({});
+    expect(result.current.savedSignature).toMatch(/^v1:[0-9a-f]{16}$/);
+
+    // Edit flips dirty -> true and writes compact format without legacy undo keys
+    act(() => {
+      result.current.updateSettings({ bpm: 122 });
+    });
+    expect(result.current.isDirty).toBe(true);
+
+    const persisted = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(persisted.undoHistory).toBeUndefined();
+    expect(persisted.redoHistory).toBeUndefined();
+    expect(persisted.undoByTrackId).toBeUndefined();
+    expect(typeof persisted.savedSignature).toBe("string");
+    expect((persisted.savedSignature as string).length).toBeLessThan(64);
+    expect(persisted.savedSignature).toMatch(/^v1:[0-9a-f]{16}$/);
+
+    // Revert restores clean state
+    act(() => {
+      result.current.updateSettings({ bpm: 110 });
+    });
+    expect(result.current.isDirty).toBe(false);
+    unmount();
+
+    // Reloading the upgraded compact payload preserves clean state
+    const { result: reloaded } = renderHook(() => useLoopStore());
+    expect(reloaded.current.isDirty).toBe(false);
+    expect(reloaded.current.savedSignature).toMatch(/^v1:[0-9a-f]{16}$/);
+  });
+
+  it("keeps persisted localStorage payload bounded to one active arrangement with a compact hashed savedSignature", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const tracks: TrackData[] = Array.from({ length: 8 }, (_, trackIdx) => ({
+      ...makeTrack(`track-${trackIdx}`, `Track ${trackIdx + 1}`),
+      bars: 8,
+      notes: Array.from({ length: 200 }, (_, noteIdx) => ({
+        midi: 48 + ((trackIdx * 3 + noteIdx) % 36),
+        pitch: "C4",
+        start_beat: (noteIdx * 0.16) % 32,
+        duration_beats: 0.25,
+        velocity: 70 + (noteIdx % 40),
+      })),
+    }));
+
+    act(() => {
+      result.current.updateSettings({ bars: 8, chords: ["Am9", "Fmaj9", "Dm9", "E7alt", "Am9", "G13", "Fmaj9", "E7"] });
+      for (const track of tracks) {
+        result.current.addTrack(track);
+      }
+      result.current.markArrangementSaved("dense-arr", "Dense 8-Track Loop");
+    });
+
+    // Populate global undo/redo and per-track undo stacks heavily
+    for (let step = 0; step < 15; step += 1) {
+      act(() => {
+        result.current.updateTrackNotesWithUndo(
+          `track-${step % 8}`,
+          tracks[step % 8]!.notes.map((n, idx) =>
+            idx === 0 ? { ...n, velocity: 60 + step } : n,
+          ),
+        );
+      });
+    }
+    act(() => {
+      result.current.undo();
+      result.current.undo();
+    });
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(true);
+    expect(Object.keys(result.current.undoByTrackId).length).toBeGreaterThan(0);
+
+    const rawPersisted = window.localStorage.getItem(STORAGE_KEY) ?? "";
+    const parsed = JSON.parse(rawPersisted) as Record<string, unknown>;
+
+    expect(parsed.undoHistory).toBeUndefined();
+    expect(parsed.redoHistory).toBeUndefined();
+    expect(parsed.undoByTrackId).toBeUndefined();
+    expect(parsed.undoStacks).toBeUndefined();
+    expect(typeof parsed.savedSignature).toBe("string");
+    expect((parsed.savedSignature as string).length).toBeLessThan(64);
+    expect(parsed.savedSignature).toBe(
+      computeArrangementSignature({
+        settings: result.current.settings,
+        tracks,
+        drumsEnabled: result.current.drumsEnabled,
+        drumVariation: result.current.drumVariation,
+        drumVolume: result.current.drumVolume,
+      }),
+    );
+
+    const singleSnapshotRaw = JSON.stringify({
+      settings: result.current.settings,
+      tracks: result.current.tracks,
+      drumsEnabled: result.current.drumsEnabled,
+      drumVariation: result.current.drumVariation,
+      drumVolume: result.current.drumVolume,
+    });
+    const payloadRatio = rawPersisted.length / singleSnapshotRaw.length;
+    expect(payloadRatio).toBeLessThanOrEqual(1.1);
   });
 });
