@@ -478,9 +478,19 @@ describe("App studio UI", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Single-character shortcuts" }));
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
 
-    // ?, d, m, s are all disabled immediately
+    // ?, d, m, s, Shift+K are all disabled immediately
     fireEvent.keyDown(document, { key: "?" });
     expect(screen.queryByRole("heading", { name: "Keyboard Shortcuts" })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing — Z/X shifts octave",
+    );
 
     fireEvent.keyDown(document, { key: "d" });
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "false");
@@ -500,10 +510,12 @@ describe("App studio UI", () => {
     fireEvent.keyDown(window, { key: "q" });
     expect(engineMocks.updateState).not.toHaveBeenCalled();
 
-    // Remap Toggle drums to Alt + D while single-character shortcuts remain off
+    // Remap Toggle drums to Alt + D and Toggle musical typing to Alt + K while single-character shortcuts remain off
     fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
     fireEvent.click(screen.getByRole("button", { name: "Remap Toggle drums" }));
     fireEvent.keyDown(window, { key: "d", altKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Remap Toggle musical typing" }));
+    fireEvent.keyDown(window, { key: "k", code: "KeyK", altKey: true });
     fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
 
     // Simulate reload by unmounting and remounting App
@@ -511,12 +523,41 @@ describe("App studio UI", () => {
     render(<App />);
     await screen.findByRole("button", { name: /Generate Part/i });
 
-    // Bare d is still disabled after reload, while Alt + D activates Toggle drums
+    // Bare d and Shift+K are still disabled after reload, while Alt + D and Alt + K activate them
     fireEvent.keyDown(document, { key: "d" });
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
+    expect(screen.getByRole("button", { name: "Keys, musical typing" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
 
     fireEvent.keyDown(document, { key: "d", altKey: true });
     expect(screen.getByRole("button", { name: /Drums/i })).toHaveAttribute("aria-pressed", "true");
+
+    const typingButton = screen.getByRole("button", { name: "Keys, musical typing" });
+    expect(typingButton).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing (Alt + K) — Z/X shifts octave",
+    );
+    fireEvent.keyDown(document, { key: "k", code: "KeyK", altKey: true });
+    expect(typingButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(document, { key: "k", code: "KeyK", altKey: true });
+    expect(typingButton).toHaveAttribute("aria-pressed", "false");
+
+    // Reset defaults and verify interactive focus blocks unremapped Shift+K
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close shortcuts" }));
+
+    typingButton.focus();
+    fireEvent.keyDown(typingButton, { key: "K", code: "KeyK", shiftKey: true });
+    expect(typingButton).toHaveAttribute("aria-pressed", "false");
+    typingButton.blur();
+    fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
+    expect(typingButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(document, { key: "K", code: "KeyK", shiftKey: true });
+    expect(typingButton).toHaveAttribute("aria-pressed", "false");
   });
 
   it("displays failed audio assets in the alert banner with a Retry button and clears on recovery", async () => {

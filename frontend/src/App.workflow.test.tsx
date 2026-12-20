@@ -433,7 +433,7 @@ describe("App workflow", () => {
     generate(SECOND_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
     expect(suggestIdeasSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeInTheDocument();
 
@@ -533,7 +533,7 @@ describe("App workflow", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     // Manual refresh works even when tracks.length === 0 and excludes current labels.
     fireEvent.click(screen.getByRole("button", { name: "Refresh prompt ideas" }));

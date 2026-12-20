@@ -88,6 +88,144 @@ describe("shortcutPreferences", () => {
     ).toBe(false);
   });
 
+  it("matches Shift on non-modifier defaults (Shift+K) and normalizes macOS Alt bracket codes", () => {
+    const defaults = DEFAULT_SHORTCUT_PREFERENCES;
+
+    // Default Shift+K matches Shift+K, rejects bare k and Ctrl+Shift+K
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "K", code: "KeyK", shiftKey: true }),
+        "toggleMusicalTyping",
+        defaults,
+      ),
+    ).toBe(true);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "k", code: "KeyK" }),
+        "toggleMusicalTyping",
+        defaults,
+      ),
+    ).toBe(false);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "K", code: "KeyK", shiftKey: true, ctrlKey: true }),
+        "toggleMusicalTyping",
+        defaults,
+      ),
+    ).toBe(false);
+    // Non-shift defaults still reject Shift+key
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "D", code: "KeyD", shiftKey: true }),
+        "toggleDrums",
+        defaults,
+      ),
+    ).toBe(false);
+
+    // Default bare [ and ] match without modifiers
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "[", code: "BracketLeft" }),
+        "shortenDuration",
+        defaults,
+      ),
+    ).toBe(true);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "]", code: "BracketRight" }),
+        "lengthenDuration",
+        defaults,
+      ),
+    ).toBe(true);
+
+    // Disabling single-character shortcuts turns off Shift+K, [, and ]
+    const disabled = { singleKeyShortcutsEnabled: false, overrides: {} };
+    expect(isCharacterShortcutActive("toggleMusicalTyping", disabled)).toBe(false);
+    expect(isCharacterShortcutActive("shortenDuration", disabled)).toBe(false);
+    expect(isCharacterShortcutActive("lengthenDuration", disabled)).toBe(false);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "K", code: "KeyK", shiftKey: true }),
+        "toggleMusicalTyping",
+        disabled,
+      ),
+    ).toBe(false);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "[", code: "BracketLeft" }),
+        "shortenDuration",
+        disabled,
+      ),
+    ).toBe(false);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "]", code: "BracketRight" }),
+        "lengthenDuration",
+        disabled,
+      ),
+    ).toBe(false);
+
+    // Shift-only is rejected when remapping
+    const shiftOnlyRemap = validateRemapKeyDown(
+      new KeyboardEvent("keydown", { key: "K", code: "KeyK", shiftKey: true }),
+      "toggleMusicalTyping",
+      defaults,
+    );
+    expect(shiftOnlyRemap.status).toBe("error");
+
+    // macOS Option+[ ("“") and Option+] ("‘") normalize via event.code during remap and matching
+    const altBracketLeft = validateRemapKeyDown(
+      new KeyboardEvent("keydown", { key: "“", code: "BracketLeft", altKey: true }),
+      "shortenDuration",
+      defaults,
+    );
+    expect(altBracketLeft).toEqual({
+      status: "ok",
+      binding: { key: "[", ctrl: false, alt: true, meta: false, shift: false },
+      warning: null,
+    });
+
+    const altBracketRight = validateRemapKeyDown(
+      new KeyboardEvent("keydown", { key: "‘", code: "BracketRight", altKey: true }),
+      "lengthenDuration",
+      defaults,
+    );
+    expect(altBracketRight).toEqual({
+      status: "ok",
+      binding: { key: "]", ctrl: false, alt: true, meta: false, shift: false },
+      warning: null,
+    });
+
+    const remappedBrackets = {
+      singleKeyShortcutsEnabled: false,
+      overrides: {
+        shortenDuration: { key: "[", ctrl: false, alt: true, meta: false, shift: false },
+        lengthenDuration: { key: "]", ctrl: false, alt: true, meta: false, shift: false },
+      },
+    };
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "“", code: "BracketLeft", altKey: true }),
+        "shortenDuration",
+        remappedBrackets,
+      ),
+    ).toBe(true);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "‘", code: "BracketRight", altKey: true }),
+        "lengthenDuration",
+        remappedBrackets,
+      ),
+    ).toBe(true);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "[", code: "BracketLeft" }),
+        "shortenDuration",
+        remappedBrackets,
+      ),
+    ).toBe(false);
+  });
+
   it("validates remapped key events, rejects bare keys, and warns on reserved or duplicate combos", () => {
     expect(
       validateRemapKeyDown(

@@ -721,7 +721,7 @@ export function ChannelRack({
                     type="button"
                     disabled={isStarterBusy}
                     onClick={() => onSelectGenre?.(genre.id)}
-                    className="group flex items-center justify-between rounded-md border border-[#34343c] bg-[#1c1c21] px-3.5 py-3 text-left transition hover:border-zinc-500 hover:bg-[#26262d] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="group flex items-center justify-between rounded-md border border-[var(--mc-control-border)] bg-[#1c1c21] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[#26262d] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span className="text-xs font-medium text-zinc-200 group-hover:text-white">
                       {genre.label} ·{" "}
@@ -749,7 +749,7 @@ export function ChannelRack({
                     type="button"
                     disabled={isStarterBusy}
                     onClick={() => void onComposeInstant?.(role, null)}
-                    className="rounded border border-[#34343c] bg-[#2a2a30] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-[#34343e] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded border border-[var(--mc-control-border)] bg-[#2a2a30] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-[var(--mc-text-secondary)] hover:bg-[#34343e] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {label}
                   </button>
