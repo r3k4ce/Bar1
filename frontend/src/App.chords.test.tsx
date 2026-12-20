@@ -166,7 +166,9 @@ describe("App chords and preview", () => {
       expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Library (1)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load Saved Groove" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Load Saved Groove" }, { timeout: 5000 }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
     await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
@@ -218,6 +220,7 @@ describe("App chords and preview", () => {
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Cm9" } });
     fireEvent.click(screen.getByRole("button", { name: "Preview chord progression" }));
     expect(screen.getByRole("button", { name: "Stop chord preview" })).toBeInTheDocument();
+    await waitFor(() => expect(engineMocks.previewChords).toHaveBeenCalledTimes(2));
 
     fireEvent.click(screen.getByRole("button", { name: "Clear chord chart" }));
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);

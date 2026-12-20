@@ -129,7 +129,7 @@ describe("App arrangements and dialogs", () => {
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const nameInput = screen.getByLabelText("Arrangement name");
+    const nameInput = await screen.findByLabelText("Arrangement name");
     expect(nameInput).toHaveValue("A Minor · 110 BPM");
     fireEvent.change(nameInput, { target: { value: "Midnight Rhodes" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Arrangement" }));

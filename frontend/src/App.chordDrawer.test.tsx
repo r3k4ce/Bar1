@@ -332,7 +332,9 @@ describe("App chord drawer and resync", () => {
 
     // Preview single chord & select alternative updates Bar 2.
     fireEvent.click(screen.getByRole("button", { name: "Preview Fmaj9#11" }));
-    expect(engineMocks.previewSingleChord).toHaveBeenCalledWith("Fmaj9#11");
+    await waitFor(() =>
+      expect(engineMocks.previewSingleChord).toHaveBeenCalledWith("Fmaj9#11"),
+    );
 
     fireEvent.click(screen.getByText("Fmaj9#11"));
     expect((screen.getByLabelText("Bar 2") as HTMLInputElement).value).toBe("Fmaj9#11");
@@ -637,7 +639,9 @@ describe("App chord drawer and resync", () => {
     expect(screen.getByRole("region", { name: "Track re-sync banner" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Library (1)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load Loaded Loop" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Load Loaded Loop" }, { timeout: 5000 }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Confirm load Loaded Loop" }));
     await waitFor(() => expect(screen.getByText("Loaded Loop")).toBeInTheDocument());
 

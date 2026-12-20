@@ -45,6 +45,7 @@ import type {
 } from "../types/music";
 import { Bar1LogoMark } from "./Bar1LogoMark";
 import { DragNumber } from "./DragNumber";
+import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
 import { StudioSelect } from "./StudioSelect";
 import { VolumeKnob } from "./VolumeKnob";
@@ -894,7 +895,7 @@ export function Toolbar({
             <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
             <div className="inline-flex flex-wrap items-center gap-1.5">
               {onToggleMusicalTyping && (
-                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] px-1">
+                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] px-1 py-0.5">
                   <button
                     type="button"
                     aria-pressed={musicalTypingEnabled}
@@ -905,7 +906,7 @@ export function Toolbar({
                         : "Toggle QWERTY musical typing — Z/X shifts octave"
                     }
                     onClick={onToggleMusicalTyping}
-                    className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1.5 rounded-[var(--mc-radius-compact)] border px-2 text-[11px] font-medium transition ${
+                    className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 rounded-[var(--mc-radius-compact)] border px-2 text-[11px] font-medium transition ${
                       musicalTypingEnabled
                         ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
                         : "border-transparent bg-transparent text-[var(--mc-text-muted)] hover:text-[var(--mc-text-body)]"
@@ -918,34 +919,32 @@ export function Toolbar({
                     <div
                       role="group"
                       aria-label="Typing octave"
-                      className="inline-flex h-[22px] items-center rounded-[4px] border border-[#26262c] bg-[#101014] px-0.5 text-[10px]"
+                      className="inline-flex min-h-6 items-center rounded-[4px] border border-[#26262c] bg-[#101014] px-0.5 text-[10px]"
                     >
-                      <button
-                        type="button"
+                      <IconButton
                         aria-label="Octave down"
                         title="Shift typing octave down (Z)"
                         disabled={typingOctave <= MIN_TYPING_OCTAVE}
                         onClick={() => onShiftTypingOctave(-1)}
-                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                        className="text-[#a1a1aa] hover:bg-[#232329] hover:text-white"
                       >
                         -
-                      </button>
+                      </IconButton>
                       <span
                         data-testid="typing-octave-badge"
                         className="mc-mono px-1 text-[10px] font-semibold text-[#e8c47a]"
                       >
                         C{typingOctave}
                       </span>
-                      <button
-                        type="button"
+                      <IconButton
                         aria-label="Octave up"
                         title="Shift typing octave up (X)"
                         disabled={typingOctave >= MAX_TYPING_OCTAVE}
                         onClick={() => onShiftTypingOctave(1)}
-                        className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-[3px] text-[#a1a1aa] transition hover:bg-[#232329] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                        className="text-[#a1a1aa] hover:bg-[#232329] hover:text-white"
                       >
                         +
-                      </button>
+                      </IconButton>
                     </div>
                   )}
                 </div>

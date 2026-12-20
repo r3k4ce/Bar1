@@ -448,6 +448,14 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path, api_client: TestClie
     assert api_client.delete("/api/arrangements/bad%20id!").status_code == 400
 
 
+def test_get_arrangement_library_is_cached() -> None:
+    from bar1_backend.main import _get_arrangement_library
+
+    first = _get_arrangement_library()
+    second = _get_arrangement_library()
+    assert first is second
+
+
 def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(
     monkeypatch, api_client: TestClient
 ) -> None:

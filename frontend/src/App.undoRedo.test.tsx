@@ -126,7 +126,9 @@ describe("App global undo and redo", () => {
 
     // Open PianoRoll
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
-    expect(screen.getByRole("region", { name: "Piano Roll for Warm Rhodes" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Piano Roll for Warm Rhodes" }),
+    ).toBeInTheDocument();
 
     const prRedo = screen.getByRole("button", { name: "Redo Warm Rhodes" });
     expect(prRedo).toBeDisabled();
@@ -138,6 +140,8 @@ describe("App global undo and redo", () => {
 
     fireEvent.keyDown(window, { key: "y", ctrlKey: true });
     expect(prRedo).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     expect(engineMocks.updateState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         tracks: expect.arrayContaining([
@@ -200,6 +204,10 @@ describe("App global undo and redo", () => {
     fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    // Start playback once so the lazy audio engine is loaded and receives state updates
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
 
     // Edit chord bar 1 to trigger resync banner, then resync all tracks
     fireEvent.change(screen.getByLabelText("Bar 1"), { target: { value: "Dm9" } });

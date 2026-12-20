@@ -409,7 +409,7 @@ describe("ChannelRack", () => {
     expect(onToggleChordLock).toHaveBeenCalledWith(0);
   });
 
-  it("opens bar alternatives popover without outer overflow-hidden clipping and forwards actions", () => {
+  it("opens bar alternatives popover without outer overflow-hidden clipping and forwards actions", async () => {
     const onOpenBarAlternatives = vi.fn();
     const onPreviewSingleChord = vi.fn();
     const onSelectAlternative = vi.fn();
@@ -439,7 +439,7 @@ describe("ChannelRack", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alternatives for bar 1" }));
     expect(onOpenBarAlternatives).toHaveBeenCalledWith(0);
 
-    const dialog = screen.getByRole("dialog", { name: /chord alternatives for bar 1/i });
+    const dialog = await screen.findByRole("dialog", { name: /chord alternatives for bar 1/i });
     expect(dialog).toBeInTheDocument();
     expect(dialog.parentElement).toHaveClass("left-0");
 
@@ -470,7 +470,7 @@ describe("ChannelRack", () => {
     expect(bar4Dialog.parentElement).toHaveClass("right-0");
   });
 
-  it("renders Chords drawer toggle, Detect button when tracks exist, active title badge, and ChordDrawer", () => {
+  it("renders Chords drawer toggle, Detect button when tracks exist, active title badge, and ChordDrawer", async () => {
     const onToggleChordDrawer = vi.fn();
     const onDetectChords = vi.fn();
     const onChangeChordSpice = vi.fn();
@@ -558,7 +558,9 @@ describe("ChannelRack", () => {
     fireEvent.click(detectBtn);
     expect(onDetectChords).toHaveBeenCalledTimes(1);
 
-    expect(screen.getByRole("region", { name: "Chord progression drawer" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("region", { name: "Chord progression drawer" }),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("progression-card-neo-soul-lush-1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Adventurous" }));

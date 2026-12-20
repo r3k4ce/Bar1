@@ -22,7 +22,7 @@ import {
   wrapBeat,
 } from "./scheduler";
 
-interface EngineState {
+export interface EngineState {
   tracks: TrackData[];
   bpm: number;
   bars: LoopBars;

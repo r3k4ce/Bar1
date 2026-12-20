@@ -304,6 +304,8 @@ describe("App track actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Octave up for Warm Rhodes" }));
     expect(screen.getByText("A4\u2013C5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     const lastEngineUpdate = engineMocks.updateState.mock.calls.at(-1)?.[0] as {
       tracks: TrackData[];
     };

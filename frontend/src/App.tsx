@@ -1,17 +1,23 @@
 import { AlertCircle, Loader2, RefreshCw, RotateCw, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, RequestTimeoutError, fetchConfig } from "./api/client";
 import { DRUM_KITS } from "./audio/drums/kits";
 import type { DrumKitId } from "./audio/drums/types";
 import { getMasterBars } from "./audio/scheduler";
 import type { NoteClipboard } from "./music/pianoRollOps";
-import { ArrangementsDialog } from "./components/ArrangementsDialog";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
 import { IconButton } from "./components/IconButton";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
-import { PianoRoll } from "./components/PianoRoll";
-import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { ToastBar } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
 import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
@@ -24,6 +30,18 @@ import { useToast } from "./state/useToast";
 import { useTrackOperations } from "./state/useTrackOperations";
 import type { QuantizeGrid } from "./music/quantize";
 import type { AppConfig, InstrumentOption, KeyMode, LoopSettings, ReferenceClip } from "./types/music";
+
+const ArrangementsDialog = lazy(() =>
+  import("./components/ArrangementsDialog").then((module) => ({
+    default: module.ArrangementsDialog,
+  })),
+);
+const PianoRoll = lazy(() =>
+  import("./components/PianoRoll").then((module) => ({ default: module.PianoRoll })),
+);
+const ShortcutsDialog = lazy(() =>
+  import("./components/ShortcutsDialog").then((module) => ({ default: module.ShortcutsDialog })),
+);
 
 const CONFIG_ERROR_FALLBACK =
   "Could not connect to the studio server. Make sure the backend is running and try again.";
@@ -320,6 +338,7 @@ export default function App() {
     dialogOpen: anyDialogOpen,
     quantizeGrid,
     snapToGrid: snapEnabled,
+    engineRef: transport.engineRef,
     getEngine: transport.getEngine,
     onCommitNotes: store.updateTrackNotesWithUndo,
   });
@@ -666,47 +685,49 @@ export default function App() {
             <div className="shrink-0 md:max-h-[42%] md:overflow-y-auto">{channelRackNode}</div>
           )}
           <div className="flex min-h-[24rem] flex-1 flex-col md:min-h-0">
-            <PianoRoll
-              track={trackOps.editingTrack}
-              tracks={store.tracks}
-              trackIndex={trackOps.editingTrackIndex}
-              instrument={instrumentMap.get(trackOps.editingTrack.instrument_id)}
-              instrumentById={instrumentById}
-              keyRoot={store.settings.key_root}
-              keyMode={store.settings.key_mode}
-              chords={store.settings.chords}
-              canUndo={store.canUndo}
-              canRedo={store.canRedo}
-              isBusy={trackOps.isEditingBusy}
-              busyMode={trackOps.editingBusyMode}
-              isPlaying={transport.isPlaying}
-              playheadStore={transport.playheadStore}
-              isExpanded={trackOps.pianoRollExpanded}
-              isDialogOpen={anyDialogOpen}
-              clipboard={noteClipboard}
-              onCopyClipboard={setNoteClipboard}
-              musicalTypingEnabled={liveInput.musicalTypingEnabled}
-              typingOctave={liveInput.typingOctave}
-              isRecordArmed={liveInput.isRecordArmed}
-              isRecording={liveInput.isRecording}
-              activeLivePitches={liveInput.activeLivePitches}
-              recordedPreviewNotes={liveInput.recordedPreviewNotes}
-              quantizeGrid={quantizeGrid}
-              snapEnabled={snapEnabled}
-              onChangeQuantizeGrid={setQuantizeGrid}
-              onToggleSnapEnabled={() => setSnapEnabled((prev) => !prev)}
-              onToggleMusicalTyping={liveInput.toggleMusicalTyping}
-              onToggleRecordArm={liveInput.toggleRecordArm}
-              onCommitNotes={store.updateTrackNotesWithUndo}
-              onUndo={handleUndo}
-              onRedo={handleRedo}
-              onPreviewNote={transport.handlePreviewNote}
-              onSelectEditTrack={trackOps.handleOpenPianoRoll}
-              onSeekToBeat={transport.handleSeekToBeat}
-              onToggleBarLock={store.toggleTrackBarLock}
-              onToggleExpanded={() => trackOps.setPianoRollExpanded((prev) => !prev)}
-              onClose={trackOps.handleClosePianoRoll}
-            />
+            <Suspense fallback={null}>
+              <PianoRoll
+                track={trackOps.editingTrack}
+                tracks={store.tracks}
+                trackIndex={trackOps.editingTrackIndex}
+                instrument={instrumentMap.get(trackOps.editingTrack.instrument_id)}
+                instrumentById={instrumentById}
+                keyRoot={store.settings.key_root}
+                keyMode={store.settings.key_mode}
+                chords={store.settings.chords}
+                canUndo={store.canUndo}
+                canRedo={store.canRedo}
+                isBusy={trackOps.isEditingBusy}
+                busyMode={trackOps.editingBusyMode}
+                isPlaying={transport.isPlaying}
+                playheadStore={transport.playheadStore}
+                isExpanded={trackOps.pianoRollExpanded}
+                isDialogOpen={anyDialogOpen}
+                clipboard={noteClipboard}
+                onCopyClipboard={setNoteClipboard}
+                musicalTypingEnabled={liveInput.musicalTypingEnabled}
+                typingOctave={liveInput.typingOctave}
+                isRecordArmed={liveInput.isRecordArmed}
+                isRecording={liveInput.isRecording}
+                activeLivePitches={liveInput.activeLivePitches}
+                recordedPreviewNotes={liveInput.recordedPreviewNotes}
+                quantizeGrid={quantizeGrid}
+                snapEnabled={snapEnabled}
+                onChangeQuantizeGrid={setQuantizeGrid}
+                onToggleSnapEnabled={() => setSnapEnabled((prev) => !prev)}
+                onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+                onToggleRecordArm={liveInput.toggleRecordArm}
+                onCommitNotes={store.updateTrackNotesWithUndo}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onPreviewNote={transport.handlePreviewNote}
+                onSelectEditTrack={trackOps.handleOpenPianoRoll}
+                onSeekToBeat={transport.handleSeekToBeat}
+                onToggleBarLock={store.toggleTrackBarLock}
+                onToggleExpanded={() => trackOps.setPianoRollExpanded((prev) => !prev)}
+                onClose={trackOps.handleClosePianoRoll}
+              />
+            </Suspense>
           </div>
         </main>
       )}
@@ -739,28 +760,33 @@ export default function App() {
         onClearSelection={trackOps.handleClearSelection}
       />
 
-      <ArrangementsDialog
-        openMode={arrangementsLib.dialogMode}
-        arrangements={arrangementsLib.arrangements}
-        activeArrangementId={store.activeArrangementId}
-        hasTracks={store.tracks.length > 0}
-        isDirty={store.isDirty}
-        defaultSaveName={arrangementsLib.saveDefaultName}
-        modeLabels={config.mode_labels}
-        isBusy={arrangementsLib.arrangementBusy}
-        errorMessage={arrangementsLib.dialogError}
-        onClose={arrangementsLib.closeDialog}
-        onSaveNew={arrangementsLib.handleSaveNewArrangement}
-        onLoad={arrangementsLib.handleLoadArrangement}
-        onRename={arrangementsLib.handleRenameArrangement}
-        onDelete={arrangementsLib.handleDeleteArrangement}
-        onRetryLoad={arrangementsLib.handleRetryLibrary}
-      />
+      {arrangementsLib.dialogMode !== "closed" && (
+        <Suspense fallback={null}>
+          <ArrangementsDialog
+            openMode={arrangementsLib.dialogMode}
+            arrangements={arrangementsLib.arrangements}
+            activeArrangementId={store.activeArrangementId}
+            hasTracks={store.tracks.length > 0}
+            isDirty={store.isDirty}
+            defaultSaveName={arrangementsLib.saveDefaultName}
+            modeLabels={config.mode_labels}
+            isBusy={arrangementsLib.arrangementBusy}
+            errorMessage={arrangementsLib.dialogError}
+            onClose={arrangementsLib.closeDialog}
+            onSaveNew={arrangementsLib.handleSaveNewArrangement}
+            onLoad={arrangementsLib.handleLoadArrangement}
+            onRename={arrangementsLib.handleRenameArrangement}
+            onDelete={arrangementsLib.handleDeleteArrangement}
+            onRetryLoad={arrangementsLib.handleRetryLibrary}
+          />
+        </Suspense>
+      )}
 
-      <ShortcutsDialog
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-      />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        </Suspense>
+      )}
       <ToastBar
         toast={toast}
         onDismiss={dismissToast}
