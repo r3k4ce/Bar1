@@ -78,6 +78,7 @@ import {
 } from "../state/shortcutPreferences";
 import type { InstrumentOption, KeyMode, NoteEvent, TrackData } from "../types/music";
 import { isEditableEventTarget, isInteractiveEventTarget } from "../utils/dom";
+import { ButtonLabel } from "./ButtonLabel";
 import { IconButton } from "./IconButton";
 
 export interface PianoRollProps {
@@ -1872,7 +1873,6 @@ export function PianoRoll({
           <button
             type="button"
             aria-pressed={velocityLaneOpen}
-            aria-label="Velocity lane"
             title="Toggle docked velocity stalk lane"
             onClick={() => setVelocityLaneOpen((prev) => !prev)}
             className={`${TOOL_BUTTON_BASE} ${
@@ -1882,7 +1882,7 @@ export function PianoRoll({
             }`}
           >
             <SlidersVertical className="h-3 w-3" aria-hidden="true" />
-            Vel
+            <ButtonLabel visible="Vel" srSuffix="velocity lane" />
           </button>
 
           <button
@@ -1979,7 +1979,6 @@ export function PianoRoll({
               type="button"
               disabled={isBusy}
               aria-pressed={isRecordArmed}
-              aria-label="Arm track recording"
               title="Arm live recording into this track"
               onClick={onToggleRecordArm}
               className={`${TOOL_BUTTON_BASE} ${
@@ -2000,7 +1999,7 @@ export function PianoRoll({
                 }`}
                 aria-hidden="true"
               />
-              Rec
+              <ButtonLabel visible="Rec" srSuffix="arm track recording" />
             </button>
           )}
 
@@ -2008,7 +2007,6 @@ export function PianoRoll({
             <button
               type="button"
               aria-pressed={musicalTypingEnabled}
-              aria-label="Toggle musical typing"
               title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
               onClick={onToggleMusicalTyping}
               className={`${TOOL_BUTTON_BASE} ${
@@ -2018,7 +2016,10 @@ export function PianoRoll({
               }`}
             >
               <Keyboard className="h-3 w-3" aria-hidden="true" />
-              {musicalTypingEnabled ? `Keys C${typingOctave}` : "Keys"}
+              <ButtonLabel
+                visible={musicalTypingEnabled ? `Keys C${typingOctave}` : "Keys"}
+                srSuffix="toggle musical typing"
+              />
             </button>
           )}
 
@@ -2181,11 +2182,6 @@ export function PianoRoll({
                     >
                       <button
                         type="button"
-                        aria-label={
-                          barChord
-                            ? `Play from Bar ${barIndex + 1} ${barChord}`
-                            : `Play from Bar ${barIndex + 1}`
-                        }
                         title={
                           barChord
                             ? `Play from Bar ${barIndex + 1} (${barChord})`
@@ -2194,10 +2190,20 @@ export function PianoRoll({
                         onClick={() => onSeekToBeat?.(beat)}
                         className="flex h-6 min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
                       >
-                        <span>Bar {barIndex + 1}</span>
-                        {barChord && (
-                          <span className="font-semibold text-[#e8c47a]">{barChord}</span>
-                        )}
+                        <ButtonLabel
+                          visible={
+                            <>
+                              <span>Bar {barIndex + 1}</span>
+                              {barChord && (
+                                <>
+                                  {" "}
+                                  <span className="font-semibold text-[#e8c47a]">{barChord}</span>
+                                </>
+                              )}
+                            </>
+                          }
+                          srSuffix="play from this bar"
+                        />
                       </button>
                       {onToggleBarLock && (
                         <IconButton

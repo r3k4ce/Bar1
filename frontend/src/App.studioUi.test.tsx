@@ -382,11 +382,11 @@ describe("App studio UI", () => {
 
     // 6. PianoRoll bar ruler click-to-seek when stopped and while playing
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 2, play from this bar" }));
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledWith(4));
     await waitFor(() => expect(document.title).toMatch(/^▶ /));
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 3, play from this bar" }));
     expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
 
     // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect

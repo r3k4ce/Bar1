@@ -409,7 +409,7 @@ describe("PianoRoll", () => {
     expect(screen.getByText("Am9")).toBeInTheDocument();
     expect(screen.getByText("Fmaj7")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2 Fmaj7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 2 Fmaj7, play from this bar" }));
     expect(onSeekToBeat).toHaveBeenCalledWith(4);
 
     // Only track2's unmuted note should render as ghost note; active notes remain 1
@@ -595,7 +595,7 @@ describe("PianoRoll", () => {
     expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "false");
     expect(screen.queryByTestId("velocity-lane-canvas")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Velocity lane" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vel, velocity lane" }));
     expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "true");
     expect(screen.getByTestId("velocity-lane-canvas")).toBeInTheDocument();
   });

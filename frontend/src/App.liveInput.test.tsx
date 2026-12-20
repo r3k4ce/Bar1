@@ -77,7 +77,7 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
     expect(screen.getByRole("region", { name: `Piano Roll for ${GENERATED_TRACK.name}` })).toBeInTheDocument();
 
     // Enable Musical Typing via Toolbar button
-    const typingBtn = screen.getByRole("button", { name: "Musical Typing" });
+    const typingBtn = screen.getByRole("button", { name: "Keys, musical typing" });
     expect(typingBtn).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(typingBtn);
     expect(typingBtn).toHaveAttribute("aria-pressed", "true");
@@ -193,8 +193,8 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
     const initialCount = screen.getAllByTestId("piano-roll-note").length;
 
     // Enable Musical Typing and Arm Record
-    fireEvent.click(screen.getByRole("button", { name: "Musical Typing" }));
-    const recBtn = screen.getByRole("button", { name: "Arm record" });
+    fireEvent.click(screen.getByRole("button", { name: "Keys, musical typing" }));
+    const recBtn = screen.getByRole("button", { name: "Rec, arm record" });
     fireEvent.click(recBtn);
     expect(recBtn).toHaveAttribute("aria-pressed", "true");
 

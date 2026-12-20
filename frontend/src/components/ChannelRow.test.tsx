@@ -458,7 +458,7 @@ describe("ChannelRow", () => {
     expect(muteBtn).toHaveAttribute("aria-pressed", "false");
     expect(muteBtn).toHaveClass("h-6", "w-6");
 
-    const editCue = screen.getByRole("button", { name: "Open Piano Roll for Warm Rhodes" });
+    const editCue = screen.getByRole("button", { name: "Edit Notes, open Piano Roll for Warm Rhodes" });
     expect(editCue).toHaveTextContent("Edit Notes");
     fireEvent.click(editCue);
     expect(onEditNotes).toHaveBeenCalledWith("track-1");
@@ -476,7 +476,7 @@ describe("ChannelRow", () => {
     rerender(<ChannelRow {...props} isBusy={true} />);
     expect(screen.getByRole("button", { name: "Rename Warm Rhodes" })).toBeDisabled();
     expect(
-      screen.queryByRole("button", { name: "Open Piano Roll for Warm Rhodes" }),
+      screen.queryByRole("button", { name: "Edit Notes, open Piano Roll for Warm Rhodes" }),
     ).not.toBeInTheDocument();
   });
 

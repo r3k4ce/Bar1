@@ -11,6 +11,7 @@ import type {
   LoopBars,
   TrackData,
 } from "../types/music";
+import { ButtonLabel } from "./ButtonLabel";
 import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
@@ -339,7 +340,6 @@ export const ChannelRow = memo(function ChannelRow({
         {onEditNotes && !isBusy && (
           <button
             type="button"
-            aria-label={`Open Piano Roll for ${track.name}`}
             title={`Open Piano Roll for ${track.name}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -347,7 +347,7 @@ export const ChannelRow = memo(function ChannelRow({
             }}
             className="pointer-events-none absolute right-2 top-1/2 z-10 inline-flex min-h-6 -translate-y-1/2 items-center rounded-full border border-[#4a4e5a] bg-[#1a1c22]/95 px-2.5 py-1 text-[10px] font-medium leading-none text-[#f0f0f0] opacity-0 shadow-md transition hover:border-[var(--mc-orange)]/70 hover:text-[var(--mc-orange)] group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
           >
-            Edit Notes
+            <ButtonLabel visible="Edit Notes" srSuffix={`open Piano Roll for ${track.name}`} />
           </button>
         )}
         {isBusy && (

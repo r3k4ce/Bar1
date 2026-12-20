@@ -143,7 +143,9 @@ describe("VolumeKnob", () => {
     render(<Harness initialVolume={0.5} />);
     const knob = screen.getByRole("slider", { name: LABEL });
 
-    expect(knob).toHaveAttribute("aria-expanded", "false");
+    expect(knob).not.toHaveAttribute("aria-expanded");
+    expect(knob).toHaveAttribute("aria-haspopup", "dialog");
+    expect(knob).not.toHaveAttribute("aria-controls");
     expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
 
     // Dragging beyond threshold should adjust volume without opening popover on click
@@ -161,7 +163,8 @@ describe("VolumeKnob", () => {
 
     const dialog = screen.getByRole("dialog", { name: `${LABEL} controls` });
     expect(dialog).toBeInTheDocument();
-    expect(knob).toHaveAttribute("aria-expanded", "true");
+    expect(knob).not.toHaveAttribute("aria-expanded");
+    expect(knob).toHaveAttribute("aria-controls", dialog.id);
 
     const range = screen.getByRole("slider", { name: `${LABEL} slider` });
     expect(range).toHaveFocus();
@@ -190,7 +193,8 @@ describe("VolumeKnob", () => {
     // Escape closes popover and returns focus to knob
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
-    expect(knob).toHaveAttribute("aria-expanded", "false");
+    expect(knob).not.toHaveAttribute("aria-expanded");
+    expect(knob).not.toHaveAttribute("aria-controls");
     expect(knob).toHaveFocus();
   });
 

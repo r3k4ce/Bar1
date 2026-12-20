@@ -218,7 +218,7 @@ describe("ComposerDock", () => {
       "＋ back to ADD LAYER",
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Deselect track" }));
+    fireEvent.click(screen.getByRole("button", { name: "Esc, deselect track" }));
     expect(props.onClearSelection).toHaveBeenCalledTimes(2);
 
     fireEvent.keyDown(refineInput, { key: "Escape" });

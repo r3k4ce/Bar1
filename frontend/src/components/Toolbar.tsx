@@ -38,6 +38,7 @@ import type {
   SwingGrid,
 } from "../types/music";
 import { Bar1LogoMark } from "./Bar1LogoMark";
+import { ButtonLabel } from "./ButtonLabel";
 import { DragNumber } from "./DragNumber";
 import { ModalDialog } from "./ModalDialog";
 import { VolumeKnob } from "./VolumeKnob";
@@ -384,7 +385,6 @@ export function Toolbar({
               type="button"
               disabled={!hasTracks}
               aria-pressed={isRecordArmed}
-              aria-label={isRecording ? "Recording armed (active)" : isRecordArmed ? "Disarm record" : "Arm record"}
               title={
                 !hasTracks
                   ? "Add a track to record live notes"
@@ -411,7 +411,16 @@ export function Toolbar({
                 }`}
                 aria-hidden="true"
               />
-              Rec
+              <ButtonLabel
+                visible="Rec"
+                srSuffix={
+                  isRecording
+                    ? "recording armed (active)"
+                    : isRecordArmed
+                      ? "disarm record"
+                      : "arm record"
+                }
+              />
             </button>
           )}
 
@@ -894,7 +903,6 @@ export function Toolbar({
                   <button
                     type="button"
                     aria-pressed={musicalTypingEnabled}
-                    aria-label="Musical Typing"
                     title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
                     onClick={onToggleMusicalTyping}
                     className={`inline-flex h-[22px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition ${
@@ -904,7 +912,7 @@ export function Toolbar({
                     }`}
                   >
                     <Keyboard className="h-3 w-3" aria-hidden="true" />
-                    Keys
+                    <ButtonLabel visible="Keys" srSuffix="musical typing" />
                   </button>
                   {musicalTypingEnabled && onShiftTypingOctave && (
                     <div
