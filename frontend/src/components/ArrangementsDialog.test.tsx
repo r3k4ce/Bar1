@@ -147,6 +147,28 @@ describe("ArrangementsDialog", () => {
     expect(deleteBtn).toHaveFocus();
   });
 
+  it("restores focus to the arrangement row Rename button after inline rename Cancel and Save", async () => {
+    const props = makeProps();
+    render(<ArrangementsDialog {...props} />);
+
+    // Cancel returns focus to that row's Rename button
+    fireEvent.click(screen.getByRole("button", { name: "Rename Funk Pocket" }));
+    expect(screen.getByLabelText("New name for Funk Pocket")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Rename Funk Pocket" })).toHaveFocus();
+
+    // Save returns focus to that row's Rename button after async completion
+    fireEvent.click(screen.getByRole("button", { name: "Rename Funk Pocket" }));
+    const renameInput = screen.getByLabelText("New name for Funk Pocket");
+    fireEvent.change(renameInput, { target: { value: "Tight Funk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rename" }));
+
+    await waitFor(() => expect(props.onRename).toHaveBeenCalledWith("arr-2", "Tight Funk"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Rename Funk Pocket" })).toHaveFocus(),
+    );
+  });
+
   it("moves focus to Cancel when switching directly between load and delete confirmations on the same row and restores focus on cancel", () => {
     const props = makeProps({ isDirty: true });
     render(<ArrangementsDialog {...props} />);

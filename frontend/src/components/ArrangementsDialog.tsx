@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from "r
 import type { KeyMode, SavedArrangementSummary } from "../types/music";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
+import { useFocusReturn } from "./useFocusReturn";
 
 export type ArrangementsDialogMode = "closed" | "library" | "save-new";
 
@@ -131,7 +132,18 @@ function ArrangementsDialogBody({
   const [renameDraft, setRenameDraft] = useState("");
 
   const triggerButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const renameButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const lastRenamedIdRef = useRef<string | null>(null);
   const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
+
+  const {
+    requestFocusReturn: requestRenameFocusReturn,
+    suppressFocusReturn: suppressRenameFocusReturn,
+  } = useFocusReturn({
+    active: renamingId !== null,
+    target: () =>
+      lastRenamedIdRef.current ? renameButtonRefs.current.get(lastRenamedIdRef.current) : null,
+  });
 
   useEffect(() => {
     if (pendingConfirm) {
@@ -178,6 +190,7 @@ function ArrangementsDialogBody({
     if (isBusy) {
       return;
     }
+    suppressRenameFocusReturn();
     setRenamingId(null);
     if (isDirty) {
       setPendingConfirm({ kind: "load", id: item.id });
@@ -195,6 +208,7 @@ function ArrangementsDialogBody({
     }
     const ok = await onRename(id, clean);
     if (ok) {
+      requestRenameFocusReturn();
       setRenamingId(null);
     }
   };
@@ -418,6 +432,14 @@ function ArrangementsDialogBody({
                             value={renameDraft}
                             disabled={isBusy}
                             onChange={(event) => setRenameDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                requestRenameFocusReturn();
+                                setRenamingId(null);
+                              }
+                            }}
                             className="h-[24px] min-w-0 flex-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#141418] px-2 text-[11.5px] text-[#f4f4f5] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
                           />
                           <button
@@ -432,7 +454,10 @@ function ArrangementsDialogBody({
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => setRenamingId(null)}
+                            onClick={() => {
+                              requestRenameFocusReturn();
+                              setRenamingId(null);
+                            }}
                             className="h-[24px] rounded-[4px] border border-[var(--mc-control-border)] px-2 text-[10px] text-[#a1a1aa] hover:text-[#f4f4f5]"
                           >
                             Cancel
@@ -470,11 +495,19 @@ function ArrangementsDialogBody({
                           Load
                         </button>
                         <button
+                          ref={(el) => {
+                            if (el) {
+                              renameButtonRefs.current.set(item.id, el);
+                            } else {
+                              renameButtonRefs.current.delete(item.id);
+                            }
+                          }}
                           type="button"
                           disabled={isBusy}
                           title={`Rename ${item.name}`}
                           aria-label={`Rename ${item.name}`}
                           onClick={() => {
+                            lastRenamedIdRef.current = item.id;
                             setPendingConfirm(null);
                             setRenamingId(item.id);
                             setRenameDraft(item.name);
@@ -490,6 +523,7 @@ function ArrangementsDialogBody({
                           title={`Delete ${item.name}`}
                           aria-label={`Delete ${item.name}`}
                           onClick={() => {
+                            suppressRenameFocusReturn();
                             setRenamingId(null);
                             setPendingConfirm({ kind: "delete", id: item.id });
                           }}

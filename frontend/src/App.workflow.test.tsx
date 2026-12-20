@@ -188,7 +188,7 @@ describe("App workflow", () => {
     const singleExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), {
       target: { value: "lush neo-soul chords" },
@@ -296,7 +296,7 @@ describe("App workflow", () => {
     vi.spyOn(client, "downloadLoopMidi").mockRejectedValueOnce(new Error("Export failed"));
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByText("AI — ADD LAYER");
 
     // Trigger generate error and dismiss it.
     fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
