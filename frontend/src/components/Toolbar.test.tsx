@@ -93,6 +93,20 @@ describe("Toolbar", () => {
     expect(props.onChangeDrumVolume).toHaveBeenCalledWith(0.81);
   });
 
+  it("renders Master volume knob, relays changes, and resets to 100% on double-click", () => {
+    const onChangeMasterVolume = vi.fn();
+    renderToolbar({ masterVolume: 0.65, onChangeMasterVolume });
+
+    const masterVol = screen.getByRole("slider", { name: "Master volume" });
+    expect(masterVol).toHaveAttribute("aria-valuenow", "65");
+
+    fireEvent.keyDown(masterVol, { key: "ArrowDown" });
+    expect(onChangeMasterVolume).toHaveBeenCalledWith(0.64);
+
+    fireEvent.doubleClick(masterVol);
+    expect(onChangeMasterVolume).toHaveBeenCalledWith(1);
+  });
+
   it("renders BPM and Swing as role=slider with clamped ranges", () => {
     const { props } = renderToolbar();
 

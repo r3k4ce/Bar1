@@ -42,6 +42,7 @@ interface UseArrangementsLibraryOptions {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume: number;
   activeArrangementId: string | null;
   activeArrangementName: string | null;
   modeLabels: Record<KeyMode, string>;
@@ -60,6 +61,7 @@ export function useArrangementsLibrary({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  masterVolume,
   activeArrangementId,
   activeArrangementName,
   modeLabels,
@@ -129,6 +131,7 @@ export function useArrangementsLibrary({
         drums_enabled: drumsEnabled,
         drum_variation: drumVariation,
         drum_volume: drumVolume,
+        master_volume: masterVolume,
       });
       upsertArrangementSummary(toArrangementSummary(updated));
       markArrangementSaved(updated.id, updated.name);
@@ -155,6 +158,7 @@ export function useArrangementsLibrary({
     drumsEnabled,
     isSavingArrangement,
     markArrangementSaved,
+    masterVolume,
     setErrorMessage,
     settings,
     showToast,
@@ -188,6 +192,7 @@ export function useArrangementsLibrary({
           drums_enabled: drumsEnabled,
           drum_variation: drumVariation,
           drum_volume: drumVolume,
+          master_volume: masterVolume,
         });
         upsertArrangementSummary(toArrangementSummary(saved));
         markArrangementSaved(saved.id, saved.name);
@@ -207,6 +212,7 @@ export function useArrangementsLibrary({
       drumVolume,
       drumsEnabled,
       markArrangementSaved,
+      masterVolume,
       settings,
       showToast,
       tracks,

@@ -106,7 +106,7 @@ describe("LoopAudioEngine", () => {
     expect(sf.start).toHaveBeenCalledWith(
       expect.objectContaining({
         note: 60,
-        velocity: 75,
+        velocity: 100,
       }),
     );
     expect(drumEngine.triggerHit).toHaveBeenCalled();
@@ -816,5 +816,229 @@ describe("LoopAudioEngine", () => {
       compileTrackSpy.mockRestore();
       compileDrumSpy.mockRestore();
     }
+  });
+
+  it("routes each melodic track through GainNode and StereoPannerNode into shared masterGain, passes unscaled velocity, updates in real time, and disconnects on removal/dispose", async () => {
+    const gainNodes: Array<{
+      gain: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const pannerNodes: Array<{
+      pan: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    const richContext = {
+      ...createMockAudioContext(),
+      createGain: vi.fn(() => {
+        const node = {
+          gain: { value: 1, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        gainNodes.push(node);
+        return node;
+      }),
+      createStereoPanner: vi.fn(() => {
+        const node = {
+          pan: { value: 0, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        pannerNodes.push(node);
+        return node;
+      }),
+    };
+
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return richContext;
+      }),
+    );
+
+    const soundfontDestinations: Array<{ instrument: string; destination?: AudioNode }> = [];
+    const soundfonts: Array<ReturnType<typeof createMockSoundfont>> = [];
+    let drumDestination: AudioNode | undefined;
+    const drumEngine = createMockDrumEngine();
+
+    const engine = new LoopAudioEngine({
+      createSoundfont: (_ctx, instrumentName, destination) => {
+        soundfontDestinations.push({ instrument: instrumentName, destination });
+        const sf = createMockSoundfont();
+        soundfonts.push(sf);
+        return sf;
+      },
+      createDrumEngine: (_ctx, _onDelta, destination) => {
+        drumDestination = destination;
+        return drumEngine;
+      },
+    });
+
+    const trackLeft = makeTrack({
+      id: "t-left",
+      instrument_id: "electric_piano_1",
+      volume: 0.6,
+      pan: -0.5,
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 2, velocity: 100 }],
+    });
+    const trackRight = makeTrack({
+      id: "t-right",
+      instrument_id: "electric_piano_1",
+      volume: 0.4,
+      pan: 0.75,
+      notes: [{ midi: 64, pitch: "E4", start_beat: 0, duration_beats: 2, velocity: 92 }],
+    });
+
+    engine.updateState({
+      tracks: [trackLeft, trackRight],
+      bpm: 120,
+      bars: 4,
+      genre: "lofi_neosoul",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      masterVolume: 0.85,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+
+    // gainNodes[0] = masterGain, gainNodes[1] = t-left, gainNodes[2] = t-right
+    expect(gainNodes).toHaveLength(3);
+    expect(pannerNodes).toHaveLength(2);
+
+    const [masterGain, leftGain, rightGain] = gainNodes;
+    const [leftPanner, rightPanner] = pannerNodes;
+
+    expect(masterGain!.connect).toHaveBeenCalledWith(richContext.destination);
+    expect(leftGain!.connect).toHaveBeenCalledWith(leftPanner);
+    expect(leftPanner!.connect).toHaveBeenCalledWith(masterGain);
+    expect(rightGain!.connect).toHaveBeenCalledWith(rightPanner);
+    expect(rightPanner!.connect).toHaveBeenCalledWith(masterGain);
+    expect(drumDestination).toBe(masterGain);
+
+    // Each track Soundfont routes into its own track GainNode
+    expect(soundfontDestinations[0]?.destination).toBe(leftGain);
+    expect(soundfontDestinations[1]?.destination).toBe(rightGain);
+
+    // Unscaled MIDI velocities are passed to Soundfont.start()
+    expect(soundfonts[0]!.start).toHaveBeenCalledWith(
+      expect.objectContaining({ note: 60, velocity: 100 }),
+    );
+    expect(soundfonts[1]!.start).toHaveBeenCalledWith(
+      expect.objectContaining({ note: 64, velocity: 92 }),
+    );
+
+    // Real-time volume, pan, and master updates use setTargetAtTime immediately
+    engine.updateState({
+      tracks: [
+        { ...trackLeft, volume: 0.25, pan: -0.9 },
+        { ...trackRight, volume: 0.9, pan: 0.2 },
+      ],
+      bpm: 120,
+      bars: 4,
+      genre: "lofi_neosoul",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      masterVolume: 0.5,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    expect(masterGain!.gain.setTargetAtTime).toHaveBeenCalledWith(0.5, richContext.currentTime, 0.015);
+    expect(leftGain!.gain.setTargetAtTime).toHaveBeenCalledWith(0.25, richContext.currentTime, 0.015);
+    expect(leftPanner!.pan.setTargetAtTime).toHaveBeenCalledWith(-0.9, richContext.currentTime, 0.015);
+    expect(rightGain!.gain.setTargetAtTime).toHaveBeenCalledWith(0.9, richContext.currentTime, 0.015);
+    expect(rightPanner!.pan.setTargetAtTime).toHaveBeenCalledWith(0.2, richContext.currentTime, 0.015);
+
+    // Removing a track disconnects its GainNode & StereoPannerNode and disposes its Soundfont
+    engine.updateState({
+      tracks: [{ ...trackLeft, volume: 0.25, pan: -0.9 }],
+      bpm: 120,
+      bars: 4,
+      genre: "lofi_neosoul",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      masterVolume: 0.5,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    expect(rightGain!.disconnect).toHaveBeenCalledTimes(1);
+    expect(rightPanner!.disconnect).toHaveBeenCalledTimes(1);
+    expect(soundfonts[1]!.dispose).toHaveBeenCalledTimes(1);
+    expect(leftGain!.disconnect).not.toHaveBeenCalled();
+
+    // Disposing the engine disconnects remaining track nodes and masterGain
+    engine.dispose();
+    expect(leftGain!.disconnect).toHaveBeenCalledTimes(1);
+    expect(leftPanner!.disconnect).toHaveBeenCalledTimes(1);
+    expect(masterGain!.disconnect).toHaveBeenCalledTimes(1);
+    expect(soundfonts[0]!.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("degrades gracefully when createStereoPanner is absent on AudioContext", async () => {
+    const gainNodes: Array<{
+      gain: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    const noPannerContext = {
+      ...createMockAudioContext(),
+      createGain: vi.fn(() => {
+        const node = {
+          gain: { value: 1, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        gainNodes.push(node);
+        return node;
+      }),
+    };
+
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return noPannerContext;
+      }),
+    );
+
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    engine.updateState({
+      tracks: [{ ...sampleTrack, pan: -0.7 }],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      masterVolume: 0.9,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    await engine.start();
+
+    expect(gainNodes).toHaveLength(2);
+    const [masterGain, trackGain] = gainNodes;
+    expect(masterGain!.connect).toHaveBeenCalledWith(noPannerContext.destination);
+    expect(trackGain!.connect).toHaveBeenCalledWith(masterGain);
+    expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 60, velocity: 100 }));
+
+    engine.dispose();
+    expect(trackGain!.disconnect).toHaveBeenCalledTimes(1);
+    expect(masterGain!.disconnect).toHaveBeenCalledTimes(1);
   });
 });

@@ -247,3 +247,85 @@ def test_arrangement_library_reads_legacy_metronome_json_cleanly(tmp_path: Path)
             tracks=[],
             drum_volume=1.5,
         )
+    with pytest.raises(ValidationError):
+        SaveArrangementRequest(
+            name="Bad Master Vol",
+            settings=LoopSettings(),
+            tracks=[],
+            master_volume=1.2,
+        )
+
+
+def test_arrangement_pan_and_master_volume_roundtrip_and_legacy_defaults(tmp_path: Path) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+    track_left = _sample_track("t-left").model_copy(update={"pan": -0.65})
+    track_right = _sample_track("t-right").model_copy(update={"pan": 0.4})
+
+    saved = lib.create_arrangement(
+        name="Wide Stereo Mix",
+        settings=LoopSettings(),
+        tracks=[track_left, track_right],
+        master_volume=0.82,
+    )
+    assert saved.master_volume == pytest.approx(0.82)
+    assert saved.tracks[0].pan == pytest.approx(-0.65)
+    assert saved.tracks[1].pan == pytest.approx(0.4)
+
+    loaded = lib.get_arrangement(saved.id)
+    assert loaded is not None
+    assert loaded.master_volume == pytest.approx(0.82)
+    assert loaded.tracks[0].pan == pytest.approx(-0.65)
+    assert loaded.tracks[1].pan == pytest.approx(0.4)
+
+    updated = lib.update_arrangement(
+        arrangement_id=saved.id,
+        name="Wide Stereo Mix",
+        settings=LoopSettings(),
+        tracks=[track_left.model_copy(update={"pan": 0.0})],
+        master_volume=0.55,
+    )
+    assert updated is not None
+    assert updated.master_volume == pytest.approx(0.55)
+    assert updated.tracks[0].pan == pytest.approx(0.0)
+
+    # Legacy JSON omitting both track.pan and arrangement.master_volume loads with safe defaults.
+    legacy_path = tmp_path / "arr-legacy-stereo.json"
+    legacy_path.write_text(
+        json.dumps(
+            {
+                "id": "arr-legacy-stereo",
+                "name": "Legacy Mono Loop",
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "updated_at": "2026-12-01T00:00:00+00:00",
+                "settings": {"key_root": "A", "key_mode": "minor", "bpm": 110, "bars": 4},
+                "tracks": [
+                    {
+                        "id": "t1",
+                        "name": "Rhodes",
+                        "instrument_id": "electric_piano_1",
+                        "notes": [
+                            {
+                                "midi": 60,
+                                "pitch": "C4",
+                                "start_beat": 0.0,
+                                "duration_beats": 1.0,
+                                "velocity": 90,
+                            }
+                        ],
+                        "volume": 0.8,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy_loaded = lib.get_arrangement("arr-legacy-stereo")
+    assert legacy_loaded is not None
+    assert legacy_loaded.master_volume == 1.0
+    assert legacy_loaded.tracks[0].pan == 0.0
+
+    # Out-of-range pan is rejected by TrackData schema validation.
+    with pytest.raises(ValidationError):
+        _sample_track("t-bad").model_validate({**_sample_track("t-bad").model_dump(), "pan": -1.5})
+    with pytest.raises(ValidationError):
+        _sample_track("t-bad").model_validate({**_sample_track("t-bad").model_dump(), "pan": 1.25})

@@ -582,4 +582,15 @@ describe("DrumEngine", () => {
       128,
     );
   });
+
+  it("connects masterGain to an optional custom destination node instead of context.destination", () => {
+    const mock = createMockWebAudioContext();
+    const customMaster = { kind: "shared-master-gain" } as unknown as AudioNode;
+    const engine = new DrumEngine(mock.context, { destination: customMaster });
+
+    expect(mock.gainNodes[0]!.connect).toHaveBeenCalledWith(customMaster);
+    expect(mock.gainNodes[0]!.connect).not.toHaveBeenCalledWith(mock.context.destination);
+
+    engine.dispose();
+  });
 });

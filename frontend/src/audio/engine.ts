@@ -1,5 +1,6 @@
 import { Soundfont } from "smplr";
 import { buildChordPreviewSegments, parseChordToMidiVoicing } from "../music/chords";
+import { clamp } from "../music/pitch";
 import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/music";
 import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
@@ -29,17 +30,33 @@ interface EngineState {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume?: number;
   swing: number;
   swingGrid: SwingGrid;
 }
 
 interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
-  createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
+  createSoundfont?: (
+    context: AudioContext,
+    instrumentName: string,
+    destination?: AudioNode,
+  ) => Soundfont;
   createDrumEngine?: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    destination?: AudioNode,
   ) => DrumEngineInterface;
+}
+
+interface TrackChannel {
+  trackId: string;
+  instrumentId: string;
+  gainNode: GainNode | null;
+  pannerNode: StereoPannerNode | null;
+  soundfont: Soundfont | null;
+  readyPromise: Promise<void> | null;
+  ready: boolean;
 }
 
 interface ChordPreviewOptions {
@@ -57,6 +74,27 @@ const PREVIEW_NOTE_DURATION_BEATS = 3.85;
 const SINGLE_CHORD_PREVIEW_DURATION_SECONDS = 1.2;
 const PREVIEW_BASE_VELOCITY = 74;
 const PREVIEW_MAX_VELOCITY = 82;
+const PARAM_SMOOTHING_TIME_CONSTANT = 0.015;
+const DEFAULT_MASTER_VOLUME = 1.0;
+
+function setAudioParamTarget(param: AudioParam, value: number, currentTime: number): void {
+  if (typeof param.setTargetAtTime === "function") {
+    param.setTargetAtTime(value, currentTime, PARAM_SMOOTHING_TIME_CONSTANT);
+  } else {
+    param.value = value;
+  }
+}
+
+function safeDisconnect(node: AudioNode | null | undefined): void {
+  if (!node) {
+    return;
+  }
+  try {
+    node.disconnect();
+  } catch {
+    // Ignore cleanup errors during teardown
+  }
+}
 
 function scheduleRolledChordVoices(
   sf: Soundfont,
@@ -76,22 +114,34 @@ function scheduleRolledChordVoices(
   }
 }
 
-function defaultSoundfontFactory(context: AudioContext, instrumentName: string): Soundfont {
+function defaultSoundfontFactory(
+  context: AudioContext,
+  instrumentName: string,
+  destination?: AudioNode,
+): Soundfont {
   return Soundfont(context, {
     instrument: instrumentName,
     kit: "MusyngKite",
+    ...(destination ? { destination } : {}),
   });
 }
 
 export class LoopAudioEngine {
   private context: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private readonly trackChannels = new Map<string, TrackChannel>();
   private readonly instruments = new Map<string, Soundfont>();
   private readonly readyPromises = new Map<string, Promise<void>>();
   private readonly readyFlags = new Set<string>();
-  private readonly createSoundfont: (context: AudioContext, instrumentName: string) => Soundfont;
+  private readonly createSoundfont: (
+    context: AudioContext,
+    instrumentName: string,
+    destination?: AudioNode,
+  ) => Soundfont;
   private readonly createDrumEngine: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
+    destination?: AudioNode,
   ) => DrumEngineInterface;
   private readonly onLoadingChange?: (loadingCount: number) => void;
   private drumEngine: DrumEngineInterface | null = null;
@@ -104,6 +154,7 @@ export class LoopAudioEngine {
     drumsEnabled: false,
     drumVariation: "A",
     drumVolume: 0.75,
+    masterVolume: DEFAULT_MASTER_VOLUME,
     swing: 0,
     swingGrid: "16th",
   };
@@ -125,14 +176,35 @@ export class LoopAudioEngine {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
     this.createDrumEngine =
       options.createDrumEngine ??
-      ((context, onLoadingDelta) => new DrumEngine(context, { onLoadingDelta }));
+      ((context, onLoadingDelta, destination) =>
+        new DrumEngine(context, { onLoadingDelta, destination }));
     this.onLoadingChange = options.onLoadingChange;
+  }
+
+  private ensureMasterGain(context: AudioContext): AudioNode {
+    if (this.masterGain) {
+      return this.masterGain;
+    }
+    if (typeof context.createGain === "function") {
+      const masterGain = context.createGain();
+      const masterVolume = clamp(this.state.masterVolume ?? DEFAULT_MASTER_VOLUME, 0, 1);
+      masterGain.gain.value = masterVolume;
+      masterGain.connect(context.destination);
+      this.masterGain = masterGain;
+      return masterGain;
+    }
+    return context.destination;
   }
 
   private getOrCreateDrumEngine(): DrumEngineInterface {
     const context = this.ensureContext();
     if (!this.drumEngine) {
-      this.drumEngine = this.createDrumEngine(context, (delta) => this.setLoadingDelta(delta));
+      const destination = this.ensureMasterGain(context);
+      this.drumEngine = this.createDrumEngine(
+        context,
+        (delta) => this.setLoadingDelta(delta),
+        destination,
+      );
     }
     return this.drumEngine;
   }
@@ -152,6 +224,119 @@ export class LoopAudioEngine {
     this.onLoadingChange?.(this.loadingCount);
   }
 
+  private loadTrackSoundfont(
+    context: AudioContext,
+    channel: TrackChannel,
+    instrumentName: string,
+  ): void {
+    const destination = channel.gainNode ?? this.ensureMasterGain(context);
+    const sf = this.createSoundfont(context, instrumentName, destination);
+    channel.instrumentId = instrumentName;
+    channel.soundfont = sf;
+    channel.ready = false;
+    this.setLoadingDelta(1);
+    channel.readyPromise = sf.ready
+      .then(() => {
+        if (this.trackChannels.get(channel.trackId) === channel && channel.soundfont === sf) {
+          channel.ready = true;
+        }
+      })
+      .catch(() => {
+        if (this.trackChannels.get(channel.trackId) === channel && channel.soundfont === sf) {
+          channel.soundfont = null;
+          channel.ready = false;
+          channel.readyPromise = null;
+        }
+      })
+      .finally(() => {
+        this.setLoadingDelta(-1);
+      });
+  }
+
+  private disposeTrackChannel(channel: TrackChannel): void {
+    if (channel.soundfont) {
+      try {
+        channel.soundfont.stop();
+        channel.soundfont.dispose();
+      } catch {
+        // Ignore cleanup errors during teardown
+      }
+      channel.soundfont = null;
+    }
+    channel.ready = false;
+    channel.readyPromise = null;
+    safeDisconnect(channel.gainNode);
+    safeDisconnect(channel.pannerNode);
+    channel.gainNode = null;
+    channel.pannerNode = null;
+  }
+
+  private syncTrackChannels(context: AudioContext, tracks: readonly TrackData[]): void {
+    const masterDest = this.ensureMasterGain(context);
+    const activeIds = new Set(tracks.map((track) => track.id));
+    for (const [trackId, channel] of this.trackChannels.entries()) {
+      if (!activeIds.has(trackId)) {
+        this.disposeTrackChannel(channel);
+        this.trackChannels.delete(trackId);
+      }
+    }
+
+    const hasSolo = tracks.some((track) => track.solo);
+    for (const track of tracks) {
+      const audible = hasSolo ? track.solo : !track.muted;
+      const targetGain = audible ? clamp(track.volume, 0, 1) : 0;
+      const targetPan = clamp(track.pan ?? 0, -1, 1);
+
+      let channel = this.trackChannels.get(track.id);
+      if (!channel) {
+        const gainNode = typeof context.createGain === "function" ? context.createGain() : null;
+        const pannerNode =
+          gainNode && typeof context.createStereoPanner === "function"
+            ? context.createStereoPanner()
+            : null;
+        if (gainNode && pannerNode) {
+          gainNode.gain.value = targetGain;
+          pannerNode.pan.value = targetPan;
+          gainNode.connect(pannerNode);
+          pannerNode.connect(masterDest);
+        } else if (gainNode) {
+          gainNode.gain.value = targetGain;
+          gainNode.connect(masterDest);
+        }
+        channel = {
+          trackId: track.id,
+          instrumentId: track.instrument_id,
+          gainNode,
+          pannerNode,
+          soundfont: null,
+          readyPromise: null,
+          ready: false,
+        };
+        this.trackChannels.set(track.id, channel);
+        this.loadTrackSoundfont(context, channel, track.instrument_id);
+      } else {
+        if (channel.gainNode) {
+          setAudioParamTarget(channel.gainNode.gain, targetGain, context.currentTime);
+        }
+        if (channel.pannerNode) {
+          setAudioParamTarget(channel.pannerNode.pan, targetPan, context.currentTime);
+        }
+        if (channel.instrumentId !== track.instrument_id || channel.soundfont === null) {
+          if (channel.soundfont) {
+            try {
+              channel.soundfont.stop();
+              channel.soundfont.dispose();
+            } catch {
+              // Ignore cleanup errors during instrument swap
+            }
+            channel.soundfont = null;
+          }
+          this.loadTrackSoundfont(context, channel, track.instrument_id);
+        }
+      }
+    }
+  }
+
   private getOrLoadInstrument(instrumentName: string): Soundfont {
     const context = this.ensureContext();
     const existing = this.instruments.get(instrumentName);
@@ -159,7 +344,8 @@ export class LoopAudioEngine {
       return existing;
     }
 
-    const sf = this.createSoundfont(context, instrumentName);
+    const destination = this.ensureMasterGain(context);
+    const sf = this.createSoundfont(context, instrumentName, destination);
     this.instruments.set(instrumentName, sf);
     this.setLoadingDelta(1);
     const readyPromise = sf.ready
@@ -248,9 +434,11 @@ export class LoopAudioEngine {
       }
     }
     if (this.context) {
-      for (const track of next.tracks) {
-        this.getOrLoadInstrument(track.instrument_id);
+      if (this.masterGain) {
+        const masterVolume = clamp(next.masterVolume ?? DEFAULT_MASTER_VOLUME, 0, 1);
+        setAudioParamTarget(this.masterGain.gain, masterVolume, this.context.currentTime);
       }
+      this.syncTrackChannels(this.context, next.tracks);
       if (next.drumsEnabled) {
         const preset = this.cachedDrumPreset ?? getGenreDrumPreset(next.genre);
         const drums = this.getOrCreateDrumEngine();
@@ -266,9 +454,19 @@ export class LoopAudioEngine {
     if (context.state === "suspended") {
       await context.resume();
     }
-    const preloadTasks: Array<Promise<void>> = [
-      this.preloadInstruments(this.state.tracks.map((track) => track.instrument_id)),
-    ];
+    this.ensureMasterGain(context);
+    if (this.masterGain) {
+      const masterVolume = clamp(this.state.masterVolume ?? DEFAULT_MASTER_VOLUME, 0, 1);
+      setAudioParamTarget(this.masterGain.gain, masterVolume, context.currentTime);
+    }
+    this.syncTrackChannels(context, this.state.tracks);
+    const preloadTasks: Array<Promise<void>> = [];
+    for (const track of this.state.tracks) {
+      const channel = this.trackChannels.get(track.id);
+      if (channel?.readyPromise) {
+        preloadTasks.push(channel.readyPromise);
+      }
+    }
     if (this.state.drumsEnabled) {
       const preset = getGenreDrumPreset(this.state.genre);
       const drums = this.getOrCreateDrumEngine();
@@ -296,6 +494,9 @@ export class LoopAudioEngine {
       this.scheduledUntilBeat = target;
       return;
     }
+    for (const channel of this.trackChannels.values()) {
+      channel.soundfont?.stop();
+    }
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
@@ -312,6 +513,9 @@ export class LoopAudioEngine {
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
+    }
+    for (const channel of this.trackChannels.values()) {
+      channel.soundfont?.stop();
     }
     for (const sf of this.instruments.values()) {
       sf.stop();
@@ -501,16 +705,16 @@ export class LoopAudioEngine {
     const loopBeats = this.cachedMasterBeats;
     const events = collectIndexedEventsInWindow(this.compiledTrackSchedule, windowStart, windowEnd);
     for (const item of events) {
-      const sf = this.getOrLoadInstrument(item.instrumentId);
-      if (!this.readyFlags.has(item.instrumentId)) {
+      const channel = this.trackChannels.get(item.trackId);
+      if (!channel?.soundfont || !channel.ready) {
         continue;
       }
       const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
       const durationSec = beatsToSeconds(item.note.duration_beats, this.state.bpm);
-      const scaledVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity * item.volume)));
-      sf.start({
+      const velocity = Math.max(1, Math.min(127, Math.round(item.note.velocity)));
+      channel.soundfont.start({
         note: item.note.midi,
-        velocity: scaledVelocity,
+        velocity,
         time: noteTime,
         duration: durationSec,
       });
@@ -552,11 +756,17 @@ export class LoopAudioEngine {
 
   dispose(): void {
     this.stop();
+    for (const channel of this.trackChannels.values()) {
+      this.disposeTrackChannel(channel);
+    }
+    this.trackChannels.clear();
     for (const sf of this.instruments.values()) {
       sf.dispose();
     }
     this.drumEngine?.dispose();
     this.drumEngine = null;
+    safeDisconnect(this.masterGain);
+    this.masterGain = null;
     this.instruments.clear();
     this.readyPromises.clear();
     this.readyFlags.clear();

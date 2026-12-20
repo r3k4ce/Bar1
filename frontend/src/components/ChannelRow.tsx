@@ -12,6 +12,7 @@ import type {
 } from "../types/music";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
+import { PanKnob } from "./PanKnob";
 import { VolumeKnob } from "./VolumeKnob";
 
 export interface ChannelRowProps {
@@ -32,6 +33,7 @@ export interface ChannelRowProps {
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onPanChange?(trackId: string, pan: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
   onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
@@ -70,6 +72,7 @@ export const ChannelRow = memo(function ChannelRow({
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onPanChange,
   onShiftOctave,
   onExtend,
   onRegenerate,
@@ -140,7 +143,7 @@ export const ChannelRow = memo(function ChannelRow({
           : "bg-[#2a2a2a] hover:bg-[#2e2e2e]"
       }`}
     >
-      <div className="flex w-[212px] shrink-0 items-center gap-1.5">
+      <div className="flex w-[212px] shrink-0 items-center gap-1">
       <div
         role="button"
         tabIndex={0}
@@ -204,6 +207,14 @@ export const ChannelRow = memo(function ChannelRow({
           volume={track.volume}
           label={`Volume for ${track.name}`}
           onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
+        />
+      </span>
+
+      <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+        <PanKnob
+          pan={track.pan ?? 0}
+          label={`Pan for ${track.name}`}
+          onPanChange={(pan) => onPanChange?.(track.id, pan)}
         />
       </span>
 

@@ -42,6 +42,7 @@ export interface ToolbarProps {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume?: number;
   autoGrooveEnabled?: boolean;
   keyLocked?: boolean;
   isGeneratingStarter?: boolean;
@@ -56,6 +57,7 @@ export interface ToolbarProps {
   onToggleDrums(): void;
   onChangeDrumVariation(variation: DrumVariation): void;
   onChangeDrumVolume(volume: number): void;
+  onChangeMasterVolume?(volume: number): void;
   onToggleAutoGroove?(): void;
   onToggleKeyLock?(): void;
   onRegenerateStarter?(): void;
@@ -198,6 +200,7 @@ export function Toolbar({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  masterVolume = 1,
   autoGrooveEnabled = true,
   keyLocked = false,
   isGeneratingStarter = false,
@@ -212,6 +215,7 @@ export function Toolbar({
   onToggleDrums,
   onChangeDrumVariation,
   onChangeDrumVolume,
+  onChangeMasterVolume,
   onToggleAutoGroove,
   onToggleKeyLock,
   onRegenerateStarter,
@@ -372,6 +376,18 @@ export function Toolbar({
               defaultVolume={0.75}
               label="Drum volume"
               onVolumeChange={onChangeDrumVolume}
+            />
+          </div>
+
+          <div className="inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border border-[#2a2a30] bg-[#16161a] px-2">
+            <span className="text-[10px] font-semibold tracking-[0.03em] text-[#9a9aa3]">
+              Master
+            </span>
+            <VolumeKnob
+              volume={masterVolume}
+              defaultVolume={1}
+              label="Master volume"
+              onVolumeChange={(volume) => onChangeMasterVolume?.(volume)}
             />
           </div>
         </div>

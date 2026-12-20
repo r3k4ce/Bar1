@@ -124,6 +124,25 @@ describe("ChannelRow", () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
+  it("pan knob relays -1..1 changes and resets to 0 on double-click without selecting row", () => {
+    const onPanChange = vi.fn();
+    const props = makeProps({ track: makeTrack({ pan: -0.25 }), onPanChange });
+    render(<ChannelRow {...props} />);
+
+    const panKnob = screen.getByRole("slider", { name: "Pan for Warm Rhodes" });
+    expect(panKnob).toHaveAttribute("aria-valuenow", "-25");
+    expect(panKnob).toHaveAttribute("aria-valuetext", "25% L");
+
+    fireEvent.keyDown(panKnob, { key: "ArrowRight" });
+    expect(onPanChange).toHaveBeenCalledWith("track-1", -0.24);
+
+    fireEvent.doubleClick(panKnob);
+    expect(onPanChange).toHaveBeenCalledWith("track-1", 0);
+
+    fireEvent.click(panKnob);
+    expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
   it("click and Enter select; second call toggles via parent", () => {
     const onSelect = vi.fn();
     render(<SelectionHarness onSelect={onSelect} />);

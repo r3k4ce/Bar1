@@ -956,4 +956,57 @@ describe("useLoopStore", () => {
     expect(result.current.tracks).toHaveLength(2);
     expect(result.current.duplicateTrack).toBe(initialActions.duplicateTrack);
   });
+
+  it("updates and clamps track pan and masterVolume, persists them, and defaults legacy arrangements", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+
+    expect(result.current.masterVolume).toBe(1);
+
+    act(() => {
+      result.current.addTrack(makeTrack("t1", "Rhodes"));
+      result.current.setPan("t1", -0.45);
+      result.current.setMasterVolume(0.72);
+    });
+    expect(result.current.tracks[0]?.pan).toBe(-0.45);
+    expect(result.current.masterVolume).toBe(0.72);
+
+    // Clamps out-of-range pan and masterVolume
+    act(() => {
+      result.current.setPan("t1", -3);
+      result.current.setMasterVolume(2.5);
+    });
+    expect(result.current.tracks[0]?.pan).toBe(-1);
+    expect(result.current.masterVolume).toBe(1);
+
+    // Loading a legacy arrangement without pan or master_volume applies safe defaults cleanly
+    act(() => {
+      result.current.loadArrangement({
+        id: "arr-legacy",
+        name: "Legacy Loop",
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: [],
+        },
+        tracks: [makeTrack("t-legacy", "Legacy Rhodes")],
+      });
+    });
+    expect(result.current.masterVolume).toBe(1);
+    expect(result.current.tracks[0]?.pan).toBeUndefined();
+    expect(result.current.isDirty).toBe(false);
+
+    // Changing pan or masterVolume marks the saved arrangement dirty
+    act(() => {
+      result.current.setPan("t-legacy", 0.3);
+    });
+    expect(result.current.isDirty).toBe(true);
+  });
 });

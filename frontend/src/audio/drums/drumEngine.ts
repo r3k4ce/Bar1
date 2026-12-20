@@ -31,6 +31,7 @@ export interface DrumEngineInterface {
 interface DrumEngineOptions {
   onLoadingDelta?: (delta: number) => void;
   fetchFn?: typeof fetch;
+  destination?: AudioNode;
 }
 
 interface ComputedAdsrSchedule {
@@ -237,7 +238,7 @@ export class DrumEngine implements DrumEngineInterface {
     this.onLoadingDelta = options.onLoadingDelta;
     this.masterGain = context.createGain();
     this.masterGain.gain.value = 0.75;
-    this.masterGain.connect(context.destination);
+    this.masterGain.connect(options.destination ?? context.destination);
   }
 
   isKitReady(kitId: DrumKitId): boolean {

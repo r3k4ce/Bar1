@@ -184,6 +184,7 @@ class ArrangementLibrary:
         drums_enabled: bool = False,
         drum_variation: Literal["A", "B"] = "A",
         drum_volume: float = 0.75,
+        master_volume: float = 1.0,
     ) -> SavedArrangement:
         """Persist a brand-new saved arrangement and return it."""
         clean_name = sanitize_arrangement_name(name, truncate=True)
@@ -199,6 +200,7 @@ class ArrangementLibrary:
             drums_enabled=drums_enabled,
             drum_variation=drum_variation,
             drum_volume=drum_volume,
+            master_volume=master_volume,
         )
         self._write_atomic(arrangement)
         return arrangement
@@ -213,6 +215,7 @@ class ArrangementLibrary:
         drums_enabled: bool = False,
         drum_variation: Literal["A", "B"] = "A",
         drum_volume: float = 0.75,
+        master_volume: float = 1.0,
     ) -> SavedArrangement | None:
         """Overwrite an existing arrangement while preserving its created_at timestamp."""
         existing = self.get_arrangement(arrangement_id)
@@ -229,6 +232,7 @@ class ArrangementLibrary:
                 "drums_enabled": drums_enabled,
                 "drum_variation": drum_variation,
                 "drum_volume": drum_volume,
+                "master_volume": master_volume,
             }
         )
         self._write_atomic(updated)

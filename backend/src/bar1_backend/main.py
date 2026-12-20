@@ -852,6 +852,7 @@ def create_arrangement(request: SaveArrangementRequest) -> SavedArrangement:
             drums_enabled=request.drums_enabled,
             drum_variation=request.drum_variation,
             drum_volume=request.drum_volume,
+            master_volume=request.master_volume,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -870,6 +871,7 @@ def update_arrangement(arrangement_id: str, request: SaveArrangementRequest) -> 
             drums_enabled=request.drums_enabled,
             drum_variation=request.drum_variation,
             drum_volume=request.drum_volume,
+            master_volume=request.master_volume,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

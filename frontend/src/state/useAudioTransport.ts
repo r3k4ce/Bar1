@@ -10,6 +10,7 @@ interface UseAudioTransportOptions {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume: number;
   onBeforeStart?: () => void;
   setErrorMessage: (message: string | null) => void;
 }
@@ -20,6 +21,7 @@ export function useAudioTransport({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  masterVolume,
   onBeforeStart,
   setErrorMessage,
 }: UseAudioTransportOptions) {
@@ -59,6 +61,7 @@ export function useAudioTransport({
       drumsEnabled,
       drumVariation,
       drumVolume,
+      masterVolume,
       swing: settings.swing,
       swingGrid: settings.swing_grid,
     });
@@ -71,6 +74,7 @@ export function useAudioTransport({
     drumsEnabled,
     drumVariation,
     drumVolume,
+    masterVolume,
     settings.swing,
     settings.swing_grid,
   ]);
