@@ -201,7 +201,7 @@ const TOOL_BUTTON_BASE =
   "mc-hit-target inline-flex h-6 items-center gap-1 rounded-[3px] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const NOTE_ACTION_BUTTON_CLASS =
-  "inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] text-[#c4c4cc] transition hover:bg-[#32323a] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+  "rounded-[2px] text-[#c4c4cc] hover:bg-[#32323a] hover:text-white disabled:opacity-40";
 
 export function PianoRoll({
   track,
@@ -2026,10 +2026,9 @@ export function PianoRoll({
             <div
               role="group"
               aria-label="Selected note actions"
-              className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
+              className="inline-flex min-h-[26px] items-center gap-0.5 rounded-[3px] border border-[#2f2f34] bg-[#232327] px-1 text-[10px] text-[#d4d4d8]"
             >
-              <button
-                type="button"
+              <IconButton
                 disabled={isBusy}
                 aria-label="Nudge selected notes left"
                 title="Nudge left (←)"
@@ -2037,9 +2036,8 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </IconButton>
+              <IconButton
                 disabled={isBusy}
                 aria-label="Nudge selected notes right"
                 title="Nudge right (→)"
@@ -2047,10 +2045,9 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </button>
+              </IconButton>
               <span className="mx-0.5 h-3 w-px bg-[#34343c]" aria-hidden="true" />
-              <button
-                type="button"
+              <IconButton
                 disabled={isBusy}
                 aria-label="Transpose selected notes up"
                 title="Transpose up (↑)"
@@ -2058,9 +2055,8 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <ArrowUp className="h-3 w-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </IconButton>
+              <IconButton
                 disabled={isBusy}
                 aria-label="Transpose selected notes down"
                 title="Transpose down (↓)"
@@ -2068,10 +2064,9 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <ArrowDown className="h-3 w-3" aria-hidden="true" />
-              </button>
+              </IconButton>
               <span className="mx-0.5 h-3 w-px bg-[#34343c]" aria-hidden="true" />
-              <button
-                type="button"
+              <IconButton
                 disabled={isBusy}
                 aria-label="Shorten selected notes"
                 title="Shorten duration ([)"
@@ -2079,9 +2074,8 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <Minus className="h-3 w-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
+              </IconButton>
+              <IconButton
                 disabled={isBusy}
                 aria-label="Lengthen selected notes"
                 title="Lengthen duration (])"
@@ -2089,7 +2083,7 @@ export function PianoRoll({
                 className={NOTE_ACTION_BUTTON_CLASS}
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
-              </button>
+              </IconButton>
             </div>
           )}
 
