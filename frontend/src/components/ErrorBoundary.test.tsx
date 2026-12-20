@@ -40,15 +40,26 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>,
     );
 
-    expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(screen.getByText("Bar1 ran into an unexpected error")).toBeInTheDocument();
-    expect(screen.getByText("Audio graph exploded")).toBeInTheDocument();
+    const mainLandmark = screen.getByRole("main");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    const alertRegion = screen.getByRole("alert");
+    expect(mainLandmark).toContainElement(alertRegion);
+    expect(alertRegion).toContainElement(screen.getByText("Bar1 ran into an unexpected error"));
+    expect(alertRegion).toContainElement(screen.getByText("Audio graph exploded"));
+
+    const reloadBtn = screen.getByRole("button", { name: "Reload" });
+    const resetBtn = screen.getByRole("button", { name: "Reset Workspace" });
+    expect(mainLandmark).toContainElement(reloadBtn);
+    expect(mainLandmark).toContainElement(resetBtn);
+    expect(alertRegion).not.toContainElement(reloadBtn);
+    expect(alertRegion).not.toContainElement(resetBtn);
+
+    fireEvent.click(reloadBtn);
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem(STORAGE_KEY)).toBe(savedLoop);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset Workspace" }));
+    fireEvent.click(resetBtn);
     expect(onReset).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
   });

@@ -711,12 +711,16 @@ describe("ComposerDock", () => {
     fireEvent.click(setupToggle);
     expect(setupToggle).toHaveAttribute("aria-expanded", "true");
     const setupRegion = screen.getByRole("region", { name: "AI setup instructions" });
+    expect(setupToggle).toHaveAttribute("aria-controls", setupRegion.id);
     expect(setupRegion).toHaveTextContent(/OPENROUTER_API_KEY/);
     expect(setupRegion).toHaveTextContent(/\.env\.example/);
     expect(setupRegion).toHaveTextContent(/uvicorn/);
 
-    fireEvent.click(screen.getByRole("button", { name: "Close AI setup instructions" }));
+    const closeSetupBtn = screen.getByRole("button", { name: "Close AI setup instructions" });
+    closeSetupBtn.focus();
+    fireEvent.click(closeSetupBtn);
     expect(screen.queryByRole("region", { name: "AI setup instructions" })).not.toBeInTheDocument();
+    expect(setupToggle).toHaveFocus();
 
     // Promoted Instant layer buttons work with selected instrument
     fireEvent.change(screen.getByLabelText("Instrument"), {

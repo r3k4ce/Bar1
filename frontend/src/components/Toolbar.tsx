@@ -20,7 +20,7 @@ import {
   Unlock,
   Usb,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -37,6 +37,7 @@ import type {
   LoopSettings,
   SwingGrid,
 } from "../types/music";
+import { ActionMenu, type ActionMenuItem } from "./ActionMenu";
 import { Bar1LogoMark } from "./Bar1LogoMark";
 import { DragNumber } from "./DragNumber";
 import { ModalDialog } from "./ModalDialog";
@@ -277,31 +278,7 @@ export function Toolbar({
 }: ToolbarProps) {
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!isMoreOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
-        setIsMoreOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsMoreOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isMoreOpen]);
 
   const activeModeLabel = modeLabels[settings.key_mode] ?? settings.key_mode;
   const activeGenreLabel =
@@ -326,6 +303,41 @@ export function Toolbar({
       onConfirmResetLoop();
     }
   };
+
+  const moreMenuItems: ActionMenuItem[] = [
+    {
+      id: "export-full-midi",
+      label: "Export Full MIDI",
+      icon: isExportingFullMidi ? (
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#a1a1aa]" aria-hidden="true" />
+      ) : (
+        <Download className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
+      ),
+      disabled: !hasTracks || isExportingFullMidi,
+      className:
+        "flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#ececef] transition hover:bg-[#2a2a32] focus-visible:bg-[#2a2a32] disabled:cursor-not-allowed disabled:opacity-40",
+      onSelect: onExportFullMidi,
+    },
+    {
+      id: "new-loop",
+      label: "New Loop",
+      icon: <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />,
+      opensDialog: hasTracks,
+      onSelect: openResetDialog,
+    },
+    ...(onOpenShortcuts
+      ? [
+          {
+            id: "keyboard-shortcuts",
+            label: "Keyboard shortcuts",
+            icon: <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />,
+            title: "Keyboard shortcuts (?)",
+            opensDialog: true,
+            onSelect: onOpenShortcuts,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <header className="border-b border-[var(--mc-header-border)] bg-[var(--mc-header-top)] text-[#e8e8e8]">
@@ -596,71 +608,21 @@ export function Toolbar({
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          <div ref={moreMenuRef} className="relative xl:hidden">
-            <button
-              type="button"
-              aria-label="More actions"
-              aria-haspopup="menu"
-              aria-expanded={isMoreOpen}
-              title="More"
-              onClick={() => setIsMoreOpen((open) => !open)}
-              className={`inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border transition ${
-                isMoreOpen
+          <ActionMenu
+            wrapperClassName="xl:hidden"
+            triggerLabel="More actions"
+            menuLabel="More toolbar actions"
+            triggerTitle="More"
+            triggerContent={<MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />}
+            triggerClassName={(isOpen) =>
+              `inline-flex min-h-[1.75rem] min-w-[1.75rem] items-center justify-center whitespace-nowrap rounded-[6px] border transition ${
+                isOpen
                   ? "border-[var(--mc-orange)]/70 bg-[#26262c] text-[#f4f4f5]"
                   : "border-[#323238] bg-[#1d1d22] text-[#d4d4d8] hover:border-[#44444e] hover:bg-[#27272e] hover:text-[#f4f4f5]"
-              }`}
-            >
-              <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            {isMoreOpen && (
-              <div
-                role="menu"
-                aria-label="More toolbar actions"
-                className="absolute right-0 top-full z-40 mt-1 min-w-[172px] rounded-[6px] border border-[#34343a] bg-[#1a1a1f] p-1 shadow-xl"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!hasTracks}
-                  onClick={() => {
-                    setIsMoreOpen(false);
-                    onExportFullMidi();
-                  }}
-                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[#ececef] transition hover:bg-[#2a2a32] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                  Export Full MIDI
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setIsMoreOpen(false);
-                    openResetDialog();
-                  }}
-                  className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                  New Loop
-                </button>
-                {onOpenShortcuts && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    title="Keyboard shortcuts (?)"
-                    onClick={() => {
-                      setIsMoreOpen(false);
-                      onOpenShortcuts();
-                    }}
-                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-[4px] px-2.5 py-1.5 text-left text-[11px] font-medium text-[#d4d4d8] transition hover:bg-[#2a2a32] hover:text-[#f4f4f5]"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" aria-hidden="true" />
-                    Keyboard shortcuts
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+              }`
+            }
+            items={moreMenuItems}
+          />
         </div>
       </div>
 

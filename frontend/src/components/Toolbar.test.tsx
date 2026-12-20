@@ -515,4 +515,56 @@ describe("Toolbar", () => {
     );
     expect(toggle).toHaveTextContent("8 Bars · D Dorian · Lo-Fi / Neo-Soul · 20%");
   });
+
+  it("supports keyboard roving focus, disabled item skipping, Escape focus return, and dialog focus precedence in More actions menu", () => {
+    const onOpenShortcuts = vi.fn();
+    const { rerender, props } = renderToolbar({
+      hasTracks: false,
+      onOpenShortcuts,
+    });
+
+    const moreBtn = screen.getByRole("button", { name: "More actions" });
+
+    // With no tracks, Export Full MIDI is disabled so opening focuses New Loop
+    fireEvent.click(moreBtn);
+    const menu = screen.getByRole("menu", { name: "More toolbar actions" });
+    const exportItem = screen.getByRole("menuitem", { name: "Export Full MIDI" });
+    const newLoopItem = screen.getByRole("menuitem", { name: "New Loop" });
+    const shortcutsItem = screen.getByRole("menuitem", { name: "Keyboard shortcuts" });
+
+    expect(exportItem).toBeDisabled();
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(shortcutsItem).toHaveFocus();
+
+    // Wraps past disabled Export Full MIDI back to New Loop
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "End" });
+    expect(shortcutsItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(newLoopItem).toHaveFocus();
+
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(moreBtn).toHaveFocus();
+
+    // Activating Keyboard shortcuts does not pull focus back to More actions
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }));
+    expect(onOpenShortcuts).toHaveBeenCalledTimes(1);
+    expect(moreBtn).not.toHaveFocus();
+
+    // With tracks present, opening focuses Export Full MIDI and activating New Loop focuses the confirm modal
+    rerender(<Toolbar {...props} hasTracks={true} onOpenShortcuts={onOpenShortcuts} />);
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menuitem", { name: "Export Full MIDI" })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "New Loop" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(moreBtn).not.toHaveFocus();
+  });
 });
