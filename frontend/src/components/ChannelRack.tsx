@@ -721,7 +721,7 @@ export function ChannelRack({
                     type="button"
                     disabled={isStarterBusy}
                     onClick={() => onSelectGenre?.(genre.id)}
-                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span className="text-xs font-medium text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
                       {genre.label} ·{" "}
@@ -749,7 +749,7 @@ export function ChannelRack({
                     type="button"
                     disabled={isStarterBusy}
                     onClick={() => void onComposeInstant?.(role, null)}
-                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {label}
                   </button>

@@ -29,6 +29,12 @@ import {
 } from "../audio/liveInput";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
+import {
+  formatShortcutBinding,
+  getEffectiveBinding,
+  isCharacterShortcutActive,
+  useShortcutPreferences,
+} from "../state/shortcutPreferences";
 import type {
   DrumVariation,
   GenreOption,
@@ -277,6 +283,7 @@ export function Toolbar({
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const { preferences: shortcutPreferences } = useShortcutPreferences();
 
   useEffect(() => {
     if (!isMoreOpen) {
@@ -395,7 +402,7 @@ export function Toolbar({
                   ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
                   : isRecordArmed
                     ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
-                    : "border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] text-[var(--mc-text-muted)] hover:border-rose-500/50 hover:text-rose-200"
+                    : "border-[var(--mc-control-border-header)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)] hover:border-rose-500/50 hover:text-rose-200"
               }`}
             >
               <Circle
@@ -887,12 +894,16 @@ export function Toolbar({
             <span className={ROW_DIVIDER_CLASS} aria-hidden="true" />
             <div className="inline-flex flex-wrap items-center gap-1.5">
               {onToggleMusicalTyping && (
-                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-subtle)] bg-[var(--mc-header-control)] px-1">
+                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] px-1">
                   <button
                     type="button"
                     aria-pressed={musicalTypingEnabled}
                     aria-label="Musical Typing"
-                    title="Toggle QWERTY musical typing (Shift+K) — Z/X shifts octave"
+                    title={
+                      isCharacterShortcutActive("toggleMusicalTyping", shortcutPreferences)
+                        ? `Toggle QWERTY musical typing (${formatShortcutBinding(getEffectiveBinding("toggleMusicalTyping", shortcutPreferences))}) — Z/X shifts octave`
+                        : "Toggle QWERTY musical typing — Z/X shifts octave"
+                    }
                     onClick={onToggleMusicalTyping}
                     className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1.5 rounded-[var(--mc-radius-compact)] border px-2 text-[11px] font-medium transition ${
                       musicalTypingEnabled
@@ -967,7 +978,7 @@ export function Toolbar({
                     className={`inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 rounded-[var(--mc-radius-standard)] border px-2 text-[11px] font-medium transition disabled:cursor-wait disabled:opacity-60 ${
                       midiStatus === "denied"
                         ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:border-amber-400/60"
-                        : "border-[var(--mc-border-default)] bg-[var(--mc-header-control)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-border-strong)] hover:text-[var(--mc-text-primary)]"
+                        : "border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
                     }`}
                   >
                     <Usb className="h-3 w-3" aria-hidden="true" />
@@ -980,7 +991,7 @@ export function Toolbar({
                 )}
 
               {midiStatus === "ready" && onSelectMidiDevice && (
-                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-header-control)] pl-2 transition focus-within:border-[var(--mc-orange)] hover:border-[var(--mc-border-strong)]">
+                <div className="inline-flex min-h-[var(--mc-control-h-standard)] items-center rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border-header)] bg-[var(--mc-header-control)] pl-2 transition focus-within:border-[var(--mc-orange)] hover:border-[var(--mc-text-secondary)]">
                   <span
                     className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       midiDevices.length > 0 ? "bg-[var(--mc-green)]" : "bg-[#52525b]"

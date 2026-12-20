@@ -74,7 +74,7 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
       }
 
       const canTriggerCharacterShortcut = (
-        id: "showShortcuts" | "toggleDrums" | "muteTrack" | "soloTrack",
+        id: "showShortcuts" | "toggleMusicalTyping" | "toggleDrums" | "muteTrack" | "soloTrack",
       ) => {
         if (!matchesShortcutBinding(event, id, preferences)) {
           return false;
@@ -85,6 +85,7 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         }
         if (
           id !== "showShortcuts" &&
+          id !== "toggleMusicalTyping" &&
           options.musicalTypingEnabled &&
           !hasRequiredModifier(binding)
         ) {
@@ -115,7 +116,7 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         return;
       }
 
-      if (!mod && !event.altKey && event.shiftKey && keyLower === "k" && options.onToggleMusicalTyping) {
+      if (options.onToggleMusicalTyping && canTriggerCharacterShortcut("toggleMusicalTyping")) {
         event.preventDefault();
         options.onToggleMusicalTyping();
         return;

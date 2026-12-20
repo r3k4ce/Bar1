@@ -66,7 +66,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               <h1 className="text-[14px] font-bold tracking-[0.02em] text-[#f4f4f5]">
                 Bar1 ran into an unexpected error
               </h1>
-              <p className="text-[11px] text-[#9a9aa3]">
+              <p className="text-[11px] text-[var(--mc-text-muted)]">
                 Your saved local loop is kept intact if you reload.
               </p>
             </div>

@@ -447,6 +447,7 @@ describe("ComposerDock", () => {
     rerender(<ComposerDock {...props} onRefreshIdeas={onRefreshIdeas} />);
     const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
     expect(refreshButton).toBeEnabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
     fireEvent.click(refreshButton);
     expect(onRefreshIdeas).toHaveBeenCalledTimes(1);
 
@@ -748,11 +749,106 @@ describe("ComposerDock", () => {
     expect(ideaChip).toBeDisabled();
     expect(ideaChip).toHaveAttribute("title", expect.stringMatching(/OPENROUTER_API_KEY/i));
 
-    expect(screen.getByRole("button", { name: "Refresh prompt ideas" })).toBeDisabled();
+    const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
 
     // Even programmatic form submit must not invoke onGenerate
     fireEvent.submit(generateBtn.closest("form")!);
     expect(onGenerate).not.toHaveBeenCalled();
+  });
+
+  it("local mode (apiKeyConfigured=false): groups uploaded and genre-labeled built-in references", () => {
+    const genres: GenreOption[] = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96],
+        default_bpm: 84,
+        recommended_modes: ["minor"],
+        default_swing: 0.35,
+        default_swing_grid: "16th",
+        default_humanize: 0.018,
+      },
+      {
+        id: "classic_trance",
+        label: "Classic Trance (Dutch)",
+        description: "Euphoric 138 BPM trance",
+        bpm_range: [134, 142],
+        default_bpm: 138,
+        recommended_modes: ["minor"],
+        default_swing: 0,
+        default_swing_grid: "16th",
+        default_humanize: 0.005,
+      },
+    ];
+    const groupedReferences: ReferenceClip[] = [
+      {
+        id: "builtin-classic-trance-arp",
+        name: "Starter: Classic Trance 16th Arp",
+        genre_id: "classic_trance",
+        key_root: "C",
+        note_count: 32,
+        source: "builtin",
+        role: "arp",
+        mode_family: "minor",
+      },
+      {
+        id: "builtin-lofi-chords",
+        name: "Starter: Neo-Soul Rhodes 9ths",
+        genre_id: "lofi_neosoul",
+        key_root: "C",
+        note_count: 14,
+        source: "builtin",
+        role: "chords",
+        mode_family: "minor",
+      },
+      {
+        id: "up-1",
+        name: "User Arp Sketch",
+        genre_id: "classic_trance",
+        key_root: "A",
+        note_count: 16,
+        source: "upload",
+        role: "arp",
+        mode_family: "minor",
+      },
+    ];
+
+    renderDock({
+      apiKeyConfigured: false,
+      references: groupedReferences,
+      genres,
+      selectedReferenceId: "builtin-classic-trance",
+      onRefreshIdeas: vi.fn(),
+    });
+
+    const select = screen.getByLabelText("Reference .mid") as HTMLSelectElement;
+    expect(select).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Reference .mid (Auto)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "None (prompt only)" })).toBeInTheDocument();
+    expect(select.value).toBe("builtin-classic-trance-arp");
+
+    const optgroups = Array.from(select.querySelectorAll("optgroup"));
+    expect(optgroups.map((group) => group.getAttribute("label"))).toEqual([
+      "Uploaded",
+      "Lo-Fi / Neo-Soul",
+      "Classic Trance (Dutch)",
+    ]);
+    expect(
+      Array.from(optgroups[0]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["User Arp Sketch"]);
+    expect(
+      Array.from(optgroups[1]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Neo-Soul Rhodes 9ths"]);
+    expect(
+      Array.from(optgroups[2]!.querySelectorAll("option")).map((o) => o.textContent),
+    ).toEqual(["Starter: Classic Trance 16th Arp"]);
+
+    const refreshButton = screen.getByRole("button", { name: "Refresh prompt ideas" });
+    expect(refreshButton).toBeDisabled();
+    expect(refreshButton).toHaveClass("mc-hit-target", "min-h-6", "min-w-6");
   });
 
   it("local mode (apiKeyConfigured=false): disables Refine input and button with tooltip and guards submit", () => {

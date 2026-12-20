@@ -81,7 +81,7 @@ function ShortcutColumn({
                     <button
                       type="button"
                       onClick={onCancelCapture}
-                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-border-strong)] hover:text-[var(--mc-text-primary)]"
+                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
                     >
                       Cancel
                     </button>
@@ -97,7 +97,7 @@ function ShortcutColumn({
                       className={
                         isActive
                           ? "mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-primary)]"
-                          : "mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-placeholder)]"
+                          : "mc-mono shrink-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-surface-well)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--mc-text-muted)]"
                       }
                     >
                       {keyLabel}
@@ -106,7 +106,7 @@ function ShortcutColumn({
                       type="button"
                       aria-label={`Remap ${item.description}`}
                       onClick={() => onStartCapture(item.id)}
-                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
                     >
                       Remap
                     </button>
@@ -264,7 +264,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
               Single-character shortcuts
             </div>
             <div className="text-[10px] text-[var(--mc-text-muted)]">
-              Turn off bare keys (?, D, M, S, Q) for speech input, or remap them with Ctrl, Alt, or Cmd.
+              Turn off character keys (?, D, M, S, Q, Shift+K, [, ]) for speech input, or remap them with Ctrl, Alt, or Cmd.
             </div>
           </div>
         </div>
@@ -273,7 +273,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           type="button"
           onClick={handleReset}
           disabled={isAtDefaults}
-          className="inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
           Reset defaults

@@ -234,7 +234,7 @@ function ArrangementsDialogBody({
               setSaveAsName(defaultSaveName);
               setSaveAsOpen((open) => !open);
             }}
-            className="inline-flex h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-[var(--mc-control-h-standard)] items-center gap-1 rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />
             Save Current As…
@@ -296,7 +296,7 @@ function ArrangementsDialogBody({
             type="button"
             disabled={isBusy}
             onClick={() => setSaveAsOpen(false)}
-            className="h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] px-2 text-[10.5px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
+            className="h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] px-2 text-[10.5px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
           >
             Cancel
           </button>
@@ -357,7 +357,7 @@ function ArrangementsDialogBody({
                             type="button"
                             disabled={isBusy}
                             onClick={() => setRenamingId(null)}
-                            className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] px-2 text-[10px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
+                            className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] px-2 text-[10px] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
                           >
                             Cancel
                           </button>
@@ -395,7 +395,7 @@ function ArrangementsDialogBody({
                           disabled={isBusy}
                           aria-label={`Load ${item.name}`}
                           onClick={() => handleLoadClick(item)}
-                          className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[10.5px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
+                          className="h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2.5 text-[10.5px] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
                         >
                           Load
                         </button>
@@ -451,7 +451,7 @@ function ArrangementsDialogBody({
                             setConfirmLoadId(null);
                             loadButtonRefs.current.get(item.id)?.focus();
                           }}
-                          className="mc-hit-target h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] text-[var(--mc-text-body)]"
+                          className="mc-hit-target h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] text-[var(--mc-text-body)]"
                         >
                           Cancel
                         </button>
@@ -480,7 +480,7 @@ function ArrangementsDialogBody({
                             setConfirmDeleteId(null);
                             deleteButtonRefs.current.get(item.id)?.focus();
                           }}
-                          className="mc-hit-target h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] text-[var(--mc-text-body)]"
+                          className="mc-hit-target h-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] text-[var(--mc-text-body)]"
                         >
                           Cancel
                         </button>

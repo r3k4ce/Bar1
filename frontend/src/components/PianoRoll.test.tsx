@@ -1136,4 +1136,149 @@ describe("PianoRoll", () => {
     expect(notes[0]).toHaveAttribute("data-selected", "true");
     expect(notes[1]).toHaveAttribute("data-selected", "true");
   });
+
+  it("enforces shortcut preferences and guards on bracket duration shortcuts while keeping grid note stepping active", () => {
+    const onCommitNotes = vi.fn();
+    const onToggleMusicalTyping = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 1, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    const { rerender } = render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: false,
+        })}
+      />,
+    );
+
+    // Select first note
+    const notes = screen.getAllByTestId("piano-roll-note");
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "Enter" });
+
+    // Default tooltips show active bindings
+    expect(screen.getByRole("button", { name: "Toggle musical typing" })).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing (Shift + K) — Z/X shifts octave",
+    );
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration ([)",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration (])",
+    );
+
+    // Focusing an interactive control blocks unremapped [ and ]
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    snapBtn.focus();
+    fireEvent.keyDown(snapBtn, { key: "]" });
+    fireEvent.keyDown(snapBtn, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Musical typing mode blocks unremapped [ and ] outside the grid
+    snapBtn.blur();
+    rerender(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: true,
+        })}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "]" });
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Turning off single-character shortcuts disables bare [ and ] outside grid and updates tooltips
+    rerender(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: false,
+        })}
+      />,
+    );
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    fireEvent.keyDown(window, { key: "]" });
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Toggle musical typing" })).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing — Z/X shifts octave",
+    );
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration",
+    );
+
+    // Focus-scoped [ and ] note stepping inside the grid still works when single-character shortcuts are off
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "]" });
+    expect(document.activeElement).toBe(notes[1]);
+    fireEvent.keyDown(notes[1]!, { key: "[" });
+    expect(document.activeElement).toBe(notes[0]);
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Remapping shorten/lengthen to Alt+[ and Alt+] works even with single-character shortcuts off (including macOS Option key output)
+    act(() => {
+      setCharacterShortcutOverride("shortenDuration", {
+        key: "[",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+      setCharacterShortcutOverride("lengthenDuration", {
+        key: "]",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration (Alt + [)",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration (Alt + ])",
+    );
+
+    notes[0]!.blur();
+    fireEvent.keyDown(window, { key: "‘", code: "BracketRight", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "“", code: "BracketLeft", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+  });
 });
