@@ -43,38 +43,51 @@ describe("App starter groove and bar locking", () => {
     vi.restoreAllMocks();
   });
 
-  it("space toggles play while a channel row is focused", async () => {
+  it("does not intercept Space on the channel select button, and toggles play from non-interactive row areas", async () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     const row = rowFor("Warm Rhodes");
     row.focus();
     expect(row).toHaveFocus();
+    expect(row.tagName).toBe("BUTTON");
 
     const playButton = () => screen.getByRole("button", { name: /^Play$/i });
     const stopButton = () => screen.getByRole("button", { name: /^Stop$/i });
 
-    // Space while the row is focused starts playback and must NOT select the row.
-    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    // Space on the focused native select button is not intercepted by global playback.
+    const buttonSpace = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    row.dispatchEvent(buttonSpace);
+    expect(buttonSpace.defaultPrevented).toBe(false);
+    expect(engineMocks.start).not.toHaveBeenCalled();
+
+    // Space on a non-interactive container starts playback and must NOT select the row.
+    const rowContainer = row.closest("div")!;
+    fireEvent.keyDown(rowContainer, { key: " ", code: "Space" });
     await waitFor(() => expect(stopButton()).toBeEnabled());
     expect(engineMocks.start).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText("AI — REFINE: Warm Rhodes")).not.toBeInTheDocument();
 
     // Space again stops playback; still no selection.
-    fireEvent.keyDown(row, { key: " ", code: "Space" });
+    fireEvent.keyDown(rowContainer, { key: " ", code: "Space" });
     await waitFor(() => expect(playButton()).toBeEnabled());
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
     expect(row).toHaveAttribute("aria-pressed", "false");
 
-    // Enter does select while the row is focused.
-    fireEvent.keyDown(row, { key: "Enter" });
+    // Native select button activates on click while focused.
+    fireEvent.click(row);
     expect(row).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
   });
@@ -96,6 +109,9 @@ describe("App starter groove and bar locking", () => {
     fireEvent.click(screen.getByRole("button", { name: /Drums/i }));
     expect(screen.getByRole("button", { name: "Play" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.keyDown(document, { code: "Space", key: " " });
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     expect(engineMocks.updateState).toHaveBeenLastCalledWith(
       expect.objectContaining({
         drumsEnabled: true,
@@ -104,17 +120,14 @@ describe("App starter groove and bar locking", () => {
         genre: "auto",
       }),
     );
-
-    fireEvent.keyDown(document, { code: "Space", key: " " });
-    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
 
     fireEvent.keyDown(document, { code: "Space", key: " " });
     expect(engineMocks.stop).toHaveBeenCalledTimes(1);
 
     // Deleting the last melodic track while Drums is enabled keeps drum playback alive
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Play" }));
@@ -122,7 +135,7 @@ describe("App starter groove and bar locking", () => {
     const stopsBeforeDelete = engineMocks.stop.mock.calls.length;
 
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
     expect(engineMocks.stop).toHaveBeenCalledTimes(stopsBeforeDelete);
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
   });
@@ -173,14 +186,14 @@ describe("App starter groove and bar locking", () => {
       });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     // Lock Bar 1 on Warm Rhodes and click single-track Regenerate -> calls regenerateUnlockedTracks
@@ -196,24 +209,24 @@ describe("App starter groove and bar locking", () => {
     });
     await waitFor(() => expect(screen.getByText("A3–E4")).toBeInTheDocument());
 
-    // Lock Bar 2 on all layers via LAYER BARS strip -> click Regen Unlocked
-    fireEvent.click(screen.getByRole("button", { name: "Lock Bar 2 on all layers" }));
-    expect(screen.getByRole("region", { name: "Layer bar locks" })).toHaveTextContent("3 locked");
+    // Lock Bar 2 on all tracks via LAYER BARS strip -> click Regen Unlocked
+    fireEvent.click(screen.getByRole("button", { name: "Lock Bar 2 on all tracks" }));
+    expect(screen.getByRole("region", { name: "Track bar locks" })).toHaveTextContent("3 locked");
 
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate unlocked bars" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regen Unlocked bars" }));
     await waitFor(() => expect(regenUnlockedSpy).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText("Regenerated unlocked bars (2 layers)")).toBeInTheDocument();
+    expect(await screen.findByText("Regenerated unlocked bars (2 tracks)")).toBeInTheDocument();
     expect(screen.getByText("G4")).toBeInTheDocument();
     expect(screen.getByText("G2")).toBeInTheDocument();
 
     // Unlock All clears all locks
-    fireEvent.click(screen.getByRole("button", { name: "Unlock all layer bars" }));
-    expect(screen.getByRole("button", { name: "Regenerate unlocked bars" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Unlock all track bars" }));
+    expect(screen.getByRole("button", { name: "Regen Unlocked bars" })).toBeDisabled();
   });
 
   it("updates BPM to genre default_bpm when switching curated genres and preserves BPM on auto", async () => {
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     expect(screen.getByRole("slider", { name: "BPM" })).toHaveTextContent("110.0");
 
@@ -306,7 +319,7 @@ describe("App starter groove and bar locking", () => {
       });
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     // Rapid switch: lofi_neosoul -> jazz_swing aborts first request and applies latest
     fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "lofi_neosoul" } });
@@ -350,8 +363,8 @@ describe("App starter groove and bar locking", () => {
 
     // Add a custom user track -> Smart Browser Mode protects it on genre switch
     generate(GENERATED_TRACK);
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "custom keys" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "custom keys" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     const callsBeforeSwitch = starterSpy.mock.calls.length;
@@ -405,7 +418,7 @@ describe("App starter groove and bar locking", () => {
       .mockReturnValueOnce(0.5);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
     expect(screen.getByRole("button", { name: "Lock key" })).toHaveAttribute(
       "aria-pressed",
@@ -456,8 +469,8 @@ describe("App starter groove and bar locking", () => {
     );
 
     generate(GENERATED_TRACK);
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "custom" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "custom" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Regenerate starter groove" }));
@@ -467,5 +480,58 @@ describe("App starter groove and bar locking", () => {
       key_mode: "minor",
     });
     randSpy.mockRestore();
+  });
+
+  it("renders Starter Hub and Local Mode ComposerDock without amber banner when api_key_configured is false", async () => {
+    vi.spyOn(client, "fetchConfig").mockResolvedValue({
+      ...MOCK_CONFIG,
+      api_key_configured: false,
+    });
+    const genSpy = vi.spyOn(client, "generateTrack");
+    const refineSpy = vi.spyOn(client, "refineTrack");
+    const starterSpy = vi.spyOn(client, "generateStarterGroove").mockResolvedValue({
+      genre_id: "lofi_neosoul",
+      chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+      tracks: [
+        { ...GENERATED_TRACK, id: "starter-chords", name: "Lo-Fi Rhodes", is_starter: true },
+        { ...SECOND_TRACK, id: "starter-bass", name: "Lo-Fi Bass", is_starter: true },
+      ],
+      drum_variation: "A",
+      starter_label: "Lo-Fi / Neo-Soul",
+      usage: DEFAULT_USAGE,
+    });
+
+    render(<App />);
+
+    // Wait for Local Mode ComposerDock; no permanent .env / uvicorn banner in viewport
+    expect(await screen.findByText("INSTANT COMPOSER — ADD TRACK")).toBeInTheDocument();
+    expect(screen.queryByText(/\.env\.example/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/uvicorn/i)).not.toBeInTheDocument();
+
+    // AI Setup disclosure reveals setup instructions on demand
+    fireEvent.click(screen.getByRole("button", { name: /Local Mode · AI Setup/i }));
+    expect(screen.getByRole("region", { name: "AI setup instructions" })).toHaveTextContent(
+      /OPENROUTER_API_KEY/i,
+    );
+
+    // AI prompt controls and quick idea chips are disabled and never send requests
+    expect(screen.getByRole("button", { name: "Generate Track" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Neo-soul chords" })).toBeDisabled();
+    expect(genSpy).not.toHaveBeenCalled();
+
+    // Clicking a Starter Hub genre card loads chords, tracks, and hides the Starter Hub
+    const lofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    fireEvent.click(lofiCard);
+
+    expect(await screen.findByText("Lo-Fi Rhodes")).toBeInTheDocument();
+    expect(screen.getByText("Lo-Fi Bass")).toBeInTheDocument();
+    expect(screen.queryByTestId("starter-hub")).not.toBeInTheDocument();
+    expect(starterSpy).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Am9");
+
+    // Selecting a track in Local Mode keeps Refine disabled so no 503 request can fire
+    fireEvent.click(rowFor("Lo-Fi Rhodes"));
+    expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
+    expect(refineSpy).not.toHaveBeenCalled();
   });
 });

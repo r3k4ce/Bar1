@@ -10,24 +10,41 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo } from "react";
+import { Suspense, lazy, useMemo, useRef } from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   ActiveChordMeta,
   ChordAlternative,
   ChordProgressionItem,
   ChordSpice,
+  GenreOption,
   InstrumentOption,
   LoopBars,
   ResyncMode,
+  SymbolicRole,
   TrackData,
 } from "../types/music";
 import { normalizeLockedBars } from "../music/barLocks";
 import { isValidChordBar } from "../music/chords";
 import { isSymbolicBackingTrack } from "../music/trackRoles";
 import { ChannelRow } from "./ChannelRow";
-import { ChordBarAlternatives } from "./ChordBarAlternatives";
-import { ChordDrawer } from "./ChordDrawer";
+import { IconButton } from "./IconButton";
+import {
+  RACK_CENTER_COL,
+  RACK_CHORD_LABEL,
+  RACK_CHORD_ROW,
+  RACK_LEFT_COL,
+  RACK_RIGHT_COL,
+  RACK_THREE_COL_ROW,
+} from "./rackLayout";
+
+const ChordBarAlternatives = lazy(() =>
+  import("./ChordBarAlternatives").then((module) => ({ default: module.ChordBarAlternatives })),
+);
+const ChordDrawer = lazy(() =>
+  import("./ChordDrawer").then((module) => ({ default: module.ChordDrawer })),
+);
 
 export interface ChannelRackProps {
   displayBars: LoopBars;
@@ -42,6 +59,7 @@ export interface ChannelRackProps {
   refiningTrackIds: ReadonlySet<string>;
   regeneratingTrackIds?: ReadonlySet<string>;
   extendingTrackIds?: ReadonlySet<string>;
+  exportingTrackIds?: ReadonlySet<string>;
   isPlaying: boolean;
   currentBeat?: number;
   playheadStore?: PlayheadStore;
@@ -104,23 +122,77 @@ export interface ChannelRackProps {
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
   onDropMidiFile?: (file: File) => void;
+  onCancelTrackOperation?: (trackId: string) => void;
+  onCancelRegenerateUnlocked?: () => void;
+  genres?: GenreOption[];
+  isGeneratingStarter?: boolean;
+  isComposingInstant?: boolean;
+  onSelectGenre?: (genreId: string) => void;
+  onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void> | void;
 }
 
-const CAPTION_BUTTON_CLASS =
-  "inline-flex items-center gap-1 rounded-[2px] border border-[#2a2a2a] px-1.5 py-0.5 text-[8.5px] text-[#bdbdbd] transition hover:border-[#5a5a5a] hover:text-[#f0f0f0] disabled:cursor-not-allowed disabled:opacity-40";
+const CAPTION_BUTTON_BASE_CLASS =
+  "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] border px-2 py-0.5 text-[0.53125rem] transition focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
+
+const CAPTION_BUTTON_CLASS = `${CAPTION_BUTTON_BASE_CLASS} border-[var(--mc-control-border-caption)] text-[var(--mc-text-on-caption)] hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)]`;
 
 const RESYNC_PRIMARY_BUTTON_CLASS =
-  "inline-flex items-center gap-1 rounded-[2px] border border-[#c97a1d] bg-[var(--mc-orange)] px-2 py-0.5 text-[9px] font-bold text-[#1c1c1c] transition hover:bg-[#ffb057] disabled:cursor-not-allowed disabled:opacity-40";
+  "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-2 py-0.5 text-[0.5625rem] font-bold text-[var(--mc-shell)] transition hover:bg-[var(--mc-orange-hover)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
 const AI_RESYNC_DISABLED_TOOLTIP =
   "AI is not configured — melody re-sync unavailable";
 
 const CHORD_CELL_CLASS =
-  "mc-mono h-[28px] w-full min-w-0 rounded-[2px] border bg-[var(--mc-lane)] px-1 pb-0.5 pt-[11px] text-center text-[9px] leading-none text-[#e8c47a] placeholder:text-[#6a6a6a] outline-none transition focus-visible:border-[#9a9a9a]";
+  "mc-mono min-h-[var(--mc-control-h-standard)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border bg-transparent px-1 text-center text-[0.8125rem] font-bold leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] outline-none transition focus-visible:border-[var(--mc-control-border-focus)]";
 
 const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
 const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
 const EMPTY_PROGRESSIONS: ChordProgressionItem[] = [];
+const EMPTY_GENRES: GenreOption[] = [];
+
+const FEATURED_GENRE_IDS = [
+  "lofi_neosoul",
+  "deep_house",
+  "synthwave",
+  "jazz_swing",
+  "funk",
+  "trap_dark_rnb",
+] as const;
+
+const STARTER_INSTANT_ROLES: readonly { role: SymbolicRole; label: string }[] = [
+  { role: "chords", label: "Chords" },
+  { role: "pad", label: "Pad" },
+  { role: "bass", label: "Bass" },
+  { role: "arp", label: "Arp" },
+];
+
+function selectFeaturedGenres(genres: GenreOption[], limit = 6): GenreOption[] {
+  if (genres.length <= limit) {
+    return genres;
+  }
+  const byId = new Map(genres.map((genre) => [genre.id, genre]));
+  const picked: GenreOption[] = [];
+  const pickedIds = new Set<string>();
+  for (const id of FEATURED_GENRE_IDS) {
+    const match = byId.get(id);
+    if (match) {
+      picked.push(match);
+      pickedIds.add(id);
+      if (picked.length >= limit) {
+        return picked;
+      }
+    }
+  }
+  for (const genre of genres) {
+    if (!pickedIds.has(genre.id)) {
+      picked.push(genre);
+      if (picked.length >= limit) {
+        break;
+      }
+    }
+  }
+  return picked;
+}
 
 export function ChannelRack({
   displayBars,
@@ -135,6 +207,7 @@ export function ChannelRack({
   refiningTrackIds,
   regeneratingTrackIds,
   extendingTrackIds,
+  exportingTrackIds,
   isPlaying,
   currentBeat,
   playheadStore,
@@ -197,10 +270,31 @@ export function ChannelRack({
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
   onDropMidiFile,
+  onCancelTrackOperation,
+  onCancelRegenerateUnlocked,
+  genres = EMPTY_GENRES,
+  isGeneratingStarter = false,
+  isComposingInstant = false,
+  onSelectGenre,
+  onComposeInstant,
 }: ChannelRackProps) {
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
+  const alternativesTriggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const resyncBannerVisible = showResyncBanner && tracks.length > 0;
+  useAnnounceOnChange(
+    resyncBannerVisible,
+    isResyncingTracks
+      ? "Re-syncing tracks to match updated chords…"
+      : "Chords updated — re-sync existing tracks to match.",
+  );
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
+  const invalidChordBars = Array.from({ length: displayBars }, (_, idx) => {
+    const trimmed = (chords[idx] ?? "").trim();
+    return trimmed.length > 0 && !isValidChordBar(trimmed)
+      ? { barNumber: idx + 1, symbol: trimmed }
+      : null;
+  }).filter((item): item is { barNumber: number; symbol: string } => item !== null);
   const hasLockedBars = Array.from(lockedChordBars).some(
     (idx) => idx >= 0 && idx < displayBars,
   );
@@ -241,19 +335,21 @@ export function ChannelRack({
     isResyncingTracks ||
     needsApiKeyForRegenUnlocked;
   const regenUnlockedTitle = needsApiKeyForRegenUnlocked
-    ? "AI is not configured — cannot regenerate AI layers"
+    ? "AI is not configured — cannot regenerate AI tracks"
     : !hasAnyLockedLayerBar
       ? "Lock at least one bar to regenerate unlocked bars"
       : !hasAnyUnlockedLayerBar
         ? "All bars are locked — unlock a bar to regenerate"
-        : "Regenerate all unlocked bars across layers while keeping locked bars";
+        : "Regenerate all unlocked bars across tracks while keeping locked bars";
   const showLayerBarControls =
     tracks.length > 0 &&
     Boolean(onToggleAllTracksBarLock || onRegenerateUnlocked || onClearAllTrackBarLocks);
+  const featuredGenres = useMemo(() => selectFeaturedGenres(genres, 6), [genres]);
+  const isStarterBusy = isGeneratingStarter || isComposingInstant;
 
   return (
     <section
-      aria-labelledby="channel-rack-heading"
+      aria-labelledby="track-rack-heading"
       onDragOver={
         onDropMidiFile
           ? (event) => {
@@ -277,10 +373,12 @@ export function ChannelRack({
             }
           : undefined
       }
-      className="rounded-[4px] border border-[#242424] bg-[var(--mc-panel)]"
+      className={`rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam)] bg-[var(--mc-panel)] ${
+        tracks.length === 0 ? "flex flex-1 flex-col" : ""
+      }`}
     >
       <div
-        className="flex flex-wrap items-center gap-2 rounded-t-[3px] border-b border-[#2c2c2c] px-2 py-1"
+        className="flex flex-wrap items-center gap-2 rounded-t-[var(--mc-radius-compact)] border-b border-[var(--mc-seam-2)] px-2 py-1"
         style={{
           backgroundImage:
             "linear-gradient(to right, var(--mc-caption-1), var(--mc-caption-2))",
@@ -288,22 +386,22 @@ export function ChannelRack({
       >
         <span className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]" aria-hidden="true" />
         <h2
-          id="channel-rack-heading"
-          className="mc-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#dcdcdc]"
+          id="track-rack-heading"
+          className="mc-mono text-[0.625rem] font-bold uppercase tracking-[0.08em] text-[var(--mc-text-on-caption)]"
         >
-          CHANNEL RACK — {displayBars} BARS
+          TRACK RACK — {displayBars} BARS
         </h2>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
-            aria-label="Chord drawer"
+            aria-label="Chords drawer"
             aria-expanded={chordDrawerOpen}
             onClick={onToggleChordDrawer}
-            className={`${CAPTION_BUTTON_CLASS} ${
+            className={
               chordDrawerOpen
-                ? "border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]"
-                : ""
-            }`}
+                ? `${CAPTION_BUTTON_BASE_CLASS} border-[var(--mc-orange)]/70 bg-[#2c251d] text-[var(--mc-orange)]`
+                : CAPTION_BUTTON_CLASS
+            }
           >
             <ChevronDown
               className={`h-2.5 w-2.5 transition-transform ${
@@ -352,43 +450,47 @@ export function ChannelRack({
         </div>
       </div>
 
-      <div className="flex items-stretch gap-1 border-b border-[#2e2e2e] bg-[#2f2f2f] px-1.5 py-1">
-        <div className="flex w-[150px] shrink-0 items-center justify-between gap-1 rounded-[2px] border border-[#2a2a2a] bg-[#4e4e4e] px-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-[#e2e2e2]">
-          <div className="flex min-w-0 flex-1 flex-col justify-center">
-            <span className="leading-none">CHORDS</span>
+      <div className={`${RACK_CHORD_ROW} border-b border-[var(--mc-seam-2)] bg-[var(--mc-row)] px-1.5 py-1`}>
+        <div className={`${RACK_CHORD_LABEL} rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg-elevated)] px-2 py-1 text-[0.5625rem] font-semibold uppercase tracking-[0.08em] text-[var(--mc-text-body)] md:py-0`}>
+          <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5 md:flex-col md:items-start md:justify-center md:gap-0">
+            <span className="shrink-0 leading-none">CHORDS</span>
             {activeChordMeta?.title && (
               <span
                 title={activeChordMeta.feeling ?? undefined}
-                className="mt-0.5 truncate text-[7.5px] font-medium normal-case tracking-normal text-[#e8c47a]"
+                className="truncate text-[0.46875rem] font-medium normal-case tracking-normal text-[#e8c47a] md:mt-0.5 md:w-full"
               >
                 {activeChordMeta.title}
               </span>
             )}
           </div>
-          <button
-            type="button"
+          <IconButton
             aria-label={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
             title={isPreviewingChords ? "Stop chord preview" : "Preview chord progression"}
             disabled={!isPreviewingChords && !hasChords}
             onClick={onToggleChordPreview}
-            className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] border transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              isPreviewingChords
-                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
-                : "border-[#2a2a2a] bg-[#3b3b3b] text-[#d4d4d4] hover:border-[#6a6a6a] hover:text-white"
-            }`}
+            className="group/preview disabled:opacity-40"
           >
-            {isPreviewingChords ? (
-              <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-            ) : (
-              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
-            )}
-          </button>
+            <span
+              aria-hidden="true"
+              className={`inline-flex h-[18px] w-[18px] items-center justify-center rounded-[2px] border transition ${
+                isPreviewingChords
+                  ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] group-hover/preview:bg-[var(--mc-orange)]/30"
+                  : "border-[var(--mc-control-border)] bg-[#3b3b3b] text-[#d4d4d4] group-hover/preview:border-[var(--mc-text-secondary)] group-hover/preview:text-white"
+              }`}
+            >
+              {isPreviewingChords ? (
+                <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              ) : (
+                <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              )}
+            </span>
+          </IconButton>
         </div>
         <div
           className={
             displayBars === 4
-              ? "grid min-w-0 flex-1 grid-cols-4 gap-1"
-              : "grid min-w-0 flex-1 grid-cols-4 gap-1 sm:grid-cols-8"
+              ? "grid w-full min-w-0 grid-cols-2 gap-1 sm:grid-cols-4 md:flex-1"
+              : "grid w-full min-w-0 grid-cols-2 gap-1 sm:grid-cols-4 md:flex-1 md:grid-cols-8"
           }
         >
           {Array.from({ length: displayBars }, (_, idx) => {
@@ -403,42 +505,65 @@ export function ChannelRack({
                 ? chords[idx - 4]!.trim()
                 : "—";
             return (
-              <div key={idx} className="group/bar relative min-w-0">
-                <div className="mc-mono pointer-events-none absolute left-1 top-[2px] z-10 flex items-center gap-1 text-[7px] uppercase leading-none tracking-[0.06em] text-[#8b8b8b]">
-                  <label htmlFor={`chord-bar-${idx + 1}`}>Bar {idx + 1}</label>
-                  {roman && (
-                    <span className="normal-case tracking-normal text-[#b59c6a]">{roman}</span>
-                  )}
-                </div>
-                <div className="absolute right-0.5 top-[1px] z-10 flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    aria-label={`Lock bar ${idx + 1}`}
-                    aria-pressed={isLocked}
-                    title={isLocked ? `Unlock bar ${idx + 1}` : `Lock bar ${idx + 1}`}
-                    onClick={() => onToggleChordLock?.(idx)}
-                    className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
-                      isLocked
-                        ? "bg-[var(--mc-orange)]/20 text-[var(--mc-orange)]"
-                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
-                    }`}
-                  >
-                    <Lock className="h-2 w-2" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Alternatives for bar ${idx + 1}`}
-                    aria-expanded={isAlternativesOpen}
-                    title={`Chord alternatives for Bar ${idx + 1}`}
-                    onClick={() => onOpenBarAlternatives?.(idx)}
-                    className={`inline-flex h-[11px] w-[11px] items-center justify-center rounded-[2px] transition ${
-                      isAlternativesOpen
-                        ? "bg-[#3a3a40] text-[var(--mc-orange)]"
-                        : "text-[#8b8b8b] opacity-60 hover:text-[#e2e2e2] group-hover/bar:opacity-100 focus-visible:opacity-100"
-                    }`}
-                  >
-                    <ChevronDown className="h-2.5 w-2.5" aria-hidden="true" />
-                  </button>
+              <div
+                key={idx}
+                className={`group/bar relative flex min-w-0 flex-col justify-between rounded-[2px] border transition ${
+                  displayBars === 8 ? "px-1 py-1" : "px-1.5 py-1"
+                } ${
+                  isActivePreviewBar
+                    ? "border-[var(--mc-orange)]/75 bg-[#2a251d]"
+                    : isInvalidChord
+                      ? "border-rose-500/75 bg-[#2a1f22]"
+                      : isLocked
+                        ? "border-amber-500/60 bg-[#25211a]"
+                        : "border-[var(--mc-seam-2)] bg-[var(--mc-lane)]"
+                }`}
+              >
+                <div className="mb-0.5 flex h-6 items-center justify-between gap-0.5 overflow-hidden pl-0.5 pr-0">
+                  <div className="mc-mono flex min-w-0 items-center gap-1 truncate text-[0.53125rem] uppercase leading-none tracking-[0.05em] text-[var(--mc-text-muted)]">
+                    <label
+                      htmlFor={`chord-bar-${idx + 1}`}
+                      className="shrink-0 cursor-pointer font-semibold"
+                    >
+                      Bar {idx + 1}
+                    </label>
+                    {roman && (
+                      <span className="min-w-0 truncate normal-case tracking-normal text-[#b59c6a]">
+                        {roman}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <IconButton
+                      aria-label={`Lock bar ${idx + 1}`}
+                      aria-pressed={isLocked}
+                      title={isLocked ? `Unlock bar ${idx + 1}` : `Lock bar ${idx + 1}`}
+                      onClick={() => onToggleChordLock?.(idx)}
+                      className={
+                        isLocked
+                          ? "border-amber-500/60 bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
+                          : "border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-muted)] hover:border-[#52525b] hover:text-[#e2e2e2]"
+                      }
+                    >
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                    </IconButton>
+                    <IconButton
+                      ref={(el) => {
+                        alternativesTriggerRefs.current[idx] = el;
+                      }}
+                      aria-label={`Alternatives for bar ${idx + 1}`}
+                      aria-expanded={isAlternativesOpen}
+                      title={`Chord alternatives for Bar ${idx + 1}`}
+                      onClick={() => onOpenBarAlternatives?.(idx)}
+                      className={
+                        isAlternativesOpen
+                          ? "border-[var(--mc-orange)]/60 bg-[#3a3a40] text-[var(--mc-orange)]"
+                          : "border-[var(--mc-control-border)] bg-[#2a2a2e] text-[var(--mc-text-muted)] hover:border-[#52525b] hover:text-[#e2e2e2]"
+                      }
+                    >
+                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    </IconButton>
+                  </div>
                 </div>
                 <input
                   id={`chord-bar-${idx + 1}`}
@@ -446,6 +571,7 @@ export function ChannelRack({
                   value={value}
                   data-locked={isLocked ? "true" : "false"}
                   aria-invalid={isInvalidChord ? "true" : undefined}
+                  aria-describedby={isInvalidChord ? `chord-bar-${idx + 1}-error` : undefined}
                   title={
                     isInvalidChord ? `Unrecognized chord symbol: "${value.trim()}"` : undefined
                   }
@@ -457,8 +583,8 @@ export function ChannelRack({
                       : isInvalidChord
                         ? "border-rose-500/75 text-rose-200"
                         : isLocked
-                          ? "border-amber-500/60 bg-[#25211a]"
-                          : "border-[var(--mc-seam-2)]"
+                          ? "border-amber-500/40 bg-[#1f1c16]"
+                          : "border-transparent"
                   }`}
                 />
                 {isAlternativesOpen && (
@@ -467,23 +593,26 @@ export function ChannelRack({
                       idx >= displayBars / 2 ? "right-0" : "left-0"
                     }`}
                   >
-                    <ChordBarAlternatives
-                      barIndex={idx}
-                      currentSymbol={value}
-                      nextSymbol={chords[(idx + 1) % displayBars] ?? null}
-                      alternatives={barAlternatives}
-                      isLoading={isLoadingAlternatives}
-                      onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
-                      onSelectAlternative={(symbol) => {
-                        if (onSelectAlternative) {
-                          onSelectAlternative(idx, symbol);
-                        } else {
-                          onUpdateChordBar(idx, symbol);
-                          onCloseBarAlternatives?.();
-                        }
-                      }}
-                      onClose={() => onCloseBarAlternatives?.()}
-                    />
+                    <Suspense fallback={null}>
+                      <ChordBarAlternatives
+                        barIndex={idx}
+                        currentSymbol={value}
+                        nextSymbol={chords[(idx + 1) % displayBars] ?? null}
+                        alternatives={barAlternatives}
+                        isLoading={isLoadingAlternatives}
+                        getReturnFocusElement={() => alternativesTriggerRefs.current[idx] ?? null}
+                        onPreviewChord={(symbol) => onPreviewSingleChord?.(symbol)}
+                        onSelectAlternative={(symbol) => {
+                          if (onSelectAlternative) {
+                            onSelectAlternative(idx, symbol);
+                          } else {
+                            onUpdateChordBar(idx, symbol);
+                            onCloseBarAlternatives?.();
+                          }
+                        }}
+                        onClose={() => onCloseBarAlternatives?.()}
+                      />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -492,34 +621,52 @@ export function ChannelRack({
         </div>
       </div>
 
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className={
+          invalidChordBars.length > 0
+            ? "flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-rose-500/30 bg-[#291a1d] px-2 py-1 text-[10px] leading-tight text-rose-200"
+            : "sr-only"
+        }
+      >
+        {invalidChordBars.map(({ barNumber, symbol }) => (
+          <span key={barNumber} id={`chord-bar-${barNumber}-error`}>
+            Bar {barNumber}: Unrecognized chord symbol &ldquo;{symbol}&rdquo;
+          </span>
+        ))}
+      </div>
+
       {chordDrawerOpen && (
-        <ChordDrawer
-          genreLabel={chordGenreLabel}
-          genreInferred={chordGenreInferred}
-          keyLabel={chordKeyLabel}
-          spice={chordSpice}
-          hasChords={hasChords}
-          hasLockedBars={hasLockedBars}
-          progressions={chordProgressions}
-          activeProgressionId={activeChordMeta?.progressionId ?? null}
-          isLoadingLibrary={isLoadingChordLibrary}
-          isTransforming={isTransformingChords}
-          isAssisting={isAssistingChords}
-          apiKeyConfigured={apiKeyConfigured}
-          previewingProgressionKey={previewingProgressionKey}
-          onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
-          onRespice={() => onRespiceChords?.()}
-          onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
-          onApplyProgression={(item) => onApplyProgression?.(item)}
-          onAssist={(prompt, forceLlm) => onAssistChords?.(prompt, forceLlm)}
-        />
+        <Suspense fallback={null}>
+          <ChordDrawer
+            genreLabel={chordGenreLabel}
+            genreInferred={chordGenreInferred}
+            keyLabel={chordKeyLabel}
+            spice={chordSpice}
+            hasChords={hasChords}
+            hasLockedBars={hasLockedBars}
+            progressions={chordProgressions}
+            activeProgressionId={activeChordMeta?.progressionId ?? null}
+            isLoadingLibrary={isLoadingChordLibrary}
+            isTransforming={isTransformingChords}
+            isAssisting={isAssistingChords}
+            apiKeyConfigured={apiKeyConfigured}
+            previewingProgressionKey={previewingProgressionKey}
+            onChangeSpice={(spice) => onChangeChordSpice?.(spice)}
+            onRespice={() => onRespiceChords?.()}
+            onPreviewProgression={(nextChords) => onPreviewProgression?.(nextChords)}
+            onApplyProgression={(item) => onApplyProgression?.(item)}
+            onAssist={(prompt, forceLlm) => onAssistChords?.(prompt, forceLlm)}
+          />
+        </Suspense>
       )}
 
       {showResyncBanner && tracks.length > 0 && (
         <div
           role="region"
           aria-label="Track re-sync banner"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[#2a2319] px-2 py-1 text-[10px] text-[#f3dfb8]"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-[#2a2319] px-2 py-1 text-[0.625rem] text-[#f3dfb8]"
         >
           <span className="flex items-center gap-1.5">
             {isResyncingTracks ? (
@@ -566,7 +713,7 @@ export function ChannelRack({
                   disabled={aiResyncDisabled}
                   title={aiResyncTitle}
                   onClick={() => onResyncTracks?.("all")}
-                  className="inline-flex items-center gap-1 rounded-[2px] border border-[#52525b] bg-[#34343a] px-2 py-0.5 text-[9px] font-semibold text-[#f4f4f5] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-strong)] bg-[var(--mc-control-bg-elevated)] px-2 py-0.5 text-[0.5625rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Sync All (+ AI Melodies)
                 </button>
@@ -576,7 +723,7 @@ export function ChannelRack({
               type="button"
               aria-label="Dismiss re-sync banner"
               onClick={onDismissResyncBanner}
-              className="inline-flex items-center gap-0.5 rounded-[2px] border border-[#3e3e44] px-1.5 py-0.5 text-[9px] text-[#bdbdbd] transition hover:border-[#6a6a6a] hover:text-white"
+              className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-0.5 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] px-1.5 py-0.5 text-[0.5625rem] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)]"
             >
               <X className="h-2.5 w-2.5" aria-hidden="true" />
               Dismiss
@@ -587,33 +734,86 @@ export function ChannelRack({
 
       {tracks.length === 0 ? (
         <div
-          data-testid="ghost-row"
-          className="m-1 rounded-[2px] border border-dashed border-[#4a4a4a] px-3 py-2 text-center text-[10px] text-[#8b8b8b]"
+          data-testid="starter-hub"
+          className="flex flex-1 items-center justify-center bg-[var(--mc-lane)] px-4 py-6"
         >
-          Rack is empty — describe your first part in the composer below
+          <div className="w-full max-w-[720px] rounded-[var(--mc-radius-dialog)] border border-[var(--mc-border-default)] bg-[var(--mc-panel)] p-6 shadow-xl">
+            <div className="mb-5 text-center">
+              <h3 className="text-[15px] font-semibold tracking-tight text-[var(--mc-text-primary)]">
+                Start a groove — no API key needed
+              </h3>
+              <p className="mt-1 text-xs text-[var(--mc-text-muted)]">
+                Pick a genre starter pack or drop in an instant track.
+              </p>
+            </div>
+
+            {featuredGenres.length > 0 && (
+              <div className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                {featuredGenres.map((genre) => (
+                  <button
+                    key={genre.id}
+                    type="button"
+                    disabled={isStarterBusy}
+                    onClick={() => onSelectGenre?.(genre.id)}
+                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span className="text-xs font-medium text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
+                      {genre.label} ·{" "}
+                      <span className="whitespace-nowrap">{genre.default_bpm} BPM</span>
+                    </span>
+                    <Play
+                      className="ml-2 h-3.5 w-3.5 shrink-0 fill-current text-[var(--mc-green)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                      aria-hidden="true"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="my-4 border-t border-[var(--mc-border-default)]" />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--mc-text-muted)]">
+                OR BUILD TRACK BY TRACK
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {STARTER_INSTANT_ROLES.map(({ role, label }) => (
+                  <button
+                    key={role}
+                    type="button"
+                    disabled={isStarterBusy}
+                    onClick={() => void onComposeInstant?.(role, null)}
+                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       ) : (
         <>
           {showLayerBarControls && (
             <div
               role="region"
-              aria-label="Layer bar locks"
-              className="flex items-center gap-1.5 border-b border-[#242424] bg-[#232326] px-1.5 py-1"
+              aria-label="Track bar locks"
+              className={`${RACK_THREE_COL_ROW} flex-wrap border-b border-[var(--mc-seam)] bg-[var(--mc-header-sub)] px-2 py-1.5 lg:flex-nowrap lg:px-1.5 lg:py-1`}
             >
-              <div className="flex w-[212px] shrink-0 items-center justify-between gap-1">
-                <span className="text-[8.5px] font-bold uppercase tracking-[0.08em] text-[#8b8b8b]">
-                  LAYER BARS
+              <div className={`${RACK_LEFT_COL} order-1 lg:justify-between`}>
+                <span className="whitespace-nowrap text-[0.53125rem] font-bold uppercase tracking-[0.08em] text-[var(--mc-text-muted)]">
+                  TRACK BARS
                 </span>
                 {hasAnyLockedLayerBar && (
-                  <span className="mc-mono rounded-[2px] border border-amber-500/40 bg-[#3a2d18] px-1 py-px text-[8px] font-semibold text-[#f5c163]">
+                  <span className="mc-mono whitespace-nowrap rounded-[var(--mc-radius-compact)] border border-amber-500/40 bg-[#3a2d18] px-1 py-px text-[0.5rem] font-semibold text-[#f5c163]">
                     {totalLockedSlots} locked
                   </span>
                 )}
               </div>
 
               <div
-                className={`grid min-w-0 flex-1 gap-0.5 ${
-                  displayBars === 8 ? "grid-cols-8" : "grid-cols-4"
+                className={`order-3 grid ${RACK_CENTER_COL} gap-1 lg:order-2 lg:w-auto lg:gap-0.5 ${
+                  displayBars === 8 ? "grid-cols-4 sm:grid-cols-8" : "grid-cols-4"
                 }`}
               >
                 {Array.from({ length: displayBars }, (_, barIndex) => {
@@ -631,14 +831,14 @@ export function ChannelRack({
                     state === "all" ? true : state === "mixed" ? "mixed" : false;
                   const ariaLabel =
                     state === "all"
-                      ? `Unlock Bar ${barIndex + 1} on all layers`
-                      : `Lock Bar ${barIndex + 1} on all layers`;
+                      ? `Unlock Bar ${barIndex + 1} on all tracks`
+                      : `Lock Bar ${barIndex + 1} on all tracks`;
                   const title =
                     state === "all"
-                      ? `Bar ${barIndex + 1} locked on all layers — click to unlock`
+                      ? `Bar ${barIndex + 1} locked on all tracks — click to unlock`
                       : state === "mixed"
-                        ? `Bar ${barIndex + 1} locked on ${lockedCount}/${eligibleTracks.length} layers — click to lock all`
-                        : `Lock Bar ${barIndex + 1} on all layers`;
+                        ? `Bar ${barIndex + 1} locked on ${lockedCount}/${eligibleTracks.length} tracks — click to lock all`
+                        : `Lock Bar ${barIndex + 1} on all tracks`;
 
                   return (
                     <button
@@ -649,12 +849,12 @@ export function ChannelRack({
                       aria-label={ariaLabel}
                       title={title}
                       onClick={() => onToggleAllTracksBarLock?.(barIndex)}
-                      className={`mc-mono relative inline-flex h-[18px] items-center justify-center gap-1 rounded-[2px] border text-[8.5px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                      className={`mc-hit-target mc-mono relative inline-flex min-h-[var(--mc-control-h-compact)] items-center justify-center gap-0.5 rounded-[var(--mc-radius-compact)] border text-[0.5625rem] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35 sm:gap-1 ${
                         state === "all"
                           ? "border-amber-500/70 bg-[#3a2d18] text-[#f5c163] hover:border-amber-400"
                           : state === "mixed"
                             ? "border-dashed border-amber-500/60 bg-[#2d261a] text-[#e8be72] hover:border-amber-400"
-                            : "border-[#2f2f34] bg-[#1e1e22] text-[#8a8a93] hover:border-[#4b4b54] hover:text-[#e2e2e2]"
+                            : "border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] text-[var(--mc-text-muted)] hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-body)]"
                       }`}
                     >
                       <Lock className="h-2.5 w-2.5" aria-hidden="true" />
@@ -670,16 +870,16 @@ export function ChannelRack({
                 })}
               </div>
 
-              <div className="flex w-[242px] shrink-0 items-center justify-end gap-1">
+              <div className={`${RACK_RIGHT_COL} order-2 justify-end gap-1 lg:order-3`}>
                 <button
                   type="button"
                   disabled={regenUnlockedDisabled}
-                  aria-label="Regenerate unlocked bars"
+                  aria-label="Regen Unlocked bars"
                   title={regenUnlockedTitle}
                   onClick={() => onRegenerateUnlocked?.()}
                   className={
                     regenUnlockedDisabled
-                      ? "inline-flex h-[18px] items-center gap-1 rounded-[2px] border border-[#2f2f34] bg-[#222226] px-1.5 text-[8.5px] font-semibold text-[#76767e] disabled:cursor-not-allowed disabled:opacity-50"
+                      ? "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] px-1.5 text-[0.53125rem] font-semibold text-[var(--mc-text-muted)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-50"
                       : RESYNC_PRIMARY_BUTTON_CLASS
                   }
                 >
@@ -690,13 +890,24 @@ export function ChannelRack({
                   )}
                   Regen Unlocked
                 </button>
+                {isRegeneratingUnlocked && onCancelRegenerateUnlocked && (
+                  <button
+                    type="button"
+                    aria-label="Cancel regenerating unlocked bars"
+                    onClick={onCancelRegenerateUnlocked}
+                    className={CAPTION_BUTTON_CLASS}
+                  >
+                    <X className="h-2.5 w-2.5" aria-hidden="true" />
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!hasAnyLockedLayerBar || isRegeneratingUnlocked}
-                  aria-label="Unlock all layer bars"
-                  title="Clear all layer bar locks"
+                  aria-label="Unlock all track bars"
+                  title="Clear all track bar locks"
                   onClick={() => onClearAllTrackBarLocks?.()}
-                  className={CAPTION_BUTTON_CLASS}
+                  className={`${CAPTION_BUTTON_CLASS} whitespace-nowrap focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]`}
                 >
                   Unlock All
                 </button>
@@ -721,6 +932,7 @@ export function ChannelRack({
                 canUndo={Boolean(undoByTrackId[track.id])}
                 isBusy={isBusy}
                 busyMode={busyMode}
+                isExportingMidi={exportingTrackIds?.has(track.id) ?? false}
                 isSelected={selectedTrackId === track.id}
                 isEditingNotes={editingTrackId === track.id}
                 isPlaying={isPlaying}
@@ -741,6 +953,7 @@ export function ChannelRack({
                 onRename={onRenameTrack}
                 onDuplicate={onDuplicateTrack}
                 onToggleBarLock={onToggleTrackBarLock}
+                onCancelBusy={onCancelTrackOperation}
               />
             );
           })}

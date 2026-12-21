@@ -1,6 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createPlayheadStore } from "../audio/playheadStore";
+import type { NoteClipboard } from "../music/pianoRollOps";
+import {
+  setCharacterShortcutOverride,
+  setSingleKeyShortcutsEnabled,
+} from "../state/shortcutPreferences";
 import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import { PianoRoll, type PianoRollProps } from "./PianoRoll";
@@ -330,8 +336,20 @@ describe("PianoRoll", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
     expect(onUndo).toHaveBeenCalledTimes(2);
 
+    // Redo button disabled when canRedo is false; enabled and triggered via button, Ctrl/Cmd+Shift+Z, and Ctrl+Y
+    const redoBtn = screen.getByRole("button", { name: "Redo Warm Rhodes" });
+    expect(redoBtn).toBeDisabled();
+    const onRedo = vi.fn();
+    rerender(<PianoRoll {...props} canRedo={true} onRedo={onRedo} />);
+    expect(redoBtn).toBeEnabled();
+    fireEvent.click(redoBtn);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "z", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    expect(onRedo).toHaveBeenCalledTimes(4);
+
     // Split/Expand button toggles
-    fireEvent.click(screen.getByRole("button", { name: "Split view with Channel Rack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Split view with Track Rack" }));
     expect(onToggleExpanded).toHaveBeenCalledTimes(1);
 
     // Space is never prevented by PianoRoll
@@ -391,7 +409,7 @@ describe("PianoRoll", () => {
     expect(screen.getByText("Am9")).toBeInTheDocument();
     expect(screen.getByText("Fmaj7")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Play from Bar 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bar 2 Fmaj7, play from this bar" }));
     expect(onSeekToBeat).toHaveBeenCalledWith(4);
 
     // Only track2's unmuted note should render as ghost note; active notes remain 1
@@ -499,5 +517,1205 @@ describe("PianoRoll", () => {
 
     unmount();
     expect(() => playheadStore.setBeat(24)).not.toThrow();
+  });
+
+  it("edits single velocity stalk and drag-paints velocity curves in the docked velocity lane", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 80 },
+        { midi: 62, pitch: "D4", start_beat: 4, duration_beats: 0.5, velocity: 80 },
+        { midi: 64, pitch: "E4", start_beat: 8, duration_beats: 0.5, velocity: 80 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes, isExpanded: true })} />);
+
+    const canvas = screen.getByTestId("velocity-lane-canvas");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 100,
+      right: 800,
+      bottom: 100,
+      toJSON: () => ({}),
+    });
+
+    // Single-stalk vertical drag updates only note 0, previews live, and commits once on pointerUp
+    const stalks = screen.getAllByTestId("velocity-stalk");
+    expect(stalks).toHaveLength(3);
+    fireEvent.pointerDown(stalks[0]!, { button: 0, clientX: 0, clientY: 50 });
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 0, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 127 }),
+      expect.objectContaining({ midi: 62, velocity: 80 }),
+      expect.objectContaining({ midi: 64, velocity: 80 }),
+    ]);
+
+    // Horizontal drag-paint across lane with no selection shapes a rising curve across all 3 notes
+    // Beats 0, 4, 8 on 16-beat track -> x = 0, 200, 400. Drag from (0, y=80 -> vel ~26) to (400, y=0 -> vel 127)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 80 });
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 0 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 0 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    const paintedNotes = onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"];
+    expect(paintedNotes[0]!.velocity).toBeLessThan(paintedNotes[1]!.velocity);
+    expect(paintedNotes[1]!.velocity).toBeLessThan(paintedNotes[2]!.velocity);
+    expect(paintedNotes[2]!.velocity).toBe(127);
+
+    // When only note 0 and note 2 are selected, drag-painting leaves note 1 unchanged
+    onCommitNotes.mockClear();
+    const noteEls = screen.getAllByTestId("piano-roll-note");
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 400, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 520 });
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 90 });
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 10 });
+    fireEvent.pointerUp(window, { clientX: 400, clientY: 10 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    const scopedNotes = onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"];
+    expect(scopedNotes[1]!.velocity).toBe(80);
+    expect(scopedNotes[0]!.velocity).toBeLessThan(scopedNotes[2]!.velocity);
+  });
+
+  it("defaults velocity lane collapsed in split view and toggles open via toolbar or header button", () => {
+    render(<PianoRoll {...makeProps({ isExpanded: false })} />);
+    expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "false");
+    expect(screen.queryByTestId("velocity-lane-canvas")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Vel, velocity lane" }));
+    expect(screen.getByTestId("velocity-lane")).toHaveAttribute("data-open", "true");
+    expect(screen.getByTestId("velocity-lane-canvas")).toBeInTheDocument();
+  });
+
+  it("exposes ARIA vertical slider semantics, roving focus, and keyboard velocity editing on stalks", () => {
+    const onCommitNotes = vi.fn();
+    // Unsorted order with a chord at beat 0 (E4 and C4) plus a later note at beat 2 (D4)
+    const initialTrack = makeTrack({
+      notes: [
+        { midi: 64, pitch: "E4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 62, pitch: "D4", start_beat: 2, duration_beats: 0.5, velocity: 80 },
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 100 },
+      ],
+    });
+
+    function VelocityHarness({ isBusy = false }: { isBusy?: boolean }) {
+      const [track, setTrack] = useState(initialTrack);
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            isExpanded: true,
+            isBusy,
+            onCommitNotes: (trackId, notes) => {
+              onCommitNotes(trackId, notes);
+              setTrack((prev) => ({ ...prev, notes }));
+            },
+          })}
+        />
+      );
+    }
+
+    const { rerender } = render(<VelocityHarness />);
+
+    const group = screen.getByRole("group", { name: "Note velocities" });
+    expect(group).toBeInTheDocument();
+
+    const getStalkByNoteIndex = (noteIndex: number) =>
+      screen
+        .getAllByRole("slider")
+        .find((el) => el.getAttribute("data-note-index") === String(noteIndex))!;
+
+    const c4Stalk = getStalkByNoteIndex(2);
+    const e4Stalk = getStalkByNoteIndex(0);
+    const d4Stalk = getStalkByNoteIndex(1);
+
+    // Verify ARIA slider attributes and 24px target / focus ring classes
+    expect(c4Stalk).toHaveAttribute("aria-orientation", "vertical");
+    expect(c4Stalk).toHaveAttribute("aria-valuemin", "1");
+    expect(c4Stalk).toHaveAttribute("aria-valuemax", "127");
+    expect(c4Stalk).toHaveAttribute("aria-valuenow", "100");
+    expect(c4Stalk).toHaveAttribute("aria-valuetext", "100 of 127");
+    expect(c4Stalk).toHaveAttribute("aria-disabled", "false");
+    expect(c4Stalk).toHaveAttribute("aria-label", "C4, beat 0, velocity 100");
+    expect(c4Stalk.className).toContain("mc-hit-target");
+    expect(c4Stalk.className).toContain("mc-focus-ring");
+    expect(c4Stalk.className).toContain("w-6");
+
+    // Roving tabIndex starts on the first note ordered by start_beat then midi (C4 at beat 0, midi 60)
+    expect(c4Stalk).toHaveAttribute("tabindex", "0");
+    expect(e4Stalk).toHaveAttribute("tabindex", "-1");
+    expect(d4Stalk).toHaveAttribute("tabindex", "-1");
+
+    // Focus C4 stalk -> rises to top zIndex (z-30) and shows header readout + steppers
+    fireEvent.focus(c4Stalk);
+    expect(getStalkByNoteIndex(2)).toHaveAttribute("data-active", "true");
+    expect(getStalkByNoteIndex(2).className).toContain("z-30");
+    expect(screen.getByText("C4 · vel 100")).toBeInTheDocument();
+
+    // ArrowRight moves focus across chord to E4 (beat 0, midi 64), then to D4 (beat 2, midi 62)
+    fireEvent.keyDown(getStalkByNoteIndex(2), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(0));
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("tabindex", "0");
+    expect(getStalkByNoteIndex(2)).toHaveAttribute("tabindex", "-1");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(1));
+
+    // ArrowLeft moves back to E4
+    fireEvent.keyDown(getStalkByNoteIndex(1), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(getStalkByNoteIndex(0));
+
+    // Keyboard velocity editing on E4 (initial velocity 90)
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "91");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp", shiftKey: true });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "100");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown", shiftKey: true });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "PageUp" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "100");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "PageDown" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "90");
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "Home" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "1");
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuetext", "1 of 127");
+
+    // Clamping at lower bound (1)
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "End" });
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-valuenow", "127");
+
+    // Clamping at upper bound (127)
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowUp" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Busy state ignores keyboard edits and sets aria-disabled="true"
+    rerender(<VelocityHarness isBusy={true} />);
+    expect(getStalkByNoteIndex(0)).toHaveAttribute("aria-disabled", "true");
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(getStalkByNoteIndex(0), { key: "ArrowDown" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+  });
+
+  it("renders 24px velocity header steppers for focused stalks and selected notes and clamps focus on track/note changes", () => {
+    const onCommitNotes = vi.fn();
+    const trackA = makeTrack({
+      id: "t1",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 2 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 126 },
+      ],
+    });
+    const trackB = makeTrack({
+      id: "t2",
+      notes: [{ midi: 67, pitch: "G4", start_beat: 1, duration_beats: 0.5, velocity: 80 }],
+    });
+
+    const { rerender } = render(
+      <PianoRoll {...makeProps({ track: trackA, isExpanded: true, onCommitNotes })} />,
+    );
+
+    // Steppers are hidden until a stalk is focused or a note is selected
+    expect(screen.queryByRole("button", { name: "Decrease velocity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Increase velocity" })).not.toBeInTheDocument();
+
+    // Toggle button has 24px hit-target class
+    expect(screen.getByRole("button", { name: "Toggle velocity lane" }).className).toContain(
+      "mc-hit-target",
+    );
+
+    // Focus first stalk (C4, vel 2) -> header steppers appear
+    const stalks = screen.getAllByRole("slider");
+    fireEvent.focus(stalks[0]!);
+
+    const decBtn = screen.getByRole("button", { name: "Decrease velocity" });
+    const incBtn = screen.getByRole("button", { name: "Increase velocity" });
+    expect(decBtn.className).toContain("mc-hit-target");
+    expect(incBtn.className).toContain("mc-hit-target");
+
+    fireEvent.click(decBtn);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, velocity: 1 }),
+      expect.objectContaining({ midi: 64, velocity: 126 }),
+    ]);
+
+    // Rerender with updated velocity 1 -> Decrease velocity button becomes disabled
+    const trackAAtMin = {
+      ...trackA,
+      notes: [
+        { ...trackA.notes[0]!, velocity: 1 },
+        { ...trackA.notes[1]!, velocity: 126 },
+      ],
+    };
+    rerender(<PianoRoll {...makeProps({ track: trackAAtMin, isExpanded: true, onCommitNotes })} />);
+    expect(screen.getByRole("button", { name: "Decrease velocity" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Increase velocity" })).not.toBeDisabled();
+
+    // Busy disables both steppers
+    rerender(
+      <PianoRoll
+        {...makeProps({ track: trackAAtMin, isExpanded: true, isBusy: true, onCommitNotes })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Decrease velocity" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Increase velocity" })).toBeDisabled();
+
+    // Switching tracks resets focused stalk and keeps tabIndex=0 on the new track's first stalk
+    rerender(<PianoRoll {...makeProps({ track: trackB, isExpanded: true, onCommitNotes })} />);
+    expect(screen.queryByRole("button", { name: "Decrease velocity" })).not.toBeInTheDocument();
+    const trackBStalks = screen.getAllByRole("slider");
+    expect(trackBStalks).toHaveLength(1);
+    expect(trackBStalks[0]).toHaveAttribute("tabindex", "0");
+    expect(trackBStalks[0]).toHaveAttribute("aria-label", "G4, beat 1, velocity 80");
+
+    // Selecting a note in the piano roll also exposes the header steppers without focusing a stalk
+    onCommitNotes.mockClear();
+    const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+    fireEvent.pointerDown(noteEl, { button: 0, clientX: 50, clientY: 500 });
+    fireEvent.pointerUp(window, { clientX: 50, clientY: 500 });
+
+    const selIncBtn = screen.getByRole("button", { name: "Increase velocity" });
+    fireEvent.click(selIncBtn);
+    expect(onCommitNotes).toHaveBeenCalledWith("t2", [
+      expect.objectContaining({ midi: 67, velocity: 81 }),
+    ]);
+  });
+
+  it("supports cross-track copy/cut/paste at snapped playhead beat with persisted clipboard", () => {
+    const playheadStore = createPlayheadStore(8.1);
+    const trackA = makeTrack({
+      id: "t1",
+      name: "Piano",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 92 },
+        { midi: 64, pitch: "E4", start_beat: 1, duration_beats: 1, velocity: 100 },
+      ],
+    });
+    const trackB = makeTrack({
+      id: "t2",
+      name: "Synth Pad",
+      notes: [{ midi: 48, pitch: "C3", start_beat: 0, duration_beats: 2, velocity: 85 }],
+    });
+    const onCommitNotes = vi.fn();
+
+    function ClipboardHarness() {
+      const [activeId, setActiveId] = useState("t1");
+      const [clipboard, setClipboard] = useState<NoteClipboard | null>(null);
+      const activeTrack = activeId === "t1" ? trackA : trackB;
+      return (
+        <PianoRoll
+          {...makeProps({
+            track: activeTrack,
+            tracks: [trackA, trackB],
+            playheadStore,
+            clipboard,
+            onCopyClipboard: setClipboard,
+            onSelectEditTrack: setActiveId,
+            onCommitNotes,
+          })}
+        />
+      );
+    }
+
+    render(<ClipboardHarness />);
+
+    // Select all on Track A and copy with Ctrl+C
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+
+    // Switch to Track B via track selector and paste at playhead (8.1 -> snaps to 8.0 on 1/16)
+    fireEvent.change(screen.getByLabelText("Edit track"), { target: { value: "t2" } });
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t2", [
+      expect.objectContaining({ midi: 48, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 60, start_beat: 8, duration_beats: 1, velocity: 92 }),
+      expect.objectContaining({ midi: 64, start_beat: 9, duration_beats: 1, velocity: 100 }),
+    ]);
+
+    // Switch back to Track A, select all, and Cut (Ctrl+X)
+    onCommitNotes.mockClear();
+    fireEvent.change(screen.getByLabelText("Edit track"), { target: { value: "t1" } });
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "x", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", []);
+  });
+
+  it("splits selected notes with S/button and joins contiguous same-pitch notes with J/button", () => {
+    const onCommitNotes = vi.fn();
+    const playheadStore = createPlayheadStore(1.0);
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 2, velocity: 96 },
+        { midi: 64, pitch: "E4", start_beat: 4, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 4.5, duration_beats: 0.5, velocity: 85 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, playheadStore, onCommitNotes })} />);
+
+    const noteEls = screen.getAllByTestId("piano-roll-note");
+
+    // Select note 0 (C4 at 0..2) and trigger Split with S -> splits at playhead beat 1.0
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.keyDown(window, { key: "s" });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 60, start_beat: 1, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 0.5 }),
+      expect.objectContaining({ midi: 64, start_beat: 4.5, duration_beats: 0.5 }),
+    ]);
+
+    // Toolbar Split button also splits selected note
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 5, clientY: 584 });
+    fireEvent.click(screen.getByRole("button", { name: "Split selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 60, start_beat: 1, duration_beats: 1, velocity: 96 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 0.5 }),
+      expect.objectContaining({ midi: 64, start_beat: 4.5, duration_beats: 0.5 }),
+    ]);
+
+    // Select notes 1 & 2 (contiguous E4s at 4..4.5 and 4.5..5) and trigger Join with J
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(noteEls[1]!, { button: 0, clientX: 200, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 200, clientY: 520 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 225, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 225, clientY: 520 });
+    fireEvent.keyDown(window, { key: "j" });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 1, velocity: 90 }),
+    ]);
+
+    // Re-select notes 1 & 2 and verify Toolbar Join button works identically
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(noteEls[1]!, { button: 0, clientX: 200, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 200, clientY: 520 });
+    fireEvent.pointerDown(noteEls[2]!, { button: 0, shiftKey: true, clientX: 225, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 225, clientY: 520 });
+    fireEvent.click(screen.getByRole("button", { name: "Join selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2 }),
+      expect.objectContaining({ midi: 64, start_beat: 4, duration_beats: 1, velocity: 90 }),
+    ]);
+  });
+
+  it("exposes ARIA grid semantics, descriptive note labels, aria-hidden decorative layers, and roving tabIndex", () => {
+    const props = makeProps();
+    const { rerender } = render(<PianoRoll {...props} />);
+
+    const grid = screen.getByRole("grid", { name: "Warm Rhodes note grid" });
+    expect(grid).toHaveAttribute("aria-multiselectable", "true");
+    expect(grid).toHaveAttribute("tabindex", "-1");
+    const describedBy = grid.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(/Use arrow keys/);
+
+    const row = grid.querySelector('[role="row"]');
+    expect(row).not.toBeNull();
+
+    const cells = screen.getAllByRole("gridcell");
+    expect(cells).toHaveLength(2);
+    expect(cells[0]).toHaveAttribute("tabindex", "0");
+    expect(cells[0]).toHaveAttribute("aria-selected", "false");
+    expect(cells[0]).toHaveAttribute(
+      "aria-label",
+      "C4, beat 0.11, duration 0.5 beats, velocity 90",
+    );
+    expect(cells[1]).toHaveAttribute("tabindex", "-1");
+    expect(cells[1]).toHaveAttribute("aria-selected", "false");
+    expect(cells[1]).toHaveAttribute(
+      "aria-label",
+      "E4, beat 1.38, duration 0.5 beats, velocity 95",
+    );
+
+    // Resize handles and pitch rows are hidden from assistive technologies
+    const handles = screen.getAllByTestId("note-resize-handle");
+    for (const handle of handles) {
+      expect(handle).toHaveAttribute("aria-hidden", "true");
+    }
+    const pitchRows = grid.querySelectorAll('[data-in-scale]');
+    expect(pitchRows.length).toBeGreaterThan(0);
+    for (const pitchRow of pitchRows) {
+      expect(pitchRow).toHaveAttribute("aria-hidden", "true");
+    }
+
+    // Empty track makes the grid itself focusable
+    rerender(<PianoRoll {...makeProps({ track: makeTrack({ notes: [] }) })} />);
+    expect(screen.getByRole("grid", { name: "Warm Rhodes note grid" })).toHaveAttribute(
+      "tabindex",
+      "0",
+    );
+  });
+
+  it("supports keyboard note navigation, Enter/Shift+Enter selection, bracket focus stepping, and Space pass-through", () => {
+    const onPreviewNote = vi.fn();
+    render(<PianoRoll {...makeProps({ onPreviewNote })} />);
+
+    const cells = screen.getAllByRole("gridcell");
+    act(() => {
+      cells[0]!.focus();
+    });
+    expect(screen.getByTestId("piano-roll-cursor")).toBeInTheDocument();
+
+    // ArrowRight moves focus to note 1 and auditions E4
+    fireEvent.keyDown(cells[0]!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(cells[1]);
+    expect(cells[0]).toHaveAttribute("tabindex", "-1");
+    expect(cells[1]).toHaveAttribute("tabindex", "0");
+    expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 64, 95);
+
+    // Home / End navigate to first / last note
+    fireEvent.keyDown(cells[1]!, { key: "Home" });
+    expect(document.activeElement).toBe(cells[0]);
+    fireEvent.keyDown(cells[0]!, { key: "End" });
+    expect(document.activeElement).toBe(cells[1]);
+    fireEvent.keyDown(cells[1]!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(cells[0]);
+
+    // Enter selects note 0
+    fireEvent.keyDown(cells[0]!, { key: "Enter" });
+    expect(cells[0]).toHaveAttribute("aria-selected", "true");
+    expect(cells[1]).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("piano-roll-live-region")).toHaveTextContent(/1 note selected/i);
+
+    // ']' steps focus to note 1 without clearing note 0 selection
+    fireEvent.keyDown(cells[0]!, { key: "]" });
+    expect(document.activeElement).toBe(cells[1]);
+    expect(cells[0]).toHaveAttribute("aria-selected", "true");
+    expect(cells[1]).toHaveAttribute("aria-selected", "false");
+
+    // Shift+Enter toggles note 1 into multi-selection
+    fireEvent.keyDown(cells[1]!, { key: "Enter", shiftKey: true });
+    expect(cells[0]).toHaveAttribute("aria-selected", "true");
+    expect(cells[1]).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("piano-roll-live-region")).toHaveTextContent(/2 notes selected/i);
+
+    // Shift+Enter again removes note 1 from selection
+    fireEvent.keyDown(cells[1]!, { key: "Enter", shiftKey: true });
+    expect(cells[0]).toHaveAttribute("aria-selected", "true");
+    expect(cells[1]).toHaveAttribute("aria-selected", "false");
+
+    // '[' steps focus back to note 0 without clearing selection
+    fireEvent.keyDown(cells[1]!, { key: "[" });
+    expect(document.activeElement).toBe(cells[0]);
+    expect(cells[0]).toHaveAttribute("aria-selected", "true");
+
+    // Space is never prevented while focused inside the grid
+    const spaceEvent = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+    cells[0]!.dispatchEvent(spaceEvent);
+    expect(spaceEvent.defaultPrevented).toBe(false);
+  });
+
+  it("inserts notes via cursor with Enter on empty grid and Insert key, moving focus to the inserted note", () => {
+    const onPreviewNote = vi.fn();
+
+    function StatefulPianoRoll() {
+      const [track, setTrack] = useState<TrackData>(() => makeTrack({ notes: [] }));
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            tracks: [track],
+            onPreviewNote,
+            onCommitNotes: (_trackId, notes) => setTrack((prev) => ({ ...prev, notes })),
+          })}
+        />
+      );
+    }
+
+    render(<StatefulPianoRoll />);
+
+    const grid = screen.getByRole("grid", { name: "Warm Rhodes note grid" });
+    act(() => {
+      grid.focus();
+    });
+
+    // Move cursor right by 1/16 (0.25) and up by 1 semitone (60 -> 61 C#4)
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
+    expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 61);
+
+    const cursor = screen.getByTestId("piano-roll-cursor");
+    expect(cursor).toHaveAttribute("data-midi", "61");
+    expect(cursor).toHaveAttribute("data-beat", "0.25");
+
+    // Enter on empty grid inserts C#4 at beat 0.25 and focuses the inserted note
+    fireEvent.keyDown(grid, { key: "Enter" });
+    const cellsAfterFirst = screen.getAllByRole("gridcell");
+    expect(cellsAfterFirst).toHaveLength(1);
+    expect(cellsAfterFirst[0]).toHaveAttribute("data-midi", "61");
+    expect(cellsAfterFirst[0]).toHaveAttribute("data-start-beat", "0.25");
+    expect(document.activeElement).toBe(cellsAfterFirst[0]);
+    expect(screen.getByTestId("piano-roll-live-region")).toHaveTextContent(
+      "Inserted C#4 at beat 0.25",
+    );
+
+    // Clear selection, move cursor up to D4 (62), and press Insert to add a second note
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(cellsAfterFirst[0]!, { key: "ArrowUp" });
+    fireEvent.keyDown(cellsAfterFirst[0]!, { key: "Insert" });
+
+    const cellsAfterSecond = screen.getAllByRole("gridcell");
+    expect(cellsAfterSecond).toHaveLength(2);
+    expect(cellsAfterSecond[1]).toHaveAttribute("data-midi", "62");
+    expect(document.activeElement).toBe(cellsAfterSecond[1]);
+  });
+
+  it("resizes selected note duration via Shift+ArrowLeft and Shift+ArrowRight (with Alt fine step)", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 }],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes })} />);
+
+    const cell = screen.getByRole("gridcell");
+    act(() => {
+      cell.focus();
+    });
+    fireEvent.keyDown(cell, { key: "Enter" });
+
+    // Shift+ArrowRight extends duration by 1/16 (0.25) -> 0.75
+    fireEvent.keyDown(cell, { key: "ArrowRight", shiftKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 0.75 }),
+    ]);
+    expect(screen.getByTestId("piano-roll-live-region")).toHaveTextContent(
+      "C4 duration 0.75 beats",
+    );
+
+    // Shift+ArrowLeft shortens duration by 1/16 (0.25) -> 0.25
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(cell, { key: "ArrowLeft", shiftKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 0.25 }),
+    ]);
+
+    // Shift+Alt+ArrowRight extends duration by fine step (0.0625) -> 0.5625
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(cell, { key: "ArrowRight", shiftKey: true, altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 0.5625 }),
+    ]);
+  });
+
+  it("retains DOM focus across re-sorting edits, falls back to grid when deleting last note, and resets focus on track change", () => {
+    function StatefulPianoRoll({ initialTrack }: { initialTrack: TrackData }) {
+      const [track, setTrack] = useState<TrackData>(initialTrack);
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            tracks: [track],
+            onCommitNotes: (_trackId, notes) => setTrack((prev) => ({ ...prev, notes })),
+          })}
+        />
+      );
+    }
+
+    const initialTrack = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0.5, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 0.75, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    render(<StatefulPianoRoll initialTrack={initialTrack} />);
+
+    // Focus note 1 (E4 at 0.75), select it, and nudge left twice -> 0.25 (re-sorts to index 0)
+    const initialCells = screen.getAllByRole("gridcell");
+    act(() => {
+      initialCells[1]!.focus();
+    });
+    fireEvent.keyDown(initialCells[1]!, { key: "Enter" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+
+    const reorderedCells = screen.getAllByRole("gridcell");
+    expect(reorderedCells[0]).toHaveAttribute("data-midi", "64");
+    expect(document.activeElement).toBe(reorderedCells[0]);
+
+    // Select all and delete -> focus moves to grid container instead of dropping to document.body
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "Delete" });
+
+    const grid = screen.getByRole("grid", { name: "Warm Rhodes note grid" });
+    expect(screen.queryAllByRole("gridcell")).toHaveLength(0);
+    expect(grid).toHaveAttribute("tabindex", "0");
+    expect(document.activeElement).toBe(grid);
+
+    // Track change resets roving tabIndex to note 0
+    const trackA = makeTrack({ id: "tA" });
+    const trackB = makeTrack({ id: "tB", name: "Deep Bass" });
+    const { rerender } = render(<PianoRoll {...makeProps({ track: trackA })} />);
+    const cellsA = screen.getAllByRole("gridcell");
+    act(() => {
+      cellsA[1]!.focus();
+    });
+    expect(cellsA[1]).toHaveAttribute("tabindex", "0");
+
+    rerender(<PianoRoll {...makeProps({ track: trackB })} />);
+    const cellsB = screen.getAllByRole("gridcell");
+    expect(cellsB[0]).toHaveAttribute("tabindex", "0");
+    expect(cellsB[1]).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("respects shared shortcut preferences for Quantize and ignores bare Q on focused interactive controls", () => {
+    const onCommitNotes = vi.fn();
+    render(<PianoRoll {...makeProps({ onCommitNotes })} />);
+
+    // Focusing an interactive button blocks bare q
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    snapBtn.focus();
+    fireEvent.keyDown(snapBtn, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Turning off single-character shortcuts disables bare q
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    fireEvent.keyDown(window, { key: "q" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Remapping quantize to Alt + Q activates quantize even when single-character shortcuts are off
+    act(() => {
+      setCharacterShortcutOverride("quantize", {
+        key: "q",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    fireEvent.keyDown(window, { key: "q", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports keyboard note selection, contextual single-click nudge/transpose/duration buttons, and duration keyboard shortcuts", () => {
+    const onCommitNotes = vi.fn();
+    const onPreviewNote = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 1, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes, onPreviewNote })} />);
+
+    // Contextual note actions are hidden before selection
+    expect(screen.queryByRole("group", { name: "Selected note actions" })).not.toBeInTheDocument();
+
+    // Notes are keyboard-focusable ARIA gridcells and selectable with Enter / Shift+Enter
+    const notes = screen.getAllByTestId("piano-roll-note");
+    expect(notes[0]).toHaveAttribute("tabindex", "0");
+    expect(notes[0]).toHaveAttribute("role", "gridcell");
+    expect(notes[0]).toHaveAttribute("aria-selected", "false");
+
+    notes[0]!.focus();
+    fireEvent.keyDown(notes[0]!, { key: "Enter" });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[0]).toHaveAttribute("aria-selected", "true");
+    expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 60, 90);
+
+    // Contextual single-click action group appears with 24x24px hit targets
+    const noteActionsGroup = screen.getByRole("group", { name: "Selected note actions" });
+    expect(noteActionsGroup).toBeInTheDocument();
+    expect(noteActionsGroup).toHaveClass("min-h-[26px]");
+    for (const label of [
+      "Nudge selected notes left",
+      "Nudge selected notes right",
+      "Transpose selected notes up",
+      "Transpose selected notes down",
+      "Shorten selected notes",
+      "Lengthen selected notes",
+    ]) {
+      expect(screen.getByRole("button", { name: label })).toHaveClass("mc-hit-target", "h-6", "w-6");
+    }
+
+    // Single-click Nudge Right (+0.25 on 1/16 grid)
+    fireEvent.click(screen.getByRole("button", { name: "Nudge selected notes right" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 1.25 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Nudge Left (-0.25)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Nudge selected notes left" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0.75 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Transpose Up (+1 semitone -> C#4=61)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Transpose selected notes up" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 61, pitch: "C#4", start_beat: 1 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Transpose Down (-1 semitone -> B3=59)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Transpose selected notes down" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 59, pitch: "B3", start_beat: 1 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Single-click Lengthen (+0.25 -> 0.75) and Shorten (-0.25 -> 0.25)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Lengthen selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Shorten selected notes" }));
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    // Keyboard shortcuts ] / [ outside grid and Shift+ArrowRight / Shift+ArrowLeft resize duration
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "]" });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "ArrowLeft", shiftKey: true, altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.4375 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    // Shift+Enter toggles second note into selection after stepping focus to it
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "]" });
+    expect(document.activeElement).toBe(notes[1]);
+    fireEvent.keyDown(notes[1]!, { key: "Enter", shiftKey: true });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+  });
+
+  it("caches layout reads, coalesces pointermove bursts per frame, flushes on pointerup/pointercancel, and skips no-op moves", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+
+    try {
+      const onCommitNotes = vi.fn();
+      const notes = Array.from({ length: 12 }, (_, idx) => ({
+        midi: 60 + (idx % 6),
+        pitch: ["C4", "C#4", "D4", "D#4", "E4", "F4"][idx % 6]!,
+        start_beat: idx,
+        duration_beats: 0.5,
+        velocity: 80,
+      }));
+      const track = makeTrack({ notes });
+
+      let commitCount = 0;
+      const handleRender = () => {
+        commitCount += 1;
+      };
+
+      const { unmount } = render(
+        <Profiler id="piano-roll-drag-perf" onRender={handleRender}>
+          <PianoRoll {...makeProps({ track, onCommitNotes, isExpanded: true })} />
+        </Profiler>,
+      );
+
+      const grid = screen.getByTestId("piano-roll-grid");
+      const gridRectSpy = vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 1168,
+        right: 800,
+        bottom: 1168,
+        toJSON: () => ({}),
+      });
+      const canvas = screen.getByTestId("velocity-lane-canvas");
+      const canvasRectSpy = vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 100,
+        right: 800,
+        bottom: 100,
+        toJSON: () => ({}),
+      });
+
+      // 1. Note drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final position flushed on pointerup
+      const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 5 + i * 2, clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      expect(rafCallbacks.size).toBe(1);
+
+      // Releasing before rAF fires cancels rAF and synchronously flushes the final move (x=125 -> +2.4 beats -> snaps to 2.5)
+      fireEvent.pointerUp(window, { clientX: 125, clientY: 584 });
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(0);
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect(onCommitNotes.mock.calls[0]?.[1]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 2.5 })]),
+      );
+
+      // 1b. No-op snapped note moves within same grid cell trigger 0 commits
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 5 + (i % 4), clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBe(0);
+      fireEvent.pointerCancel(window);
+      expect(onCommitNotes).not.toHaveBeenCalled();
+
+      // 2. Resize drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final resize flushed on pointerup
+      const resizeHandle = screen.getAllByTestId("note-resize-handle")[0]!;
+      gridRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(resizeHandle, { button: 0, clientX: 25, clientY: 584 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 25 + i, clientY: 584 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 85, clientY: 584 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect(onCommitNotes.mock.calls[0]?.[1]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 1.75 })]),
+      );
+
+      // 3. Marquee drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit; resize invalidates cached rect
+      gridRectSpy.mockClear();
+      fireEvent.pointerDown(grid, { button: 0, clientX: 0, clientY: 570 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: i * 2, clientY: 605 });
+      }
+      expect(gridRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+
+      // Window resize marks cached rect dirty so the next rAF flush re-measures once
+      fireEvent(window, new Event("resize"));
+      const [pendingId, pendingFrame] = Array.from(rafCallbacks.entries())[0] ?? [];
+      expect(pendingFrame).toBeDefined();
+      if (pendingId !== undefined) {
+        rafCallbacks.delete(pendingId);
+      }
+      act(() => {
+        pendingFrame?.(16);
+      });
+      expect(gridRectSpy).toHaveBeenCalledTimes(2);
+      fireEvent.pointerUp(window);
+
+      // 4. Velocity stalk drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final velocity flushed
+      const stalks = screen.getAllByTestId("velocity-stalk");
+      canvasRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(stalks[0]!, { button: 0, clientX: 0, clientY: 37 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: 0, clientY: Math.max(0, 37 - i) });
+      }
+      expect(canvasRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 0, clientY: 0 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+      expect((onCommitNotes.mock.calls[0]?.[1] as TrackData["notes"])[0]?.velocity).toBe(127);
+
+      // 5. Velocity lane drag: 60 pointermoves in 1 frame -> 1 getBoundingClientRect, <=1 commit, final ramp flushed
+      canvasRectSpy.mockClear();
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 80 });
+      commitCount = 0;
+      for (let i = 1; i <= 60; i += 1) {
+        fireEvent.pointerMove(window, { clientX: i * 5, clientY: Math.max(0, 80 - i) });
+      }
+      expect(canvasRectSpy).toHaveBeenCalledTimes(1);
+      expect(commitCount).toBeLessThanOrEqual(1);
+      fireEvent.pointerUp(window, { clientX: 300, clientY: 20 });
+      expect(onCommitNotes).toHaveBeenCalledTimes(1);
+
+      // 6. Unmount mid-drag cancels pending rAF and removes listeners cleanly
+      onCommitNotes.mockClear();
+      fireEvent.pointerDown(noteEl, { button: 0, clientX: 5, clientY: 584 });
+      fireEvent.pointerMove(window, { clientX: 105, clientY: 584 });
+      fireEvent.pointerMove(window, { clientX: 155, clientY: 584 });
+      expect(rafCallbacks.size).toBe(1);
+      unmount();
+      expect(rafCallbacks.size).toBe(0);
+      fireEvent.pointerUp(window, { clientX: 155, clientY: 584 });
+      expect(onCommitNotes).not.toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelRafSpy.mockRestore();
+    }
+  });
+
+  it("triggers zero React commits when hovering across 60 velocity stalks while updating the readout", () => {
+    const notes = Array.from({ length: 60 }, (_, idx) => ({
+      midi: 60 + (idx % 12),
+      pitch: ["C4", "C#4", "D4", "D#4", "E4", "F4", "F#4", "G4", "G#4", "A4", "A#4", "B4"][
+        idx % 12
+      ]!,
+      start_beat: idx * 0.25,
+      duration_beats: 0.25,
+      velocity: 50 + (idx % 70),
+    }));
+    const track = makeTrack({ notes });
+
+    let commitCount = 0;
+    const handleRender = () => {
+      commitCount += 1;
+    };
+
+    render(
+      <Profiler id="piano-roll-hover-perf" onRender={handleRender}>
+        <PianoRoll {...makeProps({ track, isExpanded: true })} />
+      </Profiler>,
+    );
+
+    const stalks = screen.getAllByTestId("velocity-stalk");
+    const readout = screen.getByTestId("velocity-readout");
+    expect(stalks).toHaveLength(60);
+    expect(readout).toHaveTextContent("Drag across stalks to shape curve");
+
+    commitCount = 0;
+    for (let i = 0; i < stalks.length; i += 1) {
+      fireEvent.pointerEnter(stalks[i]!);
+      expect(readout).toHaveTextContent(`${notes[i]!.pitch} · vel ${notes[i]!.velocity}`);
+      expect(readout.className).toContain("text-[#e8c47a]");
+      fireEvent.pointerLeave(stalks[i]!);
+    }
+
+    expect(commitCount).toBe(0);
+    expect(readout).toHaveTextContent("Drag across stalks to shape curve");
+    expect(readout.className).toBe("");
+  });
+
+  it("enforces shortcut preferences and guards on bracket duration shortcuts while keeping grid note stepping active", () => {
+    const onCommitNotes = vi.fn();
+    const onToggleMusicalTyping = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 1, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    const { rerender } = render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: false,
+        })}
+      />,
+    );
+
+    // Select first note
+    const notes = screen.getAllByTestId("piano-roll-note");
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "Enter" });
+
+    // Default tooltips show active bindings
+    expect(screen.getByRole("button", { name: "Keys, toggle musical typing" })).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing (Shift + K) — Z/X shifts octave",
+    );
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration ([)",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration (])",
+    );
+
+    // Focusing an interactive control blocks unremapped [ and ]
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    snapBtn.focus();
+    fireEvent.keyDown(snapBtn, { key: "]" });
+    fireEvent.keyDown(snapBtn, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Musical typing mode blocks unremapped [ and ] outside the grid
+    snapBtn.blur();
+    rerender(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: true,
+        })}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "]" });
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Turning off single-character shortcuts disables bare [ and ] outside grid and updates tooltips
+    rerender(
+      <PianoRoll
+        {...makeProps({
+          track,
+          onCommitNotes,
+          onToggleMusicalTyping,
+          musicalTypingEnabled: false,
+        })}
+      />,
+    );
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    fireEvent.keyDown(window, { key: "]" });
+    fireEvent.keyDown(window, { key: "[" });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Keys, toggle musical typing" })).toHaveAttribute(
+      "title",
+      "Toggle QWERTY musical typing — Z/X shifts octave",
+    );
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration",
+    );
+
+    // Focus-scoped [ and ] note stepping inside the grid still works when single-character shortcuts are off
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "]" });
+    expect(document.activeElement).toBe(notes[1]);
+    fireEvent.keyDown(notes[1]!, { key: "[" });
+    expect(document.activeElement).toBe(notes[0]);
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Remapping shorten/lengthen to Alt+[ and Alt+] works even with single-character shortcuts off (including macOS Option key output)
+    act(() => {
+      setCharacterShortcutOverride("shortenDuration", {
+        key: "[",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+      setCharacterShortcutOverride("lengthenDuration", {
+        key: "]",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    expect(screen.getByRole("button", { name: "Shorten selected notes" })).toHaveAttribute(
+      "title",
+      "Shorten duration (Alt + [)",
+    );
+    expect(screen.getByRole("button", { name: "Lengthen selected notes" })).toHaveAttribute(
+      "title",
+      "Lengthen duration (Alt + ])",
+    );
+
+    notes[0]!.blur();
+    fireEvent.keyDown(window, { key: "‘", code: "BracketRight", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.75 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
+
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "“", code: "BracketLeft", altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, duration_beats: 0.25 }),
+      expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
+    ]);
   });
 });

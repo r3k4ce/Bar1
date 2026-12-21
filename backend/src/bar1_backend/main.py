@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -39,8 +39,10 @@ from bar1_backend.catalog import (
 from bar1_backend.chord_engine import (
     CHORD_PROGRESSIONS_BY_GENRE,
     CHORD_PROGRESSIONS_BY_ID,
+    ChordProgressionPreset,
     infer_genre_from_settings,
     list_progressions,
+    shortlist_auto_genre_presets,
     suggest_progression,
     transform_chords,
 )
@@ -77,7 +79,12 @@ from bar1_backend.openrouter import (
     splice_track_locked_bars,
 )
 from bar1_backend.prompts import resolve_refine_musical_role
-from bar1_backend.references import ReferenceClipMeta, ReferenceLibrary
+from bar1_backend.references import (
+    MAX_REFERENCE_BYTES,
+    MAX_REFERENCE_NAME_LENGTH,
+    ReferenceClipMeta,
+    ReferenceLibrary,
+)
 from bar1_backend.schemas import (
     AppConfigResponse,
     ChordAlternativesRequest,
@@ -147,39 +154,135 @@ async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Bar1", lifespan=_lifespan)
 logger = logging.getLogger(__name__)
 
+_MAX_REFERENCE_MULTIPART_OVERHEAD_BYTES = 16 * 1024
+_MAX_REFERENCE_UPLOAD_BODY_BYTES = MAX_REFERENCE_BYTES + _MAX_REFERENCE_MULTIPART_OVERHEAD_BYTES
+_REFERENCE_UPLOAD_CHUNK_BYTES = 64 * 1024
+_REFERENCE_UPLOAD_SIZE_ERROR = "Reference MIDI file must be between 1 byte and 256 KB."
+
+
+@app.middleware("http")
+async def _limit_reference_upload_content_length(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    if request.method == "POST" and request.url.path == "/api/references/upload":
+        raw_content_length = request.headers.get("content-length")
+        if raw_content_length is not None:
+            try:
+                content_length = int(raw_content_length)
+            except ValueError:
+                content_length = -1
+            if content_length > _MAX_REFERENCE_UPLOAD_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": _REFERENCE_UPLOAD_SIZE_ERROR},
+                )
+    return await call_next(request)
+
+
 _STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _ALLOWED_FETCH_SITES: frozenset[str] = frozenset({"same-origin", "none"})
+_DEFAULT_ALLOWED_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_ALLOWED_ORIGINS: frozenset[str] = frozenset(
     {
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://[::1]:5173",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "http://[::1]:8000",
     }
 )
+
+
+def _parse_host_header(raw: str) -> tuple[str, str] | None:
+    value = raw.strip()
+    if not value or any(ch.isspace() for ch in value):
+        return None
+    try:
+        parsed = urlsplit(f"http://{value}")
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or not parsed.hostname
+    ):
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+
+    hostname = parsed.hostname.lower()
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    canonical_netloc = f"{host_part}:{port}" if port is not None else host_part
+    if canonical_netloc != value.lower():
+        return None
+    return hostname, canonical_netloc
 
 
 def _normalize_origin(raw: str, *, allow_path: bool = False) -> str | None:
     value = raw.strip()
     if not value or value.lower() == "null":
         return None
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
     scheme = parsed.scheme.lower()
     if scheme not in {"http", "https"} or not parsed.netloc:
         return None
     if not allow_path and (parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
         return None
-    return f"{scheme}://{parsed.netloc.lower()}"
+    parsed_host = _parse_host_header(parsed.netloc)
+    if parsed_host is None:
+        return None
+    _, canonical_netloc = parsed_host
+    return f"{scheme}://{canonical_netloc}"
+
+
+def _allowed_hosts() -> set[str]:
+    allowed = set(_DEFAULT_ALLOWED_HOSTS)
+
+    extra_origins = os.getenv("BAR1_ALLOWED_ORIGINS", "")
+    for raw_origin in extra_origins.split(","):
+        normalized = _normalize_origin(raw_origin)
+        if normalized is not None:
+            parsed_host = _parse_host_header(urlsplit(normalized).netloc)
+            if parsed_host is not None:
+                allowed.add(parsed_host[0])
+
+    extra_hosts = os.getenv("BAR1_ALLOWED_HOSTS", "")
+    for raw_host in extra_hosts.split(","):
+        parsed_host = _parse_host_header(raw_host)
+        if parsed_host is not None:
+            allowed.add(parsed_host[0])
+
+    return allowed
+
+
+def _parse_request_host(request: Request) -> tuple[str, str] | None:
+    host_headers = request.headers.getlist("host")
+    if len(host_headers) != 1:
+        return None
+    return _parse_host_header(host_headers[0])
 
 
 def _allowed_origins_for_request(request: Request) -> set[str]:
     allowed = set(_DEFAULT_ALLOWED_ORIGINS)
-    host = request.headers.get("host", "").strip()
-    if host:
-        scheme = request.url.scheme.lower() if request.url.scheme else "http"
-        host_origin = _normalize_origin(f"{scheme}://{host}")
-        if host_origin is not None:
-            allowed.add(host_origin)
+    trusted_hosts = _allowed_hosts()
+
+    parsed_host = _parse_request_host(request)
+    if parsed_host is not None:
+        hostname, canonical_netloc = parsed_host
+        if hostname in trusted_hosts:
+            scheme = request.url.scheme.lower() if request.url.scheme else "http"
+            host_origin = _normalize_origin(f"{scheme}://{canonical_netloc}")
+            if host_origin is not None:
+                allowed.add(host_origin)
 
     extra_origins = os.getenv("BAR1_ALLOWED_ORIGINS", "")
     for raw_origin in extra_origins.split(","):
@@ -194,6 +297,13 @@ async def _enforce_origin_and_fetch_metadata(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    parsed_host = _parse_request_host(request)
+    if parsed_host is None or parsed_host[0] not in _allowed_hosts():
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "Invalid or untrusted Host header."},
+        )
+
     if request.method.upper() not in _STATE_CHANGING_METHODS:
         return await call_next(request)
 
@@ -268,6 +378,7 @@ def _get_reference_library() -> ReferenceLibrary:
     return ReferenceLibrary()
 
 
+@lru_cache(maxsize=1)
 def _get_arrangement_library() -> ArrangementLibrary:
     return ArrangementLibrary()
 
@@ -417,19 +528,76 @@ def _resolve_genre_and_reference(
     genre_id_override: str | None = None,
     prompt: str = "",
     density_label: str | None = None,
+    clips: Sequence[ReferenceClipMeta] | None = None,
 ) -> tuple[GenrePack | None, str | None, str | None]:
     effective_genre_id = settings.genre if settings.genre != "auto" else genre_id_override
     genre_pack = GENRES_BY_ID.get(effective_genre_id) if effective_genre_id else None
-    ref_name, ref_bars_json = _get_reference_library().retrieve_reference_context(
-        genre_id=effective_genre_id,
-        reference_id=reference_id,
-        target_key_root=settings.key_root,
+    ref_lib = _get_reference_library()
+    if clips is None:
+        ref_name, ref_bars_json = ref_lib.retrieve_reference_context(
+            genre_id=effective_genre_id,
+            reference_id=reference_id,
+            target_key_root=settings.key_root,
+            role=role,
+            key_mode=settings.key_mode,
+            prompt=prompt,
+            density_label=density_label,
+        )
+    else:
+        ref_name, ref_bars_json = ref_lib.retrieve_reference_context(
+            genre_id=effective_genre_id,
+            reference_id=reference_id,
+            target_key_root=settings.key_root,
+            role=role,
+            key_mode=settings.key_mode,
+            prompt=prompt,
+            density_label=density_label,
+            clips=clips,
+        )
+    return genre_pack, ref_name, ref_bars_json
+
+
+async def _resolve_genre_and_reference_async(
+    settings: LoopSettings,
+    reference_id: str | None,
+    *,
+    role: MusicalRole | None,
+    genre_id_override: str | None = None,
+    prompt: str = "",
+    density_label: str | None = None,
+    clips: Sequence[ReferenceClipMeta] | None = None,
+) -> tuple[GenrePack | None, str | None, str | None]:
+    return await asyncio.to_thread(
+        _resolve_genre_and_reference,
+        settings,
+        reference_id,
         role=role,
-        key_mode=settings.key_mode,
+        genre_id_override=genre_id_override,
         prompt=prompt,
         density_label=density_label,
+        clips=clips,
     )
-    return genre_pack, ref_name, ref_bars_json
+
+
+def _save_uploaded_reference_sync(
+    *,
+    filename: str,
+    raw_bytes: bytes,
+    genre_id: str | None,
+    custom_name: str | None,
+    role: MusicalRole | None,
+) -> ReferenceClipMeta:
+    return _get_reference_library().save_uploaded_reference(
+        filename=filename,
+        raw_bytes=raw_bytes,
+        genre_id=genre_id,
+        custom_name=custom_name,
+        role=role,
+    )
+
+
+def _list_references_snapshot_sync() -> tuple[ReferenceClipMeta, ...]:
+    return tuple(_get_reference_library().list_references())
 
 
 @app.get("/api/health")
@@ -599,12 +767,19 @@ async def assist_chords(request: ChordAssistRequest) -> ChordAssistResponse:
     http_client = _get_http_client()
     jev_client = JevClient(http_client=http_client)
     jev_decision: JevChordDecision | None = None
-    if not request.force_llm or settings.genre == "auto":
-        candidate_presets = (
-            list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
-            if settings.genre in GENRES_BY_ID
-            else None
-        )
+    if not request.force_llm:
+        candidate_presets: list[ChordProgressionPreset] | None
+        if settings.genre in GENRES_BY_ID:
+            candidate_presets = list(CHORD_PROGRESSIONS_BY_GENRE.get(settings.genre, ()))
+        elif not normalized_locks:
+            candidate_presets = shortlist_auto_genre_presets(
+                bpm=settings.bpm,
+                key_mode=settings.key_mode,
+                spice=request.spice,
+                prompt=request.prompt,
+            )
+        else:
+            candidate_presets = None
         jev_decision = await jev_client.plan_chord_assist(
             settings=settings,
             prompt=request.prompt,
@@ -793,18 +968,48 @@ def list_references() -> list[ReferenceClipMeta]:
     return _get_reference_library().list_references()
 
 
+async def _read_bounded_upload(
+    file: UploadFile,
+    max_bytes: int,
+    *,
+    size_error: str = _REFERENCE_UPLOAD_SIZE_ERROR,
+    chunk_bytes: int = _REFERENCE_UPLOAD_CHUNK_BYTES,
+) -> bytes:
+    """Read an uploaded file in bounded chunks, rejecting payloads over `max_bytes`."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            remaining = max_bytes - total + 1
+            chunk = await file.read(min(chunk_bytes, remaining))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail=size_error)
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
+
 @app.post("/api/references/upload", response_model=ReferenceClipMeta)
 async def upload_reference(
     file: Annotated[UploadFile, File(...)],
     genre_id: Annotated[str | None, Form()] = None,
-    name: Annotated[str | None, Form()] = None,
+    name: Annotated[str | None, Form(max_length=MAX_REFERENCE_NAME_LENGTH)] = None,
     role: Annotated[str | None, Form()] = None,
 ) -> ReferenceClipMeta:
     """Upload a reference .mid file for genre-anchored RAG prompting."""
     parsed_role = _parse_optional_role(role)
-    raw_bytes = await file.read()
+    raw_bytes = await _read_bounded_upload(
+        file,
+        MAX_REFERENCE_BYTES,
+        size_error=_REFERENCE_UPLOAD_SIZE_ERROR,
+    )
     try:
-        return _get_reference_library().save_uploaded_reference(
+        return await asyncio.to_thread(
+            _save_uploaded_reference_sync,
             filename=file.filename or "reference.mid",
             raw_bytes=raw_bytes,
             genre_id=genre_id,
@@ -936,7 +1141,7 @@ async def generate_track(request: GenerateTrackRequest) -> TrackGenerationRespon
     instrument = INSTRUMENTS_BY_ID.get(resolved_instrument_id) if resolved_instrument_id else None
     jev_role = jev_plan.musical_role if jev_plan is not None else None
     resolved_role = resolve_musical_role(jev_role, request.prompt, instrument)
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1043,7 +1248,7 @@ async def refine_track(request: RefineTrackRequest) -> TrackGenerationResponse:
             ),
         )
 
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1096,7 +1301,7 @@ async def extend_track(request: ExtendTrackRequest) -> TrackGenerationResponse:
     resolved_role = request.target_track.role or resolve_musical_role(
         None, request.target_track.prompt, instrument
     )
-    genre_pack, ref_name, ref_bars_json = _resolve_genre_and_reference(
+    genre_pack, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
         request.settings,
         request.reference_id,
         role=resolved_role,
@@ -1352,12 +1557,21 @@ async def _run_track_batch(
     tracks: list[TrackData],
     settings: LoopSettings,
     target_track_ids: list[str] | None,
+    reference_id: str | None,
     run_ai: bool,
     base_variation: int,
     jev_action: str,
     failure_verb: str,
     ai_worker_factory: Callable[
-        [OpenRouterClient, list[TrackData], list[MusicalRole | None], str, GenrePack, bool],
+        [
+            OpenRouterClient,
+            list[TrackData],
+            list[MusicalRole | None],
+            str,
+            GenrePack,
+            bool,
+            tuple[ReferenceClipMeta, ...] | None,
+        ],
         Callable[[int], Awaitable[tuple[TrackData, UsageStats]]],
     ],
 ) -> tuple[list[TrackData], list[str], list[str], list[str], list[str], UsageStats]:
@@ -1426,6 +1640,11 @@ async def _run_track_batch(
     if not run_ai:
         skipped_set.update(ai_indices)
     elif ai_indices:
+        reference_clips = (
+            None
+            if reference_id == "none"
+            else await asyncio.to_thread(_list_references_snapshot_sync)
+        )
         llm_client = OpenRouterClient(http_client=_get_http_client())
         worker = ai_worker_factory(
             llm_client,
@@ -1434,6 +1653,7 @@ async def _run_track_batch(
             resolved_genre_id,
             genre_pack,
             has_explicit_chords,
+            reference_clips,
         )
         failed_set, warnings, ai_usages, ai_clamped = await _gather_ai_track_batch(
             ai_indices=ai_indices,
@@ -1478,6 +1698,7 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
         resolved_genre_id: str,
         genre_pack: GenrePack,
         has_explicit_chords: bool,
+        reference_clips: tuple[ReferenceClipMeta, ...] | None,
     ) -> Callable[[int], Awaitable[tuple[TrackData, UsageStats]]]:
         async def _refine_one(idx: int) -> tuple[TrackData, UsageStats]:
             orig_track = working_tracks[idx]
@@ -1498,12 +1719,13 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
                 f"in {request.settings.key_root} {request.settings.key_mode}, preserving its "
                 "rhythmic feel, phrase contour, and register."
             )
-            ref_genre, ref_name, ref_bars_json = _resolve_genre_and_reference(
+            ref_genre, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
                 request.settings,
                 request.reference_id,
                 role=track_role,
                 genre_id_override=resolved_genre_id,
                 prompt=orig_track.prompt,
+                clips=reference_clips,
             )
             return await llm_client.refine_track(
                 settings=request.settings.model_copy(update={"bars": orig_track.bars}),
@@ -1523,6 +1745,7 @@ async def resync_tracks(request: ResyncTracksRequest) -> ResyncTracksResponse:
         tracks=request.tracks,
         settings=request.settings,
         target_track_ids=None,
+        reference_id=request.reference_id,
         run_ai=request.mode != "backing_only",
         base_variation=0,
         jev_action=f"resync:{request.mode}",
@@ -1563,6 +1786,7 @@ async def regenerate_unlocked_tracks(
         resolved_genre_id: str,
         genre_pack: GenrePack,
         _has_explicit_chords: bool,
+        reference_clips: tuple[ReferenceClipMeta, ...] | None,
     ) -> Callable[[int], Awaitable[tuple[TrackData, UsageStats]]]:
         async def _regen_one(idx: int) -> tuple[TrackData, UsageStats]:
             orig_track = working_tracks[idx]
@@ -1572,12 +1796,13 @@ async def regenerate_unlocked_tracks(
                 orig_track.prompt.strip() or orig_track.musical_summary.strip() or orig_track.name
             )
             track_settings = request.settings.model_copy(update={"bars": orig_track.bars})
-            ref_genre, ref_name, ref_bars_json = _resolve_genre_and_reference(
+            ref_genre, ref_name, ref_bars_json = await _resolve_genre_and_reference_async(
                 request.settings,
                 request.reference_id,
                 role=track_role,
                 genre_id_override=resolved_genre_id,
                 prompt=prompt,
+                clips=reference_clips,
             )
             effective_genre = ref_genre or genre_pack
             if orig_track.locked_bars:
@@ -1615,6 +1840,7 @@ async def regenerate_unlocked_tracks(
         tracks=request.tracks,
         settings=request.settings,
         target_track_ids=request.target_track_ids,
+        reference_id=request.reference_id,
         run_ai=True,
         base_variation=request.variation,
         jev_action="regenerate_unlocked",
@@ -1673,30 +1899,6 @@ _MIDI_IMPORT_CHUNK_BYTES = 64 * 1024
 _MIDI_IMPORT_SIZE_ERROR = f"MIDI file is too large (max {MAX_MIDI_IMPORT_BYTES // 1024} KiB)."
 
 
-async def _read_bounded_upload(
-    file: UploadFile,
-    max_bytes: int,
-    *,
-    size_error: str,
-) -> bytes:
-    """Read an uploaded file in bounded chunks, rejecting payloads over `max_bytes`."""
-    chunks: list[bytes] = []
-    total = 0
-    try:
-        while True:
-            remaining = max_bytes - total + 1
-            chunk = await file.read(min(_MIDI_IMPORT_CHUNK_BYTES, remaining))
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise HTTPException(status_code=413, detail=size_error)
-            chunks.append(chunk)
-    finally:
-        await file.close()
-    return b"".join(chunks)
-
-
 @app.post("/api/import/midi", response_model=ImportMidiResponse)
 async def import_midi(
     file: Annotated[UploadFile, File(...)],
@@ -1706,6 +1908,7 @@ async def import_midi(
         file,
         MAX_MIDI_IMPORT_BYTES,
         size_error=_MIDI_IMPORT_SIZE_ERROR,
+        chunk_bytes=_MIDI_IMPORT_CHUNK_BYTES,
     )
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded MIDI file is empty.")

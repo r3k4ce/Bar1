@@ -2,8 +2,9 @@ import io
 import json
 
 import mido
+import pytest
 from fastapi.testclient import TestClient
-from helpers import make_note, make_track
+from helpers import make_note, make_test_midi, make_track
 
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import INSTRUMENTS_BY_ID
@@ -15,7 +16,7 @@ from bar1_backend.openrouter import (
     OpenRouterRequestError,
 )
 from bar1_backend.references import ReferenceLibrary
-from bar1_backend.schemas import NoteEvent, QuickIdea, TrackData, UsageStats
+from bar1_backend.schemas import LoopSettings, NoteEvent, QuickIdea, TrackData, UsageStats
 
 
 def _sample_track() -> TrackData:
@@ -445,6 +446,14 @@ def test_arrangements_crud_endpoints(monkeypatch, tmp_path, api_client: TestClie
     assert del_res.json() == {"status": "deleted", "id": arr_id}
     assert api_client.delete(f"/api/arrangements/{arr_id}").status_code == 404
     assert api_client.delete("/api/arrangements/bad%20id!").status_code == 400
+
+
+def test_get_arrangement_library_is_cached() -> None:
+    from bar1_backend.main import _get_arrangement_library
+
+    first = _get_arrangement_library()
+    second = _get_arrangement_library()
+    assert first is second
 
 
 def test_suggestions_endpoint_returns_llm_ideas_when_openrouter_succeeds(
@@ -1931,7 +1940,6 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
             genre_id=None,
             preset_id=None,
             transform=None,
-            route_confidence=0.88,
             prompt_tokens=120,
             cost_usd=0.000005,
         )
@@ -1993,7 +2001,6 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
             genre_id=None,
             preset_id=None,
             transform="add_turnaround",
-            route_confidence=0.92,
             prompt_tokens=95,
             cost_usd=0.000004,
         )
@@ -2106,6 +2113,216 @@ def test_chord_assist_endpoint_jev_curated_transform_and_force_llm(
     assert llm_explicit_res.status_code == 200
     assert llm_explicit_res.json()["genre_used"] == "lofi_neosoul"
     assert llm_explicit_res.json()["usage"]["routed_via"] == "llm"
+
+
+def test_chord_assist_auto_genre_single_hop_fallback_and_force_llm_skip(
+    monkeypatch, api_client: TestClient
+) -> None:
+    import json
+
+    import httpx
+
+    from bar1_backend import main as main_module
+    from bar1_backend.chord_engine import CHORD_PROGRESSIONS_BY_GENRE
+    from bar1_backend.jev import JevClient
+    from bar1_backend.openrouter import ComposedChordsResult, OpenRouterClient
+    from bar1_backend.schemas import UsageStats
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENROUTER_JEV_ENABLED", "true")
+
+    # 1. Single-hop mock-transport test: genre="auto" + route="pick_curated" completes
+    #    with exactly 1 HTTP call to Jev Decisions and 0 calls to pick_chord_preset.
+    http_calls: list[dict[str, object]] = []
+
+    def single_hop_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        http_calls.append(body)
+        preset_criteria = body["questions"]["preset_id"]["criteria"]
+        assert 12 <= len(preset_criteria) <= 18
+        chosen_id = next(pid for pid in preset_criteria if pid.startswith("deep_house_"))
+        assert preset_criteria[chosen_id].startswith("[Deep House] ")
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.90},
+                    "transform": {"type": "choice", "choice": "none", "confidence": 0.95},
+                    "genre": {"type": "choice", "choice": "deep_house", "confidence": 0.92},
+                    "preset_id": {"type": "choice", "choice": chosen_id, "confidence": 0.86},
+                },
+                "usage": {"prompt_tokens": 165, "cost": 0.000006},
+            },
+        )
+
+    async def fail_pick_preset(*_args, **_kwargs):
+        raise AssertionError("pick_chord_preset should not be called on single-hop hit")
+
+    async def fail_compose(*_args, **_kwargs):
+        raise AssertionError("compose_chords should not be called on curated hit")
+
+    single_hop_http = httpx.AsyncClient(transport=httpx.MockTransport(single_hop_handler))
+    monkeypatch.setattr(main_module, "_get_http_client", lambda: single_hop_http)
+    monkeypatch.setattr(JevClient, "pick_chord_preset", fail_pick_preset)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
+
+    res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "dorian",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "warm hypnotic club groove",
+            "spice": "lush",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert len(http_calls) == 1
+    assert body["genre_used"] == "deep_house"
+    assert body["progression_id"].startswith("deep_house_")
+    assert body["usage"]["routed_via"] == "jev_deterministic"
+    assert body["usage"]["prompt_tokens"] == 165
+
+    # 2. Fallback test: Hop 1 returns route="pick_curated" with preset_id=None (e.g. inferred
+    #    genre outside the tempo shortlist) -> calls pick_chord_preset on Hop 2.
+    reggae_preset = CHORD_PROGRESSIONS_BY_GENRE["reggae_dub"][0]
+    fallback_calls: list[dict[str, object]] = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        req_body = json.loads(request.content)
+        fallback_calls.append(req_body)
+        if "route" in req_body["questions"]:
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        "route": {"type": "choice", "choice": "pick_curated", "confidence": 0.89},
+                        "transform": {"type": "choice", "choice": "none", "confidence": 0.94},
+                        "genre": {"type": "choice", "choice": "reggae_dub", "confidence": 0.91},
+                        "preset_id": {
+                            "type": "choice",
+                            "choice": next(iter(req_body["questions"]["preset_id"]["criteria"])),
+                            "confidence": 0.60,
+                        },
+                    },
+                    "usage": {"prompt_tokens": 160, "cost": 0.000006},
+                },
+            )
+        assert req_body["state"]["genre"] == "reggae_dub"
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "preset_id": {
+                        "type": "choice",
+                        "choice": reggae_preset.id,
+                        "confidence": 0.88,
+                    },
+                },
+                "usage": {"prompt_tokens": 90, "cost": 0.000003},
+            },
+        )
+
+    fallback_http = httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler))
+    monkeypatch.undo()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENROUTER_JEV_ENABLED", "true")
+    monkeypatch.setattr(main_module, "_get_http_client", lambda: fallback_http)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fail_compose)
+
+    fallback_res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "C",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "sunny Kingston island groove",
+            "spice": "classic",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": False,
+        },
+    )
+    assert fallback_res.status_code == 200
+    fallback_body = fallback_res.json()
+    assert len(fallback_calls) == 2
+    assert fallback_body["genre_used"] == "reggae_dub"
+    assert fallback_body["progression_id"] == reggae_preset.id
+    assert fallback_body["usage"]["routed_via"] == "jev_deterministic"
+    assert fallback_body["usage"]["prompt_tokens"] == 250
+
+    # 3. force_llm=True with genre="auto" skips plan_chord_assist and invokes compose_chords
+    async def fail_plan_chord_assist(*_args, **_kwargs):
+        raise AssertionError("plan_chord_assist must not be called when force_llm=True")
+
+    compose_calls: list[str | None] = []
+
+    async def fake_compose_chords(
+        self,
+        settings,
+        prompt,
+        spice,
+        locked_bars,
+        existing_tracks,
+        model=None,
+        genre=None,
+    ):
+        compose_calls.append(genre.id if genre is not None else None)
+        return (
+            ComposedChordsResult(
+                title="Direct Compose",
+                feeling="Custom progression without Jev hop",
+                chords=["Am9", "Fmaj9", "Dm9", "E7#9"],
+                roman_numerals=["i9", "bVImaj9", "iv9", "V7#9"],
+            ),
+            UsageStats(
+                model=model or "deepseek/deepseek-v4.1-flash",
+                prompt_tokens=280,
+                completion_tokens=65,
+                total_tokens=345,
+                cost_usd=0.00010,
+                routed_via="llm",
+            ),
+        )
+
+    monkeypatch.setattr(JevClient, "plan_chord_assist", fail_plan_chord_assist)
+    monkeypatch.setattr(OpenRouterClient, "compose_chords", fake_compose_chords)
+
+    force_res = api_client.post(
+        "/api/chords/assist",
+        json={
+            "settings": {
+                "key_root": "A",
+                "key_mode": "minor",
+                "bpm": 122,
+                "bars": 4,
+                "genre": "auto",
+            },
+            "prompt": "custom dark progression",
+            "spice": "adventurous",
+            "locked_bars": [],
+            "existing_tracks": [],
+            "force_llm": True,
+        },
+    )
+    assert force_res.status_code == 200
+    force_body = force_res.json()
+    assert compose_calls == ["deep_house"]
+    assert force_body["genre_used"] == "deep_house"
+    assert force_body["usage"]["routed_via"] == "llm"
+    assert force_body["usage"]["prompt_tokens"] == 280
 
 
 def test_resync_tracks_backing_only_unclassified_and_partial_failure(
@@ -2332,12 +2549,12 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
     assert _get_reference_library() is _get_reference_library()
 
     # Without lifespan active (bare TestClient), _get_http_client() safely returns None.
-    bare_client = TestClient(app)
+    bare_client = TestClient(app, base_url="http://localhost:8000")
     assert _get_http_client() is None
     assert bare_client.get("/api/health").status_code == 200
 
     # With FastAPI lifespan active, a shared httpx.AsyncClient is created and closed cleanly.
-    with TestClient(app) as live_client:
+    with TestClient(app, base_url="http://localhost:8000") as live_client:
         pooled = _get_http_client()
         assert isinstance(pooled, httpx.AsyncClient)
         assert not pooled.is_closed
@@ -2345,3 +2562,299 @@ def test_lifespan_http_client_and_reference_library_singleton() -> None:
 
     assert pooled.is_closed
     assert _get_http_client() is None
+
+
+def test_async_endpoints_offload_reference_io_and_batch_loads_catalog_once(
+    monkeypatch: pytest.MonkeyPatch,
+    ref_library: ReferenceLibrary,
+) -> None:
+    import asyncio
+    import threading
+    import time
+
+    import httpx
+
+    from bar1_backend.main import app
+
+    lib = ref_library
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: lib)
+
+    async def no_jev_plan(*_args, **_kwargs):
+        return None
+
+    async def no_jev_refine(*_args, **_kwargs):
+        return None
+
+    async def fake_gen(self, **_kwargs):
+        return _sample_track(), UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_refine(self, **_kwargs):
+        return _sample_track(), UsageStats(model="deepseek/deepseek-v4.1-flash")
+
+    async def fake_extend(self, **_kwargs):
+        return _sample_track().model_copy(update={"bars": 8}), UsageStats(
+            model="deepseek/deepseek-v4.1-flash"
+        )
+
+    monkeypatch.setattr(JevClient, "plan_track_intent", no_jev_plan)
+    monkeypatch.setattr(JevClient, "classify_refinement", no_jev_refine)
+    monkeypatch.setattr(OpenRouterClient, "generate_track", fake_gen)
+    monkeypatch.setattr(OpenRouterClient, "refine_track", fake_refine)
+    monkeypatch.setattr(OpenRouterClient, "extend_track", fake_extend)
+
+    raw_midi = make_test_midi(key="Am", notes=[(57, 0, 480), (60, 480, 480), (64, 960, 480)])
+
+    orig_save = lib.save_uploaded_reference
+    orig_list = lib.list_references
+    orig_retrieve = lib.retrieve_reference_context
+
+    call_threads: dict[str, list[int]] = {"save": [], "list": [], "retrieve": []}
+    upload_entered = threading.Event()
+    release_upload = threading.Event()
+
+    def spy_save(*args, **kwargs):
+        call_threads["save"].append(threading.get_ident())
+        upload_entered.set()
+        release_upload.wait(timeout=2.0)
+        return orig_save(*args, **kwargs)
+
+    def spy_list(*args, **kwargs):
+        call_threads["list"].append(threading.get_ident())
+        return orig_list(*args, **kwargs)
+
+    def spy_retrieve(*args, **kwargs):
+        call_threads["retrieve"].append(threading.get_ident())
+        return orig_retrieve(*args, **kwargs)
+
+    monkeypatch.setattr(lib, "save_uploaded_reference", spy_save)
+    monkeypatch.setattr(lib, "list_references", spy_list)
+    monkeypatch.setattr(lib, "retrieve_reference_context", spy_retrieve)
+
+    async def _run() -> None:
+        loop_thread_id = threading.get_ident()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://localhost:8000"
+        ) as client:
+            # 1. upload_reference runs off the event loop; /api/health stays unblocked.
+            upload_task = asyncio.create_task(
+                client.post(
+                    "/api/references/upload",
+                    files={"file": ("async_ref.mid", raw_midi, "audio/midi")},
+                    data={"genre_id": "lofi_neosoul", "name": "Async Ref"},
+                )
+            )
+            deadline = time.monotonic() + 2.0
+            while not upload_entered.is_set() and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            assert upload_entered.is_set(), "upload_reference did not reach worker thread"
+
+            t0 = time.perf_counter()
+            health_res = await client.get("/api/health")
+            health_ms = (time.perf_counter() - t0) * 1000.0
+            assert health_res.status_code == 200
+            assert health_ms < 200.0
+
+            release_upload.set()
+            upload_res = await upload_task
+            assert upload_res.status_code == 200
+            uploaded_id = upload_res.json()["id"]
+
+            settings = LoopSettings(
+                bpm=100,
+                key_root="A",
+                key_mode="minor",
+                bars=4,
+                genre="lofi_neosoul",
+            ).model_dump()
+            melody_a = _sample_track().model_copy(
+                update={"id": "t-mel-a", "name": "Lead A", "role": "melody"}
+            )
+            melody_b = _sample_track().model_copy(
+                update={"id": "t-mel-b", "name": "Lead B", "role": "counter_melody"}
+            )
+
+            # 2. generate_track
+            gen_res = await client.post(
+                "/api/tracks/generate",
+                json={
+                    "settings": settings,
+                    "prompt": "soulful lead melody",
+                    "instrument_id": "electric_piano_1",
+                    "existing_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert gen_res.status_code == 200
+
+            # 3. refine_track
+            ref_res = await client.post(
+                "/api/tracks/refine",
+                json={
+                    "settings": settings,
+                    "target_track": melody_a.model_dump(),
+                    "refinement_prompt": "make it more lyrical",
+                    "other_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert ref_res.status_code == 200
+
+            # 4. extend_track
+            ext_res = await client.post(
+                "/api/tracks/extend",
+                json={
+                    "settings": settings,
+                    "target_track": melody_a.model_dump(),
+                    "other_tracks": [],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert ext_res.status_code == 200
+
+            # 5. resync_tracks with 2 AI tracks: loads reference catalog only ONCE.
+            list_before_resync = len(call_threads["list"])
+            resync_res = await client.post(
+                "/api/tracks/resync",
+                json={
+                    "settings": settings,
+                    "tracks": [melody_a.model_dump(), melody_b.model_dump()],
+                    "mode": "all",
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert resync_res.status_code == 200
+            assert len(call_threads["list"]) - list_before_resync == 1
+
+            # 6. regenerate_unlocked_tracks with 2 AI tracks: loads reference catalog only ONCE.
+            list_before_regen = len(call_threads["list"])
+            regen_res = await client.post(
+                "/api/tracks/regenerate-unlocked",
+                json={
+                    "settings": settings,
+                    "tracks": [melody_a.model_dump(), melody_b.model_dump()],
+                    "reference_id": uploaded_id,
+                },
+            )
+            assert regen_res.status_code == 200
+            assert len(call_threads["list"]) - list_before_regen == 1
+
+        # Every ReferenceLibrary call across all six async handlers ran off the event loop thread.
+        assert len(call_threads["save"]) == 1
+        assert (
+            len(call_threads["retrieve"]) == 7
+        )  # 1 gen + 1 refine + 1 extend + 2 resync + 2 regen
+        for kind, tids in call_threads.items():
+            assert tids, f"Expected at least one {kind} call"
+            assert all(tid != loop_thread_id for tid in tids), (
+                f"{kind} ran on the asyncio event loop thread"
+            )
+
+    asyncio.run(_run())
+
+
+def test_upload_reference_rejects_oversized_payload_with_413(
+    monkeypatch,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from bar1_backend.main import _read_bounded_upload
+    from bar1_backend.references import MAX_REFERENCE_BYTES
+
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+
+    # 1. Payload exceeding the multipart Content-Length ceiling is rejected early with 413.
+    big_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("oversized.mid", b"A" * (1024 * 1024), "audio/midi")},
+    )
+    assert big_res.status_code == 413
+    assert "256 KB" in big_res.json()["detail"]
+
+    # 2. Payload just over MAX_REFERENCE_BYTES (under the multipart Content-Length ceiling)
+    # is caught by the bounded chunk reader and rejected with 413.
+    edge_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("edge.mid", b"A" * (MAX_REFERENCE_BYTES + 1), "audio/midi")},
+    )
+    assert edge_res.status_code == 413
+    assert "256 KB" in edge_res.json()["detail"]
+
+    # 3. Verify _read_bounded_upload never reads more than MAX_REFERENCE_BYTES + 1 bytes
+    # from a large stream and always closes the UploadFile.
+    class _TrackingUploadFile:
+        def __init__(self, total_size: int) -> None:
+            self.remaining = total_size
+            self.bytes_read = 0
+            self.closed = False
+
+        async def read(self, size: int = -1) -> bytes:
+            if size < 0:
+                raise AssertionError("Unbounded read() must not be called")
+            if self.remaining <= 0:
+                return b""
+            n = min(size, self.remaining)
+            self.remaining -= n
+            self.bytes_read += n
+            return b"A" * n
+
+        async def close(self) -> None:
+            self.closed = True
+
+    fake_file = _TrackingUploadFile(32 * 1024 * 1024)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(_read_bounded_upload(fake_file, MAX_REFERENCE_BYTES))  # type: ignore[arg-type]
+    assert exc_info.value.status_code == 413
+    assert fake_file.bytes_read == MAX_REFERENCE_BYTES + 1
+    assert fake_file.closed is True
+
+
+def test_upload_reference_enforces_custom_name_length_cap(
+    monkeypatch,
+    tmp_path,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    from bar1_backend.references import MAX_REFERENCE_NAME_LENGTH
+
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+
+    mid = mido.MidiFile(type=1, ticks_per_beat=480)
+    tr = mido.MidiTrack(
+        [
+            mido.Message("note_on", note=60, velocity=85, channel=0, time=0),
+            mido.Message("note_off", note=60, velocity=0, channel=0, time=240),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    mid.tracks.append(tr)
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    raw_mid = buf.getvalue()
+
+    for bad_len in (MAX_REFERENCE_NAME_LENGTH + 1, 100_000):
+        bad_res = api_client.post(
+            "/api/references/upload",
+            files={"file": ("tiny.mid", raw_mid, "audio/midi")},
+            data={"name": "X" * bad_len},
+        )
+        assert bad_res.status_code == 422
+
+    # Nothing should have been persisted to index.json for rejected names.
+    assert not (tmp_path / "uploads" / "index.json").exists()
+
+    # Exact boundary (80 chars) is accepted.
+    max_name = "X" * MAX_REFERENCE_NAME_LENGTH
+    ok_res = api_client.post(
+        "/api/references/upload",
+        files={"file": ("tiny.mid", raw_mid, "audio/midi")},
+        data={"name": max_name},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["name"] == max_name

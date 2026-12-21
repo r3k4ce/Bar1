@@ -184,4 +184,70 @@ describe("DragNumber", () => {
       addSpy.mockRestore();
     }
   });
+
+  it("renders stepper buttons by default and sets aria-valuetext", () => {
+    render(<Harness initialValue={35} label="Swing" min={0} max={100} suffix="%" />);
+
+    const slider = screen.getByRole("slider", { name: "Swing" });
+    expect(slider).toHaveAttribute("aria-valuetext", "35%");
+    expect(screen.getByRole("button", { name: "Decrease Swing" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Increase Swing" })).toBeEnabled();
+  });
+
+  it("enters inline typing on single click without drag or Enter key, and does not enter typing after dragging", () => {
+    render(<Harness initialValue={120} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    // Dragging beyond threshold updates value and suppresses click typing
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientX: 20, clientY: 100 });
+    fireEvent.pointerMove(slider, { pointerId: 1, clientX: 20, clientY: 92 });
+    fireEvent.pointerUp(slider, { pointerId: 1, clientX: 20, clientY: 92 });
+    fireEvent.click(slider);
+    expect(screen.queryByRole("textbox", { name: "BPM" })).not.toBeInTheDocument();
+    expect(slider).toHaveAttribute("aria-valuenow", "122");
+
+    // Single click without drag enters typing mode
+    fireEvent.pointerDown(slider, { pointerId: 2, button: 0, clientX: 20, clientY: 100 });
+    fireEvent.pointerUp(slider, { pointerId: 2, clientX: 20, clientY: 100 });
+    fireEvent.click(slider);
+    const input = screen.getByRole("textbox", { name: "BPM" });
+    expect(input).toHaveValue("122");
+
+    // Escape exits typing and refocuses slider
+    fireEvent.keyDown(input, { key: "Escape" });
+    const refocused = screen.getByRole("slider", { name: "BPM" });
+    expect(refocused).toHaveFocus();
+
+    // Enter opens inline typing directly
+    fireEvent.keyDown(refocused, { key: "Enter" });
+    const enterInput = screen.getByRole("textbox", { name: "BPM" });
+    fireEvent.change(enterInput, { target: { value: "135" } });
+    fireEvent.keyDown(enterInput, { key: "Enter" });
+    const committed = screen.getByRole("slider", { name: "BPM" });
+    expect(committed).toHaveAttribute("aria-valuenow", "135");
+    expect(committed).toHaveFocus();
+  });
+
+  it("supports ArrowRight, ArrowLeft, PageUp, PageDown, Home, and End keys", () => {
+    render(<Harness initialValue={120} min={60} max={200} step={2} />);
+    const slider = screen.getByRole("slider", { name: "BPM" });
+
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("aria-valuenow", "122");
+
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider).toHaveAttribute("aria-valuenow", "120");
+
+    fireEvent.keyDown(slider, { key: "PageUp" });
+    expect(slider).toHaveAttribute("aria-valuenow", "140");
+
+    fireEvent.keyDown(slider, { key: "PageDown" });
+    expect(slider).toHaveAttribute("aria-valuenow", "120");
+
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider).toHaveAttribute("aria-valuenow", "60");
+
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(slider).toHaveAttribute("aria-valuenow", "200");
+  });
 });

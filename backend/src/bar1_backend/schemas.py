@@ -40,6 +40,7 @@ ChordTransform = Literal[
 ]
 ChordAlternativeCategory = Literal["color", "substitute", "borrowed", "leading"]
 ResyncMode = Literal["backing_only", "all"]
+MAX_REFERENCE_NAME_LENGTH = 80
 
 
 def _coerce_locked_bars(value: Any) -> Any:
@@ -505,7 +506,7 @@ class ReferenceClipMeta(BaseModel):
     """Metadata for a reference MIDI clip usable as a RAG stylistic anchor."""
 
     id: str
-    name: str
+    name: str = Field(min_length=1, max_length=MAX_REFERENCE_NAME_LENGTH)
     genre_id: str | None = None
     key_root: str = "C"
     note_count: int

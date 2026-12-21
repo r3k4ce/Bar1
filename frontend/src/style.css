@@ -2,34 +2,96 @@
 
 :root {
   color-scheme: dark;
-  background-color: #09090b;
-  color: #f4f4f5;
+  background-color: var(--mc-bg-canvas);
+  color: var(--mc-text-primary);
   font-family:
     Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 :root {
-  --mc-shell: #1c1c1c;
-  --mc-panel: #3a3a3a;
-  --mc-caption-1: #585858;
-  --mc-caption-2: #4a4a4a;
-  --mc-lane: #262626;
-  --mc-seam: #242424;
-  --mc-seam-2: #2e2e2e;
+  /* Unified dark neutral surface scale */
+  --mc-bg-canvas: #09090b;
+  --mc-shell: #111114;
+  --mc-surface-well: #0e0e11;
+  --mc-header-top: #151518;
+  --mc-header-sub: #1b1b1f;
+  --mc-header-well: #0e0e11;
+  --mc-header-control: #141418;
+  --mc-panel: #1f1f24;
+  --mc-caption-1: #2b2b32;
+  --mc-caption-2: #24242a;
+  --mc-lane: #18181c;
+  --mc-row: #212126;
+  --mc-row-hover: #28282f;
+  --mc-row-selected: #2d2d36;
+  --mc-control-bg: #18181c;
+  --mc-control-bg-elevated: #25252c;
+  --mc-control-bg-hover: #2f2f37;
+  --mc-dialog-bg: #1c1c20;
+  --mc-popover-bg: #18181c;
+
+  /* Borders & seams */
+  --mc-seam: #24242a;
+  --mc-seam-2: #2e2e36;
+  --mc-header-border: #27272d;
+  --mc-header-border-strong: #36363f;
+  --mc-border-subtle: #27272d;
+  --mc-border-default: #34343c;
+  --mc-border-strong: #484852;
+  --mc-control-border: #787884;
+  --mc-control-border-header: #747480;
+  --mc-control-border-caption: #9e9ea8;
+  --mc-control-border-focus: #ff9e2c;
+
+  /* Text tiers */
+  --mc-text-primary: #f4f4f5;
+  --mc-text-body: #e4e4e7;
+  --mc-text-secondary: #c4c4cc;
+  --mc-text-muted: #b0b0b8;
+  --mc-text-on-caption: #e8e8ee;
+  --mc-text-placeholder: #9e9ea8;
+
+  /* Brand & semantic accents */
   --mc-orange: #ff9e2c;
+  --mc-orange-hover: #ffb057;
+  --mc-orange-border: #d9821e;
   --mc-green: #8fe14f;
   --mc-playhead: #7ce654;
-  --mc-header-top: #151517;
-  --mc-header-sub: #1c1c20;
-  --mc-header-well: #0e0e10;
-  --mc-header-control: #141417;
-  --mc-header-border: #27272a;
-  --mc-header-border-strong: #34343a;
+
+  /* Radius scale (3 tiers: compact, standard, dialog) */
+  --mc-radius-compact: 4px;
+  --mc-radius-standard: 6px;
+  --mc-radius-dialog: 10px;
+
+  /* Control height scale (3 tiers: compact, standard, dialog) */
+  --mc-control-h-compact: 24px;
+  --mc-control-h-standard: 28px;
+  --mc-control-h-dialog: 32px;
 }
 
 .mc-mono {
   font-family: ui-monospace, Menlo, monospace;
   font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  :where(a, button, select, input, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--mc-orange);
+    outline-offset: 1px;
+    box-shadow: 0 0 0 1px var(--mc-bg-canvas);
+  }
+}
+
+.mc-focus-ring:focus-visible {
+  outline: 2px solid var(--mc-orange);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--mc-bg-canvas);
+}
+
+/* WCAG 2.2 SC 2.5.8 / Technique C42: enforce 24x24 CSS px minimum pointer target */
+.mc-hit-target {
+  min-width: 24px;
+  min-height: 24px;
 }
 
 @supports (appearance: base-select) {
@@ -50,7 +112,7 @@
   }
 
   .mc-select::picker-icon {
-    color: #71717a;
+    color: var(--mc-text-placeholder);
     font-size: 0.65rem;
     margin-inline-start: auto;
     transition: rotate 150ms ease;
@@ -58,38 +120,38 @@
 
   .mc-select:open::picker-icon {
     rotate: 180deg;
-    color: #d4d4d8;
+    color: var(--mc-text-body);
   }
 
   .mc-select::picker(select) {
-    background-color: #18181c;
-    color: #e4e4e7;
-    border: 1px solid #34343a;
-    border-radius: 8px;
+    background-color: var(--mc-popover-bg);
+    color: var(--mc-text-body);
+    border: 1px solid var(--mc-border-default);
+    border-radius: var(--mc-radius-standard);
     padding: 4px;
     margin-top: 4px;
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
   }
 
   .mc-select option {
-    padding: 6px 8px;
-    border-radius: 5px;
-    font-size: 11.5px;
-    color: #e4e4e7;
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--mc-radius-compact);
+    font-size: 0.71875rem;
+    color: var(--mc-text-body);
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 0.375rem;
   }
 
   .mc-select option:hover,
   .mc-select option:focus-visible {
-    background-color: #26262c;
+    background-color: var(--mc-control-bg-hover);
   }
 
   .mc-select option:checked {
     background-color: rgba(255, 158, 44, 0.14);
-    color: #ffffff;
+    color: var(--mc-text-primary);
   }
 
   .mc-select option::checkmark {
@@ -100,7 +162,19 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #09090b;
+  background-color: var(--mc-bg-canvas);
+}
+
+.mc-app-shell {
+  min-height: 100vh;
+}
+
+@media (min-width: 768px) and (min-height: 40rem) {
+  .mc-app-shell {
+    height: 100vh;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
 }
 
 dialog:modal {

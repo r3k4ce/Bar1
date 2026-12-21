@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeSettings, makeTrack } from "../test/fixtures";
 import {
+  AI_REQUEST_TIMEOUT_MS,
   ApiError,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  RequestTimeoutError,
   assistChords,
   composeTrack,
   createArrangement,
   deleteArrangement,
+  deleteReferenceMidi,
   detectChords,
   downloadLoopMidi,
   downloadTrackMidi,
@@ -19,6 +23,7 @@ import {
   getArrangement,
   listArrangements,
   refineTrack,
+  regenerateUnlockedTracks,
   renameArrangement,
   resyncTracks,
   suggestChords,
@@ -236,6 +241,29 @@ describe("api client", () => {
     await expect(uploadReferenceMidi({ file, genre_id: "auto" })).rejects.toThrow("Bad MIDI");
   });
 
+  it("deletes uploaded reference MIDI clips via DELETE /api/references/{ref_id}", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "deleted", id: "up-1" }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Reference not found" }), { status: 404 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteReferenceMidi("up-1")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/references/up-1",
+      expect.objectContaining({
+        method: "DELETE",
+        headers: { "X-Bar1-Request": "1" },
+      }),
+    );
+
+    await expect(deleteReferenceMidi("missing-ref")).rejects.toThrow("Reference not found");
+  });
+
   it("posts extendTrack to /api/tracks/extend and surfaces error details", async () => {
     const fetchMock = vi
       .fn()
@@ -424,7 +452,7 @@ describe("api client", () => {
           existing_tracks: [track],
           exclude_labels: ["Pocket bass"],
         }),
-        signal: controller.signal,
+        signal: expect.any(AbortSignal),
       }),
     );
     expect(res).toEqual({
@@ -506,6 +534,7 @@ describe("api client", () => {
         existing_tracks: [],
         variation: 0,
       }),
+      signal: expect.any(AbortSignal),
     });
     expect(result).toEqual(composed);
 
@@ -642,7 +671,7 @@ describe("api client", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "/api/chords/library?genre=lofi_neosoul&key_root=F%23&key_mode=minor&bars=4&bpm=92",
-      { signal: libraryController.signal },
+      { signal: expect.any(AbortSignal) },
     );
 
     const suggested = await suggestChords({
@@ -671,6 +700,7 @@ describe("api client", () => {
         current_chords: ["Am9", "", "", ""],
         locked_bars: [0],
       }),
+      signal: expect.any(AbortSignal),
     });
 
     const transformed = await transformChords({
@@ -697,6 +727,7 @@ describe("api client", () => {
         locked_bars: [0],
         transform: "simplify_triads",
       }),
+      signal: expect.any(AbortSignal),
     });
 
     const altController = new AbortController();
@@ -727,7 +758,7 @@ describe("api client", () => {
         chords: settings.chords,
         bar_index: 1,
       }),
-      signal: altController.signal,
+      signal: expect.any(AbortSignal),
     });
 
     const assisted = await assistChords({
@@ -750,6 +781,7 @@ describe("api client", () => {
         existing_tracks: [track],
         force_llm: false,
       }),
+      signal: expect.any(AbortSignal),
     });
 
     const detected = await detectChords({
@@ -761,6 +793,7 @@ describe("api client", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings, existing_tracks: [track] }),
+      signal: expect.any(AbortSignal),
     });
 
     const resynced = await resyncTracks({
@@ -773,6 +806,7 @@ describe("api client", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings, tracks: [track], mode: "backing_only" }),
+      signal: expect.any(AbortSignal),
     });
 
     await expect(fetchChordLibrary({ key_root: "H" })).rejects.toThrow("Bad library query");
@@ -868,7 +902,99 @@ describe("api client", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings, variation: 1, keep_existing_chords: false }),
-      signal: controller.signal,
+      signal: expect.any(AbortSignal),
     });
+  });
+
+  it("rejects stalled requests with RequestTimeoutError using fast and AI timeout defaults", async () => {
+    vi.useFakeTimers();
+    try {
+      const stalledFetch = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          }),
+      );
+      vi.stubGlobal("fetch", stalledFetch);
+
+      const configPromise = fetchConfig();
+      const configExpectation = expect(configPromise).rejects.toThrow(RequestTimeoutError);
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+      await configExpectation;
+
+      const aiPromise = generateTrack({
+        settings: makeSettings(),
+        prompt: "dreamy pad",
+        instrument_id: null,
+        existing_tracks: [],
+      });
+      let aiSettled = false;
+      void aiPromise.catch(() => {
+        aiSettled = true;
+      });
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS + 1000);
+      expect(aiSettled).toBe(false);
+
+      const aiExpectation = expect(aiPromise).rejects.toThrow(
+        "The request timed out. Please try again.",
+      );
+      await vi.advanceTimersByTimeAsync(AI_REQUEST_TIMEOUT_MS - DEFAULT_REQUEST_TIMEOUT_MS);
+      await aiExpectation;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("propagates caller AbortSignal cancellation for AI track endpoints without wrapping as timeout", async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          if (init?.signal?.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+          }
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const settings = makeSettings();
+    const track = makeTrack();
+
+    const genCtrl = new AbortController();
+    const genPromise = generateTrack(
+      { settings, prompt: "bass", instrument_id: null, existing_tracks: [] },
+      genCtrl.signal,
+    );
+    genCtrl.abort();
+    await expect(genPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    const refineCtrl = new AbortController();
+    const refinePromise = refineTrack(
+      { settings, target_track: track, refinement_prompt: "softer", other_tracks: [] },
+      refineCtrl.signal,
+    );
+    refineCtrl.abort();
+    await expect(refinePromise).rejects.toMatchObject({ name: "AbortError" });
+
+    const extendCtrl = new AbortController();
+    const extendPromise = extendTrack(
+      { settings, target_track: track, other_tracks: [] },
+      extendCtrl.signal,
+    );
+    extendCtrl.abort();
+    await expect(extendPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    const regenCtrl = new AbortController();
+    const regenPromise = regenerateUnlockedTracks(
+      { settings, tracks: [track] },
+      regenCtrl.signal,
+    );
+    regenCtrl.abort();
+    await expect(regenPromise).rejects.toMatchObject({ name: "AbortError" });
   });
 });

@@ -91,24 +91,20 @@ describe("scheduler", () => {
     ]);
   });
 
-  it("resolves solo and mute audibility in compiled track schedules", () => {
-    const t1 = makeTrack({ id: "t1", muted: true });
-    const t2 = makeTrack({ id: "t2", solo: true });
-    const t3 = makeTrack({ id: "t3" });
+  it("compiles all tracks regardless of muted, solo, or zero volume without embedding volume", () => {
+    const t1 = makeTrack({ id: "t1", muted: true, volume: 0.25 });
+    const t2 = makeTrack({ id: "t2", solo: true, volume: 0.9 });
+    const t3 = makeTrack({ id: "t3", volume: 0 });
 
-    const unsoloed = collectIndexedEventsInWindow(
-      compileTrackSchedule([t1, t3], 0, "16th", 32),
-      0,
-      0.5,
-    );
-    expect(unsoloed.map((e) => e.trackId)).toEqual(["t3"]);
-
-    const soloed = collectIndexedEventsInWindow(
+    const compiled = collectIndexedEventsInWindow(
       compileTrackSchedule([t1, t2, t3], 0, "16th", 32),
       0,
       0.5,
     );
-    expect(soloed.map((e) => e.trackId)).toEqual(["t2"]);
+    expect(compiled.map((e) => e.trackId)).toEqual(["t1", "t2", "t3"]);
+    for (const event of compiled) {
+      expect(event).not.toHaveProperty("volume");
+    }
   });
 
   it("collects note events across the bar 8 -> bar 1 loop boundary", () => {
@@ -125,7 +121,7 @@ describe("scheduler", () => {
     expect(collectIndexedEventsInWindow(schedule, 5, 5)).toEqual([]);
     expect(
       collectIndexedEventsInWindow(compileTrackSchedule([makeTrack({ volume: 0 })]), 0, 4),
-    ).toEqual([]);
+    ).toHaveLength(1);
   });
 
   it("collects drum hits with wrap-around, swing, triplet preservation, and defaults", () => {

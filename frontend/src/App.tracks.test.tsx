@@ -50,14 +50,14 @@ describe("App track actions", () => {
     generate(SECOND_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     const rowA = () => rowFor("Warm Rhodes");
@@ -73,15 +73,15 @@ describe("App track actions", () => {
     // Second click on the same row deselects.
     fireEvent.click(rowA());
     expect(rowA()).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
 
     // Back button also clears the selection.
     fireEvent.click(rowA());
     expect(screen.getByText("AI — REFINE: Warm Rhodes")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Back to add layer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Back to add track/i }));
     expect(rowA()).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
 
     // Retarget follows the clicked row.
     fireEvent.click(rowA());
@@ -99,10 +99,10 @@ describe("App track actions", () => {
     generate(GENERATED_TRACK);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     fireEvent.click(rowFor("Warm Rhodes"));
@@ -110,10 +110,10 @@ describe("App track actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Delete Warm Rhodes/i }));
 
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
-    expect(screen.getByText("AI — ADD LAYER")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
     expect(screen.queryByLabelText(/Refine Warm Rhodes/i)).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/Part Prompt/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Track Prompt/i)).toBeInTheDocument();
   });
 
   it("selection retargets refine while another track is busy", async () => {
@@ -127,14 +127,14 @@ describe("App track actions", () => {
     const refineSpy = vi.spyOn(client, "refineTrack").mockReturnValue(refinePromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     // Start refining Warm Rhodes and leave it pending.
@@ -204,14 +204,14 @@ describe("App track actions", () => {
       .mockReturnValueOnce(bassPromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     // Start refining Warm Rhodes, then retarget and start Finger Bass while it is in flight.
@@ -286,10 +286,10 @@ describe("App track actions", () => {
     const trackExportSpy = vi.spyOn(client, "downloadTrackMidi").mockResolvedValue(undefined);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
     expect(screen.getByText("A3\u2013C4")).toBeInTheDocument();
 
@@ -304,6 +304,8 @@ describe("App track actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Octave up for Warm Rhodes" }));
     expect(screen.getByText("A4\u2013C5")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Play$/i }));
+    await waitFor(() => expect(engineMocks.start).toHaveBeenCalledTimes(1));
     const lastEngineUpdate = engineMocks.updateState.mock.calls.at(-1)?.[0] as {
       tracks: TrackData[];
     };

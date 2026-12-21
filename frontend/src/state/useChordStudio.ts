@@ -5,7 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type MutableRefObject,
+  type RefObject,
 } from "react";
 import {
   assistChords,
@@ -17,7 +17,7 @@ import {
   transformChords,
 } from "../api/client";
 import type { LoopAudioEngine } from "../audio/engine";
-import { getProgressionPreviewKey } from "../components/ChordDrawer";
+import { getProgressionPreviewKey } from "../music/chords";
 import type {
   ActiveChordMeta,
   ChordAlternative,
@@ -45,8 +45,8 @@ interface UseChordStudioOptions {
   modeLabels: Record<KeyMode, string>;
   selectedReferenceId: string;
   isPlaying: boolean;
-  engineRef: MutableRefObject<LoopAudioEngine | null>;
-  getEngine: () => LoopAudioEngine;
+  engineRef: RefObject<LoopAudioEngine | null>;
+  getEngine: () => Promise<LoopAudioEngine>;
   stopPlayback: () => void;
   setChords: (chords: string[]) => void;
   updateChordBar: (barIndex: number, symbol: string) => void;
@@ -420,7 +420,7 @@ export function useChordStudio({
     (symbol: string) => {
       stopChordPreview();
       void getEngine()
-        .previewSingleChord(symbol)
+        .then((engine) => engine.previewSingleChord(symbol))
         .catch((err: unknown) => {
           setErrorMessage(getErrorMessage(err, "Chord preview failed."));
         });
@@ -454,7 +454,11 @@ export function useChordStudio({
       setPreviewingProgressionKey(key);
 
       try {
-        const started = await getEngine().previewChords(chords, {
+        const engine = await getEngine();
+        if (chordPreviewRequestIdRef.current !== requestId) {
+          return;
+        }
+        const started = await engine.previewChords(chords, {
           bars: masterBars,
           bpm: Math.round(settings.bpm),
           onComplete: () => {
@@ -504,7 +508,11 @@ export function useChordStudio({
     setPreviewChordBarIndex(null);
 
     try {
-      const started = await getEngine().previewChords(settings.chords, {
+      const engine = await getEngine();
+      if (chordPreviewRequestIdRef.current !== requestId) {
+        return;
+      }
+      const started = await engine.previewChords(settings.chords, {
         bars: masterBars,
         bpm: settings.bpm,
         onBarChange: (barIndex) => {

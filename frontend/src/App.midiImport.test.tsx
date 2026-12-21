@@ -97,7 +97,7 @@ describe("App MIDI import", () => {
       expect(screen.getByText("Imported Rhodes")).toBeInTheDocument();
       expect(screen.getByText("Imported Bass")).toBeInTheDocument();
     });
-    expect(screen.getByText(/CHANNEL RACK — 8 BARS/i)).toBeInTheDocument();
+    expect(screen.getByText(/TRACK RACK — 8 BARS/i)).toBeInTheDocument();
     expect(screen.getByLabelText("Key")).toHaveValue("D");
     expect(screen.getByLabelText("Scale mode")).toHaveValue("minor");
     expect(screen.getByLabelText("BPM")).toHaveAttribute("aria-valuenow", "128");
@@ -143,7 +143,7 @@ describe("App MIDI import", () => {
     render(<App />);
     await screen.findByText(GENERATED_TRACK.name);
 
-    const rack = screen.getByRole("region", { name: /CHANNEL RACK/i });
+    const rack = screen.getByRole("region", { name: /TRACK RACK/i });
     const droppedFile = new File(["MThd"], "drop-sketch.midi", { type: "audio/midi" });
     fireEvent.dragEnter(rack, {
       dataTransfer: { types: ["Files"], files: [droppedFile] },
@@ -211,7 +211,7 @@ describe("App MIDI import", () => {
     await screen.findByText(GENERATED_TRACK.name);
 
     // 1. Non-MIDI file dropped -> rejected client-side without calling API
-    const rack = screen.getByRole("region", { name: /CHANNEL RACK/i });
+    const rack = screen.getByRole("region", { name: /TRACK RACK/i });
     const wavFile = new File(["RIFF"], "audio.wav", { type: "audio/wav" });
     fireEvent.drop(rack, {
       dataTransfer: { types: ["Files"], files: [wavFile] },

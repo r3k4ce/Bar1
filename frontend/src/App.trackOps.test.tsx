@@ -53,14 +53,14 @@ describe("App track regenerate and extend", () => {
       .mockReturnValueOnce(regenPromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
 
     fireEvent.click(rowFor("Warm Rhodes"));
@@ -138,14 +138,14 @@ describe("App track regenerate and extend", () => {
       .mockReturnValueOnce(latePromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "seed 1" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "seed 1" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Legacy Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "seed 2" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "seed 2" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Fallback Pad")).toBeInTheDocument();
 
     // First regenerate fails and falls back to musical_summary.
@@ -169,14 +169,14 @@ describe("App track regenerate and extend", () => {
     expect(screen.getByRole("button", { name: "Delete Legacy Rhodes" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toHaveTextContent(/rack is empty/i);
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...legacyTrack, name: "Ghost Revival" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Revival")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
   });
 
   it("extends a 4-bar track independently to 8 bars with ghosted 4-bar siblings, undo, and live mixer preservation", async () => {
@@ -199,20 +199,22 @@ describe("App track regenerate and extend", () => {
     const extendSpy = vi.spyOn(client, "extendTrack").mockReturnValueOnce(extendPromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
+    await screen.findByRole("button", { name: /Generate Track/i });
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "lush chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "bass" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
-    expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+    expect(screen.getByText("TRACK RACK — 4 BARS")).toBeInTheDocument();
 
     // Select Warm Rhodes and click +4 extend.
     fireEvent.click(rowFor("Warm Rhodes"));
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
 
     expect(
       await screen.findByRole("status", { name: "Extending Warm Rhodes" }),
@@ -253,10 +255,13 @@ describe("App track regenerate and extend", () => {
     });
 
     // Rack expands to 8 bars; Rhodes shows 8B and preserves mute; Bass stays 4b with ghosted repeat.
-    expect(await screen.findByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
-    expect(screen.getByLabelText("8-bar track")).toHaveTextContent("8B");
+    expect(await screen.findByText("TRACK RACK — 8 BARS")).toBeInTheDocument();
+    expect(screen.getByText("8-bar track")).toHaveClass("sr-only");
+    expect(screen.getByTitle("8-bar track")).toHaveTextContent("8B");
     expect(screen.getByLabelText("Mute Warm Rhodes")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Extend Finger Bass to 8 bars" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "+4 bars, extend Finger Bass to 8 bars" }),
+    ).toBeEnabled();
     expect(screen.getByTestId("loop-repeat-overlay")).toBeInTheDocument();
     expect(screen.getByText("8 bars")).toBeInTheDocument();
 
@@ -293,37 +298,86 @@ describe("App track regenerate and extend", () => {
       .mockReturnValueOnce(latePromise);
 
     render(<App />);
-    await screen.findByRole("button", { name: /Generate Part/i });
-    fireEvent.change(screen.getByLabelText(/Part Prompt/i), { target: { value: "chords" } });
-    fireEvent.click(screen.getByRole("button", { name: /Generate Part/i }));
+    await screen.findByRole("button", { name: /Generate Track/i });
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
     expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
 
     // Error keeps track at 4 bars and shows alert.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent("Extend failed");
-    expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
+    expect(screen.getByText("TRACK RACK — 4 BARS")).toBeInTheDocument();
 
     // Successful extend expands to 8 bars, then Undo collapses back to 4 bars.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
-    expect(await screen.findByText("CHANNEL RACK — 8 BARS")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
+    expect(await screen.findByText("TRACK RACK — 8 BARS")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Undo Warm Rhodes" }));
-    expect(screen.getByText("CHANNEL RACK — 4 BARS")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" })).toBeEnabled();
+    expect(screen.getByText("TRACK RACK — 4 BARS")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    ).toBeEnabled();
 
     // Reset loop while extend is in flight -> late resolve is discarded cleanly.
-    fireEvent.click(screen.getByRole("button", { name: "Extend Warm Rhodes to 8 bars" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "+4 bars, extend Warm Rhodes to 8 bars" }),
+    );
     expect(
       await screen.findByRole("status", { name: "Extending Warm Rhodes" }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /New Loop/i }));
     fireEvent.click(screen.getByRole("button", { name: /Clear Loop/i }));
-    expect(await screen.findByTestId("ghost-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("starter-hub")).toBeInTheDocument();
 
     await act(async () => {
       resolveLate(makeResponse({ ...GENERATED_TRACK, bars: 8, name: "Ghost Extended" }));
       await latePromise;
     });
     expect(screen.queryByText("Ghost Extended")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ghost-row")).toBeInTheDocument();
+    expect(screen.getByTestId("starter-hub")).toBeInTheDocument();
+  });
+
+  it("uploads and deletes a reference clip, resets active selection to auto, and surfaces delete errors", async () => {
+    const uploadedClip = {
+      id: "up-groove-1",
+      name: "My Groove.mid",
+      genre_id: "lofi_neosoul",
+      key_root: "C",
+      note_count: 16,
+      source: "upload" as const,
+    };
+    const uploadSpy = vi.spyOn(client, "uploadReferenceMidi").mockResolvedValueOnce(uploadedClip);
+    const deleteSpy = vi
+      .spyOn(client, "deleteReferenceMidi")
+      .mockRejectedValueOnce(new Error("Delete failed"))
+      .mockResolvedValueOnce(undefined);
+
+    render(<App />);
+    await screen.findByText("AI — ADD TRACK");
+
+    const fileInput = screen.getByLabelText("Upload reference MIDI file");
+    const file = new File([new Uint8Array([77, 84, 104, 100])], "my-groove.mid", {
+      type: "audio/midi",
+    });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await waitFor(() => expect(uploadSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("region", { name: "Uploaded references" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Reference .mid")).toHaveValue("up-groove-1");
+
+    // Failed delete keeps clip and shows error alert
+    fireEvent.click(screen.getByRole("button", { name: "Delete uploaded reference My Groove.mid" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Delete failed");
+    expect(deleteSpy).toHaveBeenCalledWith("up-groove-1");
+    expect(screen.getByLabelText("Reference .mid")).toHaveValue("up-groove-1");
+
+    // Successful delete removes clip, resets active selection to auto, and shows toast
+    fireEvent.click(screen.getByRole("button", { name: "Delete uploaded reference My Groove.mid" }));
+    expect(await screen.findByText('Deleted reference "My Groove.mid"')).toBeInTheDocument();
+    expect(screen.getByLabelText("Reference .mid")).toHaveValue("auto");
+    expect(screen.queryByRole("region", { name: "Uploaded references" })).not.toBeInTheDocument();
   });
 });

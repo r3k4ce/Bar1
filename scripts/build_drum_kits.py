@@ -2,8 +2,10 @@
 """Build trimmed, normalized 44.1 kHz 16-bit mono WAV drum kits for Bar1.
 
 Usage:
-    python3 scripts/build_drum_kits.py --download   # Fetch verified CC0/PD upstream samples to /tmp cache
-    python3 scripts/build_drum_kits.py --build      # Process + synthesize all 6 kits into frontend/public/drums/
+    python3 scripts/build_drum_kits.py --download
+        Fetch verified CC0/PD upstream samples to /tmp cache
+    python3 scripts/build_drum_kits.py --build
+        Process + synthesize all 6 kits into frontend/public/drums/
 """
 
 from __future__ import annotations
@@ -33,13 +35,55 @@ SWIRLY_RAW = "https://raw.githubusercontent.com/sfzinstruments/karoryfer.swirly-
 DOWNLOAD_MAP: dict[tuple[str, str], tuple[str, str, float, float, str]] = {
     # Roland TR-909 Detroit (Public Domain / Open Web Sample Collection via oramics/sampled)
     ("tr909", "kick"): ("oramics", "DM/TR-909/Detroit/samples/kick.wav", 0.55, -1.5, ""),
-    ("tr909", "snare"): ("oramics", "DM/TR-909/Detroit/samples/snare.wav", 0.45, -1.5, "highpass=f=85"),
-    ("tr909", "clap"): ("oramics", "DM/TR-909/Detroit/samples/clap-1.wav", 0.45, -1.8, "highpass=f=180"),
-    ("tr909", "closed_hat"): ("oramics", "DM/TR-909/Detroit/samples/hihat-closed.wav", 0.24, -3.0, "highpass=f=300"),
-    ("tr909", "open_hat"): ("oramics", "DM/TR-909/Detroit/samples/hihat-open-1.wav", 0.95, -3.2, "highpass=f=280"),
-    ("tr909", "ride"): ("oramics", "DM/TR-909/Detroit/samples/ride.wav", 1.20, -3.5, "highpass=f=250"),
-    ("tr909", "crash"): ("oramics", "DM/TR-909/Detroit/samples/cymbal.wav", 1.40, -3.5, "highpass=f=220"),
-    ("tr909", "rim"): ("oramics", "DM/TR-909/Detroit/samples/rim.wav", 0.22, -2.5, "highpass=f=180"),
+    ("tr909", "snare"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/snare.wav",
+        0.45,
+        -1.5,
+        "highpass=f=85",
+    ),
+    ("tr909", "clap"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/clap-1.wav",
+        0.45,
+        -1.8,
+        "highpass=f=180",
+    ),
+    ("tr909", "closed_hat"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/hihat-closed.wav",
+        0.24,
+        -3.0,
+        "highpass=f=300",
+    ),
+    ("tr909", "open_hat"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/hihat-open-1.wav",
+        0.95,
+        -3.2,
+        "highpass=f=280",
+    ),
+    ("tr909", "ride"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/ride.wav",
+        1.20,
+        -3.5,
+        "highpass=f=250",
+    ),
+    ("tr909", "crash"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/cymbal.wav",
+        1.40,
+        -3.5,
+        "highpass=f=220",
+    ),
+    ("tr909", "rim"): (
+        "oramics",
+        "DM/TR-909/Detroit/samples/rim.wav",
+        0.22,
+        -2.5,
+        "highpass=f=180",
+    ),
     # Roland TR-808 (CC0 1.0 Michael Fischer set via tidalcycles/sounds-tr808-fischer)
     ("tr808", "kick"): ("tr808_fischer", "bd8/BD2575.WAV", 0.85, -1.5, ""),
     ("tr808", "snare"): ("tr808_fischer", "sd8/SD2550.WAV", 0.38, -1.5, "highpass=f=80"),
@@ -60,36 +104,204 @@ DOWNLOAD_MAP: dict[tuple[str, str], tuple[str, str, float, float, str]] = {
     ("linndrum", "crash"): ("oramics", "DM/LM-2/samples/crash.wav", 1.45, -3.5, ""),
     ("linndrum", "tambourine"): ("oramics", "DM/LM-2/samples/tamb.wav", 0.35, -3.2, ""),
     # Acoustic Studio (CC0 1.0 via sfzinstruments/virtuosity_drums)
-    ("acoustic_studio", "kick"): ("virtuosity", "Samples/kickmic/kick/kickmic_kick_snon_vl3_rr1.flac", 0.55, -1.0, "lowpass=f=4500"),
-    ("acoustic_studio", "snare"): ("virtuosity", "Samples/snaremic/snare/snaremic_snare_center_vl12.flac", 0.60, -1.0, "highpass=f=85"),
-    ("acoustic_studio", "rim"): ("virtuosity", "Samples/snaremic/snare/snaremic_snare_crossstick_vl10.flac", 0.35, -2.5, "highpass=f=120"),
-    ("acoustic_studio", "closed_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_closed_vl3_rr1.flac", 0.28, -3.0, "highpass=f=300"),
-    ("acoustic_studio", "open_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_open_vl3_rr1.flac", 1.15, -3.2, "highpass=f=280"),
-    ("acoustic_studio", "pedal_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_pedal_vl3_rr1.flac", 0.28, -3.0, "highpass=f=280"),
-    ("acoustic_studio", "ride"): ("virtuosity", "Samples/oh/ride/oh_ride_ride_vl3_rr1.flac", 1.25, -3.5, "highpass=f=250"),
-    ("acoustic_studio", "crash"): ("virtuosity", "Samples/oh/crash/oh_crash_crash_vl3_rr1.flac", 1.45, -3.5, "highpass=f=220"),
-    ("acoustic_studio", "tom_hi"): ("virtuosity", "Samples/oh/htom/oh_htom_center_vl10.flac", 0.65, -2.0, "highpass=f=70"),
-    ("acoustic_studio", "tom_lo"): ("virtuosity", "Samples/oh/ltom/oh_ltom_center_vl10.flac", 0.70, -2.0, "highpass=f=55"),
+    ("acoustic_studio", "kick"): (
+        "virtuosity",
+        "Samples/kickmic/kick/kickmic_kick_snon_vl3_rr1.flac",
+        0.55,
+        -1.0,
+        "lowpass=f=4500",
+    ),
+    ("acoustic_studio", "snare"): (
+        "virtuosity",
+        "Samples/snaremic/snare/snaremic_snare_center_vl12.flac",
+        0.60,
+        -1.0,
+        "highpass=f=85",
+    ),
+    ("acoustic_studio", "rim"): (
+        "virtuosity",
+        "Samples/snaremic/snare/snaremic_snare_crossstick_vl10.flac",
+        0.35,
+        -2.5,
+        "highpass=f=120",
+    ),
+    ("acoustic_studio", "closed_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_closed_vl3_rr1.flac",
+        0.28,
+        -3.0,
+        "highpass=f=300",
+    ),
+    ("acoustic_studio", "open_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_open_vl3_rr1.flac",
+        1.15,
+        -3.2,
+        "highpass=f=280",
+    ),
+    ("acoustic_studio", "pedal_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_pedal_vl3_rr1.flac",
+        0.28,
+        -3.0,
+        "highpass=f=280",
+    ),
+    ("acoustic_studio", "ride"): (
+        "virtuosity",
+        "Samples/oh/ride/oh_ride_ride_vl3_rr1.flac",
+        1.25,
+        -3.5,
+        "highpass=f=250",
+    ),
+    ("acoustic_studio", "crash"): (
+        "virtuosity",
+        "Samples/oh/crash/oh_crash_crash_vl3_rr1.flac",
+        1.45,
+        -3.5,
+        "highpass=f=220",
+    ),
+    ("acoustic_studio", "tom_hi"): (
+        "virtuosity",
+        "Samples/oh/htom/oh_htom_center_vl10.flac",
+        0.65,
+        -2.0,
+        "highpass=f=70",
+    ),
+    ("acoustic_studio", "tom_lo"): (
+        "virtuosity",
+        "Samples/oh/ltom/oh_ltom_center_vl10.flac",
+        0.70,
+        -2.0,
+        "highpass=f=55",
+    ),
     # Jazz Brush & Bossa (CC0 1.0 via virtuosity_drums + blended brush voices)
-    ("jazz_brush", "kick"): ("virtuosity", "Samples/oh/kick/oh_kick_snoff_vl2_rr1.flac", 0.55, -1.5, "lowpass=f=2800"),
-    ("jazz_brush", "snare"): ("virtuosity", "Samples/oh/snare/oh_snare_offcenter_vl10.flac", 0.55, -1.5, "highpass=f=100"),
-    ("jazz_brush", "rim"): ("virtuosity", "Samples/oh/snare/oh_snare_crossstick_vl3.flac", 0.35, -2.8, "highpass=f=140"),
-    ("jazz_brush", "ride"): ("virtuosity", "Samples/oh/flatride/oh_flatride_ride_vl2_rr1.flac", 1.25, -3.5, "highpass=f=260"),
-    ("jazz_brush", "ride_bell"): ("virtuosity", "Samples/oh/ride/oh_ride_bell_vl2_rr1.flac", 1.15, -3.5, "highpass=f=300"),
-    ("jazz_brush", "pedal_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_pedal_vl2_rr1.flac", 0.28, -3.2, "highpass=f=300"),
-    ("jazz_brush", "closed_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac", 0.28, -3.2, "highpass=f=300"),
-    ("jazz_brush", "brush_tap"): ("swirly", "Samples/snare_main/snare_hit_vl8_rr1_top.wav", 0.30, -2.8, "highpass=f=140"),
-    ("jazz_brush", "brush_swish"): ("swirly", "Samples/snare_flutter/flutter_rr1.wav", 0.55, -3.0, "highpass=f=160"),
+    ("jazz_brush", "kick"): (
+        "virtuosity",
+        "Samples/oh/kick/oh_kick_snoff_vl2_rr1.flac",
+        0.55,
+        -1.5,
+        "lowpass=f=2800",
+    ),
+    ("jazz_brush", "snare"): (
+        "virtuosity",
+        "Samples/oh/snare/oh_snare_offcenter_vl10.flac",
+        0.55,
+        -1.5,
+        "highpass=f=100",
+    ),
+    ("jazz_brush", "rim"): (
+        "virtuosity",
+        "Samples/oh/snare/oh_snare_crossstick_vl3.flac",
+        0.35,
+        -2.8,
+        "highpass=f=140",
+    ),
+    ("jazz_brush", "ride"): (
+        "virtuosity",
+        "Samples/oh/flatride/oh_flatride_ride_vl2_rr1.flac",
+        1.25,
+        -3.5,
+        "highpass=f=260",
+    ),
+    ("jazz_brush", "ride_bell"): (
+        "virtuosity",
+        "Samples/oh/ride/oh_ride_bell_vl2_rr1.flac",
+        1.15,
+        -3.5,
+        "highpass=f=300",
+    ),
+    ("jazz_brush", "pedal_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_pedal_vl2_rr1.flac",
+        0.28,
+        -3.2,
+        "highpass=f=300",
+    ),
+    ("jazz_brush", "closed_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+        0.28,
+        -3.2,
+        "highpass=f=300",
+    ),
+    ("jazz_brush", "brush_tap"): (
+        "swirly",
+        "Samples/snare_main/snare_hit_vl8_rr1_top.wav",
+        0.30,
+        -2.8,
+        "highpass=f=140",
+    ),
+    ("jazz_brush", "brush_swish"): (
+        "swirly",
+        "Samples/snare_flutter/flutter_rr1.wav",
+        0.55,
+        -3.0,
+        "highpass=f=160",
+    ),
     # World & Cinematic (CC0 1.0 via virtuosity_drums & VCSL)
-    ("world_cinematic", "kick"): ("virtuosity", "Samples/kickmic/kick/kickmic_kick_snon_vl4_rr1.flac", 0.55, -1.0, ""),
-    ("world_cinematic", "snare"): ("virtuosity", "Samples/snaremic/snare/snaremic_snare_center_vl10.flac", 0.55, -1.0, "highpass=f=90"),
-    ("world_cinematic", "rim"): ("virtuosity", "Samples/snaremic/snare/snaremic_snare_crossstick_vl12.flac", 0.35, -2.5, "highpass=f=140"),
-    ("world_cinematic", "shaker"): ("vcsl", "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Down_rr1.wav", 0.30, -3.2, "highpass=f=500"),
-    ("world_cinematic", "conga_hi"): ("virtuosity", "Samples/perc/oh/conga/Conga_17_HitHM1_71_127_rr1_Overhead.wav", 0.50, -2.0, "highpass=f=90"),
-    ("world_cinematic", "conga_lo"): ("virtuosity", "Samples/perc/oh/conga/Conga_22_HitN_51_100_rr1_Overhead.wav", 0.55, -2.0, "highpass=f=70"),
-    ("world_cinematic", "closed_hat"): ("virtuosity", "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac", 0.28, -3.2, "highpass=f=300"),
-    ("world_cinematic", "orch_boom"): ("vcsl", "Membranophones/Struck Membranophones/Bass Drum 1/BDrumNew_hit_v5_rr1_Sum.wav", 1.35, -1.5, ""),
-    ("world_cinematic", "cymbal_swell"): ("vcsl", "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_roll_f1_nloop.wav", 1.60, -3.5, "highpass=f=220"),
+    ("world_cinematic", "kick"): (
+        "virtuosity",
+        "Samples/kickmic/kick/kickmic_kick_snon_vl4_rr1.flac",
+        0.55,
+        -1.0,
+        "",
+    ),
+    ("world_cinematic", "snare"): (
+        "virtuosity",
+        "Samples/snaremic/snare/snaremic_snare_center_vl10.flac",
+        0.55,
+        -1.0,
+        "highpass=f=90",
+    ),
+    ("world_cinematic", "rim"): (
+        "virtuosity",
+        "Samples/snaremic/snare/snaremic_snare_crossstick_vl12.flac",
+        0.35,
+        -2.5,
+        "highpass=f=140",
+    ),
+    ("world_cinematic", "shaker"): (
+        "vcsl",
+        "Idiophones/Struck Idiophones/Shaker, Small/Mid_ShakerHighFaster_Down_rr1.wav",
+        0.30,
+        -3.2,
+        "highpass=f=500",
+    ),
+    ("world_cinematic", "conga_hi"): (
+        "virtuosity",
+        "Samples/perc/oh/conga/Conga_17_HitHM1_71_127_rr1_Overhead.wav",
+        0.50,
+        -2.0,
+        "highpass=f=90",
+    ),
+    ("world_cinematic", "conga_lo"): (
+        "virtuosity",
+        "Samples/perc/oh/conga/Conga_22_HitN_51_100_rr1_Overhead.wav",
+        0.55,
+        -2.0,
+        "highpass=f=70",
+    ),
+    ("world_cinematic", "closed_hat"): (
+        "virtuosity",
+        "Samples/oh/hh/oh_hh_closed_vl2_rr1.flac",
+        0.28,
+        -3.2,
+        "highpass=f=300",
+    ),
+    ("world_cinematic", "orch_boom"): (
+        "vcsl",
+        "Membranophones/Struck Membranophones/Bass Drum 1/BDrumNew_hit_v5_rr1_Sum.wav",
+        1.35,
+        -1.5,
+        "",
+    ),
+    ("world_cinematic", "cymbal_swell"): (
+        "vcsl",
+        "Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_roll_f1_nloop.wav",
+        1.60,
+        -3.5,
+        "highpass=f=220",
+    ),
 }
 
 
@@ -127,7 +339,7 @@ def _write_wav(path: Path, samples: list[float], peak_db: float = -1.0) -> None:
     pcm = bytearray()
     for s in samples:
         val = max(-1.0, min(1.0, s * scale))
-        pcm.extend(struct.pack("<h", int(round(val * 32767.0))))
+        pcm.extend(struct.pack("<h", round(val * 32767.0)))
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -154,7 +366,7 @@ def _synth_dsp_voices() -> dict[tuple[str, str], tuple[list[float], float]]:
     sr = SAMPLE_RATE
 
     def n_samples(dur: float) -> int:
-        return int(round(dur * sr))
+        return round(dur * sr)
 
     # --- World / Amapiano Log Drum (FM wooden knock + warm 110 Hz body) ---
     log_drum: list[float] = []
@@ -174,7 +386,12 @@ def _synth_dsp_voices() -> dict[tuple[str, str], tuple[list[float], float]]:
 
 
 def _ffmpeg_process(
-    src: Path, dst: Path, duration_s: float, peak_db: float, extra_filters: str, fade_in_s: float = 0.0004
+    src: Path,
+    dst: Path,
+    duration_s: float,
+    peak_db: float,
+    extra_filters: str,
+    fade_in_s: float = 0.0004,
 ) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".tmp.wav")
@@ -193,16 +410,17 @@ def _ffmpeg_process(
     if peak <= 1e-6:
         raise RuntimeError(f"Decoded sample {src} is completely silent.")
 
-    # Trim leading silence relative to this sample's own peak so soft jazz overheads are preserved cleanly.
+    # Trim leading silence relative to this sample's own peak so soft jazz overheads
+    # are preserved cleanly.
     threshold = peak * 0.03
     onset_idx = next((idx for idx, s in enumerate(samples) if abs(s) >= threshold), 0)
     pre_roll = int(0.0005 * SAMPLE_RATE)  # <1ms transient pre-roll
     start_idx = max(0, onset_idx - pre_roll)
-    max_frames = int(round(duration_s * SAMPLE_RATE))
+    max_frames = round(duration_s * SAMPLE_RATE)
     trimmed = samples[start_idx : start_idx + max_frames]
 
-    fade_in_frames = max(1, int(round(fade_in_s * SAMPLE_RATE)))
-    fade_out_frames = max(1, min(len(trimmed) // 2, int(round(0.04 * SAMPLE_RATE))))
+    fade_in_frames = max(1, round(fade_in_s * SAMPLE_RATE))
+    fade_out_frames = max(1, min(len(trimmed) // 2, round(0.04 * SAMPLE_RATE)))
     for idx in range(min(fade_in_frames, len(trimmed))):
         trimmed[idx] *= idx / fade_in_frames
     for offset in range(fade_out_frames):
@@ -222,7 +440,8 @@ def build_all() -> None:
         src = CACHE_DIR / f"{kit_id}__{voice}{ext}"
         if not src.exists():
             raise FileNotFoundError(
-                f"Missing cached download {src}; run `python3 scripts/build_drum_kits.py --download` first."
+                f"Missing cached download {src}; "
+                "run `python3 scripts/build_drum_kits.py --download` first."
             )
         dst = OUTPUT_DIR / kit_id / f"{voice}.wav"
         fade_in_s = 0.50 if voice == "cymbal_swell" else 0.0005
@@ -233,55 +452,82 @@ def build_all() -> None:
         _write_wav(OUTPUT_DIR / kit_id / f"{voice}.wav", samples, peak_db=pk)
 
     # 3. Write transparent LICENSES.md
-    licenses_md = """# Bar1 Bundled Drum Sample Licenses & Provenance
-
-All drum one-shot samples in `frontend/public/drums/` are mono 44.1 kHz 16-bit PCM WAV files, trimmed and peak-normalized by `scripts/build_drum_kits.py`.
-
-## Per-Kit Provenance
-
-### `tr909`
-- **Source:** `oramics/sampled` TR-909 Detroit (`https://github.com/oramics/sampled/tree/master/DM/TR-909/Detroit`), hardware Roland TR-909 recorded via API & Neve.
-- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `ride`, `crash`, `rim`.
-- **License:** Public Domain / Open Sample Collection (per `oramics/sampled` repository README).
-
-### `tr808`
-- **Source:** Michael Fischer (Technopolis) TR-808 Sample Set (`https://github.com/tidalcycles/sounds-tr808-fischer`).
-- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `rim`, `cowbell`, `perc`.
-- **License:** CC0 1.0 Universal (Public Domain).
-
-### `linndrum`
-- **Source:** `oramics/sampled` LinnDrum LM-2 (`https://github.com/oramics/sampled/tree/master/DM/LM-2`), mirrored from `http://machines.hyperreal.org/manufacturers/Linn/LinnDrum/`.
-- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `tom_hi`, `tom_lo`, `crash`, `tambourine`.
-- **License:** Public Domain (as stated in `DM/LM-2/README.md`).
-
-### `acoustic_studio`
-- **Source:** Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`) by Versilian Studios & Karoryfer Lecolds.
-- **Voices:** `kick`, `snare`, `rim`, `closed_hat`, `open_hat`, `pedal_hat`, `ride`, `crash`, `tom_hi`, `tom_lo`.
-- **License:** CC0 1.0 Universal (Public Domain).
-
-### `jazz_brush`
-- **Source:**
-  - Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`): `kick`, `snare`, `rim`, `ride`, `ride_bell`, `pedal_hat`, `closed_hat` (CC0 1.0).
-  - Swirly Drums by Karoryfer Samples (`https://github.com/sfzinstruments/karoryfer.swirly-drums`): `brush_tap`, `brush_swish` (CC0 1.0).
-- **License:** CC0 1.0 Universal.
-
-### `world_cinematic`
-- **Source:**
-  - Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`): `kick`, `snare`, `rim`, `conga_hi`, `conga_lo`, `closed_hat` (CC0 1.0).
-  - Versilian Community Sample Library (`https://github.com/sgossner/VCSL`): `shaker`, `orch_boom`, `cymbal_swell` (CC0 1.0).
-  - Original Bar1 DSP synthesis in `scripts/build_drum_kits.py`: `log_drum` (CC0 1.0).
-- **License:** CC0 1.0 Universal.
-"""
+    licenses_md = (
+        "# Bar1 Bundled Drum Sample Licenses & Provenance\n"
+        "\n"
+        "All drum one-shot samples in `frontend/public/drums/` are mono 44.1 kHz 16-bit PCM WAV "
+        "files, trimmed and peak-normalized by `scripts/build_drum_kits.py`.\n"
+        "\n"
+        "## Per-Kit Provenance\n"
+        "\n"
+        "### `tr909`\n"
+        "- **Source:** `oramics/sampled` TR-909 Detroit "
+        "(`https://github.com/oramics/sampled/tree/master/DM/TR-909/Detroit`), "
+        "hardware Roland TR-909 recorded via API & Neve.\n"
+        "- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `ride`, `crash`, "
+        "`rim`.\n"
+        "- **License:** Public Domain / Open Sample Collection "
+        "(per `oramics/sampled` repository README).\n"
+        "\n"
+        "### `tr808`\n"
+        "- **Source:** Michael Fischer (Technopolis) TR-808 Sample Set "
+        "(`https://github.com/tidalcycles/sounds-tr808-fischer`).\n"
+        "- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `rim`, `cowbell`, "
+        "`perc`.\n"
+        "- **License:** CC0 1.0 Universal (Public Domain).\n"
+        "\n"
+        "### `linndrum`\n"
+        "- **Source:** `oramics/sampled` LinnDrum LM-2 "
+        "(`https://github.com/oramics/sampled/tree/master/DM/LM-2`), "
+        "mirrored from `http://machines.hyperreal.org/manufacturers/Linn/LinnDrum/`.\n"
+        "- **Voices:** `kick`, `snare`, `clap`, `closed_hat`, `open_hat`, `tom_hi`, `tom_lo`, "
+        "`crash`, `tambourine`.\n"
+        "- **License:** Public Domain (as stated in `DM/LM-2/README.md`).\n"
+        "\n"
+        "### `acoustic_studio`\n"
+        "- **Source:** Virtuosity Drums "
+        "(`https://github.com/sfzinstruments/virtuosity_drums`) "
+        "by Versilian Studios & Karoryfer Lecolds.\n"
+        "- **Voices:** `kick`, `snare`, `rim`, `closed_hat`, `open_hat`, `pedal_hat`, `ride`, "
+        "`crash`, `tom_hi`, `tom_lo`.\n"
+        "- **License:** CC0 1.0 Universal (Public Domain).\n"
+        "\n"
+        "### `jazz_brush`\n"
+        "- **Source:**\n"
+        "  - Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`): "
+        "`kick`, `snare`, `rim`, `ride`, `ride_bell`, `pedal_hat`, `closed_hat` (CC0 1.0).\n"
+        "  - Swirly Drums by Karoryfer Samples "
+        "(`https://github.com/sfzinstruments/karoryfer.swirly-drums`): "
+        "`brush_tap`, `brush_swish` (CC0 1.0).\n"
+        "- **License:** CC0 1.0 Universal.\n"
+        "\n"
+        "### `world_cinematic`\n"
+        "- **Source:**\n"
+        "  - Virtuosity Drums (`https://github.com/sfzinstruments/virtuosity_drums`): "
+        "`kick`, `snare`, `rim`, `conga_hi`, `conga_lo`, `closed_hat` (CC0 1.0).\n"
+        "  - Versilian Community Sample Library (`https://github.com/sgossner/VCSL`): "
+        "`shaker`, `orch_boom`, `cymbal_swell` (CC0 1.0).\n"
+        "  - Original Bar1 DSP synthesis in `scripts/build_drum_kits.py`: `log_drum` (CC0 1.0).\n"
+        "- **License:** CC0 1.0 Universal.\n"
+    )
     (OUTPUT_DIR / "LICENSES.md").write_text(licenses_md, encoding="utf-8")
 
     total_bytes = sum(p.stat().st_size for p in OUTPUT_DIR.rglob("*.wav"))
-    print(f"Built drum kits cleanly: {len(list(OUTPUT_DIR.rglob('*.wav')))} WAVs, {total_bytes / (1024 * 1024):.2f} MB")
+    wav_count = len(list(OUTPUT_DIR.rglob("*.wav")))
+    total_mb = total_bytes / (1024 * 1024)
+    print(f"Built drum kits cleanly: {wav_count} WAVs, {total_mb:.2f} MB")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--download", action="store_true", help="Download upstream CC0/PD samples to cache")
-    parser.add_argument("--build", action="store_true", help="Process & synthesize WAV kits into frontend/public/drums")
+    parser.add_argument(
+        "--download", action="store_true", help="Download upstream CC0/PD samples to cache"
+    )
+    parser.add_argument(
+        "--build",
+        action="store_true",
+        help="Process & synthesize WAV kits into frontend/public/drums",
+    )
     args = parser.parse_args()
     if args.download:
         download_all()
