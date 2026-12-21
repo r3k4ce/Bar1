@@ -582,7 +582,6 @@ def test_low_register_melody_never_slides_into_occupied_chord_band() -> None:
     instrument = INSTRUMENTS_BY_ID["acoustic_grand_piano"]  # C2-C6 (36..84)
     genre = get_genre("lofi_neosoul")
     arrangement = ArrangementContext(
-        loop_bars=4,
         track_occupancies=(),
         occupied_non_bass_range=(48, 64),
         open_pockets=(0.5, 2.5),
