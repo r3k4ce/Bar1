@@ -245,6 +245,18 @@ export interface StarterGrooveResponse {
   usage: UsageStats;
 }
 
+export interface ImportMidiResponse {
+  filename: string;
+  tracks: TrackData[];
+  bpm: number;
+  bpm_detected: boolean;
+  key_root: string;
+  key_mode: KeyMode;
+  bars: LoopBars;
+  chords: string[];
+  warnings: string[];
+}
+
 export interface AppConfig {
   instruments: InstrumentOption[];
   models: ModelOption[];

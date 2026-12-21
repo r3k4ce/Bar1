@@ -18,9 +18,10 @@ import {
   Square,
   Undo2,
   Unlock,
+  Upload,
   Usb,
 } from "lucide-react";
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -74,6 +75,7 @@ export interface ToolbarProps {
   isDirty?: boolean;
   savedCount?: number;
   isSaving?: boolean;
+  isImportingMidi?: boolean;
   libraryLoadFailed?: boolean;
   isExportingFullMidi?: boolean;
   isRecordArmed?: boolean;
@@ -103,6 +105,7 @@ export interface ToolbarProps {
   onRedo?(): void;
   onSave?(): void;
   onOpenLibrary?(): void;
+  onImportMidi?(file: File): void;
   onExportFullMidi(): void;
   onConfirmResetLoop(): void;
   onOpenShortcuts?(): void;
@@ -248,6 +251,7 @@ export function Toolbar({
   isDirty = false,
   savedCount = 0,
   isSaving = false,
+  isImportingMidi = false,
   libraryLoadFailed = false,
   isExportingFullMidi = false,
   isRecordArmed = false,
@@ -277,12 +281,14 @@ export function Toolbar({
   onRedo,
   onSave,
   onOpenLibrary,
+  onImportMidi,
   onExportFullMidi,
   onConfirmResetLoop,
   onOpenShortcuts,
 }: ToolbarProps) {
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
+  const midiImportInputRef = useRef<HTMLInputElement | null>(null);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
   const { preferences: shortcutPreferences } = useShortcutPreferences();
 
@@ -588,6 +594,38 @@ export function Toolbar({
               )}
               {savedCount > 0 ? `Library (${savedCount})` : "Library"}
             </button>
+          )}
+          {onImportMidi && (
+            <>
+              <input
+                ref={midiImportInputRef}
+                type="file"
+                accept=".mid,.midi,audio/midi,audio/x-midi"
+                aria-label="Import MIDI file"
+                className="sr-only"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) {
+                    onImportMidi(file);
+                  }
+                  event.currentTarget.value = "";
+                }}
+              />
+              <button
+                type="button"
+                disabled={isImportingMidi}
+                onClick={() => midiImportInputRef.current?.click()}
+                title="Import a Standard MIDI File (.mid/.midi) into editable tracks"
+                className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isImportingMidi ? (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Upload className="h-3 w-3" aria-hidden="true" />
+                )}
+                Import MIDI
+              </button>
+            </>
           )}
           <button
             type="button"

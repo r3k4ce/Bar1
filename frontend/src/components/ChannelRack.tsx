@@ -121,6 +121,7 @@ export interface ChannelRackProps {
   onToggleAllTracksBarLock?: (barIndex: number) => void;
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
+  onDropMidiFile?: (file: File) => void;
   onCancelTrackOperation?: (trackId: string) => void;
   onCancelRegenerateUnlocked?: () => void;
   genres?: GenreOption[];
@@ -268,6 +269,7 @@ export function ChannelRack({
   onToggleAllTracksBarLock,
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
+  onDropMidiFile,
   onCancelTrackOperation,
   onCancelRegenerateUnlocked,
   genres = EMPTY_GENRES,
@@ -348,6 +350,29 @@ export function ChannelRack({
   return (
     <section
       aria-labelledby="track-rack-heading"
+      onDragOver={
+        onDropMidiFile
+          ? (event) => {
+              if (Array.from(event.dataTransfer.types).includes("Files")) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+              }
+            }
+          : undefined
+      }
+      onDrop={
+        onDropMidiFile
+          ? (event) => {
+              const file = event.dataTransfer.files?.[0];
+              if (!file) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              onDropMidiFile(file);
+            }
+          : undefined
+      }
       className={`rounded-[var(--mc-radius-compact)] border border-[var(--mc-seam)] bg-[var(--mc-panel)] ${
         tracks.length === 0 ? "flex flex-1 flex-col" : ""
       }`}

@@ -5,6 +5,7 @@ import { canShiftOctave, clamp, shiftNotesOctave } from "../music/pitch";
 import { deduplicateAndSortNotes } from "../music/quantize";
 import type {
   DrumVariation,
+  KeyMode,
   LoopBars,
   LoopSettings,
   NoteEvent,
@@ -1425,6 +1426,86 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     }));
   }, []);
 
+  const importMidiTracks = useCallback(
+    (payload: {
+      tracks: TrackData[];
+      mode: "replace" | "append";
+      applyBpm: boolean;
+      bpm: number;
+      applyKey: boolean;
+      keyRoot: string;
+      keyMode: KeyMode;
+      applyChords: boolean;
+      chords: string[];
+      bars: LoopBars;
+    }) => {
+      setStoreState((prev) => {
+        const existingTracks = prev.persisted.tracks;
+        const nextBars: LoopBars =
+          payload.mode === "replace"
+            ? payload.bars
+            : existingTracks.some((t) => t.bars === 8) ||
+                prev.persisted.settings.bars === 8 ||
+                payload.bars === 8
+              ? 8
+              : 4;
+
+        const existingIds = new Set(
+          payload.mode === "append" ? existingTracks.map((t) => t.id) : [],
+        );
+        const incomingTracks = payload.tracks.map((track, idx) => {
+          let id = track.id;
+          while (existingIds.has(id)) {
+            id = `${track.id}-${idx + 1}-${Math.random().toString(36).slice(2, 6)}`;
+          }
+          existingIds.add(id);
+          return normalizeTrackBars(
+            asUserOwnedTrack({ ...track, id, is_starter: false }),
+            nextBars,
+          );
+        });
+
+        const nextTracks =
+          payload.mode === "replace" ? incomingTracks : [...existingTracks, ...incomingTracks];
+
+        const nextSettings: LoopSettings = {
+          ...prev.persisted.settings,
+          bars: nextBars,
+          ...(payload.applyBpm ? { bpm: payload.bpm } : {}),
+          ...(payload.applyKey
+            ? { key_root: payload.keyRoot, key_mode: payload.keyMode }
+            : {}),
+          ...(payload.applyChords ? { chords: payload.chords.slice(0, 8) } : {}),
+        };
+
+        return {
+          ...prev,
+          persisted: {
+            ...prev.persisted,
+            settings: nextSettings,
+            tracks: nextTracks,
+            keyLocked: payload.applyKey ? true : prev.persisted.keyLocked,
+            ...(payload.mode === "replace"
+              ? {
+                  activeArrangementId: null,
+                  activeArrangementName: null,
+                  savedSignature: null,
+                }
+              : {}),
+          },
+          undoByTrackId: payload.mode === "replace" ? {} : prev.undoByTrackId,
+          undoStacks: payload.mode === "replace" ? {} : prev.undoStacks,
+          undoHistory:
+            payload.mode === "replace" ? [] : prev.undoHistory,
+          redoHistory: [],
+          lastCoalesce: null,
+          savedSnapshot: payload.mode === "replace" ? null : prev.savedSnapshot,
+        };
+      });
+    },
+    [],
+  );
+
   const markArrangementSaved = useCallback((id: string, name: string) => {
     setStoreState((prev) => {
       const snapshot = createArrangementSnapshot(prev.persisted);
@@ -1590,6 +1671,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     clearAllTrackBarLocks,
     duplicateTrack,
     restoreTrack,
+    importMidiTracks,
     resetLoop,
     markArrangementSaved,
     loadArrangement,
