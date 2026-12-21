@@ -169,7 +169,7 @@ describe("App chords and preview", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Load Saved Groove" }, { timeout: 5000 }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Anyway: Saved Groove" }));
     await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
     expect(engineMocks.stopPreview).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Preview chord progression" })).toBeInTheDocument();
@@ -474,7 +474,7 @@ describe("App chords and preview", () => {
     // Arrangement load also resets per-role variation back to 0.
     fireEvent.click(screen.getByRole("button", { name: "Library (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "Load Saved Groove" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Saved Groove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Anyway: Saved Groove" }));
     await waitFor(() => expect(screen.getByText("Saved Groove")).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "+ Bass" }));
