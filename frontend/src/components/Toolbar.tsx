@@ -418,7 +418,7 @@ export function Toolbar({
               onClick={onToggleRecordArm}
               className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center justify-center gap-1.5 rounded-[var(--mc-radius-compact)] border px-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 isRecording
-                  ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
+                  ? "border-[var(--mc-danger-border)] bg-[var(--mc-danger-bg)] text-[var(--mc-danger-text)] hover:bg-[var(--mc-danger-bg-hover)]"
                   : isRecordArmed
                     ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
                     : "border-[var(--mc-control-border-header)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)] hover:border-rose-500/50 hover:text-rose-200"
@@ -427,7 +427,7 @@ export function Toolbar({
               <Circle
                 className={`h-2.5 w-2.5 fill-current ${
                   isRecording
-                    ? "animate-pulse text-white"
+                    ? "animate-pulse text-[var(--mc-danger-text)]"
                     : isRecordArmed
                       ? "text-rose-400"
                       : "text-rose-500/70"
@@ -1061,7 +1061,7 @@ export function Toolbar({
           <button
             type="button"
             onClick={() => closeResetDialog("confirm")}
-            className="min-h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-rose-500/60 bg-rose-500 px-3.5 py-1 text-[0.6875rem] font-semibold text-white transition hover:bg-rose-400"
+            className="min-h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-[var(--mc-danger-border)] bg-[var(--mc-danger-bg)] px-3.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-danger-text)] transition hover:bg-[var(--mc-danger-bg-hover)]"
           >
             Clear Loop
           </button>
