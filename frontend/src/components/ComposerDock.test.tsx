@@ -9,6 +9,7 @@ import type {
   TrackData,
 } from "../types/music";
 import { ComposerDock, QUICK_IDEAS, type ComposerDockProps } from "./ComposerDock";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 
 const INSTRUMENTS: InstrumentOption[] = [
   ...MOCK_INSTRUMENTS,
@@ -338,7 +339,10 @@ describe("ComposerDock", () => {
     expect(screen.getByLabelText("Instrument")).toBeDisabled();
     expect(screen.getByLabelText("Reference .mid")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Upload .mid" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Composing…" })).toBeDisabled();
+    const composingBtn = screen.getByRole("button", { name: "Composing…" });
+    expect(composingBtn).toBeEnabled();
+    expect(composingBtn).toHaveAttribute("aria-disabled", "true");
+    expect(composingBtn).toHaveAttribute("aria-busy", "true");
 
     rerender(
       <ComposerDock
@@ -946,5 +950,89 @@ describe("ComposerDock", () => {
       />,
     );
     expect(screen.queryByRole("region", { name: "Uploaded references" })).not.toBeInTheDocument();
+  });
+
+  it("announces busy status transitions politely via LiveAnnouncerProvider", () => {
+    const props = makeProps({ onRefreshIdeas: vi.fn() });
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} />
+      </LiveAnnouncerProvider>,
+    );
+
+    const announcer = screen.getByTestId("app-live-announcer");
+    expect(announcer).toHaveTextContent("");
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Composing part…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating={false} isComposingInstant />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Composing instant layer…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isComposingInstant={false} isSuggestingIdeas />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Refreshing prompt ideas…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isSuggestingIdeas={false} isUploadingRef />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Uploading reference MIDI…"),
+    ).toBe(true);
+  });
+
+  it("keeps focus on the submit button and blocks duplicate submits while generating", () => {
+    const onGenerate = vi.fn(async () => {});
+    const props = makeProps({ onGenerate });
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} />
+      </LiveAnnouncerProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("Track Prompt"), {
+      target: { value: "warm rhodes chords" },
+    });
+    const submitBtn = screen.getByRole("button", { name: "Generate Track" });
+    submitBtn.focus();
+    expect(submitBtn).toHaveFocus();
+
+    fireEvent.click(submitBtn);
+    expect(onGenerate).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating />
+      </LiveAnnouncerProvider>,
+    );
+
+    const busyBtn = screen.getByRole("button", { name: "Composing…" });
+    expect(busyBtn).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(busyBtn).toHaveAttribute("aria-disabled", "true");
+    expect(busyBtn).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(busyBtn);
+    fireEvent.submit(busyBtn.closest("form")!);
+    expect(onGenerate).toHaveBeenCalledTimes(1);
   });
 });

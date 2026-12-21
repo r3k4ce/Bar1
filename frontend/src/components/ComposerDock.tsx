@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
 import { normalizeLockedBars } from "../music/barLocks";
+import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
   GenreOption,
   InstrumentOption,
@@ -154,7 +155,7 @@ const PROMPT_CLASS =
   "min-h-[var(--mc-control-h-compact)] w-full rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-xs text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
 
 const PRIMARY_BUTTON_CLASS =
-  "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[var(--mc-shell)] transition hover:bg-[var(--mc-orange-hover)] disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[var(--mc-shell)] transition hover:bg-[var(--mc-orange-hover)] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40";
 
 const CHIP_CLASS =
   "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-[0.5625rem] font-medium text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-primary)] hover:text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
@@ -330,6 +331,11 @@ export function ComposerDock({
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
   const isAddBusy = isGenerating || isComposingInstant;
   const aiDisabled = !apiKeyConfigured;
+
+  useAnnounceOnChange(isGenerating, "Composing part…");
+  useAnnounceOnChange(isComposingInstant, "Composing instant layer…");
+  useAnnounceOnChange(isSuggestingIdeas, "Refreshing prompt ideas…");
+  useAnnounceOnChange(isUploadingRef, "Uploading reference MIDI…");
 
   const { requestFocusReturn: requestAiSetupFocusReturn } = useFocusReturn({
     active: aiDisabled && aiSetupOpen,
@@ -808,7 +814,14 @@ export function ComposerDock({
 
             <button
               type="submit"
-              disabled={isAddBusy || !addPrompt.trim()}
+              disabled={!isAddBusy && !addPrompt.trim()}
+              aria-disabled={isAddBusy ? "true" : undefined}
+              aria-busy={isAddBusy ? "true" : undefined}
+              onClick={(event) => {
+                if (isAddBusy) {
+                  event.preventDefault();
+                }
+              }}
               className={PRIMARY_BUTTON_CLASS}
             >
               {isGenerating ? (

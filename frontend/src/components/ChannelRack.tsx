@@ -287,6 +287,7 @@ export function ChannelRack({
       ? "Re-syncing tracks to match updated chords…"
       : "Chords updated — re-sync existing tracks to match.",
   );
+  useAnnounceOnChange(isGeneratingStarter, "Generating starter groove…");
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
   const invalidChordBars = Array.from({ length: displayBars }, (_, idx) => {
@@ -753,9 +754,16 @@ export function ChannelRack({
                   <button
                     key={genre.id}
                     type="button"
-                    disabled={isStarterBusy}
-                    onClick={() => onSelectGenre?.(genre.id)}
-                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-disabled={isStarterBusy ? "true" : undefined}
+                    aria-busy={isStarterBusy ? "true" : undefined}
+                    onClick={(event) => {
+                      if (isStarterBusy) {
+                        event.preventDefault();
+                        return;
+                      }
+                      onSelectGenre?.(genre.id);
+                    }}
+                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   >
                     <span className="text-xs font-medium text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
                       {genre.label} ·{" "}
@@ -781,9 +789,16 @@ export function ChannelRack({
                   <button
                     key={role}
                     type="button"
-                    disabled={isStarterBusy}
-                    onClick={() => void onComposeInstant?.(role, null)}
-                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-disabled={isStarterBusy ? "true" : undefined}
+                    aria-busy={isStarterBusy ? "true" : undefined}
+                    onClick={(event) => {
+                      if (isStarterBusy) {
+                        event.preventDefault();
+                        return;
+                      }
+                      void onComposeInstant?.(role, null);
+                    }}
+                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   >
                     {label}
                   </button>
