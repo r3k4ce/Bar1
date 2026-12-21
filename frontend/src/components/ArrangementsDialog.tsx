@@ -272,7 +272,7 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setNewName(event.target.value)}
             placeholder="e.g. Late Night Rhodes"
-            className="mt-1.5 h-[var(--mc-control-h-dialog)] w-full rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2.5 text-[12px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+            className="mc-focus-ring mt-1.5 h-[var(--mc-control-h-dialog)] w-full rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2.5 text-[12px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <div className="mt-4 flex justify-end gap-2">
             <button
@@ -374,7 +374,7 @@ function ArrangementsDialogBody({
             disabled={isBusy}
             onChange={(event) => setSaveAsName(event.target.value)}
             placeholder="Name for new copy…"
-            className="h-[var(--mc-control-h-standard)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 text-[11.5px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+            className="mc-focus-ring h-[var(--mc-control-h-standard)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 text-[11.5px] text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] focus-visible:border-[var(--mc-control-border-focus)]"
           />
           <button
             type="submit"
@@ -440,7 +440,7 @@ function ArrangementsDialogBody({
                                 setRenamingId(null);
                               }
                             }}
-                            className="h-[var(--mc-control-h-compact)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2 text-[11.5px] text-[var(--mc-text-primary)] outline-none focus-visible:border-[var(--mc-control-border-focus)]"
+                            className="mc-focus-ring h-[var(--mc-control-h-compact)] min-w-0 flex-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-surface-well)] px-2 text-[11.5px] text-[var(--mc-text-primary)] focus-visible:border-[var(--mc-control-border-focus)]"
                           />
                           <button
                             type="submit"

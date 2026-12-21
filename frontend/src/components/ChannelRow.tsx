@@ -274,7 +274,7 @@ export const ChannelRow = memo(function ChannelRow({
                   setIsRenaming(false);
                 }
               }}
-              className="min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] outline-none"
+              className="mc-focus-ring min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)]"
             />
           ) : (
             <div className="flex min-w-0 items-center gap-1">
