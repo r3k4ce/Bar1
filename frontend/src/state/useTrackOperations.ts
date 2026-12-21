@@ -250,7 +250,14 @@ export function useTrackOperations({
     };
   }, []);
 
-  const trackSignature = useMemo(() => tracks.map((track) => track.id).join(","), [tracks]);
+  const trackSignature = useMemo(
+    () =>
+      tracks
+        .map((track) => track.id)
+        .sort()
+        .join(","),
+    [tracks],
+  );
   const suggestionsEnabled = configLoaded && apiKeyConfigured;
 
   const startSuggestionFetch = useCallback(

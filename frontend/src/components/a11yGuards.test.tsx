@@ -172,19 +172,23 @@ describe("Accessibility guards (axe-core)", () => {
     await expectNoA11yViolations(container);
   });
 
-  it("ChannelRow Edit Notes button and VolumeKnob pass axe checks", async () => {
+  it("ChannelRow Edit Notes button, reorder controls, and VolumeKnob pass axe checks", async () => {
     const track = makeTrack({ name: "Warm Rhodes" });
     const { container } = render(
       <ChannelRow
         track={track}
         displayBars={4}
-        index={0}
+        index={1}
+        totalTracks={3}
         instrument={MOCK_INSTRUMENTS[0]}
         canUndo={false}
         isBusy={false}
         isSelected={false}
         isPlaying={false}
         currentBeat={0}
+        canReorder={true}
+        canMoveUp={true}
+        canMoveDown={true}
         onToggleMute={vi.fn()}
         onToggleSolo={vi.fn()}
         onVolumeChange={vi.fn()}
@@ -196,12 +200,18 @@ describe("Accessibility guards (axe-core)", () => {
         onRegenerate={vi.fn()}
         onExtend={vi.fn()}
         onEditNotes={vi.fn()}
+        onMoveTrack={vi.fn()}
       />,
     );
 
     expect(
       screen.getByRole("button", { name: "Edit Notes, open Piano Roll for Warm Rhodes" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Reorder Warm Rhodes, position 2 of 3" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeInTheDocument();
     await expectNoA11yViolations(container);
   });
 
