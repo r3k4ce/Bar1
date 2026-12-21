@@ -2478,11 +2478,11 @@ export function PianoRoll({
         </div>
       </div>
 
-      {/* Scrollable Piano Roll Viewport */}
+      {/* Scrollable Piano Roll Viewport — scroll padding clears the 24px sticky bar ruler (h-6), 48px sticky keyboard (w-[48px]), and 3px focus outline */}
       <div
         ref={scrollContainerRef}
         onScroll={handleViewportScroll}
-        className="relative min-h-0 flex-1 overflow-auto bg-[var(--mc-lane)] select-none"
+        className="relative min-h-0 flex-1 overflow-auto scroll-pt-7 scroll-pl-[52px] bg-[var(--mc-lane)] select-none"
       >
         <div className="min-w-[640px]">
           {/* Sticky Bar/Beat Ruler */}
