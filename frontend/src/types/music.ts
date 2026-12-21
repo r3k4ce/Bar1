@@ -89,6 +89,10 @@ export interface TrackData {
   muted: boolean;
   solo: boolean;
   volume: number;
+  pan?: number;
+  reverb_send?: number;
+  eq_low_db?: number;
+  eq_high_db?: number;
   locked_bars?: number[];
   is_starter?: boolean;
 }
@@ -296,5 +300,6 @@ export interface SavedArrangement {
   drums_enabled?: boolean;
   drum_variation?: DrumVariation;
   drum_volume?: number;
+  master_volume?: number;
   metronome_enabled?: boolean;
 }

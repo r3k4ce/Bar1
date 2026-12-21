@@ -15,6 +15,7 @@ import { ButtonLabel } from "./ButtonLabel";
 import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
+import { PanKnob } from "./PanKnob";
 import {
   RACK_CENTER_COL,
   RACK_LEFT_COL,
@@ -22,6 +23,7 @@ import {
   RACK_THREE_COL_ROW,
 } from "./rackLayout";
 import { StudioSelect } from "./StudioSelect";
+import { TrackFxPopover } from "./TrackFxPopover";
 import { VolumeKnob } from "./VolumeKnob";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -44,6 +46,10 @@ export interface ChannelRowProps {
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onPanChange?(trackId: string, pan: number): void;
+  onReverbSendChange?(trackId: string, reverbSend: number): void;
+  onEqLowChange?(trackId: string, eqLowDb: number): void;
+  onEqHighChange?(trackId: string, eqHighDb: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
   onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
@@ -84,6 +90,10 @@ export const ChannelRow = memo(function ChannelRow({
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onPanChange,
+  onReverbSendChange,
+  onEqLowChange,
+  onEqHighChange,
   onShiftOctave,
   onExtend,
   onRegenerate,
@@ -171,7 +181,7 @@ export const ChannelRow = memo(function ChannelRow({
       }`}
     >
       <div className={RACK_LEFT_COL}>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
             aria-pressed={track.muted}
             aria-label={`Mute ${track.name}`}
@@ -230,12 +240,33 @@ export const ChannelRow = memo(function ChannelRow({
             </span>
           </IconButton>
 
-          <span className="ml-0.5 shrink-0" onClick={(event) => event.stopPropagation()}>
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
             <VolumeKnob
               volume={track.volume}
-              size="md"
+              size="sm"
               label={`Volume for ${track.name}`}
               onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
+            />
+          </span>
+
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+            <PanKnob
+              pan={track.pan ?? 0}
+              size="sm"
+              label={`Pan for ${track.name}`}
+              onPanChange={(pan) => onPanChange?.(track.id, pan)}
+            />
+          </span>
+
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+            <TrackFxPopover
+              trackName={track.name}
+              reverbSend={track.reverb_send ?? 0}
+              eqLowDb={track.eq_low_db ?? 0}
+              eqHighDb={track.eq_high_db ?? 0}
+              onReverbSendChange={(reverbSend) => onReverbSendChange?.(track.id, reverbSend)}
+              onEqLowChange={(eqLowDb) => onEqLowChange?.(track.id, eqLowDb)}
+              onEqHighChange={(eqHighDb) => onEqHighChange?.(track.id, eqHighDb)}
             />
           </span>
         </div>

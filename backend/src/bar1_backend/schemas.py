@@ -99,6 +99,10 @@ class TrackData(BaseModel):
     muted: bool = False
     solo: bool = False
     volume: float = Field(default=0.8, ge=0.0, le=1.0)
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0)
+    reverb_send: float = Field(default=0.0, ge=0.0, le=1.0)
+    eq_low_db: float = Field(default=0.0, ge=-12.0, le=12.0)
+    eq_high_db: float = Field(default=0.0, ge=-12.0, le=12.0)
     locked_bars: LockedBars = Field(default_factory=list)
     is_starter: bool = False
 
@@ -537,6 +541,7 @@ class _ArrangementPayloadBase(BaseModel):
     drums_enabled: bool = False
     drum_variation: Literal["A", "B"] = "A"
     drum_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+    master_volume: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
 class SavedArrangement(_ArrangementPayloadBase):

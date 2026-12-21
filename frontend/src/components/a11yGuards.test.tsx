@@ -202,7 +202,14 @@ describe("Accessibility guards (axe-core)", () => {
     expect(
       screen.getByRole("button", { name: "Edit Notes, open Piano Roll for Warm Rhodes" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Pan for Warm Rhodes" })).toBeInTheDocument();
     await expectNoA11yViolations(container);
+
+    // Also open TrackFxPopover and verify portal dialog passes axe checks
+    const fxButton = screen.getByRole("button", { name: /FX for Warm Rhodes/i });
+    fireEvent.click(fxButton);
+    expect(screen.getByRole("dialog", { name: "FX controls for Warm Rhodes" })).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it("ComposerDock Esc button passes axe checks in refine mode", async () => {

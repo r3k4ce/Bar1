@@ -640,4 +640,26 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: "Octave down" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Octave up" })).toBeDisabled();
   });
+
+  it("renders the Master volume knob and MasterMeter and forwards volume changes", () => {
+    const onChangeMasterVolume = vi.fn();
+    const getMasterPeakLevel = vi.fn(() => 0.5);
+
+    render(
+      <Toolbar
+        {...makeProps()}
+        masterVolume={0.8}
+        onChangeMasterVolume={onChangeMasterVolume}
+        getMasterPeakLevel={getMasterPeakLevel}
+        isPlaying={true}
+      />,
+    );
+
+    const masterSlider = screen.getByRole("slider", { name: "Master volume" });
+    expect(masterSlider).toHaveAttribute("aria-valuenow", "80");
+    fireEvent.keyDown(masterSlider, { key: "ArrowUp" });
+    expect(onChangeMasterVolume).toHaveBeenCalledWith(0.81);
+
+    expect(screen.getByRole("meter", { name: "Master output level" })).toBeInTheDocument();
+  });
 });

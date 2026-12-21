@@ -49,6 +49,7 @@ import { Bar1LogoMark } from "./Bar1LogoMark";
 import { ButtonLabel } from "./ButtonLabel";
 import { DragNumber } from "./DragNumber";
 import { IconButton } from "./IconButton";
+import { MasterMeter } from "./MasterMeter";
 import { ModalDialog } from "./ModalDialog";
 import { StudioSelect } from "./StudioSelect";
 import { VolumeKnob } from "./VolumeKnob";
@@ -67,6 +68,8 @@ export interface ToolbarProps {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume?: number;
+  getMasterPeakLevel?: () => number;
   autoGrooveEnabled?: boolean;
   keyLocked?: boolean;
   isGeneratingStarter?: boolean;
@@ -98,6 +101,7 @@ export interface ToolbarProps {
   onToggleDrums(): void;
   onChangeDrumVariation(variation: DrumVariation): void;
   onChangeDrumVolume(volume: number): void;
+  onChangeMasterVolume?(volume: number): void;
   onToggleAutoGroove?(): void;
   onToggleKeyLock?(): void;
   onRegenerateStarter?(): void;
@@ -243,6 +247,8 @@ export function Toolbar({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  masterVolume = 1.0,
+  getMasterPeakLevel,
   autoGrooveEnabled = true,
   keyLocked = false,
   isGeneratingStarter = false,
@@ -274,6 +280,7 @@ export function Toolbar({
   onToggleDrums,
   onChangeDrumVariation,
   onChangeDrumVolume,
+  onChangeMasterVolume,
   onToggleAutoGroove,
   onToggleKeyLock,
   onRegenerateStarter,
@@ -526,6 +533,19 @@ export function Toolbar({
               defaultVolume={0.75}
               label="Drum volume"
               onVolumeChange={onChangeDrumVolume}
+            />
+          </div>
+
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] border border-[#2a2a30] bg-[#16161a] px-2 py-0.5">
+            <span className="text-[0.59375rem] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
+              Master
+            </span>
+            <MasterMeter isPlaying={isPlaying} getMasterPeakLevel={getMasterPeakLevel} />
+            <VolumeKnob
+              volume={masterVolume}
+              defaultVolume={1.0}
+              label="Master volume"
+              onVolumeChange={(volume) => onChangeMasterVolume?.(volume)}
             />
           </div>
         </div>
