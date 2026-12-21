@@ -10,6 +10,7 @@ import {
   collectIndexedEventsInWindow,
   compileDrumSchedule,
   compileTrackSchedule,
+  deterministicGrooveUnit,
   formatBarBeat,
   getMasterBars,
   secondsToBeats,
@@ -249,5 +250,50 @@ describe("scheduler", () => {
       ["snare", 13.9],
       ["kick", 14],
     ]);
+  });
+
+  it("matches backend groove.py MD5 deterministic units and applies humanize timing/velocity offsets", () => {
+    // Exact reference values from backend/src/bar1_backend/groove.py:_deterministic_unit
+    expect(deterministicGrooveUnit("t1", 0, "time")).toBeCloseTo(0.9501678375295213, 12);
+    expect(deterministicGrooveUnit("t1", 0, "vel")).toBeCloseTo(0.8066328893446517, 12);
+    expect(deterministicGrooveUnit("t1", 1, "time")).toBeCloseTo(0.08745486572731975, 12);
+    expect(deterministicGrooveUnit("track-abc-123", 42, "vel")).toBeCloseTo(-0.23599473537690696, 12);
+
+    const track = makeTrack({
+      id: "t1",
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0.0, duration_beats: 1.0, velocity: 80 },
+        { midi: 64, pitch: "E4", start_beat: 2.0, duration_beats: 1.0, velocity: 125 },
+        { midi: 67, pitch: "G4", start_beat: 15.9, duration_beats: 0.5, velocity: 2 },
+      ],
+    });
+
+    const dry = compileTrackSchedule([track], 0, "16th", 16, 0);
+    const wetA = compileTrackSchedule([track], 0, "16th", 16, 0.04);
+    const wetB = compileTrackSchedule([track], 0, "16th", 16, 0.04);
+
+    const dryEvents = collectIndexedEventsInWindow(dry, 0, 16);
+    const wetEventsA = collectIndexedEventsInWindow(wetA, 0, 16);
+    const wetEventsB = collectIndexedEventsInWindow(wetB, 0, 16);
+
+    // Deterministic across compilations
+    expect(wetEventsA).toEqual(wetEventsB);
+
+    // Note 0: beat = 0 + 0.9501678375 * 0.04 = 0.038, vel = 80 + round(0.8066328893 * 8) = 86
+    expect(dryEvents[0]?.offsetBeats).toBe(0);
+    expect(wetEventsA[0]?.offsetBeats).toBeCloseTo(0.038, 4);
+    expect(wetEventsA[0]?.note.velocity).toBe(86);
+
+    // Note 1: beat = 2 + 0.0874548657 * 0.04 = 2.0035, velocity clamped <= 127
+    expect(wetEventsA[1]?.offsetBeats).toBeCloseTo(2.0035, 4);
+    expect(wetEventsA[1]?.note.velocity).toBeGreaterThanOrEqual(1);
+    expect(wetEventsA[1]?.note.velocity).toBeLessThanOrEqual(127);
+
+    // Note 2 near loop end: start beat clamped <= 16 - 0.0625 and duration fits inside trackBeats
+    const last = wetEventsA[2]!;
+    expect(last.note.start_beat).toBeLessThanOrEqual(16 - 0.0625);
+    expect(last.note.start_beat + last.note.duration_beats).toBeLessThanOrEqual(16 + 1e-6);
+    expect(last.note.velocity).toBeGreaterThanOrEqual(1);
   });
 });

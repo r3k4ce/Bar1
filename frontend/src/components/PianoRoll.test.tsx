@@ -1718,4 +1718,178 @@ describe("PianoRoll", () => {
       expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
     ]);
   });
+
+  it("humanizes selected or all notes via the Humanize button and commits undoable changes", () => {
+    const onCommitNotes = vi.fn();
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(1);
+    try {
+      const notes = [
+        { midi: 60, pitch: "C4", start_beat: 1.0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2.0, duration_beats: 0.5, velocity: 85 },
+      ];
+      render(
+        <PianoRoll
+          {...makeProps({
+            track: makeTrack({ id: "t1", notes, bars: 4 }),
+            onCommitNotes,
+          })}
+        />,
+      );
+
+      // Click Humanize with no selection -> humanizes all notes
+      fireEvent.click(screen.getByRole("button", { name: "Humanize" }));
+      expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+        expect.objectContaining({ midi: 60, start_beat: 1.03, velocity: 98 }),
+        expect.objectContaining({ midi: 64, start_beat: 2.03, velocity: 93 }),
+      ]);
+
+      // Select only note 0 and click Humanize (1) -> only note 0 changes
+      onCommitNotes.mockClear();
+      const noteEls = screen.getAllByTestId("piano-roll-note");
+      fireEvent.pointerDown(noteEls[0]!, { button: 0, clientX: 50, clientY: 50 });
+      fireEvent.pointerUp(window);
+      fireEvent.click(screen.getByRole("button", { name: "Humanize (1)" }));
+      expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+        expect.objectContaining({ midi: 60, start_beat: 1.03, velocity: 98 }),
+        expect.objectContaining({ midi: 64, start_beat: 2.0, velocity: 85 }),
+      ]);
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it("enforces Scale Lock on double-click, vertical drag, and transpose while allowing Alt bypass", () => {
+    const onCommitNotes = vi.fn();
+    const notes = [
+      { midi: 60, pitch: "C4", start_beat: 0.0, duration_beats: 0.5, velocity: 90 },
+    ];
+    render(
+      <PianoRoll
+        {...makeProps({
+          track: makeTrack({ id: "t1", notes, bars: 4 }),
+          keyRoot: "C",
+          keyMode: "major",
+          onCommitNotes,
+        })}
+      />,
+    );
+
+    const lockBtn = screen.getByRole("button", { name: "Scale lock" });
+    expect(lockBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(lockBtn);
+    expect(lockBtn).toHaveAttribute("aria-pressed", "true");
+    // Toggling Lock never mutates existing notes
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    const rowCount = 96 - 24 + 1; // 73 rows (C7..C1)
+    const rowHeight = 16;
+    vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 640,
+      height: rowCount * rowHeight,
+      right: 640,
+      bottom: rowCount * rowHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Double-click on C#4 (midi 61 -> row index 96 - 61 = 35) with Lock ON -> snaps to D4 (62)
+    const cSharp4Y = (96 - 61) * rowHeight + 4;
+    fireEvent.doubleClick(grid, { clientX: 160, clientY: cSharp4Y });
+    expect(onCommitNotes).toHaveBeenLastCalledWith(
+      "t1",
+      expect.arrayContaining([expect.objectContaining({ midi: 62, pitch: "D4" })]),
+    );
+
+    // Double-click on C#4 with Alt held -> bypasses Lock and inserts C#4 (61)
+    onCommitNotes.mockClear();
+    fireEvent.doubleClick(grid, { clientX: 240, clientY: cSharp4Y, altKey: true });
+    expect(onCommitNotes).toHaveBeenLastCalledWith(
+      "t1",
+      expect.arrayContaining([expect.objectContaining({ midi: 61, pitch: "C#4" })]),
+    );
+
+    // Select C4 (60) and press ArrowUp -> transposes diatonically to D4 (62)
+    onCommitNotes.mockClear();
+    const noteEl = screen.getByTestId("piano-roll-note");
+    fireEvent.pointerDown(noteEl, { button: 0, clientX: 10, clientY: (96 - 60) * rowHeight + 4 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "ArrowUp" });
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 62, pitch: "D4" }),
+    ]);
+  });
+
+  it("folds grid rows to scale while keeping existing out-of-scale notes visible and aligned", () => {
+    const onCommitNotes = vi.fn();
+    const notes = [
+      { midi: 60, pitch: "C4", start_beat: 0.0, duration_beats: 0.5, velocity: 90 },
+      { midi: 61, pitch: "C#4", start_beat: 1.0, duration_beats: 0.5, velocity: 88 }, // out-of-scale in C major
+    ];
+    render(
+      <PianoRoll
+        {...makeProps({
+          track: makeTrack({ id: "t1", notes, bars: 4 }),
+          keyRoot: "C",
+          keyMode: "major",
+          onCommitNotes,
+        })}
+      />,
+    );
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    const fullRowCount = grid.querySelectorAll("[data-in-scale]").length;
+    expect(fullRowCount).toBe(73);
+
+    const foldBtn = screen.getByRole("button", { name: "Fold to scale" });
+    expect(foldBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(foldBtn);
+    expect(foldBtn).toHaveAttribute("aria-pressed", "true");
+    // Toggling Fold never mutates notes
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    // Folded rows: 6 octaves * 7 scale tones + top C7 = 43 in-scale rows + 1 occupied C#4 = 44 rows
+    const foldedRows = Array.from(grid.querySelectorAll("[data-in-scale]"));
+    expect(foldedRows.length).toBe(44);
+
+    // Out-of-scale C#4 row stays visible with out-of-scale marker
+    const cSharpRow = grid.querySelector('[data-in-scale][data-midi="61"]');
+    expect(cSharpRow).toHaveAttribute("data-out-of-scale", "true");
+    expect(screen.getByRole("button", { name: "Audition C#4 (out of scale)" })).toBeInTheDocument();
+
+    // Unoccupied out-of-scale pitch D#4 (63) is hidden
+    expect(grid.querySelector('[data-in-scale][data-midi="63"]')).toBeNull();
+
+    // Both notes remain rendered and aligned with their folded row index
+    const renderedNotes = screen.getAllByTestId("piano-roll-note");
+    expect(renderedNotes).toHaveLength(2);
+    const foldedMidis = foldedRows.map((el) => Number(el.getAttribute("data-midi")));
+    const cSharpRowIdx = foldedMidis.indexOf(61);
+    const c4RowIdx = foldedMidis.indexOf(60);
+    const rowHeight = 24;
+    expect(renderedNotes[0]).toHaveStyle({ top: `${c4RowIdx * rowHeight + 1}px` });
+    expect(renderedNotes[1]).toHaveStyle({ top: `${cSharpRowIdx * rowHeight + 1}px` });
+
+    // Double-clicking on the folded row for D4 (62) inserts D4 at the exact aligned pitch
+    vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 640,
+      height: foldedRows.length * rowHeight,
+      right: 640,
+      bottom: foldedRows.length * rowHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const d4RowIdx = foldedMidis.indexOf(62);
+    fireEvent.doubleClick(grid, { clientX: 320, clientY: d4RowIdx * rowHeight + 4 });
+    expect(onCommitNotes).toHaveBeenLastCalledWith(
+      "t1",
+      expect.arrayContaining([expect.objectContaining({ midi: 62, pitch: "D4" })]),
+    );
+  });
 });

@@ -897,6 +897,21 @@ export function Toolbar({
               );
             })}
           </div>
+          <span className={SECTION_LABEL_CLASS}>Humanize</span>
+          <DragNumber
+            id="humanize-control"
+            label="Humanize"
+            value={Math.max(0, Math.min(100, Math.round((settings.humanize / 0.04) * 100)))}
+            min={0}
+            max={100}
+            suffix="%"
+            className="min-w-[3.375rem]"
+            onValueChange={(value) =>
+              onUpdateSettings({
+                humanize: Math.round((value / 100) * 0.04 * 10000) / 10000,
+              })
+            }
+          />
         </div>
 
         {(onToggleMusicalTyping || midiStatus !== undefined) && (

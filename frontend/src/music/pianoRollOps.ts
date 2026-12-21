@@ -1,4 +1,4 @@
-import type { NoteEvent } from "../types/music";
+import type { KeyMode, NoteEvent } from "../types/music";
 import { MAX_TRANSPOSE_MIDI, MIN_TRANSPOSE_MIDI, clamp, midiToPitch } from "./pitch";
 import {
   COLLISION_EPSILON,
@@ -11,6 +11,22 @@ import {
   roundBeat,
   snapBeatToGrid,
 } from "./quantize";
+import { snapMidiToScale, stepMidiInScale } from "./scales";
+
+export interface ScaleLockConfig {
+  keyRoot: string;
+  keyMode: KeyMode;
+}
+
+export interface HumanizeNotesOptions {
+  trackBeats: number;
+  timingRangeBeats?: number;
+  velocityRange?: number;
+  rng?: () => number;
+}
+
+export const DEFAULT_HUMANIZE_TIMING_BEATS = 0.03;
+export const DEFAULT_HUMANIZE_VELOCITY_RANGE = 8;
 
 export const DEFAULT_NOTE_VELOCITY = 92;
 export const DEFAULT_MIN_MIDI = 24; // C1
@@ -102,7 +118,7 @@ export function moveSelectedNotes(
   anchorIndex: number,
   rawTargetBeat: number,
   rawDeltaMidi: number,
-  options: { snap: boolean; stepBeats: number; trackBeats: number },
+  options: { snap: boolean; stepBeats: number; trackBeats: number; scaleLock?: ScaleLockConfig },
 ): NoteEvent[] {
   const anchor = notes[anchorIndex];
   if (!anchor || selectedIndices.size === 0) {
@@ -121,6 +137,8 @@ export function moveSelectedNotes(
   );
   const deltaBeat = clamp(rawDeltaBeat, minDeltaBeat, maxDeltaBeat);
   const deltaMidi = clamp(Math.round(rawDeltaMidi), minDeltaMidi, maxDeltaMidi);
+  const preferDirection: -1 | 1 | undefined =
+    rawDeltaMidi < 0 ? -1 : rawDeltaMidi > 0 ? 1 : undefined;
 
   return notes.map((note, idx) => {
     if (!selectedIndices.has(idx)) {
@@ -131,7 +149,15 @@ export function moveSelectedNotes(
       0,
       roundBeat(options.trackBeats - MIN_DURATION_BEATS),
     );
-    const nextMidi = clamp(note.midi + deltaMidi, MIN_TRANSPOSE_MIDI, MAX_TRANSPOSE_MIDI);
+    const rawNextMidi = clamp(note.midi + deltaMidi, MIN_TRANSPOSE_MIDI, MAX_TRANSPOSE_MIDI);
+    const nextMidi =
+      options.scaleLock && deltaMidi !== 0
+        ? snapMidiToScale(rawNextMidi, options.scaleLock.keyRoot, options.scaleLock.keyMode, {
+            minMidi: MIN_TRANSPOSE_MIDI,
+            maxMidi: MAX_TRANSPOSE_MIDI,
+            preferDirection,
+          })
+        : rawNextMidi;
     return {
       ...note,
       midi: nextMidi,
@@ -214,11 +240,12 @@ export function nudgeSelectedNotes(
   return { notes: finalized, movedNotes: moved, changed: !notesEqual(notes, finalized) };
 }
 
-/** Transpose selected notes vertically by semitones with group clamping and return sorted notes. */
+/** Transpose selected notes vertically by semitones (or scale steps when scaleLock is enabled). */
 export function transposeSelectedNotes(
   notes: readonly NoteEvent[],
   selectedIndices: ReadonlySet<number>,
   deltaSemitones: number,
+  options?: { scaleLock?: ScaleLockConfig },
 ): { notes: NoteEvent[]; movedNotes: NoteEvent[]; changed: boolean } {
   if (selectedIndices.size === 0 || deltaSemitones === 0) {
     const copy = notes.map((n) => ({ ...n }));
@@ -229,6 +256,59 @@ export function transposeSelectedNotes(
     const copy = notes.map((n) => ({ ...n }));
     return { notes: copy, movedNotes: copy, changed: false };
   }
+
+  const scaleLock = options?.scaleLock;
+  if (scaleLock) {
+    const isOctaveShift = Math.abs(deltaSemitones) >= 12 && deltaSemitones % 12 === 0;
+    const preferDirection: -1 | 1 = deltaSemitones < 0 ? -1 : 1;
+    let moved: NoteEvent[];
+
+    if (isOctaveShift) {
+      const { minDeltaMidi, maxDeltaMidi } = computeGroupDeltaBounds(notes, selectedIndices, 32);
+      const clampedDelta = clamp(Math.round(deltaSemitones), minDeltaMidi, maxDeltaMidi);
+      moved = notes.map((note, idx) => {
+        if (!selectedIndices.has(idx)) {
+          return { ...note };
+        }
+        const rawMidi = clamp(note.midi + clampedDelta, MIN_TRANSPOSE_MIDI, MAX_TRANSPOSE_MIDI);
+        const nextMidi = snapMidiToScale(rawMidi, scaleLock.keyRoot, scaleLock.keyMode, {
+          minMidi: MIN_TRANSPOSE_MIDI,
+          maxMidi: MAX_TRANSPOSE_MIDI,
+          preferDirection,
+        });
+        return {
+          ...note,
+          midi: nextMidi,
+          pitch: midiToPitch(nextMidi),
+        };
+      });
+    } else {
+      moved = notes.map((note, idx) => {
+        if (!selectedIndices.has(idx)) {
+          return { ...note };
+        }
+        const nextMidi = stepMidiInScale(
+          note.midi,
+          deltaSemitones,
+          scaleLock.keyRoot,
+          scaleLock.keyMode,
+          {
+            minMidi: MIN_TRANSPOSE_MIDI,
+            maxMidi: MAX_TRANSPOSE_MIDI,
+          },
+        );
+        return {
+          ...note,
+          midi: nextMidi,
+          pitch: midiToPitch(nextMidi),
+        };
+      });
+    }
+
+    const finalized = deduplicateAndSortNotes(moved);
+    return { notes: finalized, movedNotes: moved, changed: !notesEqual(notes, finalized) };
+  }
+
   const moved = moveSelectedNotes(
     notes,
     selectedIndices,
@@ -241,17 +321,25 @@ export function transposeSelectedNotes(
   return { notes: finalized, movedNotes: moved, changed: !notesEqual(notes, finalized) };
 }
 
-/** Insert a note at (midi, rawBeat), respecting snap and bounds, and return its sorted index. */
+/** Insert a note at (midi, rawBeat), respecting snap, scaleLock, and bounds, and return its sorted index. */
 export function addNoteAt(
   notes: readonly NoteEvent[],
   midi: number,
   rawBeat: number,
-  options: { snap: boolean; stepBeats: number; trackBeats: number; velocity?: number },
+  options: {
+    snap: boolean;
+    stepBeats: number;
+    trackBeats: number;
+    velocity?: number;
+    scaleLock?: ScaleLockConfig;
+  },
 ): { notes: NoteEvent[]; insertedIndex: number } {
-  const clampedMidi = Math.max(
-    MIN_TRANSPOSE_MIDI,
-    Math.min(MAX_TRANSPOSE_MIDI, Math.round(midi)),
-  );
+  const clampedMidi = options.scaleLock
+    ? snapMidiToScale(midi, options.scaleLock.keyRoot, options.scaleLock.keyMode, {
+        minMidi: MIN_TRANSPOSE_MIDI,
+        maxMidi: MAX_TRANSPOSE_MIDI,
+      })
+    : Math.max(MIN_TRANSPOSE_MIDI, Math.min(MAX_TRANSPOSE_MIDI, Math.round(midi)));
   const maxStart = Math.max(0, roundBeat(options.trackBeats - MIN_DURATION_BEATS));
   const startBeat = options.snap
     ? floorBeatToGrid(rawBeat, options.stepBeats, options.trackBeats)
@@ -743,6 +831,49 @@ export function joinSelectedNotes(
   return {
     notes: finalized,
     joinedIndices,
+    changed: !notesEqual(notes, finalized),
+  };
+}
+
+/**
+ * Apply bounded timing and velocity jitter to selected notes (or all notes when none are selected),
+ * clamping start beats/durations to track bounds and velocity to 1..127.
+ */
+export function humanizeNotes(
+  notes: readonly NoteEvent[],
+  selectedIndices: ReadonlySet<number>,
+  options: HumanizeNotesOptions,
+): { notes: NoteEvent[]; humanizedNotes: NoteEvent[]; changed: boolean } {
+  if (notes.length === 0) {
+    return { notes: [], humanizedNotes: [], changed: false };
+  }
+  const timingRange = Math.max(0, options.timingRangeBeats ?? DEFAULT_HUMANIZE_TIMING_BEATS);
+  const velocityRange = Math.max(0, options.velocityRange ?? DEFAULT_HUMANIZE_VELOCITY_RANGE);
+  const rng = options.rng ?? Math.random;
+  const maxStartBeat = Math.max(0, roundBeat(options.trackBeats - MIN_DURATION_BEATS));
+  const restrictToSelection = selectedIndices.size > 0;
+
+  const humanizedNotes = notes.map((note, idx) => {
+    if (restrictToSelection && !selectedIndices.has(idx)) {
+      return { ...note };
+    }
+    const timeJitter = (rng() * 2 - 1) * timingRange;
+    const velJitter = Math.round((rng() * 2 - 1) * velocityRange);
+    const nextStart = clamp(roundBeat(note.start_beat + timeJitter), 0, maxStartBeat);
+    const nextDuration = clampNoteDuration(nextStart, note.duration_beats, options.trackBeats);
+    const nextVelocity = clamp(Math.round(note.velocity + velJitter), 1, 127);
+    return {
+      ...note,
+      start_beat: nextStart,
+      duration_beats: nextDuration,
+      velocity: nextVelocity,
+    };
+  });
+
+  const finalized = deduplicateAndSortNotes(humanizedNotes);
+  return {
+    notes: finalized,
+    humanizedNotes,
     changed: !notesEqual(notes, finalized),
   };
 }

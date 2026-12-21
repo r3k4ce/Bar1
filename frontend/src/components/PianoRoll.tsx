@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  FoldVertical,
   Keyboard,
   Layers,
   Link2,
@@ -20,6 +21,7 @@ import {
   Redo2,
   Scissors,
   SlidersVertical,
+  Sparkles,
   Undo2,
   Wand2,
   X,
@@ -43,6 +45,7 @@ import {
   duplicateSelectedNotes,
   findNotesInMarquee,
   getTrackAccentColor,
+  humanizeNotes,
   joinSelectedNotes,
   moveSelectedNotes,
   notesEqual,
@@ -67,7 +70,13 @@ import {
   roundBeat,
   snapBeatToGrid,
 } from "../music/quantize";
-import { getScalePitchClasses, isBlackKey, rootToPitchClass } from "../music/scales";
+import {
+  getScalePitchClasses,
+  isBlackKey,
+  rootToPitchClass,
+  snapMidiToScale,
+  stepMidiInScale,
+} from "../music/scales";
 import { getTrackBusyLabel, type TrackBusyMode } from "../music/trackRoles";
 import {
   formatShortcutBinding,
@@ -163,17 +172,40 @@ function clientToGridCoords(
   clientY: number,
   rect: DOMRect,
   trackBeats: number,
-  minMidi: number,
-  maxMidi: number,
+  midiRows: readonly number[],
 ): { beat: number; midi: number } {
-  const rowCount = maxMidi - minMidi + 1;
+  const rowCount = Math.max(1, midiRows.length);
   const width = rect.width > 0 ? rect.width : 1;
   const height = rect.height > 0 ? rect.height : rowCount * ROW_HEIGHT;
   const relX = Math.max(0, Math.min(width, clientX - rect.left));
   const relY = Math.max(0, Math.min(height - 1, clientY - rect.top));
   const beat = (relX / width) * trackBeats;
   const rowIndex = Math.max(0, Math.min(rowCount - 1, Math.floor((relY / height) * rowCount)));
-  return { beat, midi: maxMidi - rowIndex };
+  return { beat, midi: midiRows[rowIndex] ?? 60 };
+}
+
+function findClosestRowIndex(
+  midi: number,
+  midiRows: readonly number[],
+  midiToRowIndex: ReadonlyMap<number, number>,
+): number {
+  const exact = midiToRowIndex.get(midi);
+  if (exact !== undefined) {
+    return exact;
+  }
+  if (midiRows.length === 0) {
+    return 0;
+  }
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < midiRows.length; i += 1) {
+    const dist = Math.abs(midiRows[i]! - midi);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }
 
 function remapSelectionToFinalized(
@@ -283,6 +315,8 @@ export function PianoRoll({
     }
   }, [onToggleSnapEnabled]);
   const [scaleHighlight, setScaleHighlight] = useState(true);
+  const [scaleLock, setScaleLock] = useState(false);
+  const [foldToScale, setFoldToScale] = useState(false);
   const [showGhostNotes, setShowGhostNotes] = useState(true);
   const [velocityLaneOpen, setVelocityLaneOpen] = useState(() => isExpanded);
   const [scrollbarGutterPx, setScrollbarGutterPx] = useState(0);
@@ -547,19 +581,54 @@ export function PianoRoll({
       gridRef.current?.focus();
     }
   }, [activeNotes, focusedNoteIndex]);
-  const midiRows = useMemo(() => {
-    const rows: number[] = [];
-    for (let midi = pitchRange.maxMidi; midi >= pitchRange.minMidi; midi -= 1) {
-      rows.push(midi);
-    }
-    return rows;
-  }, [pitchRange.maxMidi, pitchRange.minMidi]);
-
   const scalePitchClasses = useMemo(
     () => getScalePitchClasses(keyRoot, keyMode),
     [keyRoot, keyMode],
   );
   const rootPc = useMemo(() => rootToPitchClass(keyRoot), [keyRoot]);
+
+  const occupiedMidis = useMemo(() => {
+    const set = new Set<number>();
+    for (const note of track.notes) {
+      set.add(note.midi);
+    }
+    for (const note of activeNotes) {
+      set.add(note.midi);
+    }
+    return set;
+  }, [activeNotes, track.notes]);
+
+  const midiRows = useMemo(() => {
+    const rows: number[] = [];
+    for (let midi = pitchRange.maxMidi; midi >= pitchRange.minMidi; midi -= 1) {
+      if (
+        !foldToScale ||
+        scalePitchClasses.has(((midi % 12) + 12) % 12) ||
+        occupiedMidis.has(midi)
+      ) {
+        rows.push(midi);
+      }
+    }
+    if (rows.length === 0) {
+      rows.push(pitchRange.initialCenterMidi);
+    }
+    return rows;
+  }, [
+    foldToScale,
+    occupiedMidis,
+    pitchRange.initialCenterMidi,
+    pitchRange.maxMidi,
+    pitchRange.minMidi,
+    scalePitchClasses,
+  ]);
+
+  const midiToRowIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    for (let i = 0; i < midiRows.length; i += 1) {
+      map.set(midiRows[i]!, i);
+    }
+    return map;
+  }, [midiRows]);
 
   // Auto-scroll to the track's median pitch when opening or switching tracks.
   useEffect(() => {
@@ -567,10 +636,10 @@ export function PianoRoll({
     if (!container) {
       return;
     }
-    const centerRow = pitchRange.maxMidi - pitchRange.initialCenterMidi;
+    const centerRow = findClosestRowIndex(pitchRange.initialCenterMidi, midiRows, midiToRowIndex);
     const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
     container.scrollTop = targetTop;
-  }, [track.id, pitchRange.initialCenterMidi, pitchRange.maxMidi]);
+  }, [track.id, pitchRange.initialCenterMidi, midiRows, midiToRowIndex]);
 
   const commitNotes = useCallback(
     (candidate: NoteEvent[], nextSelection?: Set<number>) => {
@@ -595,6 +664,25 @@ export function PianoRoll({
       setSelectedIndices(new Set());
     }
   }, [activeNotes, grid, isBusy, onCommitNotes, selectedIndices, setSelectedIndices, track.id, trackBeats]);
+
+  const handleHumanize = useCallback(() => {
+    if (isBusy || activeNotes.length === 0) {
+      return;
+    }
+    const result = humanizeNotes(activeNotes, selectedIndices, { trackBeats });
+    if (result.changed) {
+      onCommitNotes(track.id, result.notes);
+      if (selectedIndices.size > 0) {
+        setSelectedIndices(
+          remapSelectionToFinalized(result.humanizedNotes, selectedIndices, result.notes),
+        );
+      }
+      const targetCount = selectedIndices.size > 0 ? selectedIndices.size : activeNotes.length;
+      setLiveAnnouncement(
+        `Humanized ${targetCount} ${targetCount === 1 ? "note" : "notes"}`,
+      );
+    }
+  }, [activeNotes, isBusy, onCommitNotes, selectedIndices, setSelectedIndices, track.id, trackBeats]);
 
   const handleDeleteSelected = useCallback(() => {
     if (isBusy || selectedIndices.size === 0) {
@@ -749,7 +837,7 @@ export function PianoRoll({
   }, [activeNotes, isBusy, onCommitNotes, selectedIndices, setSelectedIndices, track.id]);
 
   const insertNoteAtCursor = useCallback(
-    (snapOverride?: boolean) => {
+    (snapOverride?: boolean, bypassScaleLock = false) => {
       if (isBusy) {
         return;
       }
@@ -757,6 +845,7 @@ export function PianoRoll({
         snap: snapOverride ?? snapEnabled,
         stepBeats,
         trackBeats,
+        scaleLock: scaleLock && !bypassScaleLock ? { keyRoot, keyMode } : undefined,
       });
       const inserted = added.notes[added.insertedIndex];
       if (inserted) {
@@ -777,8 +866,11 @@ export function PianoRoll({
       cursor.beat,
       cursor.midi,
       isBusy,
+      keyMode,
+      keyRoot,
       onCommitNotes,
       onPreviewNote,
+      scaleLock,
       setFocusedNoteIndex,
       setSelectedIndices,
       snapEnabled,
@@ -837,11 +929,13 @@ export function PianoRoll({
   );
 
   const handleTransposeSelected = useCallback(
-    (semitones: number) => {
+    (semitones: number, bypassScaleLock = false) => {
       if (isBusy || selectedIndices.size === 0 || semitones === 0) {
         return;
       }
-      const result = transposeSelectedNotes(activeNotes, selectedIndices, semitones);
+      const result = transposeSelectedNotes(activeNotes, selectedIndices, semitones, {
+        scaleLock: scaleLock && !bypassScaleLock ? { keyRoot, keyMode } : undefined,
+      });
       if (result.changed) {
         const anchorIdx = selectedIndices.has(focusedNoteIndex)
           ? focusedNoteIndex
@@ -877,8 +971,11 @@ export function PianoRoll({
       focusedNoteIndex,
       isBusy,
       isFocusInsideGrid,
+      keyMode,
+      keyRoot,
       onCommitNotes,
       onPreviewNote,
+      scaleLock,
       selectedIndices,
       setFocusedNoteIndex,
       setSelectedIndices,
@@ -1107,7 +1204,7 @@ export function PianoRoll({
       if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
         const semitones = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 12 : 1);
-        handleTransposeSelected(semitones);
+        handleTransposeSelected(semitones, event.altKey);
       }
     };
 
@@ -1156,7 +1253,7 @@ export function PianoRoll({
 
     if (event.key === "Insert" && !mod) {
       event.preventDefault();
-      insertNoteAtCursor(snapEnabled && !event.altKey);
+      insertNoteAtCursor(snapEnabled && !event.altKey, event.altKey);
       return;
     }
 
@@ -1292,11 +1389,44 @@ export function PianoRoll({
 
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      const deltaMidi = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 12 : 1);
-      const nextMidi = Math.max(
-        pitchRange.minMidi,
-        Math.min(pitchRange.maxMidi, cursor.midi + deltaMidi),
-      );
+      const direction = event.key === "ArrowUp" ? 1 : -1;
+      let nextMidi: number;
+      if (foldToScale) {
+        const currentRowIdx = findClosestRowIndex(cursor.midi, midiRows, midiToRowIndex);
+        if (event.shiftKey) {
+          const targetMidi = Math.max(
+            pitchRange.minMidi,
+            Math.min(pitchRange.maxMidi, cursor.midi + direction * 12),
+          );
+          const targetRowIdx = findClosestRowIndex(targetMidi, midiRows, midiToRowIndex);
+          nextMidi = midiRows[targetRowIdx] ?? cursor.midi;
+        } else {
+          const nextRowIdx = Math.max(
+            0,
+            Math.min(midiRows.length - 1, currentRowIdx - direction),
+          );
+          nextMidi = midiRows[nextRowIdx] ?? cursor.midi;
+        }
+      } else if (scaleLock && !event.altKey) {
+        if (event.shiftKey) {
+          nextMidi = snapMidiToScale(cursor.midi + direction * 12, keyRoot, keyMode, {
+            minMidi: pitchRange.minMidi,
+            maxMidi: pitchRange.maxMidi,
+            preferDirection: direction,
+          });
+        } else {
+          nextMidi = stepMidiInScale(cursor.midi, direction, keyRoot, keyMode, {
+            minMidi: pitchRange.minMidi,
+            maxMidi: pitchRange.maxMidi,
+          });
+        }
+      } else {
+        const deltaMidi = direction * (event.shiftKey ? 12 : 1);
+        nextMidi = Math.max(
+          pitchRange.minMidi,
+          Math.min(pitchRange.maxMidi, cursor.midi + deltaMidi),
+        );
+      }
       if (nextMidi !== cursor.midi) {
         setCursor({ midi: nextMidi, beat: cursor.beat });
         onPreviewNote(track.instrument_id, nextMidi);
@@ -1351,8 +1481,7 @@ export function PianoRoll({
       event.clientY,
       rect,
       trackBeats,
-      pitchRange.minMidi,
-      pitchRange.maxMidi,
+      midiRows,
     );
     const snapshot = activeNotes.map((n) => ({ ...n }));
     const anchorOrig = snapshot[noteIndex]!;
@@ -1360,6 +1489,7 @@ export function PianoRoll({
     let latestNotes = snapshot;
     let lastAppliedTargetBeat = anchorOrig.start_beat;
     let lastAppliedDeltaMidi = 0;
+    let lastAppliedScaleLock = scaleLock && !event.altKey;
 
     startRafDrag({
       elementRef: gridRef,
@@ -1370,12 +1500,12 @@ export function PianoRoll({
           moveEvent.clientY,
           currentRect,
           trackBeats,
-          pitchRange.minMidi,
-          pitchRange.maxMidi,
+          midiRows,
         );
         const rawTargetBeat = anchorOrig.start_beat + (moveCoords.beat - startCoords.beat);
         const rawDeltaMidi = moveCoords.midi - startCoords.midi;
         const effectiveSnap = snapEnabled && !moveEvent.altKey;
+        const effectiveScaleLockActive = scaleLock && !moveEvent.altKey;
         const effectiveTargetBeat = effectiveSnap
           ? snapBeatToGrid(rawTargetBeat, stepBeats, trackBeats)
           : roundBeat(rawTargetBeat);
@@ -1383,12 +1513,14 @@ export function PianoRoll({
 
         if (
           Math.abs(effectiveTargetBeat - lastAppliedTargetBeat) < 1e-6 &&
-          effectiveDeltaMidi === lastAppliedDeltaMidi
+          effectiveDeltaMidi === lastAppliedDeltaMidi &&
+          effectiveScaleLockActive === lastAppliedScaleLock
         ) {
           return;
         }
         lastAppliedTargetBeat = effectiveTargetBeat;
         lastAppliedDeltaMidi = effectiveDeltaMidi;
+        lastAppliedScaleLock = effectiveScaleLockActive;
 
         const nextNotes = moveSelectedNotes(
           snapshot,
@@ -1400,6 +1532,7 @@ export function PianoRoll({
             snap: effectiveSnap,
             stepBeats,
             trackBeats,
+            scaleLock: effectiveScaleLockActive ? { keyRoot, keyMode } : undefined,
           },
         );
         if (notesEqual(latestNotes, nextNotes)) {
@@ -1460,8 +1593,7 @@ export function PianoRoll({
           moveEvent.clientY,
           currentRect,
           trackBeats,
-          pitchRange.minMidi,
-          pitchRange.maxMidi,
+          midiRows,
         );
         const effectiveSnap = snapEnabled && !moveEvent.altKey;
         let resolvedEndBeat: number;
@@ -1547,8 +1679,7 @@ export function PianoRoll({
       event.clientY,
       rect,
       trackBeats,
-      pitchRange.minMidi,
-      pitchRange.maxMidi,
+      midiRows,
     );
     let lastSelection = new Set(baseSelection);
     let lastMoveCoords: { beat: number; midi: number } | null = null;
@@ -1562,8 +1693,7 @@ export function PianoRoll({
           moveEvent.clientY,
           currentRect,
           trackBeats,
-          pitchRange.minMidi,
-          pitchRange.maxMidi,
+          midiRows,
         );
         if (
           lastMoveCoords !== null &&
@@ -1620,13 +1750,13 @@ export function PianoRoll({
       event.clientY,
       rect,
       trackBeats,
-      pitchRange.minMidi,
-      pitchRange.maxMidi,
+      midiRows,
     );
     const added = addNoteAt(activeNotes, coords.midi, coords.beat, {
       snap: snapEnabled && !event.altKey,
       stepBeats,
       trackBeats,
+      scaleLock: scaleLock && !event.altKey ? { keyRoot, keyMode } : undefined,
     });
     const inserted = added.notes[added.insertedIndex];
     if (inserted) {
@@ -2058,16 +2188,30 @@ export function PianoRoll({
   }, [track.locked_bars, track.bars]);
   const quantizeLabel =
     selectedIndices.size > 0 ? `Quantize (${selectedIndices.size})` : "Quantize";
+  const humanizeLabel =
+    selectedIndices.size > 0 ? `Humanize (${selectedIndices.size})` : "Humanize";
   const busyStatusLabel = getTrackBusyLabel(busyMode, track.name);
   useAnnounceOnChange(isBusy, busyStatusLabel);
 
   const marqueeBounds = marquee
-    ? {
-        leftPct: (Math.min(marquee.startBeat, marquee.currentBeat) / trackBeats) * 100,
-        widthPct: (Math.abs(marquee.currentBeat - marquee.startBeat) / trackBeats) * 100,
-        topPx: (pitchRange.maxMidi - Math.max(marquee.startMidi, marquee.currentMidi)) * ROW_HEIGHT,
-        heightPx: (Math.abs(marquee.startMidi - marquee.currentMidi) + 1) * ROW_HEIGHT,
-      }
+    ? (() => {
+        const topRowIdx = findClosestRowIndex(
+          Math.max(marquee.startMidi, marquee.currentMidi),
+          midiRows,
+          midiToRowIndex,
+        );
+        const bottomRowIdx = findClosestRowIndex(
+          Math.min(marquee.startMidi, marquee.currentMidi),
+          midiRows,
+          midiToRowIndex,
+        );
+        return {
+          leftPct: (Math.min(marquee.startBeat, marquee.currentBeat) / trackBeats) * 100,
+          widthPct: (Math.abs(marquee.currentBeat - marquee.startBeat) / trackBeats) * 100,
+          topPx: topRowIdx * ROW_HEIGHT,
+          heightPx: (Math.abs(bottomRowIdx - topRowIdx) + 1) * ROW_HEIGHT,
+        };
+      })()
     : null;
 
   return (
@@ -2168,6 +2312,17 @@ export function PianoRoll({
 
           <button
             type="button"
+            disabled={isBusy || activeNotes.length === 0}
+            onClick={handleHumanize}
+            title="Humanize timing and velocity of selected notes (or all notes)"
+            className={`${TOOL_BUTTON_BASE} border-[var(--mc-control-border-caption)] bg-[#232327] text-[#d4d4d8] hover:border-white hover:text-white`}
+          >
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            {humanizeLabel}
+          </button>
+
+          <button
+            type="button"
             disabled={isBusy || selectedIndices.size === 0}
             aria-label="Split selected notes"
             title="Split selected notes at playhead or midpoint (S)"
@@ -2219,6 +2374,38 @@ export function PianoRoll({
           >
             <Music className="h-3 w-3" aria-hidden="true" />
             Scale
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={scaleLock}
+            aria-label="Scale lock"
+            title={`Lock drawn, dragged, and transposed notes to ${keyRoot} ${keyMode} — hold Alt to bypass`}
+            onClick={() => setScaleLock((prev) => !prev)}
+            className={`${TOOL_BUTTON_BASE} ${
+              scaleLock
+                ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
+                : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
+            }`}
+          >
+            <Lock className="h-3 w-3" aria-hidden="true" />
+            Lock
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={foldToScale}
+            aria-label="Fold to scale"
+            title={`Fold grid to ${keyRoot} ${keyMode} scale rows (keeps existing notes visible)`}
+            onClick={() => setFoldToScale((prev) => !prev)}
+            className={`${TOOL_BUTTON_BASE} ${
+              foldToScale
+                ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
+                : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
+            }`}
+          >
+            <FoldVertical className="h-3 w-3" aria-hidden="true" />
+            Fold
           </button>
 
           {tracks.length > 1 && (
@@ -2581,6 +2768,8 @@ export function PianoRoll({
               {midiRows.map((midi) => {
                 const black = isBlackKey(midi);
                 const isOctaveC = midi % 12 === 0;
+                const isPitchInScale = scalePitchClasses.has(((midi % 12) + 12) % 12);
+                const isFoldedOutOfScale = foldToScale && !isPitchInScale;
                 const isRoot = scaleHighlight && midi % 12 === rootPc;
                 const isLiveHeld = activeLivePitches?.has(midi) ?? false;
                 const pitchLabel = midiToPitch(midi);
@@ -2588,24 +2777,38 @@ export function PianoRoll({
                   <button
                     key={midi}
                     type="button"
-                    aria-label={`Audition ${pitchLabel}`}
+                    aria-label={
+                      isFoldedOutOfScale
+                        ? `Audition ${pitchLabel} (out of scale)`
+                        : `Audition ${pitchLabel}`
+                    }
+                    title={isFoldedOutOfScale ? `${pitchLabel} (out of scale)` : undefined}
                     data-live-active={isLiveHeld ? "true" : "false"}
+                    data-out-of-scale={isFoldedOutOfScale ? "true" : "false"}
                     onClick={() => onPreviewNote(track.instrument_id, midi)}
                     style={{ height: `${ROW_HEIGHT}px` }}
                     className={`flex w-full items-center justify-between border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
                       isLiveHeld
                         ? "bg-[var(--mc-orange)] font-bold text-[#161618] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.4)]"
-                        : black
-                          ? "bg-[#151518] text-[var(--mc-text-muted)]"
-                          : "bg-[#26262b] text-[#b4b4bd]"
+                        : isFoldedOutOfScale
+                          ? "bg-[#261d1a] text-amber-300/90"
+                          : black
+                            ? "bg-[#151518] text-[var(--mc-text-muted)]"
+                            : "bg-[#26262b] text-[#b4b4bd]"
                     }`}
                   >
                     <span className="mc-mono">
-                      {isOctaveC || isLiveHeld ? pitchLabel : ""}
+                      {isOctaveC || isLiveHeld || isFoldedOutOfScale ? pitchLabel : ""}
                     </span>
                     {isRoot && !isLiveHeld && (
                       <span
                         className="h-1.5 w-1.5 rounded-full bg-[var(--mc-green)]/80"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {isFoldedOutOfScale && !isLiveHeld && (
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-amber-400/80"
                         aria-hidden="true"
                       />
                     )}
@@ -2638,11 +2841,15 @@ export function PianoRoll({
               {/* Pitch Rows */}
               {midiRows.map((midi) => {
                 const black = isBlackKey(midi);
-                const inScale = scaleHighlight && scalePitchClasses.has(((midi % 12) + 12) % 12);
+                const isPitchInScale = scalePitchClasses.has(((midi % 12) + 12) % 12);
+                const isFoldedOutOfScale = foldToScale && !isPitchInScale;
+                const inScale = scaleHighlight && isPitchInScale;
                 const isLiveHeld = activeLivePitches?.has(midi) ?? false;
                 let rowBg = black ? "bg-[#18181c]" : "bg-[#1f1f24]";
                 if (isLiveHeld) {
                   rowBg = "bg-[var(--mc-orange)]/15";
+                } else if (isFoldedOutOfScale) {
+                  rowBg = "bg-[#251d1a]";
                 } else if (scaleHighlight) {
                   rowBg = inScale
                     ? black
@@ -2656,6 +2863,7 @@ export function PianoRoll({
                     aria-hidden="true"
                     data-midi={midi}
                     data-in-scale={inScale ? "true" : "false"}
+                    data-out-of-scale={isFoldedOutOfScale ? "true" : "false"}
                     data-live-active={isLiveHeld ? "true" : "false"}
                     style={{ height: `${ROW_HEIGHT}px` }}
                     className={`border-b border-[#25252b] ${rowBg}`}
@@ -2701,7 +2909,10 @@ export function PianoRoll({
 
               {/* Ghost Notes from other unmuted tracks */}
               {ghostNotes.map(({ note, startBeat, color }, idx) => {
-                const rowIdx = pitchRange.maxMidi - note.midi;
+                const rowIdx = midiToRowIndex.get(note.midi);
+                if (rowIdx === undefined) {
+                  return null;
+                }
                 const topPx = rowIdx * ROW_HEIGHT + 2;
                 const leftPct = (startBeat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - startBeat);
@@ -2726,10 +2937,10 @@ export function PianoRoll({
 
               {/* Live Recording Take Preview Notes */}
               {recordedPreviewNotes?.map((note, idx) => {
-                if (note.midi < pitchRange.minMidi || note.midi > pitchRange.maxMidi) {
+                const rowIdx = midiToRowIndex.get(note.midi);
+                if (rowIdx === undefined) {
                   return null;
                 }
-                const rowIdx = pitchRange.maxMidi - note.midi;
                 const topPx = rowIdx * ROW_HEIGHT + 1;
                 const leftPct = (note.start_beat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
@@ -2758,7 +2969,7 @@ export function PianoRoll({
                   data-beat={cursor.beat}
                   aria-hidden="true"
                   style={{
-                    top: `${(pitchRange.maxMidi - cursor.midi) * ROW_HEIGHT + 1}px`,
+                    top: `${findClosestRowIndex(cursor.midi, midiRows, midiToRowIndex) * ROW_HEIGHT + 1}px`,
                     height: `${ROW_HEIGHT - 2}px`,
                     left: `${(cursor.beat / trackBeats) * 100}%`,
                     width: `${Math.max(0.5, (Math.min(stepBeats, trackBeats - cursor.beat) / trackBeats) * 100)}%`,
@@ -2771,7 +2982,7 @@ export function PianoRoll({
               <div role="row" className="contents">
                 {activeNotes.map((note, idx) => {
                   const isSelected = selectedIndices.has(idx);
-                  const rowIdx = pitchRange.maxMidi - note.midi;
+                  const rowIdx = midiToRowIndex.get(note.midi) ?? 0;
                   const topPx = rowIdx * ROW_HEIGHT + 1;
                   const leftPct = (note.start_beat / trackBeats) * 100;
                   const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
