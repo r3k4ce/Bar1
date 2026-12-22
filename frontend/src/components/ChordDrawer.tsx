@@ -277,7 +277,7 @@ export function ChordDrawer({
           onChange={(event) => setPrompt(event.target.value)}
           disabled={isAssisting}
           placeholder="Describe a harmonic vibe or reharmonize (e.g. darker neo-soul turnaround)…"
-          className="min-h-[1.5rem] w-full min-w-0 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-[0.65625rem] text-[#e8e8e8] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45 sm:min-w-[12.5rem] sm:flex-1"
+          className="mc-focus-ring min-h-[1.5rem] w-full min-w-0 rounded-[2px] border border-[var(--mc-control-border)] bg-[var(--mc-lane)] px-2 py-0.5 text-[0.65625rem] text-[#e8e8e8] placeholder:text-[var(--mc-text-placeholder)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45 sm:min-w-[12.5rem] sm:flex-1"
         />
         <button
           type="submit"

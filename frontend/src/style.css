@@ -57,6 +57,10 @@
   --mc-orange-border: #d9821e;
   --mc-green: #8fe14f;
   --mc-playhead: #7ce654;
+  --mc-danger-bg: #c70036;
+  --mc-danger-bg-hover: #a50036;
+  --mc-danger-border: #ff2056;
+  --mc-danger-text: #ffffff;
 
   /* Radius scale (3 tiers: compact, standard, dialog) */
   --mc-radius-compact: 4px;

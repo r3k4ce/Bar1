@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
+import { TRACK_ACCENT_PALETTE } from "../music/pianoRollOps";
 import {
   MOCK_GENRES,
   MOCK_INSTRUMENT_MAP,
@@ -9,6 +10,7 @@ import {
   makeSettings,
   makeTrack,
 } from "../test/fixtures";
+import { ArrangementsDialog } from "./ArrangementsDialog";
 import { ChannelRow } from "./ChannelRow";
 import { ComposerDock } from "./ComposerDock";
 import { PianoRoll } from "./PianoRoll";
@@ -212,7 +214,14 @@ describe("Accessibility guards (axe-core)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Pan for Warm Rhodes" })).toBeInTheDocument();
     await expectNoA11yViolations(container);
+
+    // Also open TrackFxPopover and verify portal dialog passes axe checks
+    const fxButton = screen.getByRole("button", { name: /FX for Warm Rhodes/i });
+    fireEvent.click(fxButton);
+    expect(screen.getByRole("dialog", { name: "FX controls for Warm Rhodes" })).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
   });
 
   it("ComposerDock Esc button passes axe checks in refine mode", async () => {
@@ -237,6 +246,208 @@ describe("Accessibility guards (axe-core)", () => {
     );
 
     expect(screen.getByRole("button", { name: "Esc, deselect track" })).toBeInTheDocument();
+    await expectNoA11yViolations(container);
+  });
+
+  it("maintains >= 6.34:1 contrast for #111214 pitch labels across all TRACK_ACCENT_PALETTE colors", () => {
+    const relativeLuminance = (hex: string): number => {
+      const channels = [0, 2, 4].map((offset) => {
+        const srgb = Number.parseInt(hex.slice(1 + offset, 3 + offset), 16) / 255;
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+    };
+
+    const contrastRatio = (fg: string, bg: string): number => {
+      const l1 = Math.max(relativeLuminance(fg), relativeLuminance(bg));
+      const l2 = Math.min(relativeLuminance(fg), relativeLuminance(bg));
+      return (l1 + 0.05) / (l2 + 0.05);
+    };
+
+    for (const accent of TRACK_ACCENT_PALETTE) {
+      expect(Number(contrastRatio("#111214", accent).toFixed(2))).toBeGreaterThanOrEqual(6.34);
+    }
+  });
+
+  it("applies semantic danger tokens to destructive confirmation and active recording buttons", () => {
+    const assertDangerTokens = (button: HTMLElement) => {
+      expect(button.className).toContain("bg-[var(--mc-danger-bg)]");
+      expect(button.className).toContain("hover:bg-[var(--mc-danger-bg-hover)]");
+      expect(button.className).toContain("border-[var(--mc-danger-border)]");
+      expect(button.className).toContain("text-[var(--mc-danger-text)]");
+      expect(button.className).not.toContain("bg-rose-500");
+      expect(button.className).not.toContain("hover:bg-rose-400");
+      expect(button.className).not.toContain("hover:bg-rose-500");
+    };
+
+    const toolbarRender = render(
+      <Toolbar
+        settings={makeSettings()}
+        keyRoots={["C", "A"]}
+        keyModes={["major", "minor"]}
+        modeLabels={MODE_LABELS}
+        genres={MOCK_GENRES}
+        isPlaying={true}
+        isLoadingAudio={false}
+        currentBeat={0}
+        drumsEnabled={true}
+        drumVariation="A"
+        drumVolume={0.75}
+        hasTracks={true}
+        isRecordArmed={true}
+        isRecording={true}
+        musicalTypingEnabled={false}
+        typingOctave={4}
+        onTogglePlay={vi.fn()}
+        onToggleRecordArm={vi.fn()}
+        onToggleMusicalTyping={vi.fn()}
+        onShiftTypingOctave={vi.fn()}
+        onUpdateSettings={vi.fn()}
+        onSelectGenre={vi.fn()}
+        onToggleDrums={vi.fn()}
+        onChangeDrumVariation={vi.fn()}
+        onChangeDrumVolume={vi.fn()}
+        onExportFullMidi={vi.fn()}
+        onConfirmResetLoop={vi.fn()}
+      />,
+    );
+
+    assertDangerTokens(screen.getByRole("button", { name: "Rec, recording armed (active)" }));
+    fireEvent.click(screen.getByRole("button", { name: "New Loop" }));
+    assertDangerTokens(screen.getByRole("button", { name: "Clear Loop" }));
+    toolbarRender.unmount();
+
+    const arrangementsRender = render(
+      <ArrangementsDialog
+        openMode="library"
+        arrangements={[
+          {
+            id: "arr-1",
+            name: "Midnight Groove",
+            created_at: "2026-04-01T10:00:00Z",
+            updated_at: "2026-04-01T12:00:00Z",
+            bpm: 112,
+            key_root: "A",
+            key_mode: "minor",
+            bars: 4,
+            genre: "Lo-Fi",
+            track_count: 2,
+          },
+        ]}
+        activeArrangementId="arr-1"
+        hasTracks={true}
+        isDirty={false}
+        defaultSaveName="Midnight Groove"
+        modeLabels={MODE_LABELS}
+        isBusy={false}
+        errorMessage={null}
+        onClose={vi.fn()}
+        onSaveNew={vi.fn(async () => true)}
+        onLoad={vi.fn(async () => true)}
+        onRename={vi.fn(async () => true)}
+        onDelete={vi.fn(async () => true)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Midnight Groove" }));
+    assertDangerTokens(screen.getByRole("button", { name: "Confirm delete Midnight Groove" }));
+    arrangementsRender.unmount();
+
+    const track = makeTrack({
+      id: "t1",
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 92 }],
+    });
+    render(
+      <PianoRoll
+        track={track}
+        tracks={[track]}
+        trackIndex={0}
+        instrument={MOCK_INSTRUMENT_MAP[track.instrument_id]}
+        instrumentById={(id) => MOCK_INSTRUMENT_MAP[id]}
+        keyRoot="A"
+        keyMode="minor"
+        chords={["Am7", "Dm7", "G7", "Cmaj7"]}
+        canUndo={false}
+        isBusy={false}
+        isPlaying={true}
+        currentBeat={0}
+        isExpanded={true}
+        isDialogOpen={false}
+        isRecordArmed={true}
+        isRecording={true}
+        musicalTypingEnabled={false}
+        typingOctave={4}
+        onCommitNotes={vi.fn()}
+        onUndo={vi.fn()}
+        onPreviewNote={vi.fn()}
+        onSelectEditTrack={vi.fn()}
+        onToggleExpanded={vi.fn()}
+        onClose={vi.fn()}
+        onSeekToBeat={vi.fn()}
+        onToggleRecordArm={vi.fn()}
+        onToggleMusicalTyping={vi.fn()}
+      />,
+    );
+
+    assertDangerTokens(screen.getByRole("button", { name: "Rec, arm track recording" }));
+  });
+
+  it("renders opaque PianoRoll notes with scaled non-interactive velocity bars across velocities", async () => {
+    const velocities = [1, 32, 64, 92, 127] as const;
+    const track = makeTrack({
+      id: "t-vel",
+      notes: velocities.map((velocity, idx) => ({
+        midi: 60 + idx,
+        pitch: ["C4", "C#4", "D4", "D#4", "E4"][idx]!,
+        start_beat: idx * 2,
+        duration_beats: 1,
+        velocity,
+      })),
+    });
+
+    const { container } = render(
+      <PianoRoll
+        track={track}
+        tracks={[track]}
+        trackIndex={3}
+        instrument={MOCK_INSTRUMENT_MAP[track.instrument_id]}
+        instrumentById={(id) => MOCK_INSTRUMENT_MAP[id]}
+        keyRoot="C"
+        keyMode="major"
+        chords={["Cmaj7", "Am7", "Dm7", "G7"]}
+        canUndo={false}
+        isBusy={false}
+        isPlaying={false}
+        currentBeat={0}
+        isExpanded={true}
+        isDialogOpen={false}
+        onCommitNotes={vi.fn()}
+        onUndo={vi.fn()}
+        onPreviewNote={vi.fn()}
+        onSelectEditTrack={vi.fn()}
+        onToggleExpanded={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const noteEls = screen.getAllByTestId("piano-roll-note");
+    const velocityBars = screen.getAllByTestId("note-velocity-bar");
+    expect(noteEls).toHaveLength(velocities.length);
+    expect(velocityBars).toHaveLength(velocities.length);
+
+    velocities.forEach((velocity, idx) => {
+      const noteEl = noteEls[idx]!;
+      const barEl = velocityBars[idx]!;
+      expect(noteEl.style.opacity).toBe("");
+      expect(noteEl).toHaveAttribute("title", `${track.notes[idx]!.pitch} · vel ${velocity}`);
+      expect(noteEl.getAttribute("aria-label")).toContain(`velocity ${velocity}`);
+      expect(barEl).toHaveAttribute("aria-hidden", "true");
+      expect(barEl.className).toContain("pointer-events-none");
+      expect(barEl.className).toContain("h-[2px]");
+      expect(barEl.className).toContain("bg-[#111214]/70");
+      expect(Number.parseFloat(barEl.style.width)).toBeCloseTo((velocity / 127) * 100, 4);
+    });
+
     await expectNoA11yViolations(container);
   });
 });

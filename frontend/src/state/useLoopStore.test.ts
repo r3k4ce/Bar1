@@ -1597,4 +1597,97 @@ describe("useLoopStore", () => {
     expect(result.current.tracks.map((t) => t.id)).toEqual(["t2", "t3", "t1"]);
     expect(result.current.isDirty).toBe(true);
   });
+
+  it("updates per-track pan/reverb/EQ and masterVolume with clamping, undo coalescing, and legacy defaults", () => {
+    const { result } = renderHook(() => useLoopStore());
+    const track = makeTrack("mix-1", "Synth");
+
+    act(() => {
+      result.current.addTrack(track);
+    });
+
+    // Defaults
+    expect(result.current.masterVolume).toBe(1.0);
+    expect(result.current.tracks[0]?.pan ?? 0).toBe(0);
+    expect(result.current.tracks[0]?.reverb_send ?? 0).toBe(0);
+    expect(result.current.tracks[0]?.eq_low_db ?? 0).toBe(0);
+    expect(result.current.tracks[0]?.eq_high_db ?? 0).toBe(0);
+
+    // Clamping on pan, reverb_send, eq_low_db, eq_high_db, masterVolume
+    act(() => {
+      result.current.setPan("mix-1", 1.8);
+      result.current.setReverbSend("mix-1", -0.5);
+      result.current.setEqLowDb("mix-1", -20);
+      result.current.setEqHighDb("mix-1", 18);
+      result.current.setMasterVolume(1.5);
+    });
+    expect(result.current.tracks[0]?.pan).toBe(1);
+    expect(result.current.tracks[0]?.reverb_send).toBe(0);
+    expect(result.current.tracks[0]?.eq_low_db).toBe(-12);
+    expect(result.current.tracks[0]?.eq_high_db).toBe(12);
+    expect(result.current.masterVolume).toBe(1);
+
+    // Valid values & undo/redo
+    act(() => {
+      result.current.setPan("mix-1", -0.45);
+      result.current.setReverbSend("mix-1", 0.35);
+      result.current.setEqLowDb("mix-1", 3.5);
+      result.current.setEqHighDb("mix-1", -4.5);
+      result.current.setMasterVolume(0.75);
+    });
+    expect(result.current.tracks[0]?.pan).toBeCloseTo(-0.45, 5);
+    expect(result.current.tracks[0]?.reverb_send).toBeCloseTo(0.35, 5);
+    expect(result.current.tracks[0]?.eq_low_db).toBeCloseTo(3.5, 5);
+    expect(result.current.tracks[0]?.eq_high_db).toBeCloseTo(-4.5, 5);
+    expect(result.current.masterVolume).toBeCloseTo(0.75, 5);
+
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.masterVolume).toBe(1);
+
+    // Loading a legacy saved arrangement without mixing fields falls back to neutral defaults
+    act(() => {
+      result.current.loadArrangement({
+        id: "legacy-1",
+        name: "Legacy Loop",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+        settings: {
+          bpm: 120,
+          key_root: "C",
+          key_mode: "major",
+          bars: 4,
+          chords: ["C", "G", "Am", "F"],
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+        },
+        drums_enabled: false,
+        drum_variation: "A",
+        drum_volume: 0.75,
+        tracks: [
+          {
+            id: "legacy-t1",
+            name: "Legacy Piano",
+            instrument_id: "acoustic_grand_piano",
+            prompt: "chords",
+            musical_summary: "C major",
+            bars: 4,
+            notes: [],
+            volume: 0.8,
+            muted: false,
+            solo: false,
+          },
+        ],
+      });
+    });
+
+    expect(result.current.masterVolume).toBe(1.0);
+    expect(result.current.tracks[0]?.pan).toBe(0);
+    expect(result.current.tracks[0]?.reverb_send).toBe(0);
+    expect(result.current.tracks[0]?.eq_low_db).toBe(0);
+    expect(result.current.tracks[0]?.eq_high_db).toBe(0);
+  });
 });

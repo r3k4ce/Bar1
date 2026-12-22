@@ -640,4 +640,59 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: "Octave down" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Octave up" })).toBeDisabled();
   });
+
+  it("renders the Master volume knob and MasterMeter and forwards volume changes", () => {
+    const onChangeMasterVolume = vi.fn();
+    const getMasterPeakLevel = vi.fn(() => 0.5);
+
+    render(
+      <Toolbar
+        {...makeProps()}
+        masterVolume={0.8}
+        onChangeMasterVolume={onChangeMasterVolume}
+        getMasterPeakLevel={getMasterPeakLevel}
+        isPlaying={true}
+      />,
+    );
+
+    const masterSlider = screen.getByRole("slider", { name: "Master volume" });
+    expect(masterSlider).toHaveAttribute("aria-valuenow", "80");
+    fireEvent.keyDown(masterSlider, { key: "ArrowUp" });
+    expect(onChangeMasterVolume).toHaveBeenCalledWith(0.81);
+
+    expect(screen.getByRole("meter", { name: "Master output level" })).toBeInTheDocument();
+  });
+
+  it("hides the MIDI file input from Tab order and assistive tech, triggers it from Import MIDI, and disables both during import", () => {
+    const onImportMidi = vi.fn();
+    const { props, rerender } = renderToolbar({
+      onImportMidi,
+      isImportingMidi: false,
+    });
+
+    const importBtn = screen.getByRole("button", { name: "Import MIDI" });
+    const fileInput = screen.getByLabelText("Import MIDI file") as HTMLInputElement;
+
+    expect(importBtn).toBeEnabled();
+    expect(fileInput).toHaveAttribute("type", "file");
+    expect(fileInput).toHaveAttribute("hidden");
+    expect(fileInput).toHaveClass("hidden");
+    expect(fileInput).not.toHaveClass("sr-only");
+    expect(fileInput).toHaveAttribute("tabindex", "-1");
+    expect(fileInput).toHaveAttribute("aria-hidden", "true");
+    expect(fileInput).toBeEnabled();
+
+    const clickSpy = vi.spyOn(fileInput, "click");
+    fireEvent.click(importBtn);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const midiFile = new File(["MThd"], "sketch.mid", { type: "audio/midi" });
+    fireEvent.change(fileInput, { target: { files: [midiFile] } });
+    expect(onImportMidi).toHaveBeenCalledWith(midiFile);
+    expect(fileInput.value).toBe("");
+
+    rerender(<Toolbar {...props} onImportMidi={onImportMidi} isImportingMidi={true} />);
+    expect(screen.getByRole("button", { name: "Import MIDI" })).toBeDisabled();
+    expect(screen.getByLabelText("Import MIDI file")).toBeDisabled();
+  });
 });

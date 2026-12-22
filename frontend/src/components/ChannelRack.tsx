@@ -83,6 +83,10 @@ export interface ChannelRackProps {
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onPanChange?(trackId: string, pan: number): void;
+  onReverbSendChange?(trackId: string, reverbSend: number): void;
+  onEqLowChange?(trackId: string, eqLowDb: number): void;
+  onEqHighChange?(trackId: string, eqHighDb: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
   onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
@@ -154,7 +158,7 @@ const AI_RESYNC_DISABLED_TOOLTIP =
   "AI is not configured — melody re-sync unavailable";
 
 const CHORD_CELL_CLASS =
-  "mc-mono min-h-[var(--mc-control-h-standard)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border bg-transparent px-1 text-center text-[0.8125rem] font-bold leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] outline-none transition focus-visible:border-[var(--mc-control-border-focus)]";
+  "mc-mono mc-focus-ring min-h-[var(--mc-control-h-standard)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border bg-transparent px-1 text-center text-[0.8125rem] font-bold leading-none text-[#e8c47a] placeholder:text-[var(--mc-text-placeholder)] transition focus-visible:border-[var(--mc-control-border-focus)]";
 
 const EMPTY_LOCKED_BARS: ReadonlySet<number> = new Set();
 const EMPTY_ALTERNATIVES: ChordAlternative[] = [];
@@ -232,6 +236,10 @@ export function ChannelRack({
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onPanChange,
+  onReverbSendChange,
+  onEqLowChange,
+  onEqHighChange,
   onShiftOctave,
   onExtend,
   onRegenerate,
@@ -465,6 +473,7 @@ export function ChannelRack({
       ? "Re-syncing tracks to match updated chords…"
       : "Chords updated — re-sync existing tracks to match.",
   );
+  useAnnounceOnChange(isGeneratingStarter, "Generating starter groove…");
   const visibleChords = chords.slice(0, displayBars);
   const hasChords = visibleChords.some((chord) => chord.trim().length > 0);
   const invalidChordBars = Array.from({ length: displayBars }, (_, idx) => {
@@ -932,9 +941,16 @@ export function ChannelRack({
                   <button
                     key={genre.id}
                     type="button"
-                    disabled={isStarterBusy}
-                    onClick={() => onSelectGenre?.(genre.id)}
-                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-disabled={isStarterBusy ? "true" : undefined}
+                    aria-busy={isStarterBusy ? "true" : undefined}
+                    onClick={(event) => {
+                      if (isStarterBusy) {
+                        event.preventDefault();
+                        return;
+                      }
+                      onSelectGenre?.(genre.id);
+                    }}
+                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   >
                     <span className="text-xs font-medium text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
                       {genre.label} ·{" "}
@@ -960,9 +976,16 @@ export function ChannelRack({
                   <button
                     key={role}
                     type="button"
-                    disabled={isStarterBusy}
-                    onClick={() => void onComposeInstant?.(role, null)}
-                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                    aria-disabled={isStarterBusy ? "true" : undefined}
+                    aria-busy={isStarterBusy ? "true" : undefined}
+                    onClick={(event) => {
+                      if (isStarterBusy) {
+                        event.preventDefault();
+                        return;
+                      }
+                      void onComposeInstant?.(role, null);
+                    }}
+                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                   >
                     {label}
                   </button>
@@ -1132,6 +1155,10 @@ export function ChannelRack({
                   onToggleMute={onToggleMute}
                   onToggleSolo={onToggleSolo}
                   onVolumeChange={onVolumeChange}
+                  onPanChange={onPanChange}
+                  onReverbSendChange={onReverbSendChange}
+                  onEqLowChange={onEqLowChange}
+                  onEqHighChange={onEqHighChange}
                   onShiftOctave={onShiftOctave}
                   onExtend={onExtend}
                   onRegenerate={onRegenerate}

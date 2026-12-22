@@ -642,7 +642,7 @@ describe("App chord drawer and resync", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Load Loaded Loop" }, { timeout: 5000 }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Loaded Loop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Anyway: Loaded Loop" }));
     await waitFor(() => expect(screen.getByText("Loaded Loop")).toBeInTheDocument());
 
     expect((screen.getByLabelText("Bar 1") as HTMLInputElement).value).toBe("Cmaj9");
