@@ -545,8 +545,8 @@ def test_register_masking_and_sparse_bars_are_soft_only_and_score_ordering() -> 
 
     assert 0.0 <= rep_hard.score < rep_masked.score < rep_clean.score <= 1.0
     assert rep_hard.score < rep_sparse.score < rep_clean.score
-    assert "Rhodes" in rep_masked.summary
-    assert "Bar 1" in rep_hard.summary
+    assert any("Rhodes" in issue.message for issue in rep_masked.soft_issues)
+    assert any("Bar 1" in issue.message for issue in rep_hard.hard_issues)
 
 
 def test_check_bar_range_5_to_8_preserves_bars_1_to_4_verbatim() -> None:

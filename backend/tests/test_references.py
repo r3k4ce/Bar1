@@ -13,8 +13,8 @@ from bar1_backend.genres import GENRES_BY_ID
 from bar1_backend.reference_starters import LEGACY_STARTER_ALIASES, STARTER_SPECS
 from bar1_backend.references import (
     ReferenceLibrary,
+    _analyze_midi_reference_bytes,
     detect_midi_key_and_mode,
-    detect_midi_role_and_mode,
     parse_midi_reference_bytes,
 )
 from bar1_backend.schemas import LoopSettings, NoteEvent, TrackData
@@ -160,7 +160,7 @@ def test_detect_midi_role_and_mode() -> None:
             (44, 5.0, 0.5),
         ],
     )
-    assert detect_midi_role_and_mode(bass_minor_raw) == ("bass", "minor")
+    assert _analyze_midi_reference_bytes(bass_minor_raw)[3:] == ("bass", "minor")
 
     # Driving 8th-note bass must still be detected as bass, never arp
     driving_bass_raw = _make_poly_midi(
@@ -168,7 +168,7 @@ def test_detect_midi_role_and_mode() -> None:
         events=[(36 if step % 4 != 2 else 48, step * 0.5, 0.35) for step in range(8)]
         + [(32 if step % 4 != 2 else 44, 4.0 + step * 0.5, 0.35) for step in range(8)],
     )
-    assert detect_midi_role_and_mode(driving_bass_raw) == ("bass", "minor")
+    assert _analyze_midi_reference_bytes(driving_bass_raw)[3:] == ("bass", "minor")
 
     chords_major_raw = _make_poly_midi(
         key="C",
@@ -185,7 +185,7 @@ def test_detect_midi_role_and_mode() -> None:
             (71, 4.0, 1.0),
         ],
     )
-    assert detect_midi_role_and_mode(chords_major_raw) == ("chords", "major")
+    assert _analyze_midi_reference_bytes(chords_major_raw)[3:] == ("chords", "major")
 
     pad_minor_raw = _make_poly_midi(
         key="C",
@@ -199,14 +199,14 @@ def test_detect_midi_role_and_mode() -> None:
             (67, 4.0, 2.5),
         ],
     )
-    assert detect_midi_role_and_mode(pad_minor_raw) == ("pad", "minor")
+    assert _analyze_midi_reference_bytes(pad_minor_raw)[3:] == ("pad", "minor")
 
     arp_pitches = [60, 63, 67, 70, 60, 63, 67, 70, 60, 63, 67, 70, 68, 67, 63, 60]
     arp_minor_raw = _make_poly_midi(
         key="C",
         events=[(pitch, idx * 0.25, 0.2) for idx, pitch in enumerate(arp_pitches)],
     )
-    assert detect_midi_role_and_mode(arp_minor_raw) == ("arp", "minor")
+    assert _analyze_midi_reference_bytes(arp_minor_raw)[3:] == ("arp", "minor")
 
     melody_major_raw = _make_poly_midi(
         key="C",
@@ -218,7 +218,7 @@ def test_detect_midi_role_and_mode() -> None:
             (71, 6.0, 1.0),
         ],
     )
-    assert detect_midi_role_and_mode(melody_major_raw) == ("melody", "major")
+    assert _analyze_midi_reference_bytes(melody_major_raw)[3:] == ("melody", "major")
 
 
 def test_upload_auto_tags_role_and_honors_override_and_legacy_index(
@@ -454,7 +454,7 @@ def test_all_52_checked_in_starter_midis_pass_critic_with_zero_hard_issues() -> 
         assert detected_root == clip.key_root
 
         spec = specs_by_id[clip.id]
-        assert detect_midi_role_and_mode(raw_bytes) == (spec.role, spec.mode_family)
+        assert _analyze_midi_reference_bytes(raw_bytes)[3:] == (spec.role, spec.mode_family)
 
         inst = program_to_inst[spec.program]
         genre = GENRES_BY_ID[spec.genre_id]
@@ -545,11 +545,11 @@ def test_detect_midi_key_overrides_bogus_default_c_tag() -> None:
 
     _bars_c, root_c, _count_c = parse_midi_reference_bytes(bogus_c_raw)
     assert root_c == "F#"
-    assert detect_midi_role_and_mode(bogus_c_raw)[1] == "minor"
+    assert _analyze_midi_reference_bytes(bogus_c_raw)[4] == "minor"
 
     _bars_none, root_none, _count_none = parse_midi_reference_bytes(no_tag_raw)
     assert root_none == "F#"
-    assert detect_midi_role_and_mode(no_tag_raw)[1] == "minor"
+    assert _analyze_midi_reference_bytes(no_tag_raw)[4] == "minor"
 
 
 def test_extract_midi_notes_selects_primary_pitched_track_on_multitrack_upload() -> None:
