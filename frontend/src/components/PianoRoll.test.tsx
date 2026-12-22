@@ -1718,4 +1718,31 @@ describe("PianoRoll", () => {
       expect.objectContaining({ midi: 64, duration_beats: 0.5 }),
     ]);
   });
+
+  it("applies scroll-padding offsets for sticky headers and scrolls focused notes into view on keyboard navigation", () => {
+    const props = makeProps();
+    render(<PianoRoll {...props} />);
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    const viewport = grid.closest(".overflow-auto");
+    expect(viewport).not.toBeNull();
+    expect(viewport).toHaveClass("scroll-pt-7", "scroll-pl-[52px]");
+
+    const notes = screen.getAllByTestId("piano-roll-note");
+    const scrollIntoView0 = vi.fn();
+    const scrollIntoView1 = vi.fn();
+    notes[0]!.scrollIntoView = scrollIntoView0;
+    notes[1]!.scrollIntoView = scrollIntoView1;
+
+    act(() => {
+      notes[0]!.focus();
+    });
+    fireEvent.keyDown(notes[0]!, { key: "]" });
+    expect(document.activeElement).toBe(notes[1]);
+    expect(scrollIntoView1).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+
+    fireEvent.keyDown(notes[1]!, { key: "[" });
+    expect(document.activeElement).toBe(notes[0]);
+    expect(scrollIntoView0).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  });
 });
