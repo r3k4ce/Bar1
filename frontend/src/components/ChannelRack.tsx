@@ -73,6 +73,10 @@ export interface ChannelRackProps {
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onPanChange?(trackId: string, pan: number): void;
+  onReverbSendChange?(trackId: string, reverbSend: number): void;
+  onEqLowChange?(trackId: string, eqLowDb: number): void;
+  onEqHighChange?(trackId: string, eqHighDb: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
   onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
@@ -221,6 +225,10 @@ export function ChannelRack({
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onPanChange,
+  onReverbSendChange,
+  onEqLowChange,
+  onEqHighChange,
   onShiftOctave,
   onExtend,
   onRegenerate,
@@ -956,6 +964,10 @@ export function ChannelRack({
                 onToggleMute={onToggleMute}
                 onToggleSolo={onToggleSolo}
                 onVolumeChange={onVolumeChange}
+                onPanChange={onPanChange}
+                onReverbSendChange={onReverbSendChange}
+                onEqLowChange={onEqLowChange}
+                onEqHighChange={onEqHighChange}
                 onShiftOctave={onShiftOctave}
                 onExtend={onExtend}
                 onRegenerate={onRegenerate}

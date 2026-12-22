@@ -645,4 +645,20 @@ describe("DrumEngine", () => {
     engine1.dispose();
     engine2.dispose();
   });
+
+  it("routes masterGain to a custom destination node when provided in options", () => {
+    const webAudio = createMockWebAudioContext();
+    const customDestination = { kind: "shared-master-bus" } as unknown as AudioNode;
+
+    const engine = new DrumEngine(webAudio.context, {
+      destination: customDestination,
+    });
+
+    // masterGain is the first gain node created by DrumEngine
+    const masterGain = webAudio.gainNodes[0]!;
+    expect(masterGain.connect).toHaveBeenCalledWith(customDestination);
+    expect(masterGain.connect).not.toHaveBeenCalledWith(webAudio.raw.destination);
+
+    engine.dispose();
+  });
 });

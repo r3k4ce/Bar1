@@ -106,7 +106,7 @@ describe("LoopAudioEngine", () => {
     expect(sf.start).toHaveBeenCalledWith(
       expect.objectContaining({
         note: 60,
-        velocity: 75,
+        velocity: 100,
       }),
     );
     expect(drumEngine.triggerHit).toHaveBeenCalled();
@@ -960,7 +960,7 @@ describe("LoopAudioEngine", () => {
     }
   });
 
-  it("applies mid-playback volume, mute, and solo changes on the next lookahead tick with exact velocity scaling", async () => {
+  it("applies mid-playback volume, mute, and solo changes without recompiling and preserves raw note velocity", async () => {
     const sf = createMockSoundfont();
     const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
 
@@ -1009,9 +1009,9 @@ describe("LoopAudioEngine", () => {
       expect(compileTrackSpy).toHaveBeenCalledTimes(1);
 
       await engine.start(0);
-      // Beat 0: trackA (100 * 0.8 = 80), trackB (90 * 0.5 = 45)
-      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 60, velocity: 80 }));
-      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 48, velocity: 45 }));
+      // Beat 0: raw note velocities are passed to Soundfont while GainNode handles volume
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 60, velocity: 100 }));
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 48, velocity: 90 }));
 
       // Change trackA volume to 0.35 and mute trackB before beat 2 (t = 10.03 + 1.0 = 11.03)
       sf.start.mockClear();
@@ -1027,7 +1027,7 @@ describe("LoopAudioEngine", () => {
       mockContext.currentTime = 11.0; // lookahead 11.1 -> covers beat 2 (11.03)
       vi.advanceTimersByTime(25);
       expect(sf.start).toHaveBeenCalledTimes(1);
-      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 62, velocity: 35 }));
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 62, velocity: 100 }));
 
       // Solo trackB (even while muted, solo takes precedence!) before beat 4 (t = 12.03)
       sf.start.mockClear();
@@ -1043,7 +1043,7 @@ describe("LoopAudioEngine", () => {
       mockContext.currentTime = 12.0; // lookahead 12.1 -> covers beat 4 (12.03)
       vi.advanceTimersByTime(25);
       expect(sf.start).toHaveBeenCalledTimes(1);
-      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 52, velocity: 54 }));
+      expect(sf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 52, velocity: 90 }));
 
       // Set soloed trackB volume to 0 -> silences on next tick (beat 6, t = 13.03)
       sf.start.mockClear();
@@ -1312,5 +1312,242 @@ describe("LoopAudioEngine", () => {
     expect(lateOnLoadError).not.toHaveBeenCalled();
     expect(lateLoadingChanges).toEqual([1]);
     expect(await engine2.retryFailedAudio()).toBe(false);
+  });
+
+  it("builds per-track channel strips, shared reverb bus, and master bus with real-time param updates and cleanup", async () => {
+    const gainNodes: Array<{
+      gain: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const biquadNodes: Array<{
+      type: BiquadFilterType;
+      frequency: { value: number };
+      gain: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const pannerNodes: Array<{
+      pan: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const convolverNodes: Array<{
+      buffer: AudioBuffer | null;
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    let analyserSamples = new Float32Array([0, 0.25, -0.6, 0.4]);
+    const analyserNode = {
+      fftSize: 256,
+      smoothingTimeConstant: 0.6,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      getFloatTimeDomainData: vi.fn((out: Float32Array) => {
+        out.fill(0);
+        out.set(analyserSamples.subarray(0, out.length));
+      }),
+    };
+
+    const fullContext = {
+      state: "running" as AudioContextState,
+      currentTime: 10,
+      sampleRate: 44100,
+      destination: { kind: "audio-destination" } as unknown as AudioDestinationNode,
+      resume: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+      createGain: vi.fn(() => {
+        const node = {
+          gain: { value: 1, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        gainNodes.push(node);
+        return node;
+      }),
+      createBiquadFilter: vi.fn(() => {
+        const node = {
+          type: "lowpass" as BiquadFilterType,
+          frequency: { value: 350 },
+          Q: { value: 1 },
+          gain: { value: 0, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        biquadNodes.push(node);
+        return node;
+      }),
+      createStereoPanner: vi.fn(() => {
+        const node = {
+          pan: { value: 0, setTargetAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        pannerNodes.push(node);
+        return node;
+      }),
+      createConvolver: vi.fn(() => {
+        const node = {
+          buffer: null as AudioBuffer | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        convolverNodes.push(node);
+        return node;
+      }),
+      createBuffer: vi.fn((channels: number, length: number, sampleRate: number) => {
+        const arrays = Array.from({ length: channels }, () => new Float32Array(length));
+        return {
+          numberOfChannels: channels,
+          length,
+          sampleRate,
+          getChannelData: (idx: number) => arrays[idx]!,
+        };
+      }),
+      createAnalyser: vi.fn(() => analyserNode),
+    };
+
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return fullContext;
+      }),
+    );
+
+    const sfDestinations: Array<{ name: string; destination?: AudioNode; sf: ReturnType<typeof createMockSoundfont> }> = [];
+    let drumDestination: AudioNode | undefined;
+    const compileTrackSpy = vi.spyOn(scheduler, "compileTrackSchedule");
+
+    try {
+      const engine = new LoopAudioEngine({
+        createSoundfont: (_ctx, name, destination) => {
+          const sf = createMockSoundfont();
+          sfDestinations.push({ name, destination, sf });
+          return sf;
+        },
+        createDrumEngine: (_ctx, _onDelta, _onError, destination) => {
+          drumDestination = destination;
+          return createMockDrumEngine();
+        },
+      });
+
+      const track1 = makeTrack({
+        id: "t1",
+        name: "Lead",
+        instrument_id: "lead_1_square",
+        volume: 0.8,
+        pan: -0.5,
+        reverb_send: 0.3,
+        eq_low_db: -3,
+        eq_high_db: 4,
+        notes: [{ midi: 64, pitch: "E4", start_beat: 0, duration_beats: 1, velocity: 100 }],
+      });
+
+      engine.updateState({
+        tracks: [track1],
+        bpm: 120,
+        bars: 4,
+        genre: "classic_trance",
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        masterVolume: 0.85,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+
+      await engine.start();
+
+      // Master bus: masterGain (gainNodes[0]) -> analyserNode -> destination
+      const masterGain = gainNodes[0]!;
+      expect(masterGain.connect).toHaveBeenCalledWith(analyserNode);
+      expect(analyserNode.connect).toHaveBeenCalledWith(fullContext.destination);
+      expect(masterGain.gain.value).toBe(0.85);
+
+      // DrumEngine routed to masterGain
+      expect(drumDestination).toBe(masterGain);
+
+      // Shared melodic reverb bus created with damped stereo IR and routed into masterGain
+      expect(convolverNodes).toHaveLength(1);
+      expect(convolverNodes[0]!.buffer).not.toBeNull();
+      const reverbReturnGain = gainNodes[2]!;
+      expect(reverbReturnGain.connect).toHaveBeenCalledWith(masterGain);
+
+      // Per-track channel strip: lowEq (250Hz) -> highEq (4000Hz) -> trackGain -> panner -> masterGain
+      const lowEq = biquadNodes.find((n) => n.type === "lowshelf");
+      const highEq = biquadNodes.find((n) => n.type === "highshelf");
+      expect(lowEq).toBeDefined();
+      expect(lowEq!.frequency.value).toBe(250);
+      expect(highEq).toBeDefined();
+      expect(highEq!.frequency.value).toBe(4000);
+      expect(pannerNodes).toHaveLength(1);
+      expect(pannerNodes[0]!.connect).toHaveBeenCalledWith(masterGain);
+
+      // Soundfont received strip.input (lowEq) as its destination
+      const leadSf = sfDestinations.find((entry) => entry.name === "lead_1_square");
+      expect(leadSf?.destination).toBe(lowEq);
+
+      // Peak meter reads absolute peak from masterAnalyser
+      expect(engine.getMasterPeakLevel()).toBeCloseTo(0.6, 5);
+      analyserSamples = new Float32Array([0.1, -0.95, 0.2]);
+      expect(engine.getMasterPeakLevel()).toBeCloseTo(0.95, 5);
+
+      // Real-time mixer updates adjust AudioParams without recompiling schedules
+      engine.updateState({
+        tracks: [
+          {
+            ...track1,
+            volume: 0.4,
+            pan: 0.75,
+            reverb_send: 0.65,
+            eq_low_db: 5,
+            eq_high_db: -6,
+          },
+        ],
+        bpm: 120,
+        bars: 4,
+        genre: "classic_trance",
+        drumsEnabled: true,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        masterVolume: 0.5,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(compileTrackSpy).toHaveBeenCalledTimes(1);
+      expect(masterGain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.5, 10, 0.015);
+      expect(pannerNodes[0]!.pan.setTargetAtTime).toHaveBeenLastCalledWith(0.75, 10, 0.015);
+      expect(lowEq!.gain.setTargetAtTime).toHaveBeenLastCalledWith(5, 10, 0.015);
+      expect(highEq!.gain.setTargetAtTime).toHaveBeenLastCalledWith(-6, 10, 0.015);
+
+      // Deleting the track disposes its per-track Soundfont and disconnects its channel strip nodes
+      engine.updateState({
+        tracks: [],
+        bpm: 120,
+        bars: 4,
+        genre: "classic_trance",
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        masterVolume: 0.5,
+        swing: 0,
+        swingGrid: "16th",
+      });
+      expect(leadSf!.sf.stop).toHaveBeenCalled();
+      expect(leadSf!.sf.dispose).toHaveBeenCalled();
+      expect(lowEq!.disconnect).toHaveBeenCalled();
+      expect(highEq!.disconnect).toHaveBeenCalled();
+      expect(pannerNodes[0]!.disconnect).toHaveBeenCalled();
+
+      // Dispose tears down master & reverb bus nodes
+      engine.dispose();
+      expect(masterGain.disconnect).toHaveBeenCalled();
+      expect(analyserNode.disconnect).toHaveBeenCalled();
+      expect(convolverNodes[0]!.disconnect).toHaveBeenCalled();
+      expect(engine.getMasterPeakLevel()).toBe(0);
+    } finally {
+      compileTrackSpy.mockRestore();
+    }
   });
 });

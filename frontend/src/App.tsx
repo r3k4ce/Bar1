@@ -217,6 +217,7 @@ export default function App() {
     drumsEnabled: store.drumsEnabled,
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
+    masterVolume: store.masterVolume,
     onBeforeStart: handleBeforeStartPlayback,
     onBeforeStop: handleBeforeStopPlayback,
     setErrorMessage: setAppErrorMessage,
@@ -326,6 +327,7 @@ export default function App() {
     drumsEnabled: store.drumsEnabled,
     drumVariation: store.drumVariation,
     drumVolume: store.drumVolume,
+    masterVolume: store.masterVolume,
     activeArrangementId: store.activeArrangementId,
     activeArrangementName: store.activeArrangementName,
     modeLabels: config.mode_labels,
@@ -558,6 +560,10 @@ export default function App() {
       onToggleMute={store.toggleMute}
       onToggleSolo={store.toggleSolo}
       onVolumeChange={store.setVolume}
+      onPanChange={store.setPan}
+      onReverbSendChange={store.setReverbSend}
+      onEqLowChange={store.setEqLowDb}
+      onEqHighChange={store.setEqHighDb}
       onShiftOctave={store.shiftTrackOctave}
       onExtend={trackOps.handleExtendTrack}
       onRegenerate={trackOps.handleRegenerateTrack}
@@ -694,6 +700,8 @@ export default function App() {
         drumsEnabled={store.drumsEnabled}
         drumVariation={store.drumVariation}
         drumVolume={store.drumVolume}
+        masterVolume={store.masterVolume}
+        getMasterPeakLevel={transport.getMasterPeakLevel}
         autoGrooveEnabled={store.autoGrooveEnabled}
         keyLocked={store.keyLocked}
         isGeneratingStarter={trackOps.isGeneratingStarter}
@@ -725,6 +733,7 @@ export default function App() {
         onToggleDrums={handleToggleDrums}
         onChangeDrumVariation={store.setDrumVariation}
         onChangeDrumVolume={store.setDrumVolume}
+        onChangeMasterVolume={store.setMasterVolume}
         onToggleAutoGroove={() => store.setAutoGrooveEnabled(!store.autoGrooveEnabled)}
         onToggleKeyLock={() => store.setKeyLocked(!store.keyLocked)}
         onRegenerateStarter={trackOps.handleRegenerateStarter}
