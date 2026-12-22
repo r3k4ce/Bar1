@@ -95,7 +95,6 @@ class CriticReport:
     score: float
     hard_issues: list[CriticIssue]
     soft_issues: list[CriticIssue]
-    summary: str
 
 
 @dataclass(frozen=True)
@@ -854,10 +853,10 @@ def _check_sparse_bars(
     ]
 
 
-def _compute_score_and_summary(
+def _compute_score(
     hard_issues: list[CriticIssue],
     soft_issues: list[CriticIssue],
-) -> tuple[float, str]:
+) -> float:
     raw_soft = sum(_SOFT_CATEGORY_WEIGHTS.get(issue.category, 0.03) for issue in soft_issues)
     soft_penalty = min(_SOFT_MAX_PENALTY, raw_soft)
 
@@ -872,18 +871,7 @@ def _compute_score_and_summary(
             overflow = raw_hard - 0.85
             hard_penalty = 0.85 + 0.05 * (1.0 - 1.0 / (1.0 + overflow))
 
-    score = round(max(0.0, min(1.0, 1.0 - hard_penalty - soft_penalty)), 4)
-
-    if not hard_issues and not soft_issues:
-        summary = "Clean: all music-theory, range, and genre checks passed."
-    else:
-        parts: list[str] = []
-        if hard_issues:
-            parts.append("Hard issues: " + "; ".join(issue.message for issue in hard_issues))
-        if soft_issues:
-            parts.append("Soft advisories: " + "; ".join(issue.message for issue in soft_issues))
-        summary = " | ".join(parts)
-    return score, summary
+    return round(max(0.0, min(1.0, 1.0 - hard_penalty - soft_penalty)), 4)
 
 
 def _evaluate_track_core(
@@ -954,12 +942,11 @@ def _evaluate_track_core(
     )
     soft_issues.extend(profile_soft)
 
-    score, summary = _compute_score_and_summary(hard_issues, soft_issues)
+    score = _compute_score(hard_issues, soft_issues)
     report = CriticReport(
         score=score,
         hard_issues=hard_issues,
         soft_issues=soft_issues,
-        summary=summary,
     )
     return (
         report,

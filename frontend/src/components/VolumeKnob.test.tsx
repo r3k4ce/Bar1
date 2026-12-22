@@ -167,16 +167,24 @@ describe("VolumeKnob", () => {
     expect(knob).toHaveAttribute("aria-controls", dialog.id);
 
     const range = screen.getByRole("slider", { name: `${LABEL} slider` });
+    const increaseBtn = screen.getByRole("button", { name: `Increase ${LABEL}` });
+    const decreaseBtn = screen.getByRole("button", { name: `Decrease ${LABEL}` });
+    const resetBtn = screen.getByRole("button", { name: `Reset ${LABEL}` });
+
     expect(range).toHaveFocus();
+    expect(range).toHaveClass("mc-hit-target", "h-6");
+    expect(resetBtn).toHaveClass("mc-hit-target", "min-h-6");
+    expect(decreaseBtn).toHaveClass("mc-hit-target", "h-6");
+    expect(increaseBtn).toHaveClass("mc-hit-target", "h-6");
 
     // Adjust via native range slider
     fireEvent.change(range, { target: { value: "62" } });
     expect(knob).toHaveAttribute("aria-valuenow", "62");
 
     // Adjust via + and - buttons
-    fireEvent.click(screen.getByRole("button", { name: `Increase ${LABEL}` }));
+    fireEvent.click(increaseBtn);
     expect(knob).toHaveAttribute("aria-valuenow", "63");
-    fireEvent.click(screen.getByRole("button", { name: `Decrease ${LABEL}` }));
+    fireEvent.click(decreaseBtn);
     expect(knob).toHaveAttribute("aria-valuenow", "62");
 
     // Adjust via numeric input
@@ -187,7 +195,7 @@ describe("VolumeKnob", () => {
     expect(knob).toHaveAttribute("aria-valuenow", "35");
 
     // Reset button restores defaultVolume (0.8 -> 80%)
-    fireEvent.click(screen.getByRole("button", { name: `Reset ${LABEL}` }));
+    fireEvent.click(resetBtn);
     expect(knob).toHaveAttribute("aria-valuenow", "80");
 
     // Escape closes popover and returns focus to knob
@@ -196,6 +204,37 @@ describe("VolumeKnob", () => {
     expect(knob).not.toHaveAttribute("aria-expanded");
     expect(knob).not.toHaveAttribute("aria-controls");
     expect(knob).toHaveFocus();
+  });
+
+  it("flips popover above the knob when there is not enough viewport space below", () => {
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 400 });
+    try {
+      render(<Harness initialVolume={0.5} />);
+      const knob = screen.getByRole("slider", { name: LABEL });
+
+      vi.spyOn(knob, "getBoundingClientRect").mockReturnValue({
+        top: 260,
+        bottom: 284,
+        left: 100,
+        right: 124,
+        width: 24,
+        height: 24,
+        x: 100,
+        y: 260,
+        toJSON: () => ({}),
+      });
+
+      // 284 + 6 + 126 = 416 > 400 - 8 (392), so popover must flip above: 260 - 126 - 6 = 128px
+      fireEvent.click(knob);
+      const dialog = screen.getByRole("dialog", { name: `${LABEL} controls` });
+      expect(dialog.style.top).toBe("128px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalInnerHeight,
+      });
+    }
   });
 
   it("opens popover via Enter or Space and dismisses on outside pointerdown", () => {

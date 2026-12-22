@@ -165,7 +165,7 @@ describe("App arrangements and dialogs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Library (2)" }));
     fireEvent.click(screen.getByRole("button", { name: "Load Funk Jam" }));
     expect(screen.getByText(/Replace unsaved changes/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Funk Jam" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Anyway: Funk Jam" }));
 
     await waitFor(() => expect(getSpy).toHaveBeenCalledWith("arr-2"));
     expect(await screen.findByText("Finger Bass")).toBeInTheDocument();

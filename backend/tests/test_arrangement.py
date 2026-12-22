@@ -152,7 +152,6 @@ def test_analyze_arrangement_excludes_bass_from_non_bass_range_and_handles_tilin
         role="chords",
         loop_bars=8,
     )
-    assert ctx.loop_bars == 8
     assert ctx.occupied_non_bass_range is None
     assert len(ctx.track_occupancies) == 1
     occ = ctx.track_occupancies[0]

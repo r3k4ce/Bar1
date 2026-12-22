@@ -622,7 +622,11 @@ export function Toolbar({
                 type="file"
                 accept=".mid,.midi,audio/midi,audio/x-midi"
                 aria-label="Import MIDI file"
-                className="sr-only"
+                aria-hidden="true"
+                hidden
+                tabIndex={-1}
+                disabled={isImportingMidi}
+                className="hidden"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) {

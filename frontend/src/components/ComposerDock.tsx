@@ -9,7 +9,16 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ChangeEvent, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type SubmitEvent,
+} from "react";
 import { normalizeLockedBars } from "../music/barLocks";
 import type {
   GenreOption,
@@ -326,6 +335,16 @@ export function ComposerDock({
   const [aiSetupOpen, setAiSetupOpen] = useState(false);
   const aiSetupRegionId = useId();
   const aiSetupToggleRef = useRef<HTMLButtonElement | null>(null);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const uploadedRegionRef = useRef<HTMLDivElement | null>(null);
+  const uploadButtonRef = useRef<HTMLButtonElement | null>(null);
+  const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingDeleteFocusRef = useRef<{
+    deletedId: string;
+    nextId: string | null;
+    prevId: string | null;
+    wasDeleting: boolean;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
   const isAddBusy = isGenerating || isComposingInstant;
@@ -414,28 +433,140 @@ export function ComposerDock({
       ? 'Refine this track (e.g. "drop an octave", "syncopate bars 3-4", "softer")'
       : 'Refine this track (e.g. "drop an octave", "syncopate bars 5-8", "softer")';
 
-  const uploadedReferences = references.filter((clip) => clip.source === "upload");
+  const uploadedReferences = useMemo(
+    () => references.filter((clip) => clip.source === "upload"),
+    [references],
+  );
   const builtinReferenceGroups = groupBuiltinReferences(
     references.filter((clip) => clip.source !== "upload"),
     genres,
   );
   const displayReferenceId = resolveDisplayReferenceId(selectedReferenceId, references);
 
+  useLayoutEffect(() => {
+    const pending = pendingDeleteFocusRef.current;
+    if (!pending) {
+      return;
+    }
+
+    const stillPresent = uploadedReferences.some((clip) => clip.id === pending.deletedId);
+    if (stillPresent) {
+      const isDeletingNow = deletingReferenceIds?.has(pending.deletedId) ?? false;
+      if (isDeletingNow) {
+        pending.wasDeleting = true;
+        return;
+      }
+      if (pending.wasDeleting) {
+        pendingDeleteFocusRef.current = null;
+        const activeElement = document.activeElement;
+        if (activeElement === null || activeElement === document.body) {
+          const button = deleteButtonRefs.current.get(pending.deletedId);
+          if (button && !button.disabled) {
+            button.focus();
+          }
+        }
+      }
+      return;
+    }
+
+    pendingDeleteFocusRef.current = null;
+
+    const activeElement = document.activeElement;
+    const shouldRestore =
+      activeElement === null ||
+      activeElement === document.body ||
+      (uploadedRegionRef.current !== null && uploadedRegionRef.current.contains(activeElement));
+    if (!shouldRestore) {
+      return;
+    }
+
+    const focusIfEnabled = (element: HTMLElement | null | undefined): boolean => {
+      if (!element) {
+        return false;
+      }
+      if ("disabled" in element && (element as HTMLButtonElement | HTMLSelectElement).disabled) {
+        return false;
+      }
+      element.focus();
+      return true;
+    };
+
+    const candidateIds = [
+      pending.nextId,
+      pending.prevId,
+      ...uploadedReferences.map((clip) => clip.id),
+    ];
+    for (const candidateId of candidateIds) {
+      if (candidateId && focusIfEnabled(deleteButtonRefs.current.get(candidateId))) {
+        return;
+      }
+    }
+
+    if (focusIfEnabled(uploadButtonRef.current)) {
+      return;
+    }
+    if (focusIfEnabled(dockRef.current?.querySelector<HTMLSelectElement>("#dock-instrument"))) {
+      return;
+    }
+    focusIfEnabled(aiSetupToggleRef.current);
+  }, [uploadedReferences, deletingReferenceIds, isAddBusy, isUploadingRef, aiDisabled]);
+
+  const handleDeleteReferenceClick = (clip: ReferenceClip, index: number) => {
+    if (!onDeleteReference) {
+      return;
+    }
+    const nextId = uploadedReferences[index + 1]?.id ?? null;
+    const prevId = uploadedReferences[index - 1]?.id ?? null;
+    pendingDeleteFocusRef.current = {
+      deletedId: clip.id,
+      nextId,
+      prevId,
+      wasDeleting: deletingReferenceIds?.has(clip.id) ?? false,
+    };
+
+    const handleDeleteFailure = () => {
+      const pending = pendingDeleteFocusRef.current;
+      if (!pending || pending.deletedId !== clip.id) {
+        return;
+      }
+      const button = deleteButtonRefs.current.get(clip.id);
+      if (button?.disabled) {
+        pending.wasDeleting = true;
+        return;
+      }
+      pendingDeleteFocusRef.current = null;
+      const activeElement = document.activeElement;
+      if (activeElement === null || activeElement === document.body) {
+        button?.focus();
+      }
+    };
+
+    try {
+      const result = onDeleteReference(clip);
+      if (result && typeof result.then === "function") {
+        void result.catch(handleDeleteFailure);
+      }
+    } catch {
+      handleDeleteFailure();
+    }
+  };
+
   const uploadedReferencesStrip =
     uploadedReferences.length > 0 && onDeleteReference ? (
       <div
+        ref={uploadedRegionRef}
         role="region"
         aria-label="Uploaded references"
         className="flex flex-wrap items-center gap-1.5 px-2.5 pt-1.5"
       >
         <span className={LABEL_CLASS}>Uploaded .mid</span>
-        {uploadedReferences.map((clip) => {
+        {uploadedReferences.map((clip, index) => {
           const isActive = displayReferenceId === clip.id;
           const isDeleting = deletingReferenceIds?.has(clip.id) ?? false;
           return (
             <span
               key={clip.id}
-              className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center overflow-hidden rounded-[var(--mc-radius-compact)] border text-[0.5625rem] transition ${
+              className={`inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border text-[0.5625rem] transition ${
                 isActive
                   ? "border-[var(--mc-orange)]/75 bg-[var(--mc-orange)]/15 text-[var(--mc-text-primary)]"
                   : "border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)]"
@@ -446,17 +577,24 @@ export function ComposerDock({
                 disabled={isAddBusy || isDeleting}
                 aria-pressed={isActive}
                 onClick={() => onSelectReferenceId(clip.id)}
-                className="inline-flex min-h-[var(--mc-control-h-compact)] items-center px-2 font-medium transition hover:text-[var(--mc-text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-l-[var(--mc-radius-compact)] px-2 font-medium transition hover:text-[var(--mc-text-primary)] focus-visible:relative focus-visible:z-10 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {clip.name}
               </button>
               <button
+                ref={(node) => {
+                  if (node) {
+                    deleteButtonRefs.current.set(clip.id, node);
+                  } else {
+                    deleteButtonRefs.current.delete(clip.id);
+                  }
+                }}
                 type="button"
                 disabled={isAddBusy || isDeleting}
                 aria-label={`Delete uploaded reference ${clip.name}`}
                 title={`Delete uploaded reference ${clip.name}`}
-                onClick={() => void onDeleteReference(clip)}
-                className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] items-center justify-center border-l border-[var(--mc-border-subtle)] text-[var(--mc-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={() => handleDeleteReferenceClick(clip, index)}
+                className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] items-center justify-center rounded-r-[var(--mc-radius-compact)] border-l border-[var(--mc-border-subtle)] text-[var(--mc-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-200 focus-visible:relative focus-visible:z-10 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isDeleting ? (
                   <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
@@ -472,6 +610,7 @@ export function ComposerDock({
 
   return (
     <section
+      ref={dockRef}
       aria-label="AI composer"
       className="border-t border-[var(--mc-seam-2)] bg-[var(--mc-panel)] text-[var(--mc-text-body)]"
     >
@@ -759,6 +898,7 @@ export function ComposerDock({
                   Reference .mid
                 </label>
                 <button
+                  ref={uploadButtonRef}
                   type="button"
                   disabled={isAddBusy || isUploadingRef}
                   onClick={() => fileInputRef.current?.click()}
