@@ -778,82 +778,105 @@ export function useTrackOperations({
     ],
   );
 
-  const handleRefineTrack = useCallback(
-    async (track: TrackData, refinementPrompt: string): Promise<boolean> => {
+  const isTrackBusy = useCallback(
+    (trackId: string): boolean =>
+      latestRef.current.refiningTrackIds.has(trackId) ||
+      latestRef.current.regeneratingTrackIds.has(trackId) ||
+      latestRef.current.extendingTrackIds.has(trackId),
+    [],
+  );
+
+  const stopPreviewIfMasterExpanded = useCallback(
+    (track: TrackData): void => {
+      if (track.bars > latestRef.current.masterBars) {
+        stopChordPreview();
+      }
+    },
+    [stopChordPreview],
+  );
+
+  const runSingleTrackOperation = useCallback(
+    async (
+      trackId: string,
+      setBusyTrackIds: Dispatch<SetStateAction<ReadonlySet<string>>>,
+      fallbackError: string,
+      operation: (ctx: {
+        signal: AbortSignal;
+        snapshot: typeof latestRef.current;
+        otherTracks: TrackData[];
+      }) => Promise<() => void>,
+      guardBusy = false,
+    ): Promise<boolean> => {
+      if (guardBusy && isTrackBusy(trackId)) {
+        return false;
+      }
       const controller = new AbortController();
-      trackOpAbortByIdRef.current.set(track.id, controller);
+      trackOpAbortByIdRef.current.set(trackId, controller);
       setErrorMessage(null);
-      updateIdSet(setRefiningTrackIds, track.id, true);
+      updateIdSet(setBusyTrackIds, trackId, true);
       try {
-        const otherTracks = latestRef.current.tracks.filter((item) => item.id !== track.id);
-        const response = await refineTrack(
-          {
-            settings: latestRef.current.settings,
-            target_track: track,
-            refinement_prompt: refinementPrompt,
-            other_tracks: otherTracks,
-            instrument_id: track.instrument_id,
-            reference_id: latestRef.current.selectedReferenceId,
-          },
-          controller.signal,
-        );
+        const snapshot = latestRef.current;
+        const otherTracks = snapshot.tracks.filter((item) => item.id !== trackId);
+        const applyUpdate = await operation({ signal: controller.signal, snapshot, otherTracks });
         if (controller.signal.aborted) {
           return false;
         }
-        updateTrackWithUndo(response.track);
+        applyUpdate();
         return true;
       } catch (err: unknown) {
         if (isAbortError(err, controller.signal)) {
           return false;
         }
-        setErrorMessage(getErrorMessage(err, "Failed to refine track."));
+        setErrorMessage(getErrorMessage(err, fallbackError));
         return false;
       } finally {
-        if (trackOpAbortByIdRef.current.get(track.id) === controller) {
-          trackOpAbortByIdRef.current.delete(track.id);
-          updateIdSet(setRefiningTrackIds, track.id, false);
+        if (trackOpAbortByIdRef.current.get(trackId) === controller) {
+          trackOpAbortByIdRef.current.delete(trackId);
+          updateIdSet(setBusyTrackIds, trackId, false);
         }
       }
     },
-    [setErrorMessage, updateTrackWithUndo],
+    [isTrackBusy, setErrorMessage],
+  );
+
+  const handleRefineTrack = useCallback(
+    (track: TrackData, refinementPrompt: string): Promise<boolean> =>
+      runSingleTrackOperation(track.id, setRefiningTrackIds, "Failed to refine track.", async ({ signal, snapshot, otherTracks }) => {
+        const response = await refineTrack(
+          {
+            settings: snapshot.settings,
+            target_track: track,
+            refinement_prompt: refinementPrompt,
+            other_tracks: otherTracks,
+            instrument_id: track.instrument_id,
+            reference_id: snapshot.selectedReferenceId,
+          },
+          signal,
+        );
+        return () => updateTrackWithUndo(response.track);
+      }),
+    [runSingleTrackOperation, updateTrackWithUndo],
   );
 
   const handleRegenerateTrack = useCallback(
     (track: TrackData): void => {
-      const current = latestRef.current;
       const lockedCount = normalizeLockedBars(track.locked_bars, track.bars).length;
-      if (
-        lockedCount >= track.bars ||
-        current.refiningTrackIds.has(track.id) ||
-        current.regeneratingTrackIds.has(track.id) ||
-        current.extendingTrackIds.has(track.id)
-      ) {
+      if (lockedCount >= track.bars) {
         return;
       }
-      const controller = new AbortController();
-      trackOpAbortByIdRef.current.set(track.id, controller);
-      setErrorMessage(null);
-      updateIdSet(setRegeneratingTrackIds, track.id, true);
-
-      void (async () => {
-        try {
-          const snapshot = latestRef.current;
-          const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
-          const otherTracks = snapshot.tracks.filter((item) => item.id !== track.id);
-          if (lockedCount > 0) {
-            const response = await regenerateUnlockedTracks(
-              {
-                settings: { ...snapshot.settings, bars: track.bars },
-                tracks: snapshot.tracks,
-                target_track_ids: [track.id],
-                variation: regenVariationRef.current++,
-                reference_id: snapshot.selectedReferenceId,
-              },
-              controller.signal,
-            );
-            if (controller.signal.aborted) {
-              return;
-            }
+      void runSingleTrackOperation(track.id, setRegeneratingTrackIds, "Failed to regenerate track.", async ({ signal, snapshot, otherTracks }) => {
+        if (lockedCount > 0) {
+          const response = await regenerateUnlockedTracks(
+            {
+              settings: { ...snapshot.settings, bars: track.bars },
+              tracks: snapshot.tracks,
+              target_track_ids: [track.id],
+              variation: regenVariationRef.current++,
+              reference_id: snapshot.selectedReferenceId,
+            },
+            signal,
+          );
+          return () => {
             const updatedTrack = response.tracks.find((item) => item.id === track.id);
             if (updatedTrack) {
               replaceTrackContentWithUndo(track.id, updatedTrack);
@@ -861,39 +884,26 @@ export function useTrackOperations({
             if (response.warnings.length > 0) {
               setErrorMessage(response.warnings.join(" "));
             }
-          } else {
-            const response = await generateTrack(
-              {
-                settings: { ...snapshot.settings, bars: track.bars },
-                prompt,
-                instrument_id: track.instrument_id,
-                existing_tracks: otherTracks,
-                reference_id: snapshot.selectedReferenceId,
-              },
-              controller.signal,
-            );
-            if (controller.signal.aborted) {
-              return;
-            }
-            if (response.track.bars > latestRef.current.masterBars) {
-              stopChordPreview();
-            }
-            replaceTrackContentWithUndo(track.id, response.track);
-          }
-        } catch (err: unknown) {
-          if (isAbortError(err, controller.signal)) {
-            return;
-          }
-          setErrorMessage(getErrorMessage(err, "Failed to regenerate track."));
-        } finally {
-          if (trackOpAbortByIdRef.current.get(track.id) === controller) {
-            trackOpAbortByIdRef.current.delete(track.id);
-            updateIdSet(setRegeneratingTrackIds, track.id, false);
-          }
+          };
         }
-      })();
+        const prompt = track.prompt.trim() || track.musical_summary.trim() || track.name;
+        const response = await generateTrack(
+          {
+            settings: { ...snapshot.settings, bars: track.bars },
+            prompt,
+            instrument_id: track.instrument_id,
+            existing_tracks: otherTracks,
+            reference_id: snapshot.selectedReferenceId,
+          },
+          signal,
+        );
+        return () => {
+          stopPreviewIfMasterExpanded(response.track);
+          replaceTrackContentWithUndo(track.id, response.track);
+        };
+      }, true);
     },
-    [replaceTrackContentWithUndo, setErrorMessage, stopChordPreview],
+    [replaceTrackContentWithUndo, runSingleTrackOperation, setErrorMessage, stopPreviewIfMasterExpanded],
   );
 
   const handleRegenerateUnlocked = useCallback(async (): Promise<void> => {
@@ -963,54 +973,26 @@ export function useTrackOperations({
 
   const handleExtendTrack = useCallback(
     (track: TrackData): void => {
-      const current = latestRef.current;
-      if (
-        track.bars !== 4 ||
-        current.refiningTrackIds.has(track.id) ||
-        current.regeneratingTrackIds.has(track.id) ||
-        current.extendingTrackIds.has(track.id)
-      ) {
+      if (track.bars !== 4) {
         return;
       }
-      const controller = new AbortController();
-      trackOpAbortByIdRef.current.set(track.id, controller);
-      setErrorMessage(null);
-      updateIdSet(setExtendingTrackIds, track.id, true);
-
-      void (async () => {
-        try {
-          const snapshot = latestRef.current;
-          const otherTracks = snapshot.tracks.filter((item) => item.id !== track.id);
-          const response = await extendTrack(
-            {
-              settings: snapshot.settings,
-              target_track: track,
-              other_tracks: otherTracks,
-              reference_id: snapshot.selectedReferenceId,
-            },
-            controller.signal,
-          );
-          if (controller.signal.aborted) {
-            return;
-          }
-          if (response.track.bars > latestRef.current.masterBars) {
-            stopChordPreview();
-          }
+      void runSingleTrackOperation(track.id, setExtendingTrackIds, "Failed to extend track.", async ({ signal, snapshot, otherTracks }) => {
+        const response = await extendTrack(
+          {
+            settings: snapshot.settings,
+            target_track: track,
+            other_tracks: otherTracks,
+            reference_id: snapshot.selectedReferenceId,
+          },
+          signal,
+        );
+        return () => {
+          stopPreviewIfMasterExpanded(response.track);
           replaceTrackContentWithUndo(track.id, response.track);
-        } catch (err: unknown) {
-          if (isAbortError(err, controller.signal)) {
-            return;
-          }
-          setErrorMessage(getErrorMessage(err, "Failed to extend track."));
-        } finally {
-          if (trackOpAbortByIdRef.current.get(track.id) === controller) {
-            trackOpAbortByIdRef.current.delete(track.id);
-            updateIdSet(setExtendingTrackIds, track.id, false);
-          }
-        }
-      })();
+        };
+      }, true);
     },
-    [replaceTrackContentWithUndo, setErrorMessage, stopChordPreview],
+    [replaceTrackContentWithUndo, runSingleTrackOperation, stopPreviewIfMasterExpanded],
   );
 
   const handleUndoTrack = useCallback(
