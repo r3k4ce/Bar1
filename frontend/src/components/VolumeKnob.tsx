@@ -291,7 +291,7 @@ export function VolumeKnob({
                       commitDraftPercent(draftPercent);
                     }
                   }}
-                  className="mc-mono h-[24px] w-14 rounded-[4px] border border-[var(--mc-control-border)] bg-[#121216] px-1.5 text-center text-[11px] font-medium text-[#f4f4f5] outline-none focus:border-[var(--mc-orange)]"
+                  className="mc-mono mc-focus-ring h-[24px] w-14 rounded-[4px] border border-[var(--mc-control-border)] bg-[#121216] px-1.5 text-center text-[11px] font-medium text-[#f4f4f5] focus-visible:border-[var(--mc-control-border-focus)]"
                 />
                 <span className="mc-mono text-[10px] text-[#9a9aa4]" aria-hidden="true">
                   %

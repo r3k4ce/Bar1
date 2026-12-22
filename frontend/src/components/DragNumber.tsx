@@ -116,7 +116,7 @@ export function DragNumber({
     .join(" ");
 
   const inputClasses = [
-    "mc-mono min-h-[1.75rem] min-w-[3.5rem] rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 py-0.5 text-center text-[0.71875rem] font-medium leading-none text-[#f4f4f5] outline-none",
+    "mc-mono mc-focus-ring min-h-[1.75rem] min-w-[3.5rem] rounded-[6px] border border-[var(--mc-orange)] bg-[var(--mc-header-well)] px-2 py-0.5 text-center text-[0.71875rem] font-medium leading-none text-[#f4f4f5]",
     className,
   ]
     .filter(Boolean)

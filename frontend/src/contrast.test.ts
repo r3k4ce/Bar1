@@ -285,4 +285,46 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
     expect(pianoRoll).not.toContain("border-[#2e2e34]");
     expect(pianoRoll).not.toContain("border-[#2f2f34]");
   });
+
+  it("forbids suppressing focus outlines with outline-none on <input> controls without an explicit high-contrast focus ring", () => {
+    const violations: string[] = [];
+
+    const resolveInputClassText = (tagText: string, source: string): string => {
+      let combined = tagText;
+      const classExprMatch = /className\s*=\s*\{([\s\S]*?)\}/.exec(tagText);
+      if (classExprMatch) {
+        const identifiers = new Set(classExprMatch[1].match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? []);
+        for (const ident of identifiers) {
+          const declRe = new RegExp(`\\bconst\\s+${ident}\\b[\\s\\S]*?;`, "g");
+          for (const declMatch of source.matchAll(declRe)) {
+            combined += `\n${declMatch[0]}`;
+          }
+        }
+      }
+      return combined;
+    };
+
+    for (const [key, source] of Object.entries(componentSources)) {
+      if (key.endsWith(".test.tsx")) {
+        continue;
+      }
+      const file = key.replace("./components/", "");
+      for (const { tag, line, text } of extractInteractiveOpeningTags(source)) {
+        if (tag !== "input") {
+          continue;
+        }
+        const resolved = resolveInputClassText(text, source);
+        const suppressesOutline = /\boutline-none\b/.test(resolved);
+        const hasHighContrastFocusRing =
+          /\bmc-focus-ring\b/.test(resolved) || /\bfocus-visible:outline-2\b/.test(resolved);
+        if (suppressesOutline && !hasHighContrastFocusRing) {
+          violations.push(
+            `${file}:${line} <input> uses outline-none without mc-focus-ring or focus-visible:outline-2`,
+          );
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
 });

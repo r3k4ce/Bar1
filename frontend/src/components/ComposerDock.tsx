@@ -161,7 +161,7 @@ const LABEL_CLASS =
   "text-[0.5625rem] font-medium uppercase tracking-[0.08em] text-[var(--mc-text-secondary)]";
 
 const PROMPT_CLASS =
-  "min-h-[var(--mc-control-h-compact)] w-full rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-xs text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] outline-none focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
+  "mc-focus-ring min-h-[var(--mc-control-h-compact)] w-full rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-xs text-[var(--mc-text-primary)] placeholder:text-[var(--mc-text-placeholder)] focus-visible:border-[var(--mc-control-border-focus)] disabled:cursor-not-allowed disabled:opacity-45";
 
 const PRIMARY_BUTTON_CLASS =
   "inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange-border)] bg-[var(--mc-orange)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[var(--mc-shell)] transition hover:bg-[var(--mc-orange-hover)] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40";
