@@ -640,4 +640,37 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: "Octave down" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Octave up" })).toBeDisabled();
   });
+
+  it("hides the MIDI file input from Tab order and assistive tech, triggers it from Import MIDI, and disables both during import", () => {
+    const onImportMidi = vi.fn();
+    const { props, rerender } = renderToolbar({
+      onImportMidi,
+      isImportingMidi: false,
+    });
+
+    const importBtn = screen.getByRole("button", { name: "Import MIDI" });
+    const fileInput = screen.getByLabelText("Import MIDI file") as HTMLInputElement;
+
+    expect(importBtn).toBeEnabled();
+    expect(fileInput).toHaveAttribute("type", "file");
+    expect(fileInput).toHaveAttribute("hidden");
+    expect(fileInput).toHaveClass("hidden");
+    expect(fileInput).not.toHaveClass("sr-only");
+    expect(fileInput).toHaveAttribute("tabindex", "-1");
+    expect(fileInput).toHaveAttribute("aria-hidden", "true");
+    expect(fileInput).toBeEnabled();
+
+    const clickSpy = vi.spyOn(fileInput, "click");
+    fireEvent.click(importBtn);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const midiFile = new File(["MThd"], "sketch.mid", { type: "audio/midi" });
+    fireEvent.change(fileInput, { target: { files: [midiFile] } });
+    expect(onImportMidi).toHaveBeenCalledWith(midiFile);
+    expect(fileInput.value).toBe("");
+
+    rerender(<Toolbar {...props} onImportMidi={onImportMidi} isImportingMidi={true} />);
+    expect(screen.getByRole("button", { name: "Import MIDI" })).toBeDisabled();
+    expect(screen.getByLabelText("Import MIDI file")).toBeDisabled();
+  });
 });
