@@ -11,6 +11,7 @@ import {
   deleteSelectedNotes,
   duplicateSelectedNotes,
   findNotesInMarquee,
+  humanizeNotes,
   joinSelectedNotes,
   moveSelectedNotes,
   notesEqual,
@@ -386,5 +387,90 @@ describe("pianoRollOps", () => {
     // Non-contiguous same-pitch notes -> no-op
     const noOp = joinSelectedNotes([makeNote(60, 0, 0.5), makeNote(60, 2, 0.5)], new Set([0, 1]));
     expect(noOp.changed).toBe(false);
+  });
+
+  it("humanizes selected notes or all notes with bounded timing and velocity clamping", () => {
+    const notes = [
+      makeNote(60, 0, 1.0, 2),
+      makeNote(64, 4.0, 1.0, 90),
+      makeNote(67, 15.9, 0.5, 126),
+    ];
+    // Deterministic RNG cycling extremes: 0 -> -1, 1 -> +1
+    let step = 0;
+    const values = [0, 0, 1, 1, 1, 1];
+    const rng = () => values[step++ % values.length]!;
+
+    // Only index 1 selected -> indices 0 and 2 untouched
+    const selectedOnly = humanizeNotes(notes, new Set([1]), {
+      trackBeats: 16,
+      timingRangeBeats: 0.03,
+      velocityRange: 8,
+      rng: () => 1,
+    });
+    expect(selectedOnly.changed).toBe(true);
+    expect(selectedOnly.notes[0]).toEqual(notes[0]);
+    expect(selectedOnly.notes[1]).toEqual(
+      expect.objectContaining({ midi: 64, start_beat: 4.03, velocity: 98 }),
+    );
+    expect(selectedOnly.notes[2]).toEqual(notes[2]);
+
+    // Empty selection -> humanizes all notes and clamps to track bounds and velocity 1..127
+    step = 0;
+    const allHumanized = humanizeNotes(notes, new Set(), {
+      trackBeats: 16,
+      timingRangeBeats: 0.03,
+      velocityRange: 8,
+      rng,
+    });
+    expect(allHumanized.changed).toBe(true);
+    expect(allHumanized.notes[0]?.start_beat).toBe(0);
+    expect(allHumanized.notes[0]?.velocity).toBe(1);
+    expect(allHumanized.notes[1]?.start_beat).toBe(4.03);
+    expect(allHumanized.notes[1]?.velocity).toBe(98);
+    expect(allHumanized.notes[2]?.start_beat).toBeLessThanOrEqual(16 - 0.0625);
+    expect(allHumanized.notes[2]?.velocity).toBe(127);
+  });
+
+  it("snaps added, dragged, and transposed pitches to the active scale when scaleLock is enabled", () => {
+    const scaleLock = { keyRoot: "C", keyMode: "major" as const };
+
+    // addNoteAt snaps C#4 (61) -> D4 (62)
+    const added = addNoteAt([], 61, 1.0, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      scaleLock,
+    });
+    expect(added.notes[0]?.midi).toBe(62);
+    expect(added.notes[0]?.pitch).toBe("D4");
+
+    // moveSelectedNotes snaps vertical drag onto scale tone in drag direction
+    const base = [makeNote(60, 0, 0.5), makeNote(64, 1, 0.5)];
+    const movedUp = moveSelectedNotes(base, new Set([0]), 0, 0, 1, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      scaleLock,
+    });
+    expect(movedUp[0]?.midi).toBe(62); // C4 + 1 -> C#4 -> snaps up to D4
+
+    const movedDown = moveSelectedNotes(base, new Set([1]), 1, 1, -1, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      scaleLock,
+    });
+    expect(movedDown[1]?.midi).toBe(62); // E4 - 1 -> D#4 -> snaps down to D4
+
+    // transposeSelectedNotes steps diatonically by scale degrees
+    const transposedUp = transposeSelectedNotes(base, new Set([0, 1]), 1, { scaleLock });
+    expect(transposedUp.notes.map((n) => n.midi)).toEqual([62, 65]); // C4->D4, E4->F4
+
+    const transposedDown = transposeSelectedNotes(base, new Set([0]), -1, { scaleLock });
+    expect(transposedDown.notes[0]?.midi).toBe(59); // C4->B3
+
+    // Octave shift keeps octave and snaps to scale
+    const octaveUp = transposeSelectedNotes([makeNote(61, 0, 0.5)], new Set([0]), 12, { scaleLock });
+    expect(octaveUp.notes[0]?.midi).toBe(74); // C#5 -> snaps up to D5
   });
 });

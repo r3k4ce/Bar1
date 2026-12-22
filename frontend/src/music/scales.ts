@@ -30,6 +30,89 @@ export function getScalePitchClasses(keyRoot: string, keyMode: KeyMode): Readonl
   return new Set(intervals.map((interval) => (rootPc + interval) % 12));
 }
 
+export interface ScaleSnapBounds {
+  minMidi?: number;
+  maxMidi?: number;
+  preferDirection?: -1 | 1;
+}
+
+/** Snap a MIDI pitch to the nearest pitch in the active key and mode within bounds. */
+export function snapMidiToScale(
+  midi: number,
+  keyRoot: string,
+  keyMode: KeyMode,
+  options: ScaleSnapBounds = {},
+): number {
+  const minMidi = options.minMidi ?? 0;
+  const maxMidi = options.maxMidi ?? 127;
+  const clamped = Math.max(minMidi, Math.min(maxMidi, Math.round(midi)));
+  const scalePitchClasses = getScalePitchClasses(keyRoot, keyMode);
+  const pc = ((clamped % 12) + 12) % 12;
+  if (scalePitchClasses.has(pc)) {
+    return clamped;
+  }
+
+  for (let delta = 1; delta <= 12; delta += 1) {
+    const down = clamped - delta;
+    const up = clamped + delta;
+    const downValid = down >= minMidi && scalePitchClasses.has(((down % 12) + 12) % 12);
+    const upValid = up <= maxMidi && scalePitchClasses.has(((up % 12) + 12) % 12);
+    if (downValid && upValid) {
+      return options.preferDirection === -1 ? down : up;
+    }
+    if (upValid) {
+      return up;
+    }
+    if (downValid) {
+      return down;
+    }
+  }
+  return clamped;
+}
+
+/** Move a MIDI pitch by a signed number of scale degrees within bounds. */
+export function stepMidiInScale(
+  midi: number,
+  steps: number,
+  keyRoot: string,
+  keyMode: KeyMode,
+  options: { minMidi?: number; maxMidi?: number } = {},
+): number {
+  const minMidi = options.minMidi ?? 0;
+  const maxMidi = options.maxMidi ?? 127;
+  let current = Math.max(minMidi, Math.min(maxMidi, Math.round(midi)));
+  const count = Math.trunc(steps);
+  if (count === 0) {
+    return snapMidiToScale(current, keyRoot, keyMode, { minMidi, maxMidi });
+  }
+
+  const scalePitchClasses = getScalePitchClasses(keyRoot, keyMode);
+  const dir = count > 0 ? 1 : -1;
+  let remaining = Math.abs(count);
+
+  while (remaining > 0) {
+    let candidate = current + dir;
+    let found = false;
+    while (candidate >= minMidi && candidate <= maxMidi) {
+      if (scalePitchClasses.has(((candidate % 12) + 12) % 12)) {
+        current = candidate;
+        found = true;
+        break;
+      }
+      candidate += dir;
+    }
+    if (!found) {
+      return snapMidiToScale(current, keyRoot, keyMode, {
+        minMidi,
+        maxMidi,
+        preferDirection: dir === 1 ? -1 : 1,
+      });
+    }
+    remaining -= 1;
+  }
+  return current;
+}
+
 /** Return true if a MIDI pitch falls on a black piano key. */
 export function isBlackKey(midi: number): boolean {
   const pc = ((Math.round(midi) % 12) + 12) % 12;

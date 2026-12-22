@@ -38,6 +38,7 @@ export interface EngineState {
   masterVolume?: number;
   swing: number;
   swingGrid: SwingGrid;
+  humanize?: number;
 }
 
 export interface AudioAssetRef {
@@ -235,6 +236,7 @@ export class LoopAudioEngine {
     masterVolume: 1.0,
     swing: 0,
     swingGrid: "16th",
+    humanize: 0,
   };
   private isPlaying = false;
   private timerId: number | null = null;
@@ -764,11 +766,14 @@ export class LoopAudioEngine {
       this.anchorBeat = this.anchorBeat + elapsedBeats;
       this.anchorTime = now;
     }
+    const prevHumanize = prev.humanize ?? 0;
+    const nextHumanize = next.humanize ?? 0;
     const nextMasterBeats = barsToBeats(getMasterBars(next.tracks, next.bars));
     const trackScheduleDirty =
       tracksScheduleChanged(prev.tracks, next.tracks) ||
       next.swing !== prev.swing ||
       next.swingGrid !== prev.swingGrid ||
+      nextHumanize !== prevHumanize ||
       nextMasterBeats !== this.cachedMasterBeats;
     const drumScheduleDirty =
       next.drumsEnabled !== prev.drumsEnabled ||
@@ -779,7 +784,7 @@ export class LoopAudioEngine {
           next.swing !== prev.swing ||
           next.swingGrid !== prev.swingGrid));
 
-    this.state = next;
+    this.state = { ...next, humanize: nextHumanize };
     this.cachedMasterBeats = nextMasterBeats;
 
     if (next.tracks !== prev.tracks) {
@@ -792,6 +797,7 @@ export class LoopAudioEngine {
         next.swing,
         next.swingGrid,
         nextMasterBeats,
+        nextHumanize,
       );
     }
 

@@ -641,6 +641,27 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: "Octave up" })).toBeDisabled();
   });
 
+  it("renders Humanize control mapped 0%..100% to 0.0..0.04 beside Swing", () => {
+    const { props } = renderToolbar({
+      settings: makeSettings({ humanize: 0.02 }),
+    });
+
+    const humanize = screen.getByRole("slider", { name: "Humanize" });
+    expect(humanize).toHaveAttribute("aria-valuemin", "0");
+    expect(humanize).toHaveAttribute("aria-valuemax", "100");
+    expect(humanize).toHaveAttribute("aria-valuenow", "50");
+    expect(humanize).toHaveTextContent("50%");
+
+    fireEvent.keyDown(humanize, { key: "ArrowUp" });
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ humanize: 0.0204 });
+
+    fireEvent.keyDown(humanize, { key: "End" });
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ humanize: 0.04 });
+
+    fireEvent.keyDown(humanize, { key: "Home" });
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ humanize: 0 });
+  });
+
   it("renders the Master volume knob and MasterMeter and forwards volume changes", () => {
     const onChangeMasterVolume = vi.fn();
     const getMasterPeakLevel = vi.fn(() => 0.5);

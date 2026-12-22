@@ -47,6 +47,7 @@ export function useAudioTransport({
     masterVolume,
     swing: settings.swing,
     swingGrid: settings.swing_grid,
+    humanize: settings.humanize,
   });
   const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop });
 
@@ -134,6 +135,7 @@ export function useAudioTransport({
       masterVolume,
       swing: settings.swing,
       swingGrid: settings.swing_grid,
+      humanize: settings.humanize,
     };
     pendingStateRef.current = nextState;
     engineRef.current?.updateState(nextState);
@@ -148,6 +150,7 @@ export function useAudioTransport({
     masterVolume,
     settings.swing,
     settings.swing_grid,
+    settings.humanize,
   ]);
 
   useEffect(() => {

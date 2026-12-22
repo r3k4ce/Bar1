@@ -4,6 +4,8 @@ import {
   isBlackKey,
   pickRandomGenreKey,
   rootToPitchClass,
+  snapMidiToScale,
+  stepMidiInScale,
 } from "./scales";
 
 describe("scales", () => {
@@ -79,5 +81,35 @@ describe("scales", () => {
       key_root: "F",
       key_mode: "dorian",
     });
+  });
+
+  it("snaps pitches to the nearest scale tone respecting bounds and preferred direction", () => {
+    // C major: C D E F G A B (0,2,4,5,7,9,11)
+    expect(snapMidiToScale(60, "C", "major")).toBe(60); // already in scale
+    expect(snapMidiToScale(61, "C", "major")).toBe(62); // C#4 equidistant between C4 and D4 -> default up
+    expect(snapMidiToScale(61, "C", "major", { preferDirection: -1 })).toBe(60); // prefer down
+    expect(snapMidiToScale(61, "C", "major", { minMidi: 60, maxMidi: 61 })).toBe(60); // upper bound forces down
+
+    // A pentatonic minor: A C D E G (9, 0, 2, 4, 7)
+    expect(snapMidiToScale(61, "A", "pentatonic_minor")).toBe(62); // equidistant between C4 (60) and D4 (62) -> default up
+    expect(snapMidiToScale(61, "A", "pentatonic_minor", { preferDirection: -1 })).toBe(60);
+    expect(snapMidiToScale(66, "A", "pentatonic_minor")).toBe(67); // F#4 closer to G4 (67) than E4 (64)
+    expect(snapMidiToScale(65, "A", "pentatonic_minor")).toBe(64); // F4 closer to E4 (64) than G4 (67)
+  });
+
+  it("steps pitches up and down by scale degrees within bounds", () => {
+    // C major
+    expect(stepMidiInScale(60, 1, "C", "major")).toBe(62); // C4 -> D4
+    expect(stepMidiInScale(60, 2, "C", "major")).toBe(64); // C4 -> E4
+    expect(stepMidiInScale(64, 1, "C", "major")).toBe(65); // E4 -> F4
+    expect(stepMidiInScale(60, -1, "C", "major")).toBe(59); // C4 -> B3
+    expect(stepMidiInScale(60, 7, "C", "major")).toBe(72); // C4 -> C5 (octave)
+    expect(stepMidiInScale(61, 1, "C", "major")).toBe(62); // off-scale C#4 up 1 -> D4
+    expect(stepMidiInScale(61, -1, "C", "major")).toBe(60); // off-scale C#4 down 1 -> C4
+    expect(stepMidiInScale(61, 0, "C", "major")).toBe(62); // 0 steps snaps
+
+    // Respects min/max bounds
+    expect(stepMidiInScale(72, 1, "C", "major", { minMidi: 48, maxMidi: 72 })).toBe(72);
+    expect(stepMidiInScale(48, -1, "C", "major", { minMidi: 48, maxMidi: 72 })).toBe(48);
   });
 });

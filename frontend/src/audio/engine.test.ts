@@ -1314,6 +1314,48 @@ describe("LoopAudioEngine", () => {
     expect(await engine2.retryFailedAudio()).toBe(false);
   });
 
+  it("rebuilds track schedule immediately when humanize changes", async () => {
+    const sf = createMockSoundfont();
+    const engine = new LoopAudioEngine({
+      createSoundfont: () => sf,
+    });
+    const track = makeTrack({
+      id: "t1",
+      bars: 4,
+      volume: 1,
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0.0, duration_beats: 1.0, velocity: 80 }],
+    });
+    const baseState = {
+      tracks: [track],
+      bpm: 120,
+      bars: 4 as const,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A" as const,
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th" as const,
+      humanize: 0,
+    };
+
+    engine.updateState(baseState);
+    await engine.start();
+    const dryCall = (sf.start as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
+    expect(dryCall?.velocity).toBe(80);
+    const dryTime = dryCall?.time as number;
+
+    engine.stop();
+    (sf.start as ReturnType<typeof vi.fn>).mockClear();
+
+    engine.updateState({ ...baseState, humanize: 0.04 });
+    await engine.start();
+    const wetCall = (sf.start as ReturnType<typeof vi.fn>).mock.calls[0]?.[0];
+    expect(wetCall?.velocity).toBe(86);
+    expect((wetCall?.time as number) - dryTime).toBeGreaterThan(0.01);
+
+    engine.dispose();
+  });
+
   it("builds per-track channel strips, shared reverb bus, and master bus with real-time param updates and cleanup", async () => {
     const gainNodes: Array<{
       gain: { value: number; setTargetAtTime: ReturnType<typeof vi.fn> };
