@@ -386,3 +386,130 @@ def test_arrangement_library_mutations_keep_cache_accurate_without_reparsing(
     summaries = lib.list_arrangements()
     assert parsed_names == []
     assert summaries == []
+
+
+def test_arrangement_persists_mixing_fields_and_loads_legacy_defaults(tmp_path: Path) -> None:
+    lib = ArrangementLibrary(storage_dir=tmp_path)
+
+    mixed_track = _sample_track("t1").model_copy(
+        update={
+            "pan": -0.45,
+            "reverb_send": 0.35,
+            "eq_low_db": -3.5,
+            "eq_high_db": 4.0,
+        }
+    )
+    created = lib.create_arrangement(
+        name="Mixed Loop",
+        settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+        tracks=[mixed_track],
+        master_volume=0.82,
+    )
+    assert created.master_volume == 0.82
+    assert created.tracks[0].pan == -0.45
+    assert created.tracks[0].reverb_send == 0.35
+    assert created.tracks[0].eq_low_db == -3.5
+    assert created.tracks[0].eq_high_db == 4.0
+
+    loaded = lib.get_arrangement(created.id)
+    assert loaded is not None
+    assert loaded.master_volume == 0.82
+    assert loaded.tracks[0].pan == -0.45
+    assert loaded.tracks[0].reverb_send == 0.35
+    assert loaded.tracks[0].eq_low_db == -3.5
+    assert loaded.tracks[0].eq_high_db == 4.0
+
+    updated = lib.update_arrangement(
+        arrangement_id=created.id,
+        name="Mixed Loop",
+        settings=LoopSettings(key_root="A", key_mode="minor", bpm=110, bars=4),
+        tracks=[mixed_track.model_copy(update={"pan": 0.6, "reverb_send": 0.5})],
+        master_volume=0.7,
+    )
+    assert updated is not None
+    assert updated.master_volume == 0.7
+    assert updated.tracks[0].pan == 0.6
+    assert updated.tracks[0].reverb_send == 0.5
+
+    # Legacy JSON without pan, reverb_send, eq_low_db, eq_high_db, or master_volume loads cleanly
+    legacy_payload = {
+        "id": "arr-legacy1234",
+        "name": "Legacy Loop",
+        "created_at": "2025-10-01T00:00:00+00:00",
+        "updated_at": "2025-10-01T00:00:00+00:00",
+        "settings": {
+            "key_root": "C",
+            "key_mode": "major",
+            "bpm": 100,
+            "bars": 4,
+            "genre": "auto",
+            "swing": 0.0,
+            "swing_grid": "16th",
+            "humanize": 0.0,
+            "chords": [],
+        },
+        "tracks": [
+            {
+                "id": "legacy-t1",
+                "name": "Old Rhodes",
+                "instrument_id": "electric_piano_1",
+                "prompt": "chords",
+                "musical_summary": "C major",
+                "notes": [
+                    {
+                        "midi": 60,
+                        "pitch": "C4",
+                        "start_beat": 0.0,
+                        "duration_beats": 2.0,
+                        "velocity": 80,
+                    }
+                ],
+                "bars": 4,
+                "muted": False,
+                "solo": False,
+                "volume": 0.8,
+            }
+        ],
+        "drums_enabled": False,
+        "drum_variation": "A",
+        "drum_volume": 0.75,
+    }
+    (tmp_path / "arr-legacy1234.json").write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    legacy_loaded = lib.get_arrangement("arr-legacy1234")
+    assert legacy_loaded is not None
+    assert legacy_loaded.master_volume == 1.0
+    assert legacy_loaded.tracks[0].pan == 0.0
+    assert legacy_loaded.tracks[0].reverb_send == 0.0
+    assert legacy_loaded.tracks[0].eq_low_db == 0.0
+    assert legacy_loaded.tracks[0].eq_high_db == 0.0
+
+
+def test_mixing_fields_enforce_schema_bounds() -> None:
+    base_track = _sample_track("t1").model_dump()
+
+    for field, bad_value in [
+        ("pan", -1.5),
+        ("pan", 1.5),
+        ("reverb_send", -0.1),
+        ("reverb_send", 1.2),
+        ("eq_low_db", -13.0),
+        ("eq_low_db", 13.0),
+        ("eq_high_db", -12.5),
+        ("eq_high_db", 15.0),
+    ]:
+        with pytest.raises(ValidationError):
+            SaveArrangementRequest(
+                name="Invalid Mix",
+                settings=LoopSettings(),
+                tracks=[{**base_track, field: bad_value}],  # type: ignore[list-item]
+            )
+
+    for bad_master in (-0.01, 1.01):
+        with pytest.raises(ValidationError):
+            SaveArrangementRequest(
+                name="Invalid Master",
+                settings=LoopSettings(),
+                tracks=[],
+                master_volume=bad_master,
+            )

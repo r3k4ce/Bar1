@@ -82,7 +82,9 @@ describe("App recovery controls and pending states", () => {
     // 1. Cancel generation
     fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "warm rhodes" } });
     fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
-    expect(await screen.findByRole("button", { name: "Composing…" })).toBeDisabled();
+    const composingBtn = await screen.findByRole("button", { name: "Composing…" });
+    expect(composingBtn).toHaveAttribute("aria-disabled", "true");
+    expect(composingBtn).toHaveAttribute("aria-busy", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(genPending.getSignal()?.aborted).toBe(true);

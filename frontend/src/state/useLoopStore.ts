@@ -39,6 +39,7 @@ export interface ArrangementSnapshot {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume: number;
 }
 
 export interface PersistedLoopState {
@@ -48,6 +49,7 @@ export interface PersistedLoopState {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume: number;
   selectedReferenceId: string;
   tracks: TrackData[];
   activeArrangementId: string | null;
@@ -56,6 +58,10 @@ export interface PersistedLoopState {
 }
 
 const DEFAULT_DRUM_VOLUME = 0.75;
+const DEFAULT_MASTER_VOLUME = 1.0;
+const DEFAULT_TRACK_PAN = 0.0;
+const DEFAULT_TRACK_REVERB_SEND = 0.0;
+const DEFAULT_TRACK_EQ_DB = 0.0;
 const MAX_TRACK_UNDO_HISTORY = 20;
 export const MAX_UNDO_HISTORY = 50;
 export const HISTORY_COALESCE_WINDOW_MS = 500;
@@ -82,6 +88,7 @@ const DEFAULT_PERSISTED_STATE: PersistedLoopState = {
   drumsEnabled: false,
   drumVariation: "A",
   drumVolume: DEFAULT_DRUM_VOLUME,
+  masterVolume: DEFAULT_MASTER_VOLUME,
   selectedReferenceId: "auto",
   tracks: [],
   activeArrangementId: null,
@@ -94,6 +101,34 @@ function clampDrumVolume(volume: unknown): number {
     return DEFAULT_DRUM_VOLUME;
   }
   return clamp(volume, 0, 1);
+}
+
+function clampMasterVolume(volume: unknown): number {
+  if (typeof volume !== "number" || !Number.isFinite(volume)) {
+    return DEFAULT_MASTER_VOLUME;
+  }
+  return clamp(volume, 0, 1);
+}
+
+function normalizePan(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_TRACK_PAN;
+  }
+  return clamp(value, -1, 1);
+}
+
+function normalizeReverbSend(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_TRACK_REVERB_SEND;
+  }
+  return clamp(value, 0, 1);
+}
+
+function normalizeEqDb(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_TRACK_EQ_DB;
+  }
+  return clamp(value, -12, 12);
 }
 
 function normalizeDrumVariation(variation: unknown): DrumVariation {
@@ -112,7 +147,7 @@ function normalizeSettings(raw?: Partial<LoopSettings>): LoopSettings {
 function createArrangementSnapshot(
   state: Pick<
     PersistedLoopState,
-    "settings" | "tracks" | "drumsEnabled" | "drumVariation" | "drumVolume"
+    "settings" | "tracks" | "drumsEnabled" | "drumVariation" | "drumVolume" | "masterVolume"
   >,
 ): ArrangementSnapshot {
   return {
@@ -121,6 +156,7 @@ function createArrangementSnapshot(
     drumsEnabled: state.drumsEnabled,
     drumVariation: state.drumVariation,
     drumVolume: state.drumVolume,
+    masterVolume: state.masterVolume,
   };
 }
 
@@ -215,6 +251,10 @@ function tracksEqual(a: TrackData, b: TrackData): boolean {
     a.muted === b.muted &&
     a.solo === b.solo &&
     a.volume === b.volume &&
+    normalizePan(a.pan) === normalizePan(b.pan) &&
+    normalizeReverbSend(a.reverb_send) === normalizeReverbSend(b.reverb_send) &&
+    normalizeEqDb(a.eq_low_db) === normalizeEqDb(b.eq_low_db) &&
+    normalizeEqDb(a.eq_high_db) === normalizeEqDb(b.eq_high_db) &&
     a.is_starter === b.is_starter &&
     numberArraysEqual(a.locked_bars, b.locked_bars) &&
     notesExactEqual(a.notes, b.notes)
@@ -229,6 +269,7 @@ export function areArrangementsEqual(
     a.drumsEnabled !== b.drumsEnabled ||
     a.drumVariation !== b.drumVariation ||
     a.drumVolume !== b.drumVolume ||
+    clampMasterVolume(a.masterVolume) !== clampMasterVolume(b.masterVolume) ||
     !settingsEqual(a.settings, b.settings)
   ) {
     return false;
@@ -278,6 +319,7 @@ function parseSavedSnapshot(savedSignature: string | null): ArrangementSnapshot 
       drumsEnabled: parsed.drumsEnabled,
       drumVariation: parsed.drumVariation,
       drumVolume: clampDrumVolume(parsed.drumVolume),
+      masterVolume: clampMasterVolume(parsed.masterVolume),
     };
   } catch {
     return null;
@@ -307,6 +349,7 @@ function hydrateSavedSnapshot(
     drumsEnabled: parsed.drumsEnabled,
     drumVariation: parsed.drumVariation,
     drumVolume: parsed.drumVolume,
+    masterVolume: clampMasterVolume(parsed.masterVolume),
   };
 }
 
@@ -324,7 +367,7 @@ export function computeArrangementSignature(
   state: Pick<
     PersistedLoopState,
     "settings" | "tracks" | "drumsEnabled" | "drumVariation" | "drumVolume"
-  >,
+  > & { masterVolume?: number },
 ): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
@@ -356,6 +399,7 @@ export function computeArrangementSignature(
   mixBoolean(state.drumsEnabled);
   mixString(state.drumVariation);
   mixNumber(state.drumVolume);
+  mixNumber(clampMasterVolume(state.masterVolume));
 
   const { settings } = state;
   mixString(settings.key_root);
@@ -394,6 +438,10 @@ export function computeArrangementSignature(
     mixBoolean(track.muted);
     mixBoolean(track.solo);
     mixNumber(track.volume);
+    mixNumber(normalizePan(track.pan));
+    mixNumber(normalizeReverbSend(track.reverb_send));
+    mixNumber(normalizeEqDb(track.eq_low_db));
+    mixNumber(normalizeEqDb(track.eq_high_db));
     mixBoolean(Boolean(track.is_starter));
 
     const lockedBars = track.locked_bars;
@@ -457,6 +505,7 @@ function extractSnapshot(state: PersistedLoopState): ArrangementSnapshot {
     drumsEnabled: state.drumsEnabled,
     drumVariation: state.drumVariation,
     drumVolume: state.drumVolume,
+    masterVolume: state.masterVolume,
   };
 }
 
@@ -491,6 +540,10 @@ function trackEqual(a: TrackData, b: TrackData): boolean {
     a.muted === b.muted &&
     a.solo === b.solo &&
     a.volume === b.volume &&
+    normalizePan(a.pan) === normalizePan(b.pan) &&
+    normalizeReverbSend(a.reverb_send) === normalizeReverbSend(b.reverb_send) &&
+    normalizeEqDb(a.eq_low_db) === normalizeEqDb(b.eq_low_db) &&
+    normalizeEqDb(a.eq_high_db) === normalizeEqDb(b.eq_high_db) &&
     Boolean(a.is_starter) === Boolean(b.is_starter) &&
     lockedBarsEqual(a.locked_bars, b.locked_bars) &&
     notesEqual(a.notes, b.notes)
@@ -517,6 +570,7 @@ function snapshotsEqual(a: ArrangementSnapshot, b: ArrangementSnapshot): boolean
     a.drumsEnabled === b.drumsEnabled &&
     a.drumVariation === b.drumVariation &&
     a.drumVolume === b.drumVolume &&
+    clampMasterVolume(a.masterVolume) === clampMasterVolume(b.masterVolume) &&
     settingsEqual(a.settings, b.settings) &&
     trackListsEqual(a.tracks, b.tracks)
   );
@@ -574,6 +628,7 @@ function loadInitialStoreState(): LoopStoreState {
       drumsEnabled: Boolean(parsed.drumsEnabled),
       drumVariation: normalizeDrumVariation(parsed.drumVariation),
       drumVolume: clampDrumVolume(parsed.drumVolume),
+      masterVolume: clampMasterVolume(parsed.masterVolume),
       selectedReferenceId:
         typeof parsed.selectedReferenceId === "string" && parsed.selectedReferenceId.trim()
           ? parsed.selectedReferenceId
@@ -789,6 +844,10 @@ function mergeReplacedTrack(existing: TrackData, incoming: TrackData): TrackData
         muted: existing.muted,
         solo: existing.solo,
         volume: existing.volume,
+        ...(existing.pan !== undefined ? { pan: existing.pan } : {}),
+        ...(existing.reverb_send !== undefined ? { reverb_send: existing.reverb_send } : {}),
+        ...(existing.eq_low_db !== undefined ? { eq_low_db: existing.eq_low_db } : {}),
+        ...(existing.eq_high_db !== undefined ? { eq_high_db: existing.eq_high_db } : {}),
       },
       normalizedLocks,
     ),
@@ -1029,6 +1088,16 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     [updatePersistedWithHistory],
   );
 
+  const setMasterVolume = useCallback(
+    (volume: number) => {
+      updatePersistedWithHistory(
+        (prev) => ({ ...prev, masterVolume: clampMasterVolume(volume) }),
+        "master-volume",
+      );
+    },
+    [updatePersistedWithHistory],
+  );
+
   const setSelectedReferenceId = useCallback(
     (referenceId: string) => {
       updatePersisted((prev) => ({ ...prev, selectedReferenceId: referenceId }));
@@ -1219,6 +1288,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           drumsEnabled: target.drumsEnabled,
           drumVariation: target.drumVariation,
           drumVolume: target.drumVolume,
+          masterVolume: clampMasterVolume(target.masterVolume),
         },
         undoByTrackId: pruned.undoByTrackId,
         undoStacks: pruned.undoStacks,
@@ -1250,6 +1320,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           drumsEnabled: target.drumsEnabled,
           drumVariation: target.drumVariation,
           drumVolume: target.drumVolume,
+          masterVolume: clampMasterVolume(target.masterVolume),
         },
         undoByTrackId: pruned.undoByTrackId,
         undoStacks: pruned.undoStacks,
@@ -1295,6 +1366,50 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     (trackId: string, volume: number) => {
       const clamped = clamp(volume, 0, 1);
       mapTrackItem(trackId, (item) => ({ ...item, volume: clamped }), `track-volume:${trackId}`);
+    },
+    [mapTrackItem],
+  );
+
+  const setPan = useCallback(
+    (trackId: string, pan: number) => {
+      const clamped = normalizePan(pan);
+      mapTrackItem(trackId, (item) => ({ ...item, pan: clamped }), `track-pan:${trackId}`);
+    },
+    [mapTrackItem],
+  );
+
+  const setReverbSend = useCallback(
+    (trackId: string, reverbSend: number) => {
+      const clamped = normalizeReverbSend(reverbSend);
+      mapTrackItem(
+        trackId,
+        (item) => ({ ...item, reverb_send: clamped }),
+        `track-reverb:${trackId}`,
+      );
+    },
+    [mapTrackItem],
+  );
+
+  const setEqLowDb = useCallback(
+    (trackId: string, eqLowDb: number) => {
+      const clamped = normalizeEqDb(eqLowDb);
+      mapTrackItem(
+        trackId,
+        (item) => ({ ...item, eq_low_db: clamped }),
+        `track-eq-low:${trackId}`,
+      );
+    },
+    [mapTrackItem],
+  );
+
+  const setEqHighDb = useCallback(
+    (trackId: string, eqHighDb: number) => {
+      const clamped = normalizeEqDb(eqHighDb);
+      mapTrackItem(
+        trackId,
+        (item) => ({ ...item, eq_high_db: clamped }),
+        `track-eq-high:${trackId}`,
+      );
     },
     [mapTrackItem],
   );
@@ -1404,6 +1519,31 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         const insertAt = Math.max(0, Math.min(index, prev.tracks.length));
         const nextTracks = [...prev.tracks];
         nextTracks.splice(insertAt, 0, track);
+        return { ...prev, tracks: nextTracks };
+      });
+    },
+    [updatePersistedWithHistory],
+  );
+
+  const reorderTracks = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) {
+        return;
+      }
+      if (fromIndex === toIndex) {
+        return;
+      }
+      updatePersistedWithHistory((prev) => {
+        const count = prev.tracks.length;
+        if (fromIndex < 0 || fromIndex >= count || toIndex < 0 || toIndex >= count) {
+          return prev;
+        }
+        const nextTracks = [...prev.tracks];
+        const [moved] = nextTracks.splice(fromIndex, 1);
+        if (!moved) {
+          return prev;
+        }
+        nextTracks.splice(toIndex, 0, moved);
         return { ...prev, tracks: nextTracks };
       });
     },
@@ -1525,12 +1665,20 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
   const loadArrangement = useCallback((arrangement: SavedArrangement) => {
     setStoreState((prev) => {
       const normalizedSettings = normalizeSettings(arrangement.settings);
-      const normalizedTracks = arrangement.tracks.map((track) =>
-        normalizeTrackBars(track, normalizedSettings.bars),
-      );
+      const normalizedTracks = arrangement.tracks.map((track) => {
+        const base = normalizeTrackBars(track, normalizedSettings.bars);
+        return {
+          ...base,
+          pan: normalizePan(base.pan),
+          reverb_send: normalizeReverbSend(base.reverb_send),
+          eq_low_db: normalizeEqDb(base.eq_low_db),
+          eq_high_db: normalizeEqDb(base.eq_high_db),
+        };
+      });
       const drumsEnabled = Boolean(arrangement.drums_enabled);
       const drumVariation = normalizeDrumVariation(arrangement.drum_variation);
       const drumVolume = clampDrumVolume(arrangement.drum_volume);
+      const masterVolume = clampMasterVolume(arrangement.master_volume);
       const nextPersisted = {
         ...prev.persisted,
         settings: normalizedSettings,
@@ -1538,6 +1686,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         drumsEnabled,
         drumVariation,
         drumVolume,
+        masterVolume,
         activeArrangementId: arrangement.id,
         activeArrangementName: arrangement.name,
       };
@@ -1599,6 +1748,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           drumsEnabled: state.drumsEnabled,
           drumVariation: state.drumVariation,
           drumVolume: state.drumVolume,
+          masterVolume: state.masterVolume,
         },
         storeState.savedSnapshot,
       );
@@ -1609,6 +1759,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
       drumsEnabled: state.drumsEnabled,
       drumVariation: state.drumVariation,
       drumVolume: state.drumVolume,
+      masterVolume: state.masterVolume,
     });
     return currentSignature !== state.savedSignature;
   }, [
@@ -1619,6 +1770,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     state.drumsEnabled,
     state.drumVariation,
     state.drumVolume,
+    state.masterVolume,
     storeState.savedSnapshot,
   ]);
 
@@ -1650,6 +1802,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     applyStarterGroove,
     setDrumVariation,
     setDrumVolume,
+    setMasterVolume,
     setSelectedReferenceId,
     addTrack,
     updateTrackWithUndo,
@@ -1664,6 +1817,10 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     toggleMute,
     toggleSolo,
     setVolume,
+    setPan,
+    setReverbSend,
+    setEqLowDb,
+    setEqHighDb,
     setTrackInstrument,
     renameTrack,
     toggleTrackBarLock,
@@ -1671,6 +1828,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     clearAllTrackBarLocks,
     duplicateTrack,
     restoreTrack,
+    reorderTracks,
     importMidiTracks,
     resetLoop,
     markArrangementSaved,

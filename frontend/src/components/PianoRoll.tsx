@@ -2490,7 +2490,7 @@ export function PianoRoll({
               onClick={onToggleRecordArm}
               className={`${TOOL_BUTTON_BASE} ${
                 isRecording
-                  ? "border-rose-500 bg-rose-600/90 text-white hover:bg-rose-500"
+                  ? "border-[var(--mc-danger-border)] bg-[var(--mc-danger-bg)] text-[var(--mc-danger-text)] hover:bg-[var(--mc-danger-bg-hover)]"
                   : isRecordArmed
                     ? "border-rose-500/70 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
                     : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[#b4b4bd] hover:border-rose-500/50 hover:text-rose-200"
@@ -2499,7 +2499,7 @@ export function PianoRoll({
               <Circle
                 className={`h-2.5 w-2.5 fill-current ${
                   isRecording
-                    ? "animate-pulse text-white"
+                    ? "animate-pulse text-[var(--mc-danger-text)]"
                     : isRecordArmed
                       ? "text-rose-400"
                       : "text-rose-500/70"
@@ -2665,11 +2665,11 @@ export function PianoRoll({
         </div>
       </div>
 
-      {/* Scrollable Piano Roll Viewport */}
+      {/* Scrollable Piano Roll Viewport — scroll padding clears the 24px sticky bar ruler (h-6), 48px sticky keyboard (w-[48px]), and 3px focus outline */}
       <div
         ref={scrollContainerRef}
         onScroll={handleViewportScroll}
-        className="relative min-h-0 flex-1 overflow-auto bg-[var(--mc-lane)] select-none"
+        className="relative min-h-0 flex-1 overflow-auto scroll-pt-7 scroll-pl-[52px] bg-[var(--mc-lane)] select-none"
       >
         <div className="min-w-[640px]">
           {/* Sticky Bar/Beat Ruler */}
@@ -2976,7 +2976,7 @@ export function PianoRoll({
                   const leftPct = (note.start_beat / trackBeats) * 100;
                   const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
                   const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
-                  const opacity = 0.55 + (note.velocity / 127) * 0.45;
+                  const velocityPct = Math.max(0, Math.min(100, (note.velocity / 127) * 100));
                   return (
                     <div
                       key={idx}
@@ -3009,7 +3009,6 @@ export function PianoRoll({
                         left: `${leftPct}%`,
                         width: `${widthPct}%`,
                         backgroundColor: accentColor,
-                        opacity,
                       }}
                       className={`group absolute flex cursor-grab items-center rounded-[2px] px-1 text-[8.5px] font-bold leading-none text-[#111214] outline-none focus-visible:z-20 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-300 active:cursor-grabbing ${
                         isSelected
@@ -3020,6 +3019,12 @@ export function PianoRoll({
                       <span className="mc-mono pointer-events-none truncate">
                         {note.pitch}
                       </span>
+                      <div
+                        data-testid="note-velocity-bar"
+                        aria-hidden="true"
+                        style={{ width: `${velocityPct}%` }}
+                        className="pointer-events-none absolute bottom-0 left-0 h-[2px] rounded-bl-[2px] bg-[#111214]/70"
+                      />
                       <div
                         data-testid="note-resize-handle"
                         aria-hidden="true"

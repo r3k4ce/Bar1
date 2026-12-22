@@ -380,4 +380,79 @@ describe("App track regenerate and extend", () => {
     expect(screen.getByLabelText("Reference .mid")).toHaveValue("auto");
     expect(screen.queryByRole("region", { name: "Uploaded references" })).not.toBeInTheDocument();
   });
+
+  it("reorders tracks with undo/redo, syncs Piano Roll switcher order, avoids extra suggestIdeas calls, and never opens MIDI overlay", async () => {
+    const suggestSpy = vi.spyOn(client, "suggestIdeas").mockResolvedValue({
+      ideas: [],
+      model_used: "mock",
+      fallback_used: false,
+    });
+    vi.spyOn(client, "generateTrack")
+      .mockResolvedValueOnce(makeResponse(GENERATED_TRACK))
+      .mockResolvedValueOnce(makeResponse(SECOND_TRACK));
+
+    const { container } = render(<App />);
+    await screen.findByRole("button", { name: /Generate Track/i });
+
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "lush chords" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
+    expect(await screen.findByText("Warm Rhodes")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Track Prompt/i), { target: { value: "bass" } });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Track/i }));
+    expect(await screen.findByText("Finger Bass")).toBeInTheDocument();
+
+    await waitFor(() => expect(suggestSpy).toHaveBeenCalledTimes(2));
+
+    const getRowIds = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-track-id]")).map((el) =>
+        el.getAttribute("data-track-id"),
+      );
+
+    expect(getRowIds()).toEqual([GENERATED_TRACK.id, SECOND_TRACK.id]);
+
+    // Move Finger Bass up via button
+    fireEvent.click(screen.getByRole("button", { name: "Move Finger Bass up" }));
+    expect(getRowIds()).toEqual([SECOND_TRACK.id, GENERATED_TRACK.id]);
+    // Track signature is order-insensitive, so suggestIdeas must not fire again
+    expect(suggestSpy).toHaveBeenCalledTimes(2);
+
+    // Dragging a track row never opens the MIDI drop overlay
+    const bassHandle = screen.getByRole("button", { name: "Reorder Finger Bass, position 1 of 2" });
+    const rhodesRow = container.querySelector<HTMLElement>(`[data-track-id="${GENERATED_TRACK.id}"]`)!;
+    const dragData: Record<string, string> = {};
+    const dt = {
+      effectAllowed: "none",
+      dropEffect: "none",
+      types: ["application/x-bar1-track-id"],
+      files: [],
+      setData: (k: string, v: string) => {
+        dragData[k] = v;
+      },
+      getData: (k: string) => dragData[k] ?? "",
+    };
+    fireEvent.dragStart(bassHandle, { dataTransfer: dt });
+    fireEvent.dragEnter(rhodesRow, { dataTransfer: dt });
+    fireEvent.dragOver(rhodesRow, { dataTransfer: dt });
+    expect(screen.queryByTestId("midi-drop-overlay")).not.toBeInTheDocument();
+    fireEvent.drop(rhodesRow, { dataTransfer: dt });
+    expect(getRowIds()).toEqual([GENERATED_TRACK.id, SECOND_TRACK.id]);
+    expect(suggestSpy).toHaveBeenCalledTimes(2);
+
+    // Move Finger Bass up once more, then open Piano Roll to verify switcher order stays synced
+    fireEvent.click(screen.getByRole("button", { name: "Move Finger Bass up" }));
+    expect(getRowIds()).toEqual([SECOND_TRACK.id, GENERATED_TRACK.id]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
+    const trackSelect = (await screen.findByLabelText("Edit track")) as HTMLSelectElement;
+    const getSwitcherIds = () => Array.from(trackSelect.options).map((opt) => opt.value);
+    expect(getSwitcherIds()).toEqual([SECOND_TRACK.id, GENERATED_TRACK.id]);
+
+    // Global undo/redo reverses and reapplies track reorder in Piano Roll switcher
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(getSwitcherIds()).toEqual([GENERATED_TRACK.id, SECOND_TRACK.id]);
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+    expect(getSwitcherIds()).toEqual([SECOND_TRACK.id, GENERATED_TRACK.id]);
+  });
 });

@@ -1,5 +1,26 @@
-import { Copy, Download, Loader2, Pencil, Piano, RefreshCw, Trash2, Undo2, X } from "lucide-react";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Download,
+  GripVertical,
+  Loader2,
+  Pencil,
+  Piano,
+  RefreshCw,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { getLockedBarState } from "../music/barLocks";
 import { getTrackAccentColor } from "../music/pianoRollOps";
@@ -15,6 +36,7 @@ import { ButtonLabel } from "./ButtonLabel";
 import { IconButton } from "./IconButton";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { NoteStrip } from "./NoteStrip";
+import { PanKnob } from "./PanKnob";
 import {
   RACK_CENTER_COL,
   RACK_LEFT_COL,
@@ -22,13 +44,19 @@ import {
   RACK_THREE_COL_ROW,
 } from "./rackLayout";
 import { StudioSelect } from "./StudioSelect";
+import { TrackFxPopover } from "./TrackFxPopover";
 import { VolumeKnob } from "./VolumeKnob";
 import { useFocusReturn } from "./useFocusReturn";
+
+export const TRACK_DRAG_MIME = "application/x-bar1-track-id";
+
+export type TrackReorderControl = "handle" | "up" | "down";
 
 export interface ChannelRowProps {
   track: TrackData;
   displayBars: LoopBars;
   index: number;
+  totalTracks?: number;
   instrument?: InstrumentOption;
   instruments?: InstrumentOption[];
   isAudible?: boolean;
@@ -41,9 +69,17 @@ export interface ChannelRowProps {
   isPlaying: boolean;
   currentBeat?: number;
   playheadStore?: PlayheadStore;
+  canReorder?: boolean;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  isDragging?: boolean;
   onToggleMute(trackId: string): void;
   onToggleSolo(trackId: string): void;
   onVolumeChange(trackId: string, volume: number): void;
+  onPanChange?(trackId: string, pan: number): void;
+  onReverbSendChange?(trackId: string, reverbSend: number): void;
+  onEqLowChange?(trackId: string, eqLowDb: number): void;
+  onEqHighChange?(trackId: string, eqHighDb: number): void;
   onShiftOctave(trackId: string, deltaOctaves: number): void;
   onExtend(track: TrackData): void;
   onRegenerate(track: TrackData): void;
@@ -57,6 +93,11 @@ export interface ChannelRowProps {
   onDuplicate?(trackId: string): void;
   onToggleBarLock?: (trackId: string, barIndex: number) => void;
   onCancelBusy?: (trackId: string) => void;
+  onMoveTrack?: (trackId: string, direction: -1 | 1, source: TrackReorderControl) => void;
+  onTrackDragStart?: (trackId: string, index: number, event: ReactDragEvent<HTMLElement>) => void;
+  onTrackDragOver?: (index: number, event: ReactDragEvent<HTMLDivElement>) => void;
+  onTrackDrop?: (index: number, event: ReactDragEvent<HTMLDivElement>) => void;
+  onTrackDragEnd?: () => void;
 }
 
 const ACTION_BUTTON_CLASS =
@@ -69,6 +110,7 @@ export const ChannelRow = memo(function ChannelRow({
   track,
   displayBars,
   index,
+  totalTracks,
   instrument,
   instruments,
   isAudible,
@@ -81,9 +123,17 @@ export const ChannelRow = memo(function ChannelRow({
   isPlaying,
   currentBeat,
   playheadStore,
+  canReorder = false,
+  canMoveUp = false,
+  canMoveDown = false,
+  isDragging = false,
   onToggleMute,
   onToggleSolo,
   onVolumeChange,
+  onPanChange,
+  onReverbSendChange,
+  onEqLowChange,
+  onEqHighChange,
   onShiftOctave,
   onExtend,
   onRegenerate,
@@ -97,11 +147,17 @@ export const ChannelRow = memo(function ChannelRow({
   onDuplicate,
   onToggleBarLock,
   onCancelBusy,
+  onMoveTrack,
+  onTrackDragStart,
+  onTrackDragOver,
+  onTrackDrop,
+  onTrackDragEnd,
 }: ChannelRowProps) {
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const cancelRenameRef = useRef(false);
   const renameOriginRef = useRef<"select" | "rename">("select");
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const selectButtonRef = useRef<HTMLButtonElement | null>(null);
   const renameButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -161,17 +217,110 @@ export const ChannelRow = memo(function ChannelRow({
     }
   };
 
+  const showReorderControls = Boolean(onMoveTrack);
+  const isReorderDisabled = !canReorder || isBusy || isRenaming;
+
+  const handleDragHandleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isReorderDisabled && canMoveUp) {
+        onMoveTrack?.(track.id, -1, "handle");
+      }
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isReorderDisabled && canMoveDown) {
+        onMoveTrack?.(track.id, 1, "handle");
+      }
+    }
+  };
+
   return (
     <div
+      ref={rowRef}
+      data-track-id={track.id}
       onClick={() => onSelect(track.id)}
+      onDragOver={onTrackDragOver ? (event) => onTrackDragOver(index, event) : undefined}
+      onDrop={onTrackDrop ? (event) => onTrackDrop(index, event) : undefined}
       className={`group relative ${RACK_THREE_COL_ROW} cursor-pointer border-b border-[var(--mc-seam)] px-2 py-2 transition-colors last:border-b-0 lg:px-1.5 lg:py-1.5 ${
         isSelected
           ? "bg-[var(--mc-row-selected)] shadow-[inset_2px_0_0_var(--mc-orange)]"
           : "bg-[var(--mc-row)] hover:bg-[var(--mc-row-hover)]"
-      }`}
+      } ${isDragging ? "opacity-50" : ""}`}
     >
       <div className={RACK_LEFT_COL}>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {showReorderControls && (
+            <div className="flex shrink-0 items-center gap-0">
+              <IconButton
+                disabled={isReorderDisabled}
+                draggable={!isReorderDisabled}
+                data-track-reorder-control={`${track.id}:handle`}
+                aria-label={
+                  totalTracks && totalTracks > 1
+                    ? `Reorder ${track.name}, position ${index + 1} of ${totalTracks}`
+                    : `Reorder ${track.name}`
+                }
+                title={
+                  isBusy || isRenaming
+                    ? "Track cannot be reordered right now"
+                    : canReorder
+                      ? "Drag to reorder, or press Up/Down arrow keys"
+                      : "Add another track to reorder"
+                }
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={handleDragHandleKeyDown}
+                onDragStart={(event) => {
+                  if (isReorderDisabled) {
+                    event.preventDefault();
+                    return;
+                  }
+                  if (rowRef.current && typeof event.dataTransfer.setDragImage === "function") {
+                    event.dataTransfer.setDragImage(rowRef.current, 24, 20);
+                  }
+                  onTrackDragStart?.(track.id, index, event);
+                }}
+                onDragEnd={() => onTrackDragEnd?.()}
+                className={`text-[var(--mc-text-muted)] hover:text-[var(--mc-text-primary)] ${
+                  isReorderDisabled ? "" : "cursor-grab active:cursor-grabbing"
+                }`}
+              >
+                <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
+              <div className="flex shrink-0 flex-col">
+                <IconButton
+                  disabled={isReorderDisabled || !canMoveUp}
+                  data-track-reorder-control={`${track.id}:up`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onMoveTrack?.(track.id, -1, "up");
+                  }}
+                  title={canMoveUp ? `Move ${track.name} up` : "Track is already at the top"}
+                  aria-label={`Move ${track.name} up`}
+                  className="text-[var(--mc-text-muted)] hover:text-[var(--mc-text-primary)]"
+                >
+                  <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  disabled={isReorderDisabled || !canMoveDown}
+                  data-track-reorder-control={`${track.id}:down`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onMoveTrack?.(track.id, 1, "down");
+                  }}
+                  title={canMoveDown ? `Move ${track.name} down` : "Track is already at the bottom"}
+                  aria-label={`Move ${track.name} down`}
+                  className="text-[var(--mc-text-muted)] hover:text-[var(--mc-text-primary)]"
+                >
+                  <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                </IconButton>
+              </div>
+            </div>
+          )}
           <IconButton
             aria-pressed={track.muted}
             aria-label={`Mute ${track.name}`}
@@ -230,12 +379,33 @@ export const ChannelRow = memo(function ChannelRow({
             </span>
           </IconButton>
 
-          <span className="ml-0.5 shrink-0" onClick={(event) => event.stopPropagation()}>
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
             <VolumeKnob
               volume={track.volume}
-              size="md"
+              size="sm"
               label={`Volume for ${track.name}`}
               onVolumeChange={(volume) => onVolumeChange(track.id, volume)}
+            />
+          </span>
+
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+            <PanKnob
+              pan={track.pan ?? 0}
+              size="sm"
+              label={`Pan for ${track.name}`}
+              onPanChange={(pan) => onPanChange?.(track.id, pan)}
+            />
+          </span>
+
+          <span className="shrink-0" onClick={(event) => event.stopPropagation()}>
+            <TrackFxPopover
+              trackName={track.name}
+              reverbSend={track.reverb_send ?? 0}
+              eqLowDb={track.eq_low_db ?? 0}
+              eqHighDb={track.eq_high_db ?? 0}
+              onReverbSendChange={(reverbSend) => onReverbSendChange?.(track.id, reverbSend)}
+              onEqLowChange={(eqLowDb) => onEqLowChange?.(track.id, eqLowDb)}
+              onEqHighChange={(eqHighDb) => onEqHighChange?.(track.id, eqHighDb)}
             />
           </span>
         </div>
@@ -274,7 +444,7 @@ export const ChannelRow = memo(function ChannelRow({
                   setIsRenaming(false);
                 }
               }}
-              className="min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] outline-none"
+              className="mc-focus-ring min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)]"
             />
           ) : (
             <div className="flex min-w-0 items-center gap-1">

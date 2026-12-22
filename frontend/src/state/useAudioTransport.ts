@@ -10,6 +10,7 @@ interface UseAudioTransportOptions {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume?: number;
   onBeforeStart?: () => void;
   onBeforeStop?: () => void;
   setErrorMessage: (message: string | null) => void;
@@ -21,6 +22,7 @@ export function useAudioTransport({
   drumsEnabled,
   drumVariation,
   drumVolume,
+  masterVolume = 1.0,
   onBeforeStart,
   onBeforeStop,
   setErrorMessage,
@@ -42,6 +44,7 @@ export function useAudioTransport({
     drumsEnabled,
     drumVariation,
     drumVolume,
+    masterVolume,
     swing: settings.swing,
     swingGrid: settings.swing_grid,
     humanize: settings.humanize,
@@ -129,6 +132,7 @@ export function useAudioTransport({
       drumsEnabled,
       drumVariation,
       drumVolume,
+      masterVolume,
       swing: settings.swing,
       swingGrid: settings.swing_grid,
       humanize: settings.humanize,
@@ -143,6 +147,7 @@ export function useAudioTransport({
     drumsEnabled,
     drumVariation,
     drumVolume,
+    masterVolume,
     settings.swing,
     settings.swing_grid,
     settings.humanize,
@@ -267,6 +272,13 @@ export function useAudioTransport({
     setFailedAudioAssets([]);
   }, []);
 
+  const getMasterPeakLevel = useCallback(() => {
+    const engine = engineRef.current;
+    return engine && typeof engine.getMasterPeakLevel === "function"
+      ? engine.getMasterPeakLevel()
+      : 0;
+  }, []);
+
   return {
     isPlaying,
     isLoadingAudio,
@@ -275,6 +287,7 @@ export function useAudioTransport({
     playheadStore,
     engineRef,
     getEngine,
+    getMasterPeakLevel,
     handlePlay,
     handleStop,
     handleTogglePlay,

@@ -1,8 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { LiveAnnouncerContext } from "../state/useLiveAnnouncer";
 import { MOCK_INSTRUMENT_MAP, makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { ChordAlternative, ChordProgressionItem, TrackData } from "../types/music";
 import { ChannelRack, type ChannelRackProps } from "./ChannelRack";
+import { TRACK_DRAG_MIME } from "./ChannelRow";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 
 const INSTRUMENTS = MOCK_INSTRUMENT_MAP;
 
@@ -239,8 +243,19 @@ describe("ChannelRack", () => {
         })}
       />,
     );
-    expect(screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Bass" })).toBeDisabled();
+    const busyLofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    const busyBassBtn = screen.getByRole("button", { name: "Bass" });
+    expect(busyLofiCard).toBeEnabled();
+    expect(busyLofiCard).toHaveAttribute("aria-disabled", "true");
+    expect(busyLofiCard).toHaveAttribute("aria-busy", "true");
+    expect(busyBassBtn).toBeEnabled();
+    expect(busyBassBtn).toHaveAttribute("aria-disabled", "true");
+    expect(busyBassBtn).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(busyLofiCard);
+    fireEvent.click(busyBassBtn);
+    expect(onSelectGenre).toHaveBeenCalledTimes(1);
+    expect(onComposeInstant).toHaveBeenCalledTimes(4);
   });
 
   it("renders one row per track with instrument labels", () => {
@@ -1002,5 +1017,223 @@ describe("ChannelRack", () => {
     const trackStrip = screen.getByRole("region", { name: "Track bar locks" });
     expect(trackStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
     expect(trackStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
+  });
+
+  it("supports button, keyboard, and drag-and-drop track reordering with focus preservation, live announcements, and MIDI drop isolation", () => {
+    const TRACK_C = makeTrack({
+      id: "track-3",
+      name: "Synth Lead",
+      instrument_id: "lead_2_sawtooth",
+    });
+    const announce = vi.fn();
+    const onDropMidiFile = vi.fn();
+
+    function ReorderHarness() {
+      const [tracks, setTracks] = useState([TRACK_A, TRACK_B, TRACK_C]);
+      const handleReorder = (fromIndex: number, toIndex: number) => {
+        setTracks((prev) => {
+          const next = [...prev];
+          const [moved] = next.splice(fromIndex, 1);
+          if (!moved) return prev;
+          next.splice(toIndex, 0, moved);
+          return next;
+        });
+      };
+      return (
+        <LiveAnnouncerContext.Provider value={announce}>
+          <ChannelRack
+            {...makeProps({
+              tracks,
+              onReorderTracks: handleReorder,
+              onDropMidiFile,
+            })}
+          />
+        </LiveAnnouncerContext.Provider>
+      );
+    }
+
+    const { container } = render(<ReorderHarness />);
+    const getOrder = () =>
+      Array.from(container.querySelectorAll<HTMLElement>("[data-track-id]")).map((el) =>
+        el.getAttribute("data-track-id"),
+      );
+
+    expect(getOrder()).toEqual(["track-1", "track-2", "track-3"]);
+
+    // 1. Move Up button on middle track moves it to top and shifts focus to its drag handle (since Move Up becomes disabled)
+    const moveBassUp = screen.getByRole("button", { name: "Move Finger Bass up" });
+    moveBassUp.focus();
+    fireEvent.click(moveBassUp);
+    expect(getOrder()).toEqual(["track-2", "track-1", "track-3"]);
+    expect(announce).toHaveBeenLastCalledWith("Moved Finger Bass to position 1 of 3");
+    expect(
+      screen.getByRole("button", { name: "Reorder Finger Bass, position 1 of 3" }),
+    ).toHaveFocus();
+
+    // 2. Keyboard ArrowDown on the focused drag handle moves it back down and keeps focus on the handle
+    const bassHandle = screen.getByRole("button", { name: "Reorder Finger Bass, position 1 of 3" });
+    fireEvent.keyDown(bassHandle, { key: "ArrowDown" });
+    expect(getOrder()).toEqual(["track-1", "track-2", "track-3"]);
+    expect(announce).toHaveBeenLastCalledWith("Moved Finger Bass to position 2 of 3");
+    expect(
+      screen.getByRole("button", { name: "Reorder Finger Bass, position 2 of 3" }),
+    ).toHaveFocus();
+
+    // 3. Drag-and-drop track-3 above track-1 shows drop indicator and does not trigger MIDI file drop
+    const leadHandle = screen.getByRole("button", { name: "Reorder Synth Lead, position 3 of 3" });
+    const firstRow = container.querySelector<HTMLElement>('[data-track-id="track-1"]')!;
+    const dragData: Record<string, string> = {};
+    const trackDataTransfer = {
+      effectAllowed: "none",
+      dropEffect: "none",
+      types: [TRACK_DRAG_MIME],
+      files: [],
+      setData: (type: string, value: string) => {
+        dragData[type] = value;
+      },
+      getData: (type: string) => dragData[type] ?? "",
+    };
+
+    fireEvent.dragStart(leadHandle, { dataTransfer: trackDataTransfer });
+    fireEvent.dragOver(firstRow, { dataTransfer: trackDataTransfer });
+    expect(screen.getByTestId("track-drop-indicator")).toBeInTheDocument();
+
+    fireEvent.drop(firstRow, { dataTransfer: trackDataTransfer });
+    expect(getOrder()).toEqual(["track-3", "track-1", "track-2"]);
+    expect(screen.queryByTestId("track-drop-indicator")).not.toBeInTheDocument();
+    expect(announce).toHaveBeenLastCalledWith("Moved Synth Lead to position 1 of 3");
+    expect(onDropMidiFile).not.toHaveBeenCalled();
+
+    // 4. MIDI file drop on a track row still bubbles through to onDropMidiFile
+    const midiFile = new File([new Uint8Array([77, 84, 104, 100])], "idea.mid", {
+      type: "audio/midi",
+    });
+    const fileDataTransfer = {
+      types: ["Files"],
+      files: [midiFile],
+      dropEffect: "none",
+      getData: () => "",
+    };
+    fireEvent.dragOver(firstRow, { dataTransfer: fileDataTransfer });
+    expect(screen.queryByTestId("track-drop-indicator")).not.toBeInTheDocument();
+    fireEvent.drop(firstRow, { dataTransfer: fileDataTransfer });
+    expect(onDropMidiFile).toHaveBeenCalledWith(midiFile);
+  });
+
+  it("announces starter groove generation in both empty and populated rack states without duplicating instant layer announcements", () => {
+    const emptyProps = makeProps({ tracks: [], isGeneratingStarter: false, isComposingInstant: false });
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...emptyProps} />
+      </LiveAnnouncerProvider>,
+    );
+
+    const announcer = screen.getByTestId("app-live-announcer");
+    expect(announcer).toHaveTextContent("");
+
+    // Empty rack: announces starter groove generation
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...emptyProps} isGeneratingStarter />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Generating starter groove…"),
+    ).toBe(true);
+
+    // Populated rack (e.g. Toolbar regenerate): also announces starter groove generation
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...makeProps({ tracks: [TRACK_A], isGeneratingStarter: false })} />
+      </LiveAnnouncerProvider>,
+    );
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...makeProps({ tracks: [TRACK_A], isGeneratingStarter: true })} />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Generating starter groove…"),
+    ).toBe(true);
+
+    // Does not emit a duplicate announcement for isComposingInstant (owned by ComposerDock)
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...emptyProps} isGeneratingStarter={false} isComposingInstant />
+      </LiveAnnouncerProvider>,
+    );
+    expect(announcer).not.toHaveTextContent("Composing instant layer…");
+  });
+
+  it("keeps focus on starter hub buttons and blocks duplicate clicks while busy", () => {
+    const onSelectGenre = vi.fn();
+    const onComposeInstant = vi.fn();
+    const genres = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96] as [number, number],
+        default_bpm: 84,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.35,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.018,
+      },
+    ];
+    const baseProps = makeProps({
+      tracks: [],
+      genres,
+      onSelectGenre,
+      onComposeInstant,
+    });
+
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...baseProps} />
+      </LiveAnnouncerProvider>,
+    );
+
+    const genreCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    genreCard.focus();
+    expect(genreCard).toHaveFocus();
+    fireEvent.click(genreCard);
+    expect(onSelectGenre).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...baseProps} isGeneratingStarter />
+      </LiveAnnouncerProvider>,
+    );
+    expect(genreCard).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(genreCard).toHaveAttribute("aria-disabled", "true");
+    expect(genreCard).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(genreCard);
+    expect(onSelectGenre).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...baseProps} isGeneratingStarter={false} />
+      </LiveAnnouncerProvider>,
+    );
+
+    const chordsBtn = screen.getByRole("button", { name: "Chords" });
+    chordsBtn.focus();
+    expect(chordsBtn).toHaveFocus();
+    fireEvent.click(chordsBtn);
+    expect(onComposeInstant).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ChannelRack {...baseProps} isComposingInstant />
+      </LiveAnnouncerProvider>,
+    );
+    expect(chordsBtn).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(chordsBtn).toHaveAttribute("aria-disabled", "true");
+    expect(chordsBtn).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(chordsBtn);
+    expect(onComposeInstant).toHaveBeenCalledTimes(1);
   });
 });

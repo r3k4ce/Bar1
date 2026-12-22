@@ -27,7 +27,7 @@ const PIXELS_PER_PERCENT = 2;
 const DRAG_THRESHOLD_PX = 4;
 const PAGE_STEP = 10;
 const POPOVER_WIDTH = 224;
-const POPOVER_HEIGHT = 104;
+const POPOVER_HEIGHT = 126;
 const VIEWPORT_MARGIN = 8;
 
 export function VolumeKnob({
@@ -89,10 +89,12 @@ export function VolumeKnob({
       VIEWPORT_MARGIN,
       maxLeft,
     );
-    const fitsBelow = rect.bottom + 6 + POPOVER_HEIGHT <= window.innerHeight - VIEWPORT_MARGIN;
+    const measuredHeight = popoverRef.current?.getBoundingClientRect().height ?? 0;
+    const popoverHeight = measuredHeight > 0 ? measuredHeight : POPOVER_HEIGHT;
+    const fitsBelow = rect.bottom + 6 + popoverHeight <= window.innerHeight - VIEWPORT_MARGIN;
     const top = fitsBelow
       ? rect.bottom + 6
-      : Math.max(VIEWPORT_MARGIN, rect.top - POPOVER_HEIGHT - 6);
+      : Math.max(VIEWPORT_MARGIN, rect.top - popoverHeight - 6);
     setPopoverPos({ top, left });
   }, [elementRef]);
 
@@ -225,7 +227,7 @@ export function VolumeKnob({
                   commitPercent(defaultPercent);
                   setDraftPercent(null);
                 }}
-                className="inline-flex h-[20px] shrink-0 items-center gap-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] px-1.5 text-[10px] font-medium text-[#c4c4cc] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
+                className="mc-hit-target inline-flex min-h-6 shrink-0 items-center gap-1 rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] px-1.5 text-[10px] font-medium text-[#c4c4cc] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)]"
               >
                 <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
                 Reset
@@ -245,7 +247,7 @@ export function VolumeKnob({
                 commitPercent(Number(event.target.value));
                 setDraftPercent(null);
               }}
-              className="mb-2 h-1.5 w-full cursor-pointer accent-[var(--mc-orange)]"
+              className="mc-hit-target mb-2 block h-6 w-full cursor-pointer accent-[var(--mc-orange)]"
             />
 
             <div className="flex items-center justify-between gap-1.5">
@@ -257,7 +259,7 @@ export function VolumeKnob({
                   commitPercent(percent - 1);
                   setDraftPercent(null);
                 }}
-                className="inline-flex h-[24px] w-[26px] items-center justify-center rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+                className="mc-hit-target inline-flex h-6 w-[26px] items-center justify-center rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <Minus className="h-3 w-3" aria-hidden="true" />
               </button>
@@ -289,7 +291,7 @@ export function VolumeKnob({
                       commitDraftPercent(draftPercent);
                     }
                   }}
-                  className="mc-mono h-[24px] w-14 rounded-[4px] border border-[var(--mc-control-border)] bg-[#121216] px-1.5 text-center text-[11px] font-medium text-[#f4f4f5] outline-none focus:border-[var(--mc-orange)]"
+                  className="mc-mono mc-focus-ring h-[24px] w-14 rounded-[4px] border border-[var(--mc-control-border)] bg-[#121216] px-1.5 text-center text-[11px] font-medium text-[#f4f4f5] focus-visible:border-[var(--mc-control-border-focus)]"
                 />
                 <span className="mc-mono text-[10px] text-[#9a9aa4]" aria-hidden="true">
                   %
@@ -304,7 +306,7 @@ export function VolumeKnob({
                   commitPercent(percent + 1);
                   setDraftPercent(null);
                 }}
-                className="inline-flex h-[24px] w-[26px] items-center justify-center rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+                className="mc-hit-target inline-flex h-6 w-[26px] items-center justify-center rounded-[4px] border border-[var(--mc-control-border)] bg-[#25252c] text-[#d4d4d8] transition hover:border-[var(--mc-text-secondary)] hover:text-white focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
               </button>

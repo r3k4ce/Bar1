@@ -9,6 +9,7 @@ import type {
   TrackData,
 } from "../types/music";
 import { ComposerDock, QUICK_IDEAS, type ComposerDockProps } from "./ComposerDock";
+import { LiveAnnouncerProvider } from "./LiveAnnouncer";
 
 const INSTRUMENTS: InstrumentOption[] = [
   ...MOCK_INSTRUMENTS,
@@ -338,7 +339,10 @@ describe("ComposerDock", () => {
     expect(screen.getByLabelText("Instrument")).toBeDisabled();
     expect(screen.getByLabelText("Reference .mid")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Upload .mid" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Composing…" })).toBeDisabled();
+    const composingBtn = screen.getByRole("button", { name: "Composing…" });
+    expect(composingBtn).toBeEnabled();
+    expect(composingBtn).toHaveAttribute("aria-disabled", "true");
+    expect(composingBtn).toHaveAttribute("aria-busy", "true");
 
     rerender(
       <ComposerDock
@@ -946,5 +950,346 @@ describe("ComposerDock", () => {
       />,
     );
     expect(screen.queryByRole("region", { name: "Uploaded references" })).not.toBeInTheDocument();
+  });
+
+  it("announces busy status transitions politely via LiveAnnouncerProvider", () => {
+    const props = makeProps({ onRefreshIdeas: vi.fn() });
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} />
+      </LiveAnnouncerProvider>,
+    );
+
+    const announcer = screen.getByTestId("app-live-announcer");
+    expect(announcer).toHaveTextContent("");
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Composing part…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating={false} isComposingInstant />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Composing instant layer…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isComposingInstant={false} isSuggestingIdeas />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Refreshing prompt ideas…"),
+    ).toBe(true);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isSuggestingIdeas={false} isUploadingRef />
+      </LiveAnnouncerProvider>,
+    );
+    expect(
+      screen.getAllByRole("status").some((node) => node.textContent === "Uploading reference MIDI…"),
+    ).toBe(true);
+  });
+
+  it("keeps focus on the submit button and blocks duplicate submits while generating", () => {
+    const onGenerate = vi.fn(async () => {});
+    const props = makeProps({ onGenerate });
+    const { rerender } = render(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} />
+      </LiveAnnouncerProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("Track Prompt"), {
+      target: { value: "warm rhodes chords" },
+    });
+    const submitBtn = screen.getByRole("button", { name: "Generate Track" });
+    submitBtn.focus();
+    expect(submitBtn).toHaveFocus();
+
+    fireEvent.click(submitBtn);
+    expect(onGenerate).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <LiveAnnouncerProvider>
+        <ComposerDock {...props} isGenerating />
+      </LiveAnnouncerProvider>,
+    );
+
+    const busyBtn = screen.getByRole("button", { name: "Composing…" });
+    expect(busyBtn).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(busyBtn).toHaveAttribute("aria-disabled", "true");
+    expect(busyBtn).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(busyBtn);
+    fireEvent.submit(busyBtn.closest("form")!);
+    expect(onGenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it("uploaded reference chips preserve outward focus rings without overflow-hidden", () => {
+    renderDock({
+      references: REFERENCES,
+      onDeleteReference: vi.fn(async () => {}),
+    });
+
+    const selectBtn = screen.getByRole("button", { name: "Neo Soul Groove" });
+    const deleteBtn = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    const chipWrapper = selectBtn.parentElement;
+
+    expect(chipWrapper).not.toBeNull();
+    expect(chipWrapper).not.toHaveClass("overflow-hidden");
+    expect(selectBtn).toHaveClass(
+      "rounded-l-[var(--mc-radius-compact)]",
+      "focus-visible:relative",
+      "focus-visible:z-10",
+    );
+    expect(deleteBtn).toHaveClass(
+      "rounded-r-[var(--mc-radius-compact)]",
+      "focus-visible:relative",
+      "focus-visible:z-10",
+    );
+  });
+
+  it("restores keyboard focus to next chip, previous chip, and Upload .mid as uploaded chips are deleted", () => {
+    const threeUploads: ReferenceClip[] = [
+      ...REFERENCES,
+      {
+        id: "ref-3",
+        name: "Bossa Comping",
+        genre_id: "bossa_nova",
+        key_root: "F",
+        note_count: 12,
+        source: "upload",
+      },
+    ];
+    const onDeleteReference = vi.fn(async () => {});
+    const { props, rerender } = renderDock({
+      references: threeUploads,
+      onDeleteReference,
+    });
+
+    // 1. Delete first chip -> focus moves to next chip's delete button (ref-2)
+    const deleteFirst = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    deleteFirst.focus();
+    expect(deleteFirst).toHaveFocus();
+    fireEvent.click(deleteFirst);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={threeUploads.slice(1)}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    const deleteSecond = screen.getByRole("button", {
+      name: "Delete uploaded reference Jazz Turnaround",
+    });
+    expect(deleteSecond).toHaveFocus();
+
+    // 2. Delete last chip (ref-3) -> focus moves to previous chip's delete button (ref-2)
+    const deleteThird = screen.getByRole("button", {
+      name: "Delete uploaded reference Bossa Comping",
+    });
+    deleteThird.focus();
+    fireEvent.click(deleteThird);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[threeUploads[1]!]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Delete uploaded reference Jazz Turnaround" }),
+    ).toHaveFocus();
+
+    // 3. Delete final remaining chip (ref-2) -> focus moves to Upload .mid button
+    const deleteFinal = screen.getByRole("button", {
+      name: "Delete uploaded reference Jazz Turnaround",
+    });
+    fireEvent.click(deleteFinal);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Upload .mid" })).toHaveFocus();
+  });
+
+  it("falls back to first remaining chip on concurrent deletion and to dock controls in Local Mode", () => {
+    const threeUploads: ReferenceClip[] = [
+      ...REFERENCES,
+      {
+        id: "ref-3",
+        name: "Bossa Comping",
+        genre_id: "bossa_nova",
+        key_root: "F",
+        note_count: 12,
+        source: "upload",
+      },
+    ];
+    const onDeleteReference = vi.fn(async () => {});
+    const { props, rerender } = renderDock({
+      apiKeyConfigured: false,
+      references: threeUploads,
+      onDeleteReference,
+    });
+
+    // Delete first chip while second chip is also concurrently removed -> focus falls back to ref-3
+    const deleteFirst = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    deleteFirst.focus();
+    fireEvent.click(deleteFirst);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        apiKeyConfigured={false}
+        references={[threeUploads[2]!]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    const deleteThird = screen.getByRole("button", {
+      name: "Delete uploaded reference Bossa Comping",
+    });
+    expect(deleteThird).toHaveFocus();
+
+    // Delete final chip in Local Mode (no Upload .mid button) -> focus moves to #dock-instrument
+    fireEvent.click(deleteThird);
+    rerender(
+      <ComposerDock
+        {...props}
+        apiKeyConfigured={false}
+        references={[]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(screen.getByLabelText("Instrument")).toHaveFocus();
+  });
+
+  it("falls back to AI setup toggle in Local Mode when Instrument select is disabled", () => {
+    const onDeleteReference = vi.fn(async () => {});
+    const { props, rerender } = renderDock({
+      apiKeyConfigured: false,
+      references: [REFERENCES[0]!],
+      onDeleteReference,
+    });
+
+    const deleteOnly = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    deleteOnly.focus();
+    fireEvent.click(deleteOnly);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        apiKeyConfigured={false}
+        isGenerating
+        references={[]}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Local Mode · AI Setup/i })).toHaveFocus();
+  });
+
+  it("preserves external focus moves during async delete and restores focus cleanly if delete fails", async () => {
+    let rejectDelete!: (reason?: unknown) => void;
+    const onDeleteReference = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectDelete = reject;
+        }),
+    );
+
+    const { props, rerender } = renderDock({
+      references: REFERENCES,
+      onDeleteReference,
+    });
+
+    // Case 1: User moves focus outside the strip while async delete is in flight
+    const deleteFirst = screen.getByRole("button", {
+      name: "Delete uploaded reference Neo Soul Groove",
+    });
+    deleteFirst.focus();
+    fireEvent.click(deleteFirst);
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={REFERENCES}
+        deletingReferenceIds={new Set(["ref-1"])}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+
+    const promptInput = screen.getByLabelText("Track Prompt");
+    promptInput.focus();
+    expect(promptInput).toHaveFocus();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[REFERENCES[1]!]}
+        deletingReferenceIds={new Set()}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(promptInput).toHaveFocus();
+
+    // Case 2: Async delete rejects while disabled, focus drops to body, then button re-enables
+    const deleteSecond = screen.getByRole("button", {
+      name: "Delete uploaded reference Jazz Turnaround",
+    });
+    deleteSecond.focus();
+    fireEvent.click(deleteSecond);
+    // Simulate browser dropping focus to document.body when focused button becomes disabled
+    deleteSecond.blur();
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[REFERENCES[1]!]}
+        deletingReferenceIds={new Set(["ref-2"])}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(document.body).toHaveFocus();
+
+    await act(async () => {
+      rejectDelete(new Error("Network failure"));
+      await Promise.resolve();
+    });
+
+    rerender(
+      <ComposerDock
+        {...props}
+        references={[REFERENCES[1]!]}
+        deletingReferenceIds={new Set()}
+        onDeleteReference={onDeleteReference}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Delete uploaded reference Jazz Turnaround" }),
+    ).toHaveFocus();
   });
 });

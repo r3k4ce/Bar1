@@ -1,10 +1,15 @@
 import { Soundfont } from "smplr";
 import { buildChordPreviewSegments, parseChordToMidiVoicing } from "../music/chords";
+import { clamp } from "../music/pitch";
 import type { DrumVariation, LoopBars, SwingGrid, TrackData } from "../types/music";
-import { DrumEngine, type DrumEngineInterface } from "./drums/drumEngine";
+import {
+  DrumEngine,
+  buildDampedStereoImpulseResponse,
+  type DrumEngineInterface,
+} from "./drums/drumEngine";
 import { DRUM_KITS } from "./drums/kits";
 import { getGenreDrumPreset } from "./drums/patterns";
-import type { DrumKitId, GenreDrumPreset } from "./drums/types";
+import type { DrumKitId, GenreDrumPreset, GenreReverbSpec } from "./drums/types";
 import { getErrorMessage } from "../utils/errors";
 import {
   BEATS_PER_BAR,
@@ -30,6 +35,7 @@ export interface EngineState {
   drumsEnabled: boolean;
   drumVariation: DrumVariation;
   drumVolume: number;
+  masterVolume?: number;
   swing: number;
   swingGrid: SwingGrid;
   humanize?: number;
@@ -55,12 +61,33 @@ export interface EngineOptions {
   onLoadingChange?: (loadingCount: number) => void;
   onLoadError?: (error: AudioLoadError) => void;
   onLoadSuccess?: (asset: AudioAssetRef) => void;
-  createSoundfont?: (context: AudioContext, instrumentName: string) => Soundfont;
+  createSoundfont?: (
+    context: AudioContext,
+    instrumentName: string,
+    destination?: AudioNode,
+  ) => Soundfont;
   createDrumEngine?: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
     onLoadError: (kitId: DrumKitId, error: unknown) => void,
+    destination?: AudioNode,
   ) => DrumEngineInterface;
+}
+
+interface TrackChannelStrip {
+  trackId: string;
+  instrumentId: string;
+  input: AudioNode | undefined;
+  lowEq: BiquadFilterNode | null;
+  highEq: BiquadFilterNode | null;
+  gainNode: GainNode | null;
+  panner: StereoPannerNode | null;
+  reverbSend: GainNode | null;
+  nodes: AudioNode[];
+  soundfont: Soundfont | null;
+  readyPromise: Promise<void> | null;
+  ready: boolean;
+  loadGeneration: number;
 }
 
 interface ChordPreviewOptions {
@@ -80,6 +107,37 @@ const PREVIEW_NOTE_DURATION_BEATS = 3.85;
 const SINGLE_CHORD_PREVIEW_DURATION_SECONDS = 1.2;
 const PREVIEW_BASE_VELOCITY = 74;
 const PREVIEW_MAX_VELOCITY = 82;
+const PARAM_SMOOTH_TIME_CONSTANT = 0.015;
+const EQ_LOW_SHELF_HZ = 250;
+const EQ_HIGH_SHELF_HZ = 4000;
+const MASTER_ANALYSER_FFT_SIZE = 256;
+const MELODIC_REVERB_SPEC: GenreReverbSpec = {
+  durationSec: 1.8,
+  decayPower: 2.6,
+  preDelaySec: 0.018,
+  hpfHz: 220,
+  lpfStartHz: 7500,
+  lpfEndHz: 2200,
+  wetGain: 0.75,
+};
+
+function disconnectAudioNodes(nodes: readonly AudioNode[]): void {
+  for (const node of nodes) {
+    try {
+      node.disconnect();
+    } catch {
+      // Ignore cleanup errors during teardown
+    }
+  }
+}
+
+function setAudioParamSmooth(param: AudioParam, value: number, currentTime: number): void {
+  if (typeof param.setTargetAtTime === "function") {
+    param.setTargetAtTime(value, currentTime, PARAM_SMOOTH_TIME_CONSTANT);
+  } else {
+    param.value = value;
+  }
+}
 
 function scheduleRolledChordVoices(
   sf: Soundfont,
@@ -99,10 +157,15 @@ function scheduleRolledChordVoices(
   }
 }
 
-function defaultSoundfontFactory(context: AudioContext, instrumentName: string): Soundfont {
+function defaultSoundfontFactory(
+  context: AudioContext,
+  instrumentName: string,
+  destination?: AudioNode,
+): Soundfont {
   return Soundfont(context, {
     instrument: instrumentName,
     kit: "MusyngKite",
+    ...(destination ? { destination } : {}),
   });
 }
 
@@ -133,16 +196,28 @@ function tracksScheduleChanged(prev: readonly TrackData[], next: readonly TrackD
 
 export class LoopAudioEngine {
   private context: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private masterAnalyser: AnalyserNode | null = null;
+  private analyserFloatBuffer: Float32Array<ArrayBuffer> | null = null;
+  private analyserByteBuffer: Uint8Array<ArrayBuffer> | null = null;
+  private reverbSendInput: GainNode | null = null;
+  private reverbBusNodes: AudioNode[] = [];
+  private readonly trackStrips = new Map<string, TrackChannelStrip>();
   private readonly instruments = new Map<string, Soundfont>();
   private readonly readyPromises = new Map<string, Promise<void>>();
   private readonly readyFlags = new Set<string>();
   private readonly failedInstruments = new Map<string, InstrumentFailureRecord>();
   private readonly failedDrumKits = new Set<DrumKitId>();
-  private readonly createSoundfont: (context: AudioContext, instrumentName: string) => Soundfont;
+  private readonly createSoundfont: (
+    context: AudioContext,
+    instrumentName: string,
+    destination?: AudioNode,
+  ) => Soundfont;
   private readonly createDrumEngine: (
     context: AudioContext,
     onLoadingDelta: (delta: number) => void,
     onLoadError: (kitId: DrumKitId, error: unknown) => void,
+    destination?: AudioNode,
   ) => DrumEngineInterface;
   private readonly onLoadingChange?: (loadingCount: number) => void;
   private readonly onLoadError?: (error: AudioLoadError) => void;
@@ -158,6 +233,7 @@ export class LoopAudioEngine {
     drumsEnabled: false,
     drumVariation: "A",
     drumVolume: 0.75,
+    masterVolume: 1.0,
     swing: 0,
     swingGrid: "16th",
     humanize: 0,
@@ -188,8 +264,8 @@ export class LoopAudioEngine {
     this.createSoundfont = options.createSoundfont ?? defaultSoundfontFactory;
     this.createDrumEngine =
       options.createDrumEngine ??
-      ((context, onLoadingDelta, onLoadError) =>
-        new DrumEngine(context, { onLoadingDelta, onLoadError }));
+      ((context, onLoadingDelta, onLoadError, destination) =>
+        new DrumEngine(context, { onLoadingDelta, onLoadError, destination }));
     this.onLoadingChange = options.onLoadingChange;
     this.onLoadError = options.onLoadError;
     this.onLoadSuccess = options.onLoadSuccess;
@@ -202,6 +278,7 @@ export class LoopAudioEngine {
         context,
         (delta) => this.setLoadingDelta(delta),
         (kitId, error) => this.handleDrumKitLoadError(kitId, error),
+        this.masterGain ?? undefined,
       );
     }
     return this.drumEngine;
@@ -219,6 +296,58 @@ export class LoopAudioEngine {
     });
   }
 
+  private ensureAudioGraph(context: AudioContext): void {
+    if (!this.masterGain && typeof context.createGain === "function") {
+      const masterGain = context.createGain();
+      masterGain.gain.value = clamp(this.state.masterVolume ?? 1.0, 0, 1);
+      if (typeof context.createAnalyser === "function") {
+        const analyser = context.createAnalyser();
+        analyser.fftSize = MASTER_ANALYSER_FFT_SIZE;
+        analyser.smoothingTimeConstant = 0.8;
+        masterGain.connect(analyser);
+        analyser.connect(context.destination);
+        this.masterAnalyser = analyser;
+      } else {
+        masterGain.connect(context.destination);
+      }
+      this.masterGain = masterGain;
+    }
+
+    if (
+      this.masterGain &&
+      !this.reverbSendInput &&
+      typeof context.createGain === "function" &&
+      typeof context.createConvolver === "function" &&
+      typeof context.createBuffer === "function"
+    ) {
+      const sendInput = context.createGain();
+      const busNodes: AudioNode[] = [sendInput];
+      let target: AudioNode = sendInput;
+
+      if (typeof context.createBiquadFilter === "function") {
+        const hpf = context.createBiquadFilter();
+        hpf.type = "highpass";
+        hpf.frequency.value = MELODIC_REVERB_SPEC.hpfHz;
+        hpf.Q.value = 0.7;
+        target.connect(hpf);
+        busNodes.push(hpf);
+        target = hpf;
+      }
+
+      const convolver = context.createConvolver();
+      convolver.buffer = buildDampedStereoImpulseResponse(context, MELODIC_REVERB_SPEC);
+      const wetGain = context.createGain();
+      wetGain.gain.value = MELODIC_REVERB_SPEC.wetGain;
+      target.connect(convolver);
+      convolver.connect(wetGain);
+      wetGain.connect(this.masterGain);
+      busNodes.push(convolver, wetGain);
+
+      this.reverbSendInput = sendInput;
+      this.reverbBusNodes = busNodes;
+    }
+  }
+
   private ensureContext(): AudioContext {
     if (!this.context) {
       const AudioCtx =
@@ -226,7 +355,268 @@ export class LoopAudioEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.context = new AudioCtx();
     }
+    this.ensureAudioGraph(this.context);
     return this.context;
+  }
+
+  getMasterPeakLevel(): number {
+    if (!this.masterAnalyser || this.disposed) {
+      return 0;
+    }
+    const fftSize = this.masterAnalyser.fftSize || MASTER_ANALYSER_FFT_SIZE;
+    if (typeof this.masterAnalyser.getFloatTimeDomainData === "function") {
+      if (!this.analyserFloatBuffer || this.analyserFloatBuffer.length !== fftSize) {
+        this.analyserFloatBuffer = new Float32Array(
+          new ArrayBuffer(fftSize * Float32Array.BYTES_PER_ELEMENT),
+        );
+      }
+      this.masterAnalyser.getFloatTimeDomainData(this.analyserFloatBuffer);
+      let peak = 0;
+      for (let i = 0; i < this.analyserFloatBuffer.length; i += 1) {
+        const abs = Math.abs(this.analyserFloatBuffer[i]!);
+        if (abs > peak) {
+          peak = abs;
+        }
+      }
+      return clamp(peak, 0, 1);
+    }
+    if (typeof this.masterAnalyser.getByteTimeDomainData === "function") {
+      if (!this.analyserByteBuffer || this.analyserByteBuffer.length !== fftSize) {
+        this.analyserByteBuffer = new Uint8Array(new ArrayBuffer(fftSize));
+      }
+      this.masterAnalyser.getByteTimeDomainData(this.analyserByteBuffer);
+      let peak = 0;
+      for (let i = 0; i < this.analyserByteBuffer.length; i += 1) {
+        const abs = Math.abs((this.analyserByteBuffer[i]! - 128) / 128);
+        if (abs > peak) {
+          peak = abs;
+        }
+      }
+      return clamp(peak, 0, 1);
+    }
+    return 0;
+  }
+
+  private recordInstrumentLoadFailure(instrumentName: string, err: unknown): void {
+    const prev = this.failedInstruments.get(instrumentName);
+    const attempts = (prev?.attempts ?? 0) + 1;
+    const exhausted = attempts >= MAX_INSTRUMENT_LOAD_ATTEMPTS;
+    const backoffMs =
+      INSTRUMENT_RETRY_BACKOFF_MS[Math.min(attempts - 1, INSTRUMENT_RETRY_BACKOFF_MS.length - 1)] ??
+      1500;
+    const message = getErrorMessage(err, `Failed to load instrument ${instrumentName}.`);
+    this.failedInstruments.set(instrumentName, {
+      attempts,
+      nextRetryAt: exhausted ? Number.POSITIVE_INFINITY : Date.now() + backoffMs,
+      exhausted,
+      message,
+    });
+    this.onLoadError?.({
+      kind: "instrument",
+      id: instrumentName,
+      message,
+    });
+  }
+
+  private createTrackChannelStrip(context: AudioContext, track: TrackData): TrackChannelStrip {
+    const nodes: AudioNode[] = [];
+    let lowEq: BiquadFilterNode | null = null;
+    let highEq: BiquadFilterNode | null = null;
+    let gainNode: GainNode | null = null;
+    let panner: StereoPannerNode | null = null;
+    let reverbSend: GainNode | null = null;
+    let input: AudioNode | undefined;
+
+    if (this.masterGain && typeof context.createGain === "function") {
+      const chain: AudioNode[] = [];
+
+      if (typeof context.createBiquadFilter === "function") {
+        lowEq = context.createBiquadFilter();
+        lowEq.type = "lowshelf";
+        lowEq.frequency.value = EQ_LOW_SHELF_HZ;
+        lowEq.gain.value = clamp(track.eq_low_db ?? 0, -12, 12);
+        chain.push(lowEq);
+        nodes.push(lowEq);
+
+        highEq = context.createBiquadFilter();
+        highEq.type = "highshelf";
+        highEq.frequency.value = EQ_HIGH_SHELF_HZ;
+        highEq.gain.value = clamp(track.eq_high_db ?? 0, -12, 12);
+        chain.push(highEq);
+        nodes.push(highEq);
+      }
+
+      gainNode = context.createGain();
+      gainNode.gain.value = this.audibleVolumeByTrackId.get(track.id) ?? 0;
+      chain.push(gainNode);
+      nodes.push(gainNode);
+
+      if (typeof context.createStereoPanner === "function") {
+        panner = context.createStereoPanner();
+        panner.pan.value = clamp(track.pan ?? 0, -1, 1);
+        chain.push(panner);
+        nodes.push(panner);
+      }
+
+      for (let i = 0; i < chain.length - 1; i += 1) {
+        chain[i]!.connect(chain[i + 1]!);
+      }
+      chain[chain.length - 1]!.connect(this.masterGain);
+      input = chain[0];
+
+      if (this.reverbSendInput) {
+        reverbSend = context.createGain();
+        reverbSend.gain.value = clamp(track.reverb_send ?? 0, 0, 1);
+        gainNode.connect(reverbSend);
+        reverbSend.connect(this.reverbSendInput);
+        nodes.push(reverbSend);
+      }
+    }
+
+    return {
+      trackId: track.id,
+      instrumentId: track.instrument_id,
+      input,
+      lowEq,
+      highEq,
+      gainNode,
+      panner,
+      reverbSend,
+      nodes,
+      soundfont: null,
+      readyPromise: null,
+      ready: false,
+      loadGeneration: 0,
+    };
+  }
+
+  private disposeTrackStrip(strip: TrackChannelStrip): void {
+    strip.loadGeneration += 1;
+    if (strip.soundfont) {
+      strip.soundfont.stop();
+      strip.soundfont.dispose();
+      strip.soundfont = null;
+    }
+    strip.readyPromise = null;
+    strip.ready = false;
+    disconnectAudioNodes(strip.nodes);
+    strip.nodes = [];
+  }
+
+  private ensureTrackSoundfont(strip: TrackChannelStrip): Soundfont | null {
+    if (this.disposed) {
+      return null;
+    }
+    if (strip.soundfont) {
+      return strip.soundfont;
+    }
+    if (this.isInstrumentLoadBlocked(strip.instrumentId)) {
+      return null;
+    }
+
+    const context = this.ensureContext();
+    const instrumentName = strip.instrumentId;
+    const sf = this.createSoundfont(context, instrumentName, strip.input);
+    strip.soundfont = sf;
+    strip.ready = false;
+    const generation = ++strip.loadGeneration;
+    this.setLoadingDelta(1);
+    const readyPromise = sf.ready
+      .then(() => {
+        if (
+          this.disposed ||
+          strip.loadGeneration !== generation ||
+          this.trackStrips.get(strip.trackId) !== strip
+        ) {
+          return;
+        }
+        strip.ready = true;
+        this.failedInstruments.delete(instrumentName);
+        this.onLoadSuccess?.({ kind: "instrument", id: instrumentName });
+      })
+      .catch((err: unknown) => {
+        if (
+          this.disposed ||
+          strip.loadGeneration !== generation ||
+          this.trackStrips.get(strip.trackId) !== strip
+        ) {
+          return;
+        }
+        strip.soundfont = null;
+        strip.readyPromise = null;
+        strip.ready = false;
+        this.recordInstrumentLoadFailure(instrumentName, err);
+      })
+      .finally(() => {
+        this.setLoadingDelta(-1);
+      });
+    strip.readyPromise = readyPromise;
+    return sf;
+  }
+
+  private syncTrackStrips(tracks: readonly TrackData[], loadSoundfonts: boolean): void {
+    const activeIds = new Set<string>();
+    for (const track of tracks) {
+      activeIds.add(track.id);
+    }
+
+    for (const [trackId, strip] of this.trackStrips.entries()) {
+      if (!activeIds.has(trackId)) {
+        this.disposeTrackStrip(strip);
+        this.trackStrips.delete(trackId);
+      }
+    }
+
+    if (!this.context) {
+      return;
+    }
+    const context = this.context;
+    const now = context.currentTime;
+
+    for (const track of tracks) {
+      let strip = this.trackStrips.get(track.id);
+      if (!strip) {
+        strip = this.createTrackChannelStrip(context, track);
+        this.trackStrips.set(track.id, strip);
+      } else {
+        if (strip.instrumentId !== track.instrument_id) {
+          strip.loadGeneration += 1;
+          if (strip.soundfont) {
+            strip.soundfont.stop();
+            strip.soundfont.dispose();
+            strip.soundfont = null;
+          }
+          strip.readyPromise = null;
+          strip.ready = false;
+          strip.instrumentId = track.instrument_id;
+        }
+
+        const targetGain = this.audibleVolumeByTrackId.get(track.id) ?? 0;
+        if (strip.gainNode) {
+          setAudioParamSmooth(strip.gainNode.gain, targetGain, now);
+        }
+        if (strip.panner) {
+          setAudioParamSmooth(strip.panner.pan, clamp(track.pan ?? 0, -1, 1), now);
+        }
+        if (strip.lowEq) {
+          setAudioParamSmooth(strip.lowEq.gain, clamp(track.eq_low_db ?? 0, -12, 12), now);
+        }
+        if (strip.highEq) {
+          setAudioParamSmooth(strip.highEq.gain, clamp(track.eq_high_db ?? 0, -12, 12), now);
+        }
+        if (strip.reverbSend) {
+          setAudioParamSmooth(
+            strip.reverbSend.gain,
+            clamp(track.reverb_send ?? 0, 0, 1),
+            now,
+          );
+        }
+      }
+
+      if (loadSoundfonts) {
+        this.ensureTrackSoundfont(strip);
+      }
+    }
   }
 
   private setLoadingDelta(delta: number): void {
@@ -258,7 +648,7 @@ export class LoopAudioEngine {
     }
 
     const context = this.ensureContext();
-    const sf = this.createSoundfont(context, instrumentName);
+    const sf = this.createSoundfont(context, instrumentName, this.masterGain ?? undefined);
     this.instruments.set(instrumentName, sf);
     this.setLoadingDelta(1);
     const readyPromise = sf.ready
@@ -276,24 +666,7 @@ export class LoopAudioEngine {
         }
         this.instruments.delete(instrumentName);
         this.readyPromises.delete(instrumentName);
-        const prev = this.failedInstruments.get(instrumentName);
-        const attempts = (prev?.attempts ?? 0) + 1;
-        const exhausted = attempts >= MAX_INSTRUMENT_LOAD_ATTEMPTS;
-        const backoffMs =
-          INSTRUMENT_RETRY_BACKOFF_MS[Math.min(attempts - 1, INSTRUMENT_RETRY_BACKOFF_MS.length - 1)] ??
-          1500;
-        const message = getErrorMessage(err, `Failed to load instrument ${instrumentName}.`);
-        this.failedInstruments.set(instrumentName, {
-          attempts,
-          nextRetryAt: exhausted ? Number.POSITIVE_INFINITY : Date.now() + backoffMs,
-          exhausted,
-          message,
-        });
-        this.onLoadError?.({
-          kind: "instrument",
-          id: instrumentName,
-          message,
-        });
+        this.recordInstrumentLoadFailure(instrumentName, err);
       })
       .finally(() => {
         this.setLoadingDelta(-1);
@@ -349,7 +722,21 @@ export class LoopAudioEngine {
 
     const tasks: Array<Promise<void>> = [];
     if (failedInstrumentIds.length > 0) {
-      tasks.push(this.preloadInstruments(failedInstrumentIds));
+      const failedSet = new Set(failedInstrumentIds);
+      const retriedByTrack = new Set<string>();
+      for (const strip of this.trackStrips.values()) {
+        if (failedSet.has(strip.instrumentId)) {
+          retriedByTrack.add(strip.instrumentId);
+          this.ensureTrackSoundfont(strip);
+          if (strip.readyPromise) {
+            tasks.push(strip.readyPromise);
+          }
+        }
+      }
+      const remainingPreviewIds = failedInstrumentIds.filter((id) => !retriedByTrack.has(id));
+      if (remainingPreviewIds.length > 0) {
+        tasks.push(this.preloadInstruments(remainingPreviewIds));
+      }
     }
     if (failedKitIds.length > 0) {
       const drums = this.getOrCreateDrumEngine();
@@ -432,6 +819,13 @@ export class LoopAudioEngine {
       }
     }
 
+    if (this.masterGain && this.context) {
+      const targetMaster = clamp(next.masterVolume ?? 1.0, 0, 1);
+      if (targetMaster !== clamp(prev.masterVolume ?? 1.0, 0, 1)) {
+        setAudioParamSmooth(this.masterGain.gain, targetMaster, this.context.currentTime);
+      }
+    }
+
     if (this.drumEngine) {
       this.drumEngine.setVolume(next.drumVolume);
       if (prev.drumsEnabled && !next.drumsEnabled) {
@@ -439,9 +833,7 @@ export class LoopAudioEngine {
       }
     }
     if (this.context) {
-      for (const track of next.tracks) {
-        this.getOrLoadInstrument(track.instrument_id);
-      }
+      this.syncTrackStrips(next.tracks, true);
       if (next.drumsEnabled) {
         const preset = this.cachedDrumPreset ?? getGenreDrumPreset(next.genre);
         const drums = this.getOrCreateDrumEngine();
@@ -450,6 +842,8 @@ export class LoopAudioEngine {
           void drums.preloadKit(preset.kitId);
         }
       }
+    } else if (next.tracks !== prev.tracks) {
+      this.syncTrackStrips(next.tracks, false);
     }
   }
 
@@ -459,9 +853,14 @@ export class LoopAudioEngine {
     if (context.state === "suspended") {
       await context.resume();
     }
-    const preloadTasks: Array<Promise<void>> = [
-      this.preloadInstruments(this.state.tracks.map((track) => track.instrument_id)),
-    ];
+    this.syncTrackStrips(this.state.tracks, true);
+    const preloadTasks: Array<Promise<void>> = [];
+    for (const track of this.state.tracks) {
+      const strip = this.trackStrips.get(track.id);
+      if (strip?.readyPromise) {
+        preloadTasks.push(strip.readyPromise);
+      }
+    }
     if (this.state.drumsEnabled) {
       const preset = getGenreDrumPreset(this.state.genre);
       const drums = this.getOrCreateDrumEngine();
@@ -492,6 +891,9 @@ export class LoopAudioEngine {
     for (const sf of this.instruments.values()) {
       sf.stop();
     }
+    for (const strip of this.trackStrips.values()) {
+      strip.soundfont?.stop();
+    }
     this.drumEngine?.stopAll();
     this.anchorTime = this.context.currentTime + 0.02;
     this.anchorBeat = target;
@@ -509,6 +911,9 @@ export class LoopAudioEngine {
     }
     for (const sf of this.instruments.values()) {
       sf.stop();
+    }
+    for (const strip of this.trackStrips.values()) {
+      strip.soundfont?.stop();
     }
     this.drumEngine?.stopAll();
   }
@@ -791,19 +1196,23 @@ export class LoopAudioEngine {
         if (volume === undefined) {
           continue;
         }
-        if (this.isInstrumentLoadBlocked(item.instrumentId)) {
+        const strip = this.trackStrips.get(item.trackId);
+        if (!strip) {
           continue;
         }
-        const sf = this.getOrLoadInstrument(item.instrumentId);
-        if (!sf || !this.readyFlags.has(item.instrumentId)) {
+        if (this.isInstrumentLoadBlocked(strip.instrumentId)) {
+          continue;
+        }
+        const sf = this.ensureTrackSoundfont(strip);
+        if (!sf || !strip.ready) {
           continue;
         }
         const noteTime = windowStartTime + beatsToSeconds(item.offsetBeats, this.state.bpm);
         const durationSec = beatsToSeconds(item.note.duration_beats, this.state.bpm);
-        const scaledVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity * volume)));
+        const rawVelocity = Math.max(1, Math.min(127, Math.round(item.note.velocity)));
         sf.start({
           note: item.note.midi,
-          velocity: scaledVelocity,
+          velocity: rawVelocity,
           time: noteTime,
           duration: durationSec,
         });
@@ -847,11 +1256,30 @@ export class LoopAudioEngine {
   dispose(): void {
     this.disposed = true;
     this.stop();
+    for (const strip of this.trackStrips.values()) {
+      this.disposeTrackStrip(strip);
+    }
+    this.trackStrips.clear();
     for (const sf of this.instruments.values()) {
       sf.dispose();
     }
     this.drumEngine?.dispose();
     this.drumEngine = null;
+    disconnectAudioNodes(this.reverbBusNodes);
+    this.reverbBusNodes = [];
+    this.reverbSendInput = null;
+    const masterNodes: AudioNode[] = [];
+    if (this.masterGain) {
+      masterNodes.push(this.masterGain);
+    }
+    if (this.masterAnalyser) {
+      masterNodes.push(this.masterAnalyser);
+    }
+    disconnectAudioNodes(masterNodes);
+    this.masterGain = null;
+    this.masterAnalyser = null;
+    this.analyserFloatBuffer = null;
+    this.analyserByteBuffer = null;
     this.instruments.clear();
     this.readyPromises.clear();
     this.readyFlags.clear();

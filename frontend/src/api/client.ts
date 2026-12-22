@@ -469,6 +469,7 @@ export interface SaveArrangementPayload {
   drums_enabled: boolean;
   drum_variation: DrumVariation;
   drum_volume: number;
+  master_volume?: number;
 }
 
 export function listArrangements(): Promise<SavedArrangementSummary[]> {
