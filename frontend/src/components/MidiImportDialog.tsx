@@ -132,29 +132,39 @@ function MidiImportForm({
 
       {/* Track preview list */}
       <div className="mt-3">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8a8a94]">
+        <div
+          id="midi-import-tracks-heading"
+          className="text-[10px] font-semibold uppercase tracking-[0.06em] text-[#8a8a94]"
+        >
           Detected tracks ({result.tracks.length})
         </div>
-        <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto rounded-[6px] border border-[#2d2d34] bg-[#151519] p-1.5">
-          {result.tracks.map((track) => {
-            const instrumentLabel =
-              instrumentById(track.instrument_id)?.label ?? track.instrument_id;
-            return (
-              <li
-                key={track.id}
-                className="flex items-center justify-between gap-2 rounded-[4px] bg-[#1e1e24] px-2.5 py-1.5 text-[11px]"
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-semibold text-[#f4f4f5]">{track.name}</div>
-                  <div className="truncate text-[10px] text-[#9a9aa4]">{instrumentLabel}</div>
-                </div>
-                <span className="mc-mono shrink-0 rounded-[3px] border border-[#32323a] bg-[#151519] px-1.5 py-0.5 text-[10px] text-[#d4d4d8]">
-                  {track.notes.length} {track.notes.length === 1 ? "note" : "notes"}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <div
+          role="region"
+          tabIndex={0}
+          aria-labelledby="midi-import-tracks-heading"
+          className="mc-focus-ring mt-1.5 max-h-40 overflow-y-auto rounded-[6px] border border-[#2d2d34] bg-[#151519] p-1.5"
+        >
+          <ul className="space-y-1">
+            {result.tracks.map((track) => {
+              const instrumentLabel =
+                instrumentById(track.instrument_id)?.label ?? track.instrument_id;
+              return (
+                <li
+                  key={track.id}
+                  className="flex items-center justify-between gap-2 rounded-[4px] bg-[#1e1e24] px-2.5 py-1.5 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-[#f4f4f5]">{track.name}</div>
+                    <div className="truncate text-[10px] text-[#9a9aa4]">{instrumentLabel}</div>
+                  </div>
+                  <span className="mc-mono shrink-0 rounded-[3px] border border-[#32323a] bg-[#151519] px-1.5 py-0.5 text-[10px] text-[#d4d4d8]">
+                    {track.notes.length} {track.notes.length === 1 ? "note" : "notes"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       </div>
 
       {/* Mode selector */}
@@ -202,24 +212,24 @@ function MidiImportForm({
 
       {/* Metadata toggles */}
       <div className="mt-3 space-y-1.5 rounded-[6px] border border-[#2d2d34] bg-[#151519] p-2.5 text-[11px] text-[#d4d4d8]">
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="mc-hit-target flex min-h-6 cursor-pointer items-center gap-2 py-0.5">
           <input
             type="checkbox"
             checked={applyBpm}
             onChange={(event) => setApplyBpm(event.target.checked)}
-            className="accent-[var(--mc-orange)]"
+            className="h-4 w-4 shrink-0 accent-[var(--mc-orange)]"
           />
           <span>
             Apply {result.bpm_detected ? "detected" : "default"} tempo (
             <span className="mc-mono">{result.bpm} BPM</span>)
           </span>
         </label>
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="mc-hit-target flex min-h-6 cursor-pointer items-center gap-2 py-0.5">
           <input
             type="checkbox"
             checked={applyKey}
             onChange={(event) => setApplyKey(event.target.checked)}
-            className="accent-[var(--mc-orange)]"
+            className="h-4 w-4 shrink-0 accent-[var(--mc-orange)]"
           />
           <span>
             Apply detected key (
@@ -229,13 +239,13 @@ function MidiImportForm({
             )
           </span>
         </label>
-        <label className="flex cursor-pointer items-center gap-2">
+        <label className="mc-hit-target flex min-h-6 cursor-pointer items-center gap-2 py-0.5">
           <input
             type="checkbox"
             checked={applyChords}
             disabled={!hasDetectedChords}
             onChange={(event) => setApplyChords(event.target.checked)}
-            className="accent-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-4 w-4 shrink-0 accent-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
           />
           <span className={hasDetectedChords ? "" : "text-[#71717a]"}>
             {hasDetectedChords
