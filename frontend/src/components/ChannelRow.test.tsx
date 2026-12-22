@@ -526,6 +526,102 @@ describe("ChannelRow", () => {
     expect(muteBtn).toHaveFocus();
   });
 
+  it("supports drag handle keyboard reorder, Move Up/Down buttons, and disables controls when busy, renaming, or single-track", () => {
+    const onMoveTrack = vi.fn();
+    const onRename = vi.fn();
+    const { rerender } = render(
+      <ChannelRow
+        {...makeProps({
+          index: 1,
+          totalTracks: 3,
+          canReorder: true,
+          canMoveUp: true,
+          canMoveDown: true,
+          onMoveTrack,
+          onRename,
+        })}
+      />,
+    );
+    const handle = screen.getByRole("button", { name: "Reorder Warm Rhodes, position 2 of 3" });
+    const upBtn = screen.getByRole("button", { name: "Move Warm Rhodes up" });
+    const downBtn = screen.getByRole("button", { name: "Move Warm Rhodes down" });
+
+    expect(handle).toBeEnabled();
+    expect(handle).toHaveAttribute("draggable", "true");
+    expect(upBtn).toBeEnabled();
+    expect(downBtn).toBeEnabled();
+
+    fireEvent.click(upBtn);
+    expect(onMoveTrack).toHaveBeenLastCalledWith("track-1", -1, "up");
+
+    fireEvent.click(downBtn);
+    expect(onMoveTrack).toHaveBeenLastCalledWith("track-1", 1, "down");
+
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(onMoveTrack).toHaveBeenLastCalledWith("track-1", -1, "handle");
+
+    fireEvent.keyDown(handle, { key: "ArrowDown", altKey: true });
+    expect(onMoveTrack).toHaveBeenLastCalledWith("track-1", 1, "handle");
+
+    // Disable all reorder controls while renaming
+    fireEvent.click(screen.getByRole("button", { name: "Rename Warm Rhodes" }));
+    expect(handle).toBeDisabled();
+    expect(upBtn).toBeDisabled();
+    expect(downBtn).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Rename Warm Rhodes" }), {
+      key: "Escape",
+    });
+
+    // Boundary and busy disabled states
+    rerender(
+      <ChannelRow
+        {...makeProps({
+          index: 0,
+          totalTracks: 3,
+          canReorder: true,
+          canMoveUp: false,
+          canMoveDown: true,
+          onMoveTrack,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeEnabled();
+
+    rerender(
+      <ChannelRow
+        {...makeProps({
+          index: 0,
+          totalTracks: 1,
+          canReorder: false,
+          canMoveUp: false,
+          canMoveDown: false,
+          onMoveTrack,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Reorder Warm Rhodes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeDisabled();
+
+    rerender(
+      <ChannelRow
+        {...makeProps({
+          index: 1,
+          totalTracks: 3,
+          isBusy: true,
+          canReorder: true,
+          canMoveUp: true,
+          canMoveDown: true,
+          onMoveTrack,
+        })}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Reorder Warm Rhodes, position 2 of 3" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeDisabled();
+  });
+
   it("exposes accessible PanKnob and TrackFxPopover controls with keyboard nav, double-click reset, and Reset FX", () => {
     const onPanChange = vi.fn();
     const onReverbSendChange = vi.fn();

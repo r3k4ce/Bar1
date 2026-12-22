@@ -1525,6 +1525,31 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     [updatePersistedWithHistory],
   );
 
+  const reorderTracks = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (!Number.isInteger(fromIndex) || !Number.isInteger(toIndex)) {
+        return;
+      }
+      if (fromIndex === toIndex) {
+        return;
+      }
+      updatePersistedWithHistory((prev) => {
+        const count = prev.tracks.length;
+        if (fromIndex < 0 || fromIndex >= count || toIndex < 0 || toIndex >= count) {
+          return prev;
+        }
+        const nextTracks = [...prev.tracks];
+        const [moved] = nextTracks.splice(fromIndex, 1);
+        if (!moved) {
+          return prev;
+        }
+        nextTracks.splice(toIndex, 0, moved);
+        return { ...prev, tracks: nextTracks };
+      });
+    },
+    [updatePersistedWithHistory],
+  );
+
   const resetLoop = useCallback(() => {
     setStoreState((prev) => ({
       persisted: {
@@ -1803,6 +1828,7 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     clearAllTrackBarLocks,
     duplicateTrack,
     restoreTrack,
+    reorderTracks,
     importMidiTracks,
     resetLoop,
     markArrangementSaved,

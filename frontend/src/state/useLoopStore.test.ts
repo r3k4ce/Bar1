@@ -1524,6 +1524,80 @@ describe("useLoopStore", () => {
     expect(payloadRatio).toBeLessThanOrEqual(1.1);
   });
 
+  it("reorders tracks with bounds guards, global undo/redo, and dirty-state tracking", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const t1 = makeTrack("t1", "Rhodes");
+    const t2 = makeTrack("t2", "Bass");
+    const t3 = makeTrack("t3", "Lead");
+
+    act(() => {
+      result.current.addTrack(t1);
+      result.current.addTrack(t2);
+      result.current.addTrack(t3);
+      result.current.markArrangementSaved("arr-order", "Order Test");
+    });
+
+    expect(result.current.isDirty).toBe(false);
+    const initialSignature = computeArrangementSignature({
+      settings: result.current.settings,
+      tracks: result.current.tracks,
+      drumsEnabled: result.current.drumsEnabled,
+      drumVariation: result.current.drumVariation,
+      drumVolume: result.current.drumVolume,
+    });
+
+    // Out-of-range, non-integer, and same-index calls are no-ops
+    act(() => {
+      result.current.reorderTracks(1, 1);
+      result.current.reorderTracks(-1, 2);
+      result.current.reorderTracks(0, 3);
+      result.current.reorderTracks(0.5, 2);
+      result.current.reorderTracks(0, Number.NaN);
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(result.current.isDirty).toBe(false);
+
+    // Move first track to the end
+    act(() => {
+      result.current.reorderTracks(0, 2);
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t2", "t3", "t1"]);
+    expect(result.current.isDirty).toBe(true);
+    const reorderedSignature = computeArrangementSignature({
+      settings: result.current.settings,
+      tracks: result.current.tracks,
+      drumsEnabled: result.current.drumsEnabled,
+      drumVariation: result.current.drumVariation,
+      drumVolume: result.current.drumVolume,
+    });
+    expect(reorderedSignature).not.toBe(initialSignature);
+
+    // Move last track back up to index 1
+    act(() => {
+      result.current.reorderTracks(2, 1);
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t2", "t1", "t3"]);
+
+    // Global undo steps back through both reorders
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t2", "t3", "t1"]);
+
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(result.current.isDirty).toBe(false);
+
+    // Global redo reapplies the reorder
+    act(() => {
+      result.current.redo();
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t2", "t3", "t1"]);
+    expect(result.current.isDirty).toBe(true);
+  });
+
   it("updates per-track pan/reverb/EQ and masterVolume with clamping, undo coalescing, and legacy defaults", () => {
     const { result } = renderHook(() => useLoopStore());
     const track = makeTrack("mix-1", "Synth");

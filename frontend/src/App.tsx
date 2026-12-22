@@ -575,6 +575,7 @@ export default function App() {
       onChangeInstrument={store.setTrackInstrument}
       onRenameTrack={store.renameTrack}
       onDuplicateTrack={trackOps.handleDuplicateTrack}
+      onReorderTracks={store.reorderTracks}
       chordDrawerOpen={chordStudio.chordDrawerOpen}
       chordGenreLabel={chordStudio.chordGenreLabel}
       chordGenreInferred={chordStudio.chordGenreInferred}

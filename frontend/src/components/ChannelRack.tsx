@@ -10,9 +10,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Suspense, lazy, useMemo, useRef } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+} from "react";
 import type { PlayheadStore } from "../audio/playheadStore";
-import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
+import { useAnnounceOnChange, useLiveAnnouncer } from "../state/useLiveAnnouncer";
 import type {
   ActiveChordMeta,
   ChordAlternative,
@@ -28,7 +38,7 @@ import type {
 import { normalizeLockedBars } from "../music/barLocks";
 import { isValidChordBar } from "../music/chords";
 import { isSymbolicBackingTrack } from "../music/trackRoles";
-import { ChannelRow } from "./ChannelRow";
+import { ChannelRow, TRACK_DRAG_MIME, type TrackReorderControl } from "./ChannelRow";
 import { IconButton } from "./IconButton";
 import {
   RACK_CENTER_COL,
@@ -88,6 +98,7 @@ export interface ChannelRackProps {
   onChangeInstrument?(trackId: string, instrumentId: string): void;
   onRenameTrack?(trackId: string, name: string): void;
   onDuplicateTrack?(trackId: string): void;
+  onReorderTracks?(fromIndex: number, toIndex: number): void;
   chordDrawerOpen?: boolean;
   chordGenreLabel?: string;
   chordGenreInferred?: boolean;
@@ -240,6 +251,7 @@ export function ChannelRack({
   onChangeInstrument,
   onRenameTrack,
   onDuplicateTrack,
+  onReorderTracks,
   chordDrawerOpen = false,
   chordGenreLabel = "Genre",
   chordGenreInferred = false,
@@ -287,7 +299,173 @@ export function ChannelRack({
   onComposeInstant,
 }: ChannelRackProps) {
   const hasSolo = useMemo(() => tracks.some((item) => item.solo), [tracks]);
+  const announce = useLiveAnnouncer();
+  const rackSectionRef = useRef<HTMLElement | null>(null);
   const alternativesTriggerRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
+  const [dropInsertIndex, setDropInsertIndex] = useState<number | null>(null);
+  const draggingTrackIdRef = useRef<string | null>(null);
+  const dropInsertIndexRef = useRef<number | null>(null);
+  const pendingFocusRef = useRef<{ trackId: string; control: TrackReorderControl } | null>(null);
+
+  const canReorderTracks = Boolean(onReorderTracks) && tracks.length > 1;
+  const draggingTrackIndex = useMemo(
+    () => (draggingTrackId ? tracks.findIndex((item) => item.id === draggingTrackId) : -1),
+    [draggingTrackId, tracks],
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) {
+      return;
+    }
+    pendingFocusRef.current = null;
+    const section = rackSectionRef.current;
+    if (!section) {
+      return;
+    }
+    const buttons = section.querySelectorAll<HTMLButtonElement>("[data-track-reorder-control]");
+    const preferredKey = `${pending.trackId}:${pending.control}`;
+    const fallbackKey = `${pending.trackId}:handle`;
+    let preferred: HTMLButtonElement | null = null;
+    let fallback: HTMLButtonElement | null = null;
+    for (const button of buttons) {
+      const key = button.getAttribute("data-track-reorder-control");
+      if (key === preferredKey) {
+        preferred = button;
+      } else if (key === fallbackKey) {
+        fallback = button;
+      }
+    }
+    const target = preferred && !preferred.disabled ? preferred : fallback;
+    target?.focus();
+  }, [tracks]);
+
+  const clearTrackDragState = useCallback(() => {
+    draggingTrackIdRef.current = null;
+    dropInsertIndexRef.current = null;
+    setDraggingTrackId(null);
+    setDropInsertIndex(null);
+  }, []);
+
+  const handleMoveTrack = useCallback(
+    (trackId: string, direction: -1 | 1, source: TrackReorderControl) => {
+      if (!onReorderTracks) {
+        return;
+      }
+      const fromIndex = tracks.findIndex((item) => item.id === trackId);
+      if (fromIndex < 0) {
+        return;
+      }
+      const toIndex = fromIndex + direction;
+      if (toIndex < 0 || toIndex >= tracks.length) {
+        return;
+      }
+      const movedTrack = tracks[fromIndex]!;
+      const nextFocusControl: TrackReorderControl =
+        source === "up" && toIndex === 0
+          ? "handle"
+          : source === "down" && toIndex === tracks.length - 1
+            ? "handle"
+            : source;
+      pendingFocusRef.current = { trackId, control: nextFocusControl };
+      onReorderTracks(fromIndex, toIndex);
+      announce(`Moved ${movedTrack.name} to position ${toIndex + 1} of ${tracks.length}`);
+    },
+    [announce, onReorderTracks, tracks],
+  );
+
+  const handleTrackDragStart = useCallback(
+    (trackId: string, _index: number, event: ReactDragEvent<HTMLElement>) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(TRACK_DRAG_MIME, trackId);
+      draggingTrackIdRef.current = trackId;
+      dropInsertIndexRef.current = null;
+      setDraggingTrackId(trackId);
+      setDropInsertIndex(null);
+    },
+    [],
+  );
+
+  const computeRowInsertIndex = useCallback(
+    (rowIndex: number, event: ReactDragEvent<HTMLDivElement>, sourceId: string | null) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (rect.height > 0) {
+        return event.clientY < rect.top + rect.height / 2 ? rowIndex : rowIndex + 1;
+      }
+      const fromIndex = sourceId ? tracks.findIndex((item) => item.id === sourceId) : -1;
+      return fromIndex >= 0 && fromIndex < rowIndex ? rowIndex + 1 : rowIndex;
+    },
+    [tracks],
+  );
+
+  const handleTrackDragOver = useCallback(
+    (rowIndex: number, event: ReactDragEvent<HTMLDivElement>) => {
+      if (!canReorderTracks) {
+        return;
+      }
+      const types = Array.from(event.dataTransfer.types ?? []);
+      if (types.includes("Files")) {
+        return;
+      }
+      const sourceId = draggingTrackIdRef.current;
+      if (!sourceId && !types.includes(TRACK_DRAG_MIME)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = "move";
+      const nextInsertIndex = computeRowInsertIndex(rowIndex, event, sourceId);
+      if (dropInsertIndexRef.current !== nextInsertIndex) {
+        dropInsertIndexRef.current = nextInsertIndex;
+        setDropInsertIndex(nextInsertIndex);
+      }
+    },
+    [canReorderTracks, computeRowInsertIndex],
+  );
+
+  const handleTrackDrop = useCallback(
+    (rowIndex: number, event: ReactDragEvent<HTMLDivElement>) => {
+      const types = Array.from(event.dataTransfer.types ?? []);
+      if (types.includes("Files")) {
+        return;
+      }
+      const sourceId =
+        draggingTrackIdRef.current || event.dataTransfer.getData(TRACK_DRAG_MIME) || null;
+      if (!sourceId || !onReorderTracks) {
+        clearTrackDragState();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const fromIndex = tracks.findIndex((item) => item.id === sourceId);
+      const insertIndex =
+        dropInsertIndexRef.current ?? computeRowInsertIndex(rowIndex, event, sourceId);
+      clearTrackDragState();
+      if (fromIndex < 0) {
+        return;
+      }
+      if (insertIndex === fromIndex || insertIndex === fromIndex + 1) {
+        return;
+      }
+      const toIndex = insertIndex > fromIndex ? insertIndex - 1 : insertIndex;
+      if (toIndex < 0 || toIndex >= tracks.length || toIndex === fromIndex) {
+        return;
+      }
+      const movedTrack = tracks[fromIndex]!;
+      onReorderTracks(fromIndex, toIndex);
+      announce(`Moved ${movedTrack.name} to position ${toIndex + 1} of ${tracks.length}`);
+    },
+    [announce, clearTrackDragState, computeRowInsertIndex, onReorderTracks, tracks],
+  );
+
+  const visibleDropInsertIndex =
+    dropInsertIndex !== null &&
+    draggingTrackIndex !== -1 &&
+    dropInsertIndex !== draggingTrackIndex &&
+    dropInsertIndex !== draggingTrackIndex + 1
+      ? dropInsertIndex
+      : null;
   const resyncBannerVisible = showResyncBanner && tracks.length > 0;
   useAnnounceOnChange(
     resyncBannerVisible,
@@ -358,6 +536,7 @@ export function ChannelRack({
 
   return (
     <section
+      ref={rackSectionRef}
       aria-labelledby="track-rack-heading"
       onDragOver={
         onDropMidiFile
@@ -944,46 +1123,71 @@ export function ChannelRack({
             const isBusy = refiningTrackIds.has(track.id) || isRegenerating || isExtending;
             const busyMode = isExtending ? "extend" : isRegenerating ? "regenerate" : "refine";
             return (
-              <ChannelRow
-                key={track.id}
-                track={track}
-                displayBars={displayBars}
-                index={index}
-                instrument={instrumentById(track.instrument_id)}
-                instruments={instruments}
-                isAudible={hasSolo ? track.solo : !track.muted}
-                canUndo={Boolean(undoByTrackId[track.id])}
-                isBusy={isBusy}
-                busyMode={busyMode}
-                isExportingMidi={exportingTrackIds?.has(track.id) ?? false}
-                isSelected={selectedTrackId === track.id}
-                isEditingNotes={editingTrackId === track.id}
-                isPlaying={isPlaying}
-                currentBeat={currentBeat}
-                playheadStore={playheadStore}
-                onToggleMute={onToggleMute}
-                onToggleSolo={onToggleSolo}
-                onVolumeChange={onVolumeChange}
-                onPanChange={onPanChange}
-                onReverbSendChange={onReverbSendChange}
-                onEqLowChange={onEqLowChange}
-                onEqHighChange={onEqHighChange}
-                onShiftOctave={onShiftOctave}
-                onExtend={onExtend}
-                onRegenerate={onRegenerate}
-                onUndo={onUndo}
-                onDelete={onDelete}
-                onDownloadMidi={onDownloadMidi}
-                onSelect={onSelect}
-                onEditNotes={onEditNotes}
-                onChangeInstrument={onChangeInstrument}
-                onRename={onRenameTrack}
-                onDuplicate={onDuplicateTrack}
-                onToggleBarLock={onToggleTrackBarLock}
-                onCancelBusy={onCancelTrackOperation}
-              />
+              <Fragment key={track.id}>
+                {visibleDropInsertIndex === index && (
+                  <div
+                    data-testid="track-drop-indicator"
+                    aria-hidden="true"
+                    className="pointer-events-none relative z-20 -my-px h-0.5 bg-[var(--mc-orange)] shadow-[0_0_6px_var(--mc-orange)]"
+                  />
+                )}
+                <ChannelRow
+                  track={track}
+                  displayBars={displayBars}
+                  index={index}
+                  totalTracks={tracks.length}
+                  instrument={instrumentById(track.instrument_id)}
+                  instruments={instruments}
+                  isAudible={hasSolo ? track.solo : !track.muted}
+                  canUndo={Boolean(undoByTrackId[track.id])}
+                  isBusy={isBusy}
+                  busyMode={busyMode}
+                  isExportingMidi={exportingTrackIds?.has(track.id) ?? false}
+                  isSelected={selectedTrackId === track.id}
+                  isEditingNotes={editingTrackId === track.id}
+                  isPlaying={isPlaying}
+                  currentBeat={currentBeat}
+                  playheadStore={playheadStore}
+                  canReorder={canReorderTracks}
+                  canMoveUp={canReorderTracks && index > 0}
+                  canMoveDown={canReorderTracks && index < tracks.length - 1}
+                  isDragging={draggingTrackId === track.id}
+                  onToggleMute={onToggleMute}
+                  onToggleSolo={onToggleSolo}
+                  onVolumeChange={onVolumeChange}
+                  onPanChange={onPanChange}
+                  onReverbSendChange={onReverbSendChange}
+                  onEqLowChange={onEqLowChange}
+                  onEqHighChange={onEqHighChange}
+                  onShiftOctave={onShiftOctave}
+                  onExtend={onExtend}
+                  onRegenerate={onRegenerate}
+                  onUndo={onUndo}
+                  onDelete={onDelete}
+                  onDownloadMidi={onDownloadMidi}
+                  onSelect={onSelect}
+                  onEditNotes={onEditNotes}
+                  onChangeInstrument={onChangeInstrument}
+                  onRename={onRenameTrack}
+                  onDuplicate={onDuplicateTrack}
+                  onToggleBarLock={onToggleTrackBarLock}
+                  onCancelBusy={onCancelTrackOperation}
+                  onMoveTrack={onReorderTracks ? handleMoveTrack : undefined}
+                  onTrackDragStart={onReorderTracks ? handleTrackDragStart : undefined}
+                  onTrackDragOver={onReorderTracks ? handleTrackDragOver : undefined}
+                  onTrackDrop={onReorderTracks ? handleTrackDrop : undefined}
+                  onTrackDragEnd={onReorderTracks ? clearTrackDragState : undefined}
+                />
+              </Fragment>
             );
           })}
+          {visibleDropInsertIndex === tracks.length && (
+            <div
+              data-testid="track-drop-indicator"
+              aria-hidden="true"
+              className="pointer-events-none relative z-20 -my-px h-0.5 bg-[var(--mc-orange)] shadow-[0_0_6px_var(--mc-orange)]"
+            />
+          )}
         </>
       )}
     </section>
