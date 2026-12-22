@@ -49,7 +49,6 @@ class TrackOccupancy:
 class ArrangementContext:
     """Aggregated pitch-lane occupancy, open rhythmic pockets, and target register."""
 
-    loop_bars: int
     track_occupancies: tuple[TrackOccupancy, ...]
     occupied_non_bass_range: tuple[int, int] | None
     open_pockets: tuple[float, ...]
@@ -257,7 +256,6 @@ def analyze_arrangement(
         occupied_non_bass_range=occupied_non_bass_range,
     )
     return ArrangementContext(
-        loop_bars=resolved_bars,
         track_occupancies=tuple(occupancies),
         occupied_non_bass_range=occupied_non_bass_range,
         open_pockets=open_pockets,
