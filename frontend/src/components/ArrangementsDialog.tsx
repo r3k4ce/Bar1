@@ -547,7 +547,7 @@ function ArrangementsDialogBody({
                       confirmLabel={rowConfirm.kind === "load" ? "Load Anyway" : "Delete"}
                       confirmAriaLabel={
                         rowConfirm.kind === "load"
-                          ? `Confirm load ${item.name}`
+                          ? `Load Anyway: ${item.name}`
                           : `Confirm delete ${item.name}`
                       }
                       cancelRef={confirmCancelRef}

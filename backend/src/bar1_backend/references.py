@@ -383,18 +383,6 @@ def parse_midi_reference_bytes(
     return bars, resolved_root, note_count
 
 
-def detect_midi_role_and_mode(raw_bytes: bytes) -> tuple[MusicalRole, ModeFamily]:
-    """Heuristically classify a MIDI clip's musical role and minor/major mode family."""
-    events, detected_root, has_key_sig, key_sig_is_minor = _extract_midi_notes(raw_bytes)
-    _resolved_root, mode_family = detect_midi_key_and_mode(
-        events,
-        meta_root=detected_root,
-        has_key_sig=has_key_sig,
-        meta_is_minor=key_sig_is_minor,
-    )
-    return _classify_midi_role(events, mode_family)
-
-
 def _transpose_reference_bars(
     bars: dict[str, list[list[Any]]],
     source_root: str,
@@ -692,12 +680,6 @@ class ReferenceLibrary:
             return builtin_path
         upload_path = self._uploads_dir / f"{ref_id}.mid"
         return upload_path if upload_path.is_file() else None
-
-    def _load_clip_bytes(self, ref_id: str) -> bytes | None:
-        clip_path = self._resolve_clip_path(ref_id, source="builtin")
-        if clip_path is None:
-            return None
-        return clip_path.read_bytes()
 
     def _load_cached_clip_bars(
         self,

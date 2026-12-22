@@ -892,7 +892,6 @@ def test_symbolic_chords_respect_arrangement_register_window() -> None:
     chords = ["Dm7", "G7", "Cmaj7", "Am7"]
     settings = LoopSettings(key_root="C", key_mode="major", bars=4, genre="funk", chords=chords)
     arrangement = ArrangementContext(
-        loop_bars=4,
         track_occupancies=(),
         occupied_non_bass_range=(48, 63),
         open_pockets=(0.5, 2.5),
@@ -1013,7 +1012,6 @@ def test_default_strum_roll_and_passing_bass_tokens_and_track_arrangement() -> N
     assert (bar1[4].midi % 12) in scale_pitch_classes("C", "major")
 
     arrangement = ArrangementContext(
-        loop_bars=4,
         track_occupancies=(),
         occupied_non_bass_range=(48, 63),
         open_pockets=(0.5, 2.5),

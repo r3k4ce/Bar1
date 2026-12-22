@@ -244,6 +244,44 @@ function setsEqual(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   return true;
 }
 
+function renderVerticalBeatGrid(options: {
+  subdivisionCount: number;
+  stepBeats: number;
+  trackBeats: number;
+  barBorderClass: string;
+  beatBorderClass: string;
+  subdivisionBorderClass: string;
+  keyPrefix?: string;
+  ariaHidden?: boolean;
+}) {
+  const {
+    subdivisionCount,
+    stepBeats,
+    trackBeats,
+    barBorderClass,
+    beatBorderClass,
+    subdivisionBorderClass,
+    keyPrefix = "",
+    ariaHidden,
+  } = options;
+  return Array.from({ length: subdivisionCount }, (_, idx) => {
+    const beat = idx * stepBeats;
+    const leftPct = (beat / trackBeats) * 100;
+    const isBar = Math.abs(beat % 4) < 1e-4;
+    const isBeat = Math.abs(beat % 1) < 1e-4;
+    return (
+      <div
+        key={`${keyPrefix}${idx}`}
+        aria-hidden={ariaHidden ? "true" : undefined}
+        style={{ left: `${leftPct}%` }}
+        className={`pointer-events-none absolute top-0 bottom-0 border-l ${
+          isBar ? barBorderClass : isBeat ? beatBorderClass : subdivisionBorderClass
+        }`}
+      />
+    );
+  });
+}
+
 const TOOL_BUTTON_BASE =
   "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
@@ -881,6 +919,45 @@ export function PianoRoll({
     ],
   );
 
+  const commitRemappedTransform = useCallback(
+    (
+      preFinalNotes: readonly NoteEvent[],
+      finalizedNotes: NoteEvent[],
+      onAfterCommit?: () => void,
+    ) => {
+      const nextSelection = remapSelectionToFinalized(
+        preFinalNotes,
+        selectedIndices,
+        finalizedNotes,
+      );
+      const remappedFocus = remapSelectionToFinalized(
+        preFinalNotes,
+        new Set([focusedNoteIndex]),
+        finalizedNotes,
+      );
+      const nextFocusIdx =
+        remappedFocus.values().next().value ?? nextSelection.values().next().value;
+      if (nextFocusIdx !== undefined) {
+        setFocusedNoteIndex(nextFocusIdx);
+        if (isFocusInsideGrid()) {
+          pendingFocusRef.current = { type: "note", index: nextFocusIdx };
+        }
+      }
+      onCommitNotes(track.id, finalizedNotes);
+      onAfterCommit?.();
+      setSelectedIndices(nextSelection);
+    },
+    [
+      focusedNoteIndex,
+      isFocusInsideGrid,
+      onCommitNotes,
+      selectedIndices,
+      setFocusedNoteIndex,
+      setSelectedIndices,
+      track.id,
+    ],
+  );
+
   const handleNudgeSelected = useCallback(
     (direction: -1 | 1, fine = false) => {
       if (isBusy || selectedIndices.size === 0) {
@@ -890,40 +967,16 @@ export function PianoRoll({
       const delta = direction * (useGrid ? stepBeats : FINE_NUDGE_BEATS);
       const result = nudgeSelectedNotes(activeNotes, selectedIndices, delta, trackBeats);
       if (result.changed) {
-        const nextSelection = remapSelectionToFinalized(
-          result.movedNotes,
-          selectedIndices,
-          result.notes,
-        );
-        const remappedFocus = remapSelectionToFinalized(
-          result.movedNotes,
-          new Set([focusedNoteIndex]),
-          result.notes,
-        );
-        const nextFocusIdx =
-          remappedFocus.values().next().value ?? nextSelection.values().next().value;
-        if (nextFocusIdx !== undefined) {
-          setFocusedNoteIndex(nextFocusIdx);
-          if (isFocusInsideGrid()) {
-            pendingFocusRef.current = { type: "note", index: nextFocusIdx };
-          }
-        }
-        onCommitNotes(track.id, result.notes);
-        setSelectedIndices(nextSelection);
+        commitRemappedTransform(result.movedNotes, result.notes);
       }
     },
     [
       activeNotes,
-      focusedNoteIndex,
+      commitRemappedTransform,
       isBusy,
-      isFocusInsideGrid,
-      onCommitNotes,
       selectedIndices,
-      setFocusedNoteIndex,
-      setSelectedIndices,
       snapEnabled,
       stepBeats,
-      track.id,
       trackBeats,
     ],
   );
@@ -941,45 +994,25 @@ export function PianoRoll({
           ? focusedNoteIndex
           : selectedIndices.values().next().value;
         const movedAnchor = anchorIdx !== undefined ? result.movedNotes[anchorIdx] : undefined;
-        const nextSelection = remapSelectionToFinalized(
+        commitRemappedTransform(
           result.movedNotes,
-          selectedIndices,
           result.notes,
+          movedAnchor
+            ? () => onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity)
+            : undefined,
         );
-        const remappedFocus = remapSelectionToFinalized(
-          result.movedNotes,
-          new Set([focusedNoteIndex]),
-          result.notes,
-        );
-        const nextFocusIdx =
-          remappedFocus.values().next().value ?? nextSelection.values().next().value;
-        if (nextFocusIdx !== undefined) {
-          setFocusedNoteIndex(nextFocusIdx);
-          if (isFocusInsideGrid()) {
-            pendingFocusRef.current = { type: "note", index: nextFocusIdx };
-          }
-        }
-        onCommitNotes(track.id, result.notes);
-        if (movedAnchor) {
-          onPreviewNote(track.instrument_id, movedAnchor.midi, movedAnchor.velocity);
-        }
-        setSelectedIndices(nextSelection);
       }
     },
     [
       activeNotes,
+      commitRemappedTransform,
       focusedNoteIndex,
       isBusy,
-      isFocusInsideGrid,
       keyMode,
       keyRoot,
-      onCommitNotes,
       onPreviewNote,
       scaleLock,
       selectedIndices,
-      setFocusedNoteIndex,
-      setSelectedIndices,
-      track.id,
       track.instrument_id,
     ],
   );
@@ -1434,6 +1467,85 @@ export function PianoRoll({
     }
   };
 
+  const startGridDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    setup: (startCoords: { beat: number; midi: number }) => {
+      onMove: (moveEvent: PointerEvent, moveCoords: { beat: number; midi: number }) => void;
+      onEnd: () => void;
+    } | null,
+  ) => {
+    const rect = gridRef.current?.getBoundingClientRect();
+    if (!rect) {
+      return;
+    }
+    const startCoords = clientToGridCoords(
+      event.clientX,
+      event.clientY,
+      rect,
+      trackBeats,
+      midiRows,
+    );
+    const handlers = setup(startCoords);
+    if (!handlers) {
+      return;
+    }
+    startRafDrag({
+      elementRef: gridRef,
+      initialRect: rect,
+      onMove: (moveEvent, currentRect) => {
+        const moveCoords = clientToGridCoords(
+          moveEvent.clientX,
+          moveEvent.clientY,
+          currentRect,
+          trackBeats,
+          midiRows,
+        );
+        handlers.onMove(moveEvent, moveCoords);
+      },
+      onEnd: handlers.onEnd,
+    });
+  };
+
+  const startGridDraftDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    setup: (ctx: { startCoords: { beat: number; midi: number }; snapshot: NoteEvent[] }) => {
+      computeNextNotes: (
+        moveCoords: { beat: number; midi: number },
+        effectiveSnap: boolean,
+        moveEvent: PointerEvent,
+      ) => NoteEvent[] | null;
+      onDraftUpdated?: (nextNotes: NoteEvent[]) => void;
+      getCommitSelection?: (latestNotes: NoteEvent[]) => Set<number> | undefined;
+    } | null,
+  ) => {
+    startGridDrag(event, (startCoords) => {
+      const snapshot = activeNotes.map((n) => ({ ...n }));
+      const config = setup({ startCoords, snapshot });
+      if (!config) {
+        return null;
+      }
+      let latestNotes = snapshot;
+      return {
+        onMove: (moveEvent, moveCoords) => {
+          const effectiveSnap = snapEnabled && !moveEvent.altKey;
+          const nextNotes = config.computeNextNotes(moveCoords, effectiveSnap, moveEvent);
+          if (!nextNotes || notesEqual(latestNotes, nextNotes)) {
+            return;
+          }
+          latestNotes = nextNotes;
+          setDraftState({ trackId: track.id, baseNotes: track.notes, notes: nextNotes });
+          config.onDraftUpdated?.(nextNotes);
+        },
+        onEnd: () => {
+          setDraftState(null);
+          if (!notesEqual(snapshot, latestNotes)) {
+            commitNotes(latestNotes, config.getCommitSelection?.(latestNotes));
+          }
+        },
+      };
+    });
+  };
+
   const handleNotePointerDown = (
     event: React.PointerEvent<HTMLDivElement>,
     noteIndex: number,
@@ -1471,89 +1583,60 @@ export function PianoRoll({
       onPreviewNote(track.instrument_id, clickedNote.midi, clickedNote.velocity);
     }
 
-    const rect = gridRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return;
-    }
+    startGridDraftDrag(event, ({ startCoords, snapshot }) => {
+      const anchorOrig = snapshot[noteIndex]!;
+      let lastPreviewMidi = anchorOrig.midi;
+      let lastAppliedTargetBeat = anchorOrig.start_beat;
+      let lastAppliedDeltaMidi = 0;
+      let lastAppliedScaleLock = scaleLock && !event.altKey;
 
-    const startCoords = clientToGridCoords(
-      event.clientX,
-      event.clientY,
-      rect,
-      trackBeats,
-      midiRows,
-    );
-    const snapshot = activeNotes.map((n) => ({ ...n }));
-    const anchorOrig = snapshot[noteIndex]!;
-    let lastPreviewMidi = anchorOrig.midi;
-    let latestNotes = snapshot;
-    let lastAppliedTargetBeat = anchorOrig.start_beat;
-    let lastAppliedDeltaMidi = 0;
-    let lastAppliedScaleLock = scaleLock && !event.altKey;
+      return {
+        computeNextNotes: (moveCoords, effectiveSnap, moveEvent) => {
+          const rawTargetBeat = anchorOrig.start_beat + (moveCoords.beat - startCoords.beat);
+          const rawDeltaMidi = moveCoords.midi - startCoords.midi;
+          const effectiveScaleLockActive = scaleLock && !moveEvent.altKey;
+          const effectiveTargetBeat = effectiveSnap
+            ? snapBeatToGrid(rawTargetBeat, stepBeats, trackBeats)
+            : roundBeat(rawTargetBeat);
+          const effectiveDeltaMidi = Math.round(rawDeltaMidi);
 
-    startRafDrag({
-      elementRef: gridRef,
-      initialRect: rect,
-      onMove: (moveEvent, currentRect) => {
-        const moveCoords = clientToGridCoords(
-          moveEvent.clientX,
-          moveEvent.clientY,
-          currentRect,
-          trackBeats,
-          midiRows,
-        );
-        const rawTargetBeat = anchorOrig.start_beat + (moveCoords.beat - startCoords.beat);
-        const rawDeltaMidi = moveCoords.midi - startCoords.midi;
-        const effectiveSnap = snapEnabled && !moveEvent.altKey;
-        const effectiveScaleLockActive = scaleLock && !moveEvent.altKey;
-        const effectiveTargetBeat = effectiveSnap
-          ? snapBeatToGrid(rawTargetBeat, stepBeats, trackBeats)
-          : roundBeat(rawTargetBeat);
-        const effectiveDeltaMidi = Math.round(rawDeltaMidi);
+          if (
+            Math.abs(effectiveTargetBeat - lastAppliedTargetBeat) < 1e-6 &&
+            effectiveDeltaMidi === lastAppliedDeltaMidi &&
+            effectiveScaleLockActive === lastAppliedScaleLock
+          ) {
+            return null;
+          }
+          lastAppliedTargetBeat = effectiveTargetBeat;
+          lastAppliedDeltaMidi = effectiveDeltaMidi;
+          lastAppliedScaleLock = effectiveScaleLockActive;
 
-        if (
-          Math.abs(effectiveTargetBeat - lastAppliedTargetBeat) < 1e-6 &&
-          effectiveDeltaMidi === lastAppliedDeltaMidi &&
-          effectiveScaleLockActive === lastAppliedScaleLock
-        ) {
-          return;
-        }
-        lastAppliedTargetBeat = effectiveTargetBeat;
-        lastAppliedDeltaMidi = effectiveDeltaMidi;
-        lastAppliedScaleLock = effectiveScaleLockActive;
-
-        const nextNotes = moveSelectedNotes(
-          snapshot,
-          workingSelection,
-          noteIndex,
-          rawTargetBeat,
-          rawDeltaMidi,
-          {
-            snap: effectiveSnap,
-            stepBeats,
-            trackBeats,
-            scaleLock: effectiveScaleLockActive ? { keyRoot, keyMode } : undefined,
-          },
-        );
-        if (notesEqual(latestNotes, nextNotes)) {
-          return;
-        }
-        latestNotes = nextNotes;
-        setDraftState({ trackId: track.id, baseNotes: track.notes, notes: nextNotes });
-
-        const nextAnchorMidi = nextNotes[noteIndex]?.midi;
-        if (nextAnchorMidi !== undefined && nextAnchorMidi !== lastPreviewMidi) {
-          lastPreviewMidi = nextAnchorMidi;
-          onPreviewNote(track.instrument_id, nextAnchorMidi, anchorOrig.velocity);
-        }
-      },
-      onEnd: () => {
-        setDraftState(null);
-        if (!notesEqual(snapshot, latestNotes)) {
+          return moveSelectedNotes(
+            snapshot,
+            workingSelection,
+            noteIndex,
+            rawTargetBeat,
+            rawDeltaMidi,
+            {
+              snap: effectiveSnap,
+              stepBeats,
+              trackBeats,
+              scaleLock: effectiveScaleLockActive ? { keyRoot, keyMode } : undefined,
+            },
+          );
+        },
+        onDraftUpdated: (nextNotes) => {
+          const nextAnchorMidi = nextNotes[noteIndex]?.midi;
+          if (nextAnchorMidi !== undefined && nextAnchorMidi !== lastPreviewMidi) {
+            lastPreviewMidi = nextAnchorMidi;
+            onPreviewNote(track.instrument_id, nextAnchorMidi, anchorOrig.velocity);
+          }
+        },
+        getCommitSelection: (latestNotes) => {
           const finalized = deduplicateAndSortNotes(latestNotes);
-          commitNotes(latestNotes, remapSelectionToFinalized(latestNotes, workingSelection, finalized));
-        }
-      },
+          return remapSelectionToFinalized(latestNotes, workingSelection, finalized);
+        },
+      };
     });
   };
 
@@ -1571,73 +1654,41 @@ export function PianoRoll({
       : new Set([noteIndex]);
     setSelectedIndices(workingSelection);
 
-    const rect = gridRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return;
-    }
+    startGridDraftDrag(event, ({ snapshot }) => {
+      const anchorOrig = snapshot[noteIndex];
+      if (!anchorOrig) {
+        return null;
+      }
+      let lastAppliedEndBeat = roundBeat(anchorOrig.start_beat + anchorOrig.duration_beats);
 
-    const snapshot = activeNotes.map((n) => ({ ...n }));
-    const anchorOrig = snapshot[noteIndex];
-    if (!anchorOrig) {
-      return;
-    }
-    let latestNotes = snapshot;
-    let lastAppliedEndBeat = roundBeat(anchorOrig.start_beat + anchorOrig.duration_beats);
+      return {
+        computeNextNotes: (moveCoords, effectiveSnap) => {
+          let resolvedEndBeat: number;
+          if (effectiveSnap) {
+            const snappedEnd = roundBeat(Math.round(moveCoords.beat / stepBeats) * stepBeats);
+            const minEnd = roundBeat(
+              anchorOrig.start_beat + Math.min(stepBeats, trackBeats - anchorOrig.start_beat),
+            );
+            resolvedEndBeat = Math.max(minEnd, Math.min(trackBeats, snappedEnd));
+          } else {
+            resolvedEndBeat = Math.max(
+              roundBeat(anchorOrig.start_beat + MIN_DURATION_BEATS),
+              Math.min(trackBeats, roundBeat(moveCoords.beat)),
+            );
+          }
 
-    startRafDrag({
-      elementRef: gridRef,
-      initialRect: rect,
-      onMove: (moveEvent, currentRect) => {
-        const moveCoords = clientToGridCoords(
-          moveEvent.clientX,
-          moveEvent.clientY,
-          currentRect,
-          trackBeats,
-          midiRows,
-        );
-        const effectiveSnap = snapEnabled && !moveEvent.altKey;
-        let resolvedEndBeat: number;
-        if (effectiveSnap) {
-          const snappedEnd = roundBeat(Math.round(moveCoords.beat / stepBeats) * stepBeats);
-          const minEnd = roundBeat(
-            anchorOrig.start_beat + Math.min(stepBeats, trackBeats - anchorOrig.start_beat),
-          );
-          resolvedEndBeat = Math.max(minEnd, Math.min(trackBeats, snappedEnd));
-        } else {
-          resolvedEndBeat = Math.max(
-            roundBeat(anchorOrig.start_beat + MIN_DURATION_BEATS),
-            Math.min(trackBeats, roundBeat(moveCoords.beat)),
-          );
-        }
+          if (Math.abs(resolvedEndBeat - lastAppliedEndBeat) < 1e-6) {
+            return null;
+          }
+          lastAppliedEndBeat = resolvedEndBeat;
 
-        if (Math.abs(resolvedEndBeat - lastAppliedEndBeat) < 1e-6) {
-          return;
-        }
-        lastAppliedEndBeat = resolvedEndBeat;
-
-        const nextNotes = resizeSelectedNotes(
-          snapshot,
-          workingSelection,
-          noteIndex,
-          moveCoords.beat,
-          {
+          return resizeSelectedNotes(snapshot, workingSelection, noteIndex, moveCoords.beat, {
             snap: effectiveSnap,
             stepBeats,
             trackBeats,
-          },
-        );
-        if (notesEqual(latestNotes, nextNotes)) {
-          return;
-        }
-        latestNotes = nextNotes;
-        setDraftState({ trackId: track.id, baseNotes: track.notes, notes: nextNotes });
-      },
-      onEnd: () => {
-        setDraftState(null);
-        if (!notesEqual(snapshot, latestNotes)) {
-          commitNotes(latestNotes);
-        }
-      },
+          });
+        },
+      };
     });
   };
 
@@ -1664,72 +1715,54 @@ export function PianoRoll({
     if (event.button !== 0 || isBusy) {
       return;
     }
-    const rect = gridRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return;
-    }
 
-    const baseSelection = event.shiftKey ? new Set(selectedIndices) : new Set<number>();
-    if (!event.shiftKey && selectedIndices.size > 0) {
-      setSelectedIndices(new Set());
-    }
+    startGridDrag(event, (startCoords) => {
+      const baseSelection = event.shiftKey ? new Set(selectedIndices) : new Set<number>();
+      if (!event.shiftKey && selectedIndices.size > 0) {
+        setSelectedIndices(new Set());
+      }
 
-    const startCoords = clientToGridCoords(
-      event.clientX,
-      event.clientY,
-      rect,
-      trackBeats,
-      midiRows,
-    );
-    let lastSelection = new Set(baseSelection);
-    let lastMoveCoords: { beat: number; midi: number } | null = null;
+      let lastSelection = new Set(baseSelection);
+      let lastMoveCoords: { beat: number; midi: number } | null = null;
 
-    startRafDrag({
-      elementRef: gridRef,
-      initialRect: rect,
-      onMove: (moveEvent, currentRect) => {
-        const moveCoords = clientToGridCoords(
-          moveEvent.clientX,
-          moveEvent.clientY,
-          currentRect,
-          trackBeats,
-          midiRows,
-        );
-        if (
-          lastMoveCoords !== null &&
-          Math.abs(moveCoords.beat - lastMoveCoords.beat) < 1e-6 &&
-          moveCoords.midi === lastMoveCoords.midi
-        ) {
-          return;
-        }
-        lastMoveCoords = moveCoords;
+      return {
+        onMove: (_moveEvent, moveCoords) => {
+          if (
+            lastMoveCoords !== null &&
+            Math.abs(moveCoords.beat - lastMoveCoords.beat) < 1e-6 &&
+            moveCoords.midi === lastMoveCoords.midi
+          ) {
+            return;
+          }
+          lastMoveCoords = moveCoords;
 
-        const nextRect: MarqueeRect = {
-          startBeat: startCoords.beat,
-          startMidi: startCoords.midi,
-          currentBeat: moveCoords.beat,
-          currentMidi: moveCoords.midi,
-        };
-        setMarquee(nextRect);
+          const nextRect: MarqueeRect = {
+            startBeat: startCoords.beat,
+            startMidi: startCoords.midi,
+            currentBeat: moveCoords.beat,
+            currentMidi: moveCoords.midi,
+          };
+          setMarquee(nextRect);
 
-        const hits = findNotesInMarquee(activeNotes, {
-          minBeat: Math.min(nextRect.startBeat, nextRect.currentBeat),
-          maxBeat: Math.max(nextRect.startBeat, nextRect.currentBeat),
-          minMidi: Math.min(nextRect.startMidi, nextRect.currentMidi),
-          maxMidi: Math.max(nextRect.startMidi, nextRect.currentMidi),
-        });
-        const combined = new Set(baseSelection);
-        for (const idx of hits) {
-          combined.add(idx);
-        }
-        if (!setsEqual(lastSelection, combined)) {
-          lastSelection = combined;
-          setSelectedIndices(combined);
-        }
-      },
-      onEnd: () => {
-        setMarquee(null);
-      },
+          const hits = findNotesInMarquee(activeNotes, {
+            minBeat: Math.min(nextRect.startBeat, nextRect.currentBeat),
+            maxBeat: Math.max(nextRect.startBeat, nextRect.currentBeat),
+            minMidi: Math.min(nextRect.startMidi, nextRect.currentMidi),
+            maxMidi: Math.max(nextRect.startMidi, nextRect.currentMidi),
+          });
+          const combined = new Set(baseSelection);
+          for (const idx of hits) {
+            combined.add(idx);
+          }
+          if (!setsEqual(lastSelection, combined)) {
+            lastSelection = combined;
+            setSelectedIndices(combined);
+          }
+        },
+        onEnd: () => {
+          setMarquee(null);
+        },
+      };
     });
   };
 
@@ -1791,30 +1824,40 @@ export function PianoRoll({
     return () => window.removeEventListener("resize", updateGutter);
   }, [velocityLaneOpen, isExpanded, midiRows.length]);
 
-  const handleVelocityStalkPointerDown = (
+  const startVelocityDrag = (
     event: React.PointerEvent<HTMLDivElement>,
-    noteIndex: number,
+    options?: { stalkNoteIndex?: number },
   ) => {
-    if (event.button !== 0 || isBusy) {
-      return;
-    }
-    event.stopPropagation();
-
     const rect = velocityCanvasRef.current?.getBoundingClientRect();
-    if (!rect || !activeNotes[noteIndex]) {
+    const stalkNoteIndex = options?.stalkNoteIndex;
+    if (!rect || (stalkNoteIndex !== undefined && !activeNotes[stalkNoteIndex])) {
       return;
     }
 
     const snapshot = activeNotes.map((n) => ({ ...n }));
+    const targetIndices = selectedIndices.size > 0 ? selectedIndices : null;
+    const getHitToleranceBeats = (r: DOMRect) => (6 / Math.max(1, r.width)) * trackBeats;
     const startX = event.clientX;
     let prevBeat = clientXToBeat(event.clientX, rect, trackBeats);
     let prevVel = clientYToVelocity(event.clientY, rect);
-    let mode: "single" | "paint" = "single";
-    const targetIndices = selectedIndices.size > 0 ? selectedIndices : null;
+    let mode: "single" | "paint" = stalkNoteIndex !== undefined ? "single" : "paint";
 
-    const initialUpdate = setNoteVelocities(snapshot, new Map([[noteIndex, prevVel]]));
+    const initialUpdate =
+      stalkNoteIndex !== undefined
+        ? setNoteVelocities(snapshot, new Map([[stalkNoteIndex, prevVel]]))
+        : applyVelocityRampSegment(
+            snapshot,
+            targetIndices,
+            prevBeat,
+            prevVel,
+            prevBeat,
+            prevVel,
+            getHitToleranceBeats(rect),
+          );
     let latestNotes = initialUpdate.notes;
-    setActiveVelocityNoteIndex(noteIndex);
+    if (stalkNoteIndex !== undefined) {
+      setActiveVelocityNoteIndex(stalkNoteIndex);
+    }
     if (initialUpdate.changed) {
       setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
     }
@@ -1823,16 +1866,20 @@ export function PianoRoll({
       elementRef: velocityCanvasRef,
       initialRect: rect,
       onMove: (moveEvent, currentRect) => {
-        const currentHitToleranceBeats = (6 / Math.max(1, currentRect.width)) * trackBeats;
+        const currentHitToleranceBeats = getHitToleranceBeats(currentRect);
         const currBeat = clientXToBeat(moveEvent.clientX, currentRect, trackBeats);
         const currVel = clientYToVelocity(moveEvent.clientY, currentRect);
 
-        if (mode === "single" && Math.abs(moveEvent.clientX - startX) >= 16) {
+        if (
+          mode === "single" &&
+          stalkNoteIndex !== undefined &&
+          Math.abs(moveEvent.clientX - startX) >= 16
+        ) {
           const minB = Math.min(prevBeat, currBeat);
           const maxB = Math.max(prevBeat, currBeat);
           const crossedOther = snapshot.some(
             (note, idx) =>
-              idx !== noteIndex &&
+              idx !== stalkNoteIndex &&
               (!targetIndices || targetIndices.has(idx)) &&
               note.start_beat >= minB - currentHitToleranceBeats &&
               note.start_beat <= maxB + currentHitToleranceBeats,
@@ -1842,87 +1889,19 @@ export function PianoRoll({
           }
         }
 
-        let changed: boolean;
-        if (mode === "single") {
-          const next = setNoteVelocities(latestNotes, new Map([[noteIndex, currVel]]));
-          latestNotes = next.notes;
-          changed = next.changed;
-        } else {
-          const next = applyVelocityRampSegment(
-            latestNotes,
-            targetIndices,
-            prevBeat,
-            prevVel,
-            currBeat,
-            currVel,
-            currentHitToleranceBeats,
-          );
-          latestNotes = next.notes;
-          changed = next.changed;
-        }
+        const next =
+          mode === "single" && stalkNoteIndex !== undefined
+            ? setNoteVelocities(latestNotes, new Map([[stalkNoteIndex, currVel]]))
+            : applyVelocityRampSegment(
+                latestNotes,
+                targetIndices,
+                prevBeat,
+                prevVel,
+                currBeat,
+                currVel,
+                currentHitToleranceBeats,
+              );
 
-        prevBeat = currBeat;
-        prevVel = currVel;
-        if (changed) {
-          setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
-        }
-      },
-      onEnd: () => {
-        setActiveVelocityNoteIndex(null);
-        setDraftState(null);
-        if (!notesEqual(snapshot, latestNotes)) {
-          onCommitNotes(track.id, latestNotes);
-        }
-      },
-    });
-  };
-
-  const handleVelocityLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || isBusy || activeNotes.length === 0) {
-      return;
-    }
-    const rect = velocityCanvasRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return;
-    }
-
-    const snapshot = activeNotes.map((n) => ({ ...n }));
-    const targetIndices = selectedIndices.size > 0 ? selectedIndices : null;
-    const hitToleranceBeats = (6 / Math.max(1, rect.width)) * trackBeats;
-    let prevBeat = clientXToBeat(event.clientX, rect, trackBeats);
-    let prevVel = clientYToVelocity(event.clientY, rect);
-
-    const initialPaint = applyVelocityRampSegment(
-      snapshot,
-      targetIndices,
-      prevBeat,
-      prevVel,
-      prevBeat,
-      prevVel,
-      hitToleranceBeats,
-    );
-    let latestNotes = initialPaint.notes;
-    if (initialPaint.changed) {
-      setDraftState({ trackId: track.id, baseNotes: track.notes, notes: latestNotes });
-    }
-
-    startRafDrag({
-      elementRef: velocityCanvasRef,
-      initialRect: rect,
-      onMove: (moveEvent, currentRect) => {
-        const currentHitToleranceBeats = (6 / Math.max(1, currentRect.width)) * trackBeats;
-        const currBeat = clientXToBeat(moveEvent.clientX, currentRect, trackBeats);
-        const currVel = clientYToVelocity(moveEvent.clientY, currentRect);
-
-        const next = applyVelocityRampSegment(
-          latestNotes,
-          targetIndices,
-          prevBeat,
-          prevVel,
-          currBeat,
-          currVel,
-          currentHitToleranceBeats,
-        );
         latestNotes = next.notes;
         prevBeat = currBeat;
         prevVel = currVel;
@@ -1931,12 +1910,33 @@ export function PianoRoll({
         }
       },
       onEnd: () => {
+        if (stalkNoteIndex !== undefined) {
+          setActiveVelocityNoteIndex(null);
+        }
         setDraftState(null);
         if (!notesEqual(snapshot, latestNotes)) {
           onCommitNotes(track.id, latestNotes);
         }
       },
     });
+  };
+
+  const handleVelocityStalkPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+    noteIndex: number,
+  ) => {
+    if (event.button !== 0 || isBusy) {
+      return;
+    }
+    event.stopPropagation();
+    startVelocityDrag(event, { stalkNoteIndex: noteIndex });
+  };
+
+  const handleVelocityLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || isBusy || activeNotes.length === 0) {
+      return;
+    }
+    startVelocityDrag(event);
   };
 
   const expandedChords = useMemo(
@@ -2886,25 +2886,14 @@ export function PianoRoll({
                 ))}
 
               {/* Vertical Grid Lines */}
-              {Array.from({ length: subdivisionCount }, (_, idx) => {
-                const beat = idx * stepBeats;
-                const leftPct = (beat / trackBeats) * 100;
-                const isBar = Math.abs(beat % 4) < 1e-4;
-                const isBeat = Math.abs(beat % 1) < 1e-4;
-                return (
-                  <div
-                    key={idx}
-                    aria-hidden="true"
-                    style={{ left: `${leftPct}%` }}
-                    className={`pointer-events-none absolute top-0 bottom-0 border-l ${
-                      isBar
-                        ? "border-[#464650]"
-                        : isBeat
-                          ? "border-[#32323a]"
-                          : "border-[#26262c]"
-                    }`}
-                  />
-                );
+              {renderVerticalBeatGrid({
+                subdivisionCount,
+                stepBeats,
+                trackBeats,
+                barBorderClass: "border-[#464650]",
+                beatBorderClass: "border-[#32323a]",
+                subdivisionBorderClass: "border-[#26262c]",
+                ariaHidden: true,
               })}
 
               {/* Ghost Notes from other unmuted tracks */}
@@ -3216,24 +3205,15 @@ export function PianoRoll({
                 />
 
                 {/* Vertical Beat Grid Lines */}
-                {Array.from({ length: subdivisionCount }, (_, idx) => {
-                  const beat = idx * stepBeats;
-                  const leftPct = (beat / trackBeats) * 100;
-                  const isBar = Math.abs(beat % 4) < 1e-4;
-                  const isBeat = Math.abs(beat % 1) < 1e-4;
-                  return (
-                    <div
-                      key={`vel-grid-${idx}`}
-                      style={{ left: `${leftPct}%` }}
-                      className={`pointer-events-none absolute top-0 bottom-0 border-l ${
-                        isBar
-                          ? "border-[#464650]"
-                          : isBeat
-                            ? "border-[#2e2e36]"
-                            : "border-[#222228]"
-                      }`}
-                    />
-                  );
+                {renderVerticalBeatGrid({
+                  subdivisionCount,
+                  stepBeats,
+                  trackBeats,
+                  barBorderClass: "border-[#464650]",
+                  beatBorderClass: "border-[#2e2e36]",
+                  subdivisionBorderClass: "border-[#222228]",
+                  keyPrefix: "vel-grid-",
+                  ariaHidden: false,
                 })}
 
                 {/* Velocity Stalks */}
