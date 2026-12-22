@@ -44,7 +44,8 @@ const CONFIRM_TONE_STYLES: Record<ConfirmTone, { banner: string; confirmButton: 
   },
   danger: {
     banner: "border-rose-500/40 bg-rose-500/10 text-rose-200",
-    confirmButton: "border-rose-500/60 bg-rose-500 text-white",
+    confirmButton:
+      "border-[var(--mc-danger-border)] bg-[var(--mc-danger-bg)] text-[var(--mc-danger-text)] hover:bg-[var(--mc-danger-bg-hover)]",
   },
 };
 
@@ -94,7 +95,7 @@ function InlineConfirmBanner({
           disabled={isBusy}
           aria-label={confirmAriaLabel}
           onClick={onConfirm}
-          className={`mc-hit-target h-6 rounded-[4px] border px-2 text-[10px] font-bold ${styles.confirmButton}`}
+          className={`mc-hit-target h-6 rounded-[4px] border px-2 text-[10px] font-bold transition ${styles.confirmButton}`}
         >
           {confirmLabel}
         </button>
