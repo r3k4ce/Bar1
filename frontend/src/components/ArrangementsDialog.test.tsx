@@ -89,7 +89,12 @@ describe("ArrangementsDialog", () => {
     expect(onLoadDirty).not.toHaveBeenCalled();
     expect(screen.getByText(/Replace unsaved changes/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Funk Pocket" }));
+    const confirmLoadBtn = screen.getByRole("button", { name: "Load Anyway: Funk Pocket" });
+    expect(confirmLoadBtn).toHaveTextContent("Load Anyway");
+    expect(confirmLoadBtn.getAttribute("aria-label")?.startsWith(confirmLoadBtn.textContent ?? "")).toBe(
+      true,
+    );
+    fireEvent.click(confirmLoadBtn);
     await waitFor(() => expect(onLoadDirty).toHaveBeenCalledWith("arr-2"));
 
     // Save Current As opens inline form and calls onSaveNew.
@@ -214,7 +219,7 @@ describe("ArrangementsDialog", () => {
     render(<ArrangementsDialog {...props} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Load Funk Pocket" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm load Funk Pocket" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load Anyway: Funk Pocket" }));
     await waitFor(() => expect(onLoad).toHaveBeenCalledWith("arr-2"));
     expect(screen.getByRole("alert")).toHaveTextContent(/Replace unsaved changes with “Funk Pocket”/i);
 
