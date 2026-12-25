@@ -2858,3 +2858,84 @@ def test_upload_reference_enforces_custom_name_length_cap(
     )
     assert ok_res.status_code == 200
     assert ok_res.json()["name"] == max_name
+
+
+@pytest.mark.anyio
+async def test_resync_eight_symbolic_tracks_offloads_off_event_loop(monkeypatch) -> None:
+    import asyncio
+    import threading
+    import time
+
+    import httpx
+
+    import bar1_backend.main as main_mod
+
+    loop_thread_id = threading.get_ident()
+    batch_thread_ids: list[int] = []
+    orig_batch = main_mod._run_symbolic_tracks_batch
+
+    def tracked_batch(*args, **kwargs):
+        batch_thread_ids.append(threading.get_ident())
+        return orig_batch(*args, **kwargs)
+
+    monkeypatch.setattr(main_mod, "_run_symbolic_tracks_batch", tracked_batch)
+
+    specs = [
+        ("t1", "Rhodes", "electric_piano_1", "chords", "lush neo-soul electric piano chords"),
+        ("t2", "Bass", "electric_bass_finger", "bass", "warm fingered electric bass"),
+        ("t3", "Pad", "pad_2_warm", "pad", "warm sustained synth pad"),
+        ("t4", "Arp", "lead_2_sawtooth", "arp", "sparkling 16th-note arpeggio"),
+        ("t5", "Piano", "acoustic_grand_piano", "chords", "syncopated acoustic piano comping"),
+        ("t6", "Sub Bass", "synth_bass_1", "bass", "deep synth sub bass"),
+        ("t7", "Warm Pad 2", "pad_2_warm", "pad", "airy ambient pad layer"),
+        ("t8", "Arp 2", "lead_2_sawtooth", "arp", "syncopated high synth arpeggio"),
+    ]
+    payload = {
+        "settings": {
+            "key_root": "A",
+            "key_mode": "minor",
+            "bpm": 96,
+            "bars": 8,
+            "genre": "lofi_neosoul",
+            "chords": ["Am9", "Dm9", "G13", "Cmaj9", "Fmaj7", "Bm7b5", "E7#9", "Am9"],
+        },
+        "tracks": [
+            make_track(
+                [make_note("C4", 0.0, 1.0, 80)],
+                track_id=tid,
+                name=name,
+                instrument_id=inst,
+                role=role,  # type: ignore[arg-type]
+                prompt=prompt,
+                bars=8,
+            ).model_dump()
+            for tid, name, inst, role, prompt in specs
+        ],
+        "mode": "backing_only",
+    }
+
+    stop_probe = asyncio.Event()
+    probe_stalls_ms: list[float] = []
+
+    async def _probe_loop() -> None:
+        while not stop_probe.is_set():
+            t0 = time.perf_counter()
+            await asyncio.sleep(0.005)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            probe_stalls_ms.append(max(0.0, elapsed_ms - 5.0))
+
+    transport = httpx.ASGITransport(app=main_mod.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8000") as client:
+        probe_task = asyncio.create_task(_probe_loop())
+        await asyncio.sleep(0.006)
+        res = await client.post("/api/tracks/resync", json=payload)
+        stop_probe.set()
+        await probe_task
+
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["synced_track_ids"]) == 8
+    assert len(body["tracks"]) == 8
+    assert batch_thread_ids
+    assert all(tid != loop_thread_id for tid in batch_thread_ids)
+    assert len(probe_stalls_ms) >= 2
