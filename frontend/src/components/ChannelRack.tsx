@@ -14,6 +14,7 @@ import {
   Fragment,
   Suspense,
   lazy,
+  memo,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -209,7 +210,7 @@ function selectFeaturedGenres(genres: GenreOption[], limit = 6): GenreOption[] {
   return picked;
 }
 
-export function ChannelRack({
+export const ChannelRack = memo(function ChannelRack({
   displayBars,
   chords,
   isSuggesting,
@@ -1192,4 +1193,4 @@ export function ChannelRack({
       )}
     </section>
   );
-}
+});
