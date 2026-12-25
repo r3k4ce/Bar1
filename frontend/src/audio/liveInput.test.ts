@@ -4,6 +4,8 @@ import {
   LiveInputService,
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
+  QWERTY_KEY_MAPPINGS,
+  QWERTY_SHORTCUT_HELP_KEYS,
   WebMidiController,
   checkMidiPermissionGranted,
   clampTypingOctave,
@@ -77,8 +79,33 @@ describe("liveInput", () => {
       expect(resolveQwertyNote("KeyO", "o", 4)).toBe(73); // C#5
       expect(resolveQwertyNote("KeyL", "l", 4)).toBe(74); // D5
       expect(resolveQwertyNote("KeyP", "p", 4)).toBe(75); // D#5
+      expect(resolveQwertyNote("Semicolon", ";", 4)).toBe(76); // E5
+      expect(resolveQwertyNote("Quote", "'", 4)).toBe(77); // F5
       expect(resolveQwertyNote("", "a", 4)).toBe(60); // fallback when code is empty
       expect(resolveQwertyNote("KeyQ", "q", 4)).toBeNull();
+
+      expect(QWERTY_KEY_MAPPINGS).toHaveLength(18);
+      expect(QWERTY_KEY_MAPPINGS.map((entry) => entry.label)).toEqual([
+        "A",
+        "W",
+        "S",
+        "E",
+        "D",
+        "F",
+        "T",
+        "G",
+        "Y",
+        "H",
+        "U",
+        "J",
+        "K",
+        "O",
+        "L",
+        "P",
+        ";",
+        "'",
+      ]);
+      expect(QWERTY_SHORTCUT_HELP_KEYS).toBe("ASDFGHJKL;' / WETYUOP");
     });
 
     it("clamps octaves and prevents out-of-range MIDI pitches > 127", () => {
@@ -131,6 +158,51 @@ describe("liveInput", () => {
 
       service.releaseAll("midi", "dev-1");
       expect(service.getHeldPitches()).toEqual([64]);
+
+      service.releaseAll();
+      expect(service.getHeldPitches()).toEqual([]);
+      unsub();
+    });
+
+    it("tracks pointer note-on/off, glissando transitions, multi-pointer polyphony, and pointer releaseAll", () => {
+      const service = new LiveInputService();
+      const events: LiveNoteEvent[] = [];
+      const unsub = service.subscribe((event) => events.push(event));
+
+      // Out-of-range or NaN MIDI values are ignored
+      expect(service.handlePointerNoteOn(1, -1)).toBe(false);
+      expect(service.handlePointerNoteOn(1, 128)).toBe(false);
+      expect(service.handlePointerNoteOn(1, Number.NaN)).toBe(false);
+      expect(events).toHaveLength(0);
+
+      // Press C4 with pointer 1; re-triggering same pitch is a no-op
+      expect(service.handlePointerNoteOn(1, 60, 110)).toBe(true);
+      expect(service.handlePointerNoteOn(1, 60, 110)).toBe(false);
+      expect(service.getHeldPitches()).toEqual([60]);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ type: "noteon", midi: 60, velocity: 110, source: "pointer" });
+
+      // Glissando pointer 1 from C4 (60) to D4 (62) releases 60 before triggering 62
+      expect(service.handlePointerNoteOn(1, 62)).toBe(true);
+      expect(service.getHeldPitches()).toEqual([62]);
+      expect(events).toHaveLength(3);
+      expect(events[1]).toMatchObject({ type: "noteoff", midi: 60, source: "pointer" });
+      expect(events[2]).toMatchObject({ type: "noteon", midi: 62, source: "pointer" });
+
+      // Second pointer holds G4 (67) simultaneously
+      expect(service.handlePointerNoteOn(2, 67)).toBe(true);
+      expect(service.getHeldPitches().sort((a, b) => a - b)).toEqual([62, 67]);
+
+      // Release pointer 1 leaves pointer 2 active
+      expect(service.handlePointerNoteOff(1)).toBe(true);
+      expect(service.handlePointerNoteOff(1)).toBe(false);
+      expect(service.getHeldPitches()).toEqual([67]);
+
+      // releaseAll("pointer") releases remaining pointer notes without touching QWERTY
+      service.handleQwertyKeyDown("KeyA", "a", 4, false);
+      expect(service.getHeldPitches().sort((a, b) => a - b)).toEqual([60, 67]);
+      service.releaseAll("pointer");
+      expect(service.getHeldPitches()).toEqual([60]);
 
       service.releaseAll();
       expect(service.getHeldPitches()).toEqual([]);

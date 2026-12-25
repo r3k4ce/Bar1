@@ -21,6 +21,7 @@ import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
 import { MidiImportDialog, type MidiImportCommitOptions } from "./components/MidiImportDialog";
 import { ToastBar } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
+import { VirtualKeyboardDrawer } from "./components/VirtualKeyboardDrawer";
 import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
 import { useAudioTransport } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
@@ -717,6 +718,7 @@ export default function App() {
         isRecordArmed={liveInput.isRecordArmed}
         isRecording={liveInput.isRecording}
         musicalTypingEnabled={liveInput.musicalTypingEnabled}
+        keyboardDrawerOpen={liveInput.keyboardDrawerOpen}
         typingOctave={liveInput.typingOctave}
         midiStatus={liveInput.midiStatus}
         midiDevices={liveInput.midiDevices}
@@ -726,6 +728,7 @@ export default function App() {
         onTogglePlay={transport.handleTogglePlay}
         onToggleRecordArm={liveInput.toggleRecordArm}
         onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+        onToggleKeyboardDrawer={liveInput.toggleKeyboardDrawer}
         onShiftTypingOctave={liveInput.shiftTypingOctave}
         onEnableMidi={() => void liveInput.enableMidi()}
         onSelectMidiDevice={liveInput.selectMidiDevice}
@@ -867,6 +870,24 @@ export default function App() {
             </Suspense>
           </div>
         </main>
+      )}
+
+      {liveInput.keyboardDrawerOpen && (
+        <VirtualKeyboardDrawer
+          typingOctave={liveInput.typingOctave}
+          activeLivePitches={liveInput.activeLivePitches}
+          targetTrackName={activeLiveTrack?.name ?? null}
+          targetInstrumentLabel={
+            activeLiveTrack ? instrumentById(activeLiveTrack.instrument_id)?.label : null
+          }
+          isRecordArmed={liveInput.isRecordArmed}
+          isRecording={liveInput.isRecording}
+          onShiftTypingOctave={liveInput.shiftTypingOctave}
+          onNoteOn={liveInput.handlePointerNoteOn}
+          onNoteOff={liveInput.handlePointerNoteOff}
+          onReleasePointerNotes={liveInput.releasePointerNotes}
+          onCollapse={liveInput.closeKeyboardDrawer}
+        />
       )}
 
       <ComposerDock

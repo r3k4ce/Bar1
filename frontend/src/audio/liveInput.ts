@@ -1,4 +1,4 @@
-export type LiveInputSource = "midi" | "qwerty";
+export type LiveInputSource = "midi" | "qwerty" | "pointer";
 
 export interface LiveNoteEvent {
   type: "noteon" | "noteoff";
@@ -35,52 +35,53 @@ export const MAX_TYPING_OCTAVE = 9;
 export const DEFAULT_TYPING_OCTAVE = 4;
 export const DEFAULT_QWERTY_VELOCITY = 100;
 
+export interface QwertyKeyMapping {
+  readonly code: string;
+  readonly key: string;
+  readonly label: string;
+  readonly semitoneOffset: number;
+  readonly isBlack: boolean;
+}
+
 /**
- * Chromatic QWERTY musical typing layout:
+ * Chromatic QWERTY musical typing layout (18 keys, C through F+1):
  * White keys: A(C), S(D), D(E), F(F), G(G), H(A), J(B), K(C+1), L(D+1), ;(E+1), '(F+1)
  * Black keys: W(C#), E(D#), T(F#), Y(G#), U(A#), O(C#+1), P(D#+1)
  */
-const QWERTY_CODE_OFFSETS: Readonly<Record<string, number>> = {
-  KeyA: 0,
-  KeyW: 1,
-  KeyS: 2,
-  KeyE: 3,
-  KeyD: 4,
-  KeyF: 5,
-  KeyT: 6,
-  KeyG: 7,
-  KeyY: 8,
-  KeyH: 9,
-  KeyU: 10,
-  KeyJ: 11,
-  KeyK: 12,
-  KeyO: 13,
-  KeyL: 14,
-  KeyP: 15,
-  Semicolon: 16,
-  Quote: 17,
-};
+export const QWERTY_KEY_MAPPINGS: readonly QwertyKeyMapping[] = [
+  { code: "KeyA", key: "a", label: "A", semitoneOffset: 0, isBlack: false },
+  { code: "KeyW", key: "w", label: "W", semitoneOffset: 1, isBlack: true },
+  { code: "KeyS", key: "s", label: "S", semitoneOffset: 2, isBlack: false },
+  { code: "KeyE", key: "e", label: "E", semitoneOffset: 3, isBlack: true },
+  { code: "KeyD", key: "d", label: "D", semitoneOffset: 4, isBlack: false },
+  { code: "KeyF", key: "f", label: "F", semitoneOffset: 5, isBlack: false },
+  { code: "KeyT", key: "t", label: "T", semitoneOffset: 6, isBlack: true },
+  { code: "KeyG", key: "g", label: "G", semitoneOffset: 7, isBlack: false },
+  { code: "KeyY", key: "y", label: "Y", semitoneOffset: 8, isBlack: true },
+  { code: "KeyH", key: "h", label: "H", semitoneOffset: 9, isBlack: false },
+  { code: "KeyU", key: "u", label: "U", semitoneOffset: 10, isBlack: true },
+  { code: "KeyJ", key: "j", label: "J", semitoneOffset: 11, isBlack: false },
+  { code: "KeyK", key: "k", label: "K", semitoneOffset: 12, isBlack: false },
+  { code: "KeyO", key: "o", label: "O", semitoneOffset: 13, isBlack: true },
+  { code: "KeyL", key: "l", label: "L", semitoneOffset: 14, isBlack: false },
+  { code: "KeyP", key: "p", label: "P", semitoneOffset: 15, isBlack: true },
+  { code: "Semicolon", key: ";", label: ";", semitoneOffset: 16, isBlack: false },
+  { code: "Quote", key: "'", label: "'", semitoneOffset: 17, isBlack: false },
+] as const;
 
-const QWERTY_KEY_OFFSETS: Readonly<Record<string, number>> = {
-  a: 0,
-  w: 1,
-  s: 2,
-  e: 3,
-  d: 4,
-  f: 5,
-  t: 6,
-  g: 7,
-  y: 8,
-  h: 9,
-  u: 10,
-  j: 11,
-  k: 12,
-  o: 13,
-  l: 14,
-  p: 15,
-  ";": 16,
-  "'": 17,
-};
+export const QWERTY_SHORTCUT_HELP_KEYS = `${QWERTY_KEY_MAPPINGS.filter((entry) => !entry.isBlack)
+  .map((entry) => entry.label)
+  .join("")} / ${QWERTY_KEY_MAPPINGS.filter((entry) => entry.isBlack)
+  .map((entry) => entry.label)
+  .join("")}`;
+
+const QWERTY_CODE_OFFSETS: Readonly<Record<string, number>> = Object.fromEntries(
+  QWERTY_KEY_MAPPINGS.map((entry) => [entry.code, entry.semitoneOffset]),
+);
+
+const QWERTY_KEY_OFFSETS: Readonly<Record<string, number>> = Object.fromEntries(
+  QWERTY_KEY_MAPPINGS.map((entry) => [entry.key, entry.semitoneOffset]),
+);
 
 export function clampTypingOctave(octave: number): number {
   return Math.max(MIN_TYPING_OCTAVE, Math.min(MAX_TYPING_OCTAVE, Math.round(octave)));
@@ -406,12 +407,13 @@ export class WebMidiController {
 export type LiveNoteListener = (event: LiveNoteEvent) => void;
 
 /**
- * Unified live input service normalizing Web MIDI and QWERTY note-on/note-off
- * into a single event stream while tracking held keys to prevent stuck notes.
+ * Unified live input service normalizing Web MIDI, QWERTY, and pointer
+ * note-on/note-off into a single event stream while tracking held keys to prevent stuck notes.
  */
 export class LiveInputService {
   private readonly listeners = new Set<LiveNoteListener>();
   private readonly heldQwertyKeys = new Map<string, number>();
+  private readonly heldPointerNotes = new Map<string, number>();
   private readonly heldMidiNotes = new Map<string, { midi: number; deviceId?: string }>();
 
   subscribe(listener: LiveNoteListener): () => void {
@@ -430,6 +432,9 @@ export class LiveInputService {
   getHeldPitches(): number[] {
     const pitches = new Set<number>();
     for (const midi of this.heldQwertyKeys.values()) {
+      pitches.add(midi);
+    }
+    for (const midi of this.heldPointerNotes.values()) {
       pitches.add(midi);
     }
     for (const entry of this.heldMidiNotes.values()) {
@@ -487,6 +492,62 @@ export class LiveInputService {
     return true;
   }
 
+  handlePointerNoteOn(
+    pointerId: string | number,
+    midi: number,
+    velocity = DEFAULT_QWERTY_VELOCITY,
+  ): boolean {
+    if (!Number.isFinite(midi)) {
+      return false;
+    }
+    const clampedMidi = Math.round(midi);
+    if (clampedMidi < 0 || clampedMidi > 127) {
+      return false;
+    }
+    const key = String(pointerId);
+    const prevMidi = this.heldPointerNotes.get(key);
+    if (prevMidi === clampedMidi) {
+      return false;
+    }
+    const now = performance.now();
+    if (prevMidi !== undefined) {
+      this.heldPointerNotes.delete(key);
+      this.emit({
+        type: "noteoff",
+        midi: prevMidi,
+        velocity: 0,
+        source: "pointer",
+        timestamp: now,
+      });
+    }
+    this.heldPointerNotes.set(key, clampedMidi);
+    this.emit({
+      type: "noteon",
+      midi: clampedMidi,
+      velocity: Math.max(1, Math.min(127, Math.round(velocity))),
+      source: "pointer",
+      timestamp: now,
+    });
+    return true;
+  }
+
+  handlePointerNoteOff(pointerId: string | number): boolean {
+    const key = String(pointerId);
+    const prevMidi = this.heldPointerNotes.get(key);
+    if (prevMidi === undefined) {
+      return false;
+    }
+    this.heldPointerNotes.delete(key);
+    this.emit({
+      type: "noteoff",
+      midi: prevMidi,
+      velocity: 0,
+      source: "pointer",
+      timestamp: performance.now(),
+    });
+    return true;
+  }
+
   handleMidiEvent(event: LiveNoteEvent): void {
     const mapKey = `${event.deviceId ?? "midi"}:${event.midi}`;
     if (event.type === "noteon") {
@@ -509,6 +570,19 @@ export class LiveInputService {
           midi,
           velocity: 0,
           source: "qwerty",
+          timestamp: now,
+        });
+      }
+    }
+    if (!source || source === "pointer") {
+      const pointerEntries = Array.from(this.heldPointerNotes.entries());
+      this.heldPointerNotes.clear();
+      for (const [, midi] of pointerEntries) {
+        this.emit({
+          type: "noteoff",
+          midi,
+          velocity: 0,
+          source: "pointer",
           timestamp: now,
         });
       }
