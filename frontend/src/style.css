@@ -62,6 +62,18 @@
   --mc-danger-border: #ff2056;
   --mc-danger-text: #ffffff;
 
+  /* Active toggle & segmented control states (WCAG 2.2 SC 1.4.11 & SC 1.4.3) */
+  --mc-toggle-green-bg: #1c2b17;
+  --mc-toggle-green-border: #8fe14f;
+  --mc-toggle-green-text: #8fe14f;
+  --mc-toggle-blue-bg: #1a2433;
+  --mc-toggle-blue-border: #7fb5ff;
+  --mc-toggle-blue-text: #a5c8ff;
+  --mc-segment-accent-bg: #ff9e2c;
+  --mc-segment-accent-text: #141418;
+  --mc-segment-active-bg: #e4e4e7;
+  --mc-segment-active-text: #111114;
+
   /* Radius scale (3 tiers: compact, standard, dialog) */
   --mc-radius-compact: 4px;
   --mc-radius-standard: 6px;
@@ -96,6 +108,92 @@
 .mc-hit-target {
   min-width: 24px;
   min-height: 24px;
+}
+
+@layer components {
+  /* Shared semantic control-boundary classes (WCAG 2.2 SC 1.4.11 >= 3:1) */
+  .mc-control-surface {
+    border: 1px solid var(--mc-control-border);
+  }
+
+  .mc-control-surface:hover:not(:disabled) {
+    border-color: var(--mc-text-secondary);
+  }
+
+  .mc-control-surface:active:not(:disabled) {
+    border-color: var(--mc-text-primary);
+  }
+
+  .mc-control-surface:focus-visible {
+    border-color: var(--mc-control-border-focus);
+  }
+
+  .mc-control-header {
+    border: 1px solid var(--mc-control-border-header);
+  }
+
+  .mc-control-header:hover:not(:disabled) {
+    border-color: var(--mc-text-secondary);
+  }
+
+  .mc-control-header:active:not(:disabled) {
+    border-color: var(--mc-text-primary);
+  }
+
+  .mc-control-header:focus-visible {
+    border-color: var(--mc-control-border-focus);
+  }
+
+  .mc-control-dialog {
+    border: 1px solid var(--mc-control-border);
+  }
+
+  .mc-control-dialog:hover:not(:disabled) {
+    border-color: var(--mc-text-secondary);
+  }
+
+  .mc-control-dialog:active:not(:disabled) {
+    border-color: var(--mc-text-primary);
+  }
+
+  .mc-control-dialog:focus-visible {
+    border-color: var(--mc-control-border-focus);
+  }
+
+  .mc-control-card {
+    border: 1px solid var(--mc-control-border);
+  }
+
+  .mc-control-card:hover {
+    border-color: var(--mc-text-secondary);
+  }
+
+  .mc-control-card:focus-within {
+    border-color: var(--mc-control-border-focus);
+  }
+
+  /* Shared semantic active-state classes (WCAG 2.2 SC 1.4.11 & SC 1.4.3) */
+  .mc-toggle-active-green {
+    border-color: var(--mc-toggle-green-border);
+    background-color: var(--mc-toggle-green-bg);
+    color: var(--mc-toggle-green-text);
+  }
+
+  .mc-toggle-active-blue {
+    border-color: var(--mc-toggle-blue-border);
+    background-color: var(--mc-toggle-blue-bg);
+    color: var(--mc-toggle-blue-text);
+  }
+
+  .mc-segment-active-accent {
+    background-color: var(--mc-segment-accent-bg);
+    color: var(--mc-segment-accent-text);
+  }
+
+  .mc-segment-active-neutral {
+    background-color: var(--mc-segment-active-bg);
+    color: var(--mc-segment-active-text);
+  }
 }
 
 @supports (appearance: base-select) {

@@ -600,7 +600,7 @@ export function ComposerDock({
                 aria-label={`Delete uploaded reference ${clip.name}`}
                 title={`Delete uploaded reference ${clip.name}`}
                 onClick={() => handleDeleteReferenceClick(clip, index)}
-                className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] items-center justify-center rounded-r-[var(--mc-radius-compact)] border-l border-[var(--mc-border-subtle)] text-[var(--mc-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-200 focus-visible:relative focus-visible:z-10 disabled:cursor-not-allowed disabled:opacity-45"
+                className="mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] items-center justify-center rounded-r-[var(--mc-radius-compact)] border-l border-l-[var(--mc-seam)] text-[var(--mc-text-muted)] transition hover:bg-rose-500/20 hover:text-rose-200 focus-visible:relative focus-visible:z-10 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isDeleting ? (
                   <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />

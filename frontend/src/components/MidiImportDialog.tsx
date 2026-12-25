@@ -174,10 +174,10 @@ function MidiImportForm({
         </legend>
         <div className="mt-1.5 grid grid-cols-2 gap-1.5">
           <label
-            className={`flex cursor-pointer items-center gap-2 rounded-[6px] border px-2.5 py-2 text-[11px] font-semibold transition ${
+            className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 text-[11px] font-semibold transition ${
               mode === "replace"
-                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[#f4f4f5]"
-                : "border-[#2f2f36] bg-[#18181d] text-[#a1a1aa] hover:border-[#44444e]"
+                ? "border border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[#f4f4f5]"
+                : "mc-control-card bg-[#18181d] text-[var(--mc-text-secondary)]"
             }`}
           >
             <input
@@ -191,10 +191,10 @@ function MidiImportForm({
             <span>Replace loop</span>
           </label>
           <label
-            className={`flex cursor-pointer items-center gap-2 rounded-[6px] border px-2.5 py-2 text-[11px] font-semibold transition ${
+            className={`flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 text-[11px] font-semibold transition ${
               mode === "append"
-                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[#f4f4f5]"
-                : "border-[#2f2f36] bg-[#18181d] text-[#a1a1aa] hover:border-[#44444e]"
+                ? "border border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[#f4f4f5]"
+                : "mc-control-card bg-[#18181d] text-[var(--mc-text-secondary)]"
             }`}
           >
             <input
@@ -260,7 +260,7 @@ function MidiImportForm({
         <button
           type="button"
           onClick={onClose}
-          className="h-[30px] rounded-[6px] border border-[#34343a] bg-[#26262b] px-3.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#303036]"
+          className="mc-control-dialog h-[30px] rounded-[6px] bg-[#26262b] px-3.5 text-[11px] font-semibold text-[#d4d4d8] transition hover:bg-[#303036]"
         >
           Cancel
         </button>

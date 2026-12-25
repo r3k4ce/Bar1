@@ -1081,7 +1081,7 @@ export function ChannelRack({
                   onClick={() => onRegenerateUnlocked?.()}
                   className={
                     regenUnlockedDisabled
-                      ? "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] px-1.5 text-[0.53125rem] font-semibold text-[var(--mc-text-muted)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-50"
+                      ? "mc-hit-target mc-control-surface inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg)] px-1.5 text-[0.53125rem] font-semibold text-[var(--mc-text-muted)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-50"
                       : RESYNC_PRIMARY_BUTTON_CLASS
                   }
                 >

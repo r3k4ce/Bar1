@@ -2368,10 +2368,13 @@ export function PianoRoll({
             onClick={() => setScaleHighlight((prev) => !prev)}
             className={`${TOOL_BUTTON_BASE} ${
               scaleHighlight
-                ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
+                ? "mc-toggle-active-green"
                 : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
+            {scaleHighlight && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+            )}
             <Music className="h-3 w-3" aria-hidden="true" />
             Scale
           </button>
@@ -2384,10 +2387,13 @@ export function PianoRoll({
             onClick={() => setScaleLock((prev) => !prev)}
             className={`${TOOL_BUTTON_BASE} ${
               scaleLock
-                ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
+                ? "mc-toggle-active-green"
                 : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
+            {scaleLock && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+            )}
             <Lock className="h-3 w-3" aria-hidden="true" />
             Lock
           </button>
@@ -2400,10 +2406,13 @@ export function PianoRoll({
             onClick={() => setFoldToScale((prev) => !prev)}
             className={`${TOOL_BUTTON_BASE} ${
               foldToScale
-                ? "border-[#4b7c35] bg-[#222c1e] text-[var(--mc-green)]"
+                ? "mc-toggle-active-green"
                 : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
             }`}
           >
+            {foldToScale && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+            )}
             <FoldVertical className="h-3 w-3" aria-hidden="true" />
             Fold
           </button>
@@ -2417,10 +2426,16 @@ export function PianoRoll({
               onClick={() => setShowGhostNotes((prev) => !prev)}
               className={`${TOOL_BUTTON_BASE} ${
                 showGhostNotes
-                  ? "border-[#4c5564] bg-[#232832] text-[#a5c8ff]"
+                  ? "mc-toggle-active-blue"
                   : "border-[var(--mc-control-border-caption)] bg-[#232327] text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
               }`}
             >
+              {showGhostNotes && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-current"
+                  aria-hidden="true"
+                />
+              )}
               <Layers className="h-3 w-3" aria-hidden="true" />
               Ghost
             </button>
