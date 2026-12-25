@@ -1919,4 +1919,255 @@ describe("PianoRoll", () => {
     expect(document.activeElement).toBe(notes[0]);
     expect(scrollIntoView0).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   });
+
+  it("supports horizontal zoom buttons, Fit-to-loop reset, synced note-grid and velocity-lane widths, and polite announcements", () => {
+    const props = makeProps({ isExpanded: true });
+    render(<PianoRoll {...props} />);
+
+    const zoomGroup = screen.getByRole("group", { name: "Piano roll zoom" });
+    expect(zoomGroup).toBeInTheDocument();
+
+    const hOut = screen.getByRole("button", { name: "Zoom out horizontally" });
+    const hIn = screen.getByRole("button", { name: "Zoom in horizontally" });
+    const fitBtn = screen.getByRole("button", { name: /Fit loop to view/ });
+    const timelineContent = screen.getByTestId("piano-roll-timeline-content");
+    const velocityContent = screen.getByTestId("velocity-lane-content");
+    const liveRegion = screen.getByTestId("piano-roll-live-region");
+
+    // Default Fit-to-loop (100%): horizontal zoom out is disabled, no fixed pixel width override
+    expect(hOut).toBeDisabled();
+    expect(hIn).toBeEnabled();
+    expect(fitBtn).toHaveTextContent("Fit");
+    expect(timelineContent.style.width).toBe("");
+    expect(velocityContent.style.width).toBe("");
+
+    // Zoom in once -> 150% (JSDOM clientWidth === 0 falls back to 640px * 1.5 = 960px)
+    fireEvent.click(hIn);
+    expect(hOut).toBeEnabled();
+    expect(fitBtn).toHaveTextContent("150%");
+    expect(timelineContent).toHaveStyle({ width: "960px" });
+    expect(velocityContent).toHaveStyle({ width: "960px" });
+    expect(liveRegion).toHaveTextContent("Horizontal zoom 150%");
+
+    // Zoom in to max (400% -> 640 * 4 = 2560px)
+    for (let i = 0; i < 6; i += 1) {
+      fireEvent.click(hIn);
+    }
+    expect(fitBtn).toHaveTextContent("400%");
+    expect(hIn).toBeDisabled();
+    expect(timelineContent).toHaveStyle({ width: "2560px" });
+    expect(velocityContent).toHaveStyle({ width: "2560px" });
+
+    // Clicking Fit resets to 100% and clears fixed pixel width on both lanes
+    fireEvent.click(fitBtn);
+    expect(fitBtn).toHaveTextContent("Fit");
+    expect(hOut).toBeDisabled();
+    expect(hIn).toBeEnabled();
+    expect(timelineContent.style.width).toBe("");
+    expect(velocityContent.style.width).toBe("");
+    expect(liveRegion).toHaveTextContent("Horizontal zoom fit to loop (100%)");
+  });
+
+  it("supports vertical zoom bounds, dynamic row and note heights, and hides overflowing pitch text at 14px", () => {
+    const props = makeProps();
+    render(<PianoRoll {...props} />);
+
+    const vOut = screen.getByRole("button", { name: "Zoom out vertically" });
+    const vIn = screen.getByRole("button", { name: "Zoom in vertically" });
+    const grid = screen.getByTestId("piano-roll-grid");
+    const liveRegion = screen.getByTestId("piano-roll-live-region");
+
+    const getFirstRow = () => grid.querySelector("[data-midi]") as HTMLElement;
+    const getFirstNote = () => screen.getAllByTestId("piano-roll-note")[0]!;
+    const getFirstKey = () => screen.getByRole("button", { name: "Audition C4" });
+
+    // Default 24px row height, 22px note height, visible pitch text
+    expect(getFirstRow()).toHaveStyle({ height: "24px" });
+    expect(getFirstKey()).toHaveStyle({ height: "24px" });
+    expect(getFirstNote()).toHaveStyle({ height: "22px" });
+    expect(getFirstNote()).toHaveTextContent("C4");
+
+    // Zoom out vertically to minimum 14px (24 -> 20 -> 16 -> 14)
+    fireEvent.click(vOut);
+    expect(getFirstRow()).toHaveStyle({ height: "20px" });
+    expect(getFirstNote()).toHaveStyle({ height: "18px" });
+    expect(liveRegion).toHaveTextContent("Vertical zoom 20px row height");
+
+    fireEvent.click(vOut);
+    fireEvent.click(vOut);
+    expect(vOut).toBeDisabled();
+    expect(getFirstRow()).toHaveStyle({ height: "14px" });
+    expect(getFirstKey()).toHaveStyle({ height: "14px" });
+    expect(getFirstNote()).toHaveStyle({ height: "12px" });
+    // Pitch text hidden at 14px to avoid overflow while aria-label stays intact
+    expect(getFirstNote().textContent).toBe("");
+    expect(getFirstNote()).toHaveAttribute("aria-label", expect.stringContaining("C4"));
+
+    // Zoom in vertically to maximum 40px
+    for (let i = 0; i < 8; i += 1) {
+      fireEvent.click(vIn);
+    }
+    expect(vIn).toBeDisabled();
+    expect(vOut).toBeEnabled();
+    expect(getFirstRow()).toHaveStyle({ height: "40px" });
+    expect(getFirstKey()).toHaveStyle({ height: "40px" });
+    expect(getFirstNote()).toHaveStyle({ height: "38px" });
+    expect(getFirstNote()).toHaveTextContent("C4");
+    expect(liveRegion).toHaveTextContent("Vertical zoom 40px row height");
+  });
+
+  it("supports keyboard zoom shortcuts (-, =, Shift+-, Shift+=, 0) and enforces single-key, interactive, musical typing, and browser modifier guards", () => {
+    const props = makeProps();
+    const { rerender } = render(<PianoRoll {...props} />);
+
+    const fitBtn = screen.getByRole("button", { name: /Fit loop to view/ });
+    const grid = screen.getByTestId("piano-roll-grid");
+    const getFirstRow = () => grid.querySelector("[data-midi]") as HTMLElement;
+
+    // '=' zooms in horizontally, '-' zooms out, '0' resets to Fit
+    fireEvent.keyDown(window, { key: "=" });
+    expect(fitBtn).toHaveTextContent("150%");
+    fireEvent.keyDown(window, { key: "=" });
+    expect(fitBtn).toHaveTextContent("200%");
+    fireEvent.keyDown(window, { key: "-" });
+    expect(fitBtn).toHaveTextContent("150%");
+    fireEvent.keyDown(window, { key: "0" });
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Shift+= zooms in vertically, Shift+- zooms out vertically
+    fireEvent.keyDown(window, { key: "+", shiftKey: true, code: "Equal" });
+    expect(getFirstRow()).toHaveStyle({ height: "28px" });
+    fireEvent.keyDown(window, { key: "_", shiftKey: true, code: "Minus" });
+    expect(getFirstRow()).toHaveStyle({ height: "24px" });
+
+    // Ctrl/Cmd + = / - / 0 must NOT trigger Piano Roll zoom (preserve browser page zoom)
+    const ctrlEqEvent = new KeyboardEvent("keydown", {
+      key: "=",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(ctrlEqEvent);
+    expect(ctrlEqEvent.defaultPrevented).toBe(false);
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    const metaEqEvent = new KeyboardEvent("keydown", {
+      key: "=",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(metaEqEvent);
+    expect(metaEqEvent.defaultPrevented).toBe(false);
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Interactive targets (buttons) block single-key zoom shortcuts
+    const snapBtn = screen.getByRole("button", { name: "Snap to grid" });
+    fireEvent.keyDown(snapBtn, { key: "=" });
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Musical typing mode blocks single-key zoom shortcuts
+    rerender(<PianoRoll {...props} musicalTypingEnabled />);
+    fireEvent.keyDown(window, { key: "=" });
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Disabling single-key shortcuts blocks single-key zoom shortcuts
+    rerender(<PianoRoll {...props} musicalTypingEnabled={false} />);
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    try {
+      fireEvent.keyDown(window, { key: "=" });
+      expect(fitBtn).toHaveTextContent("Fit");
+      fireEvent.keyDown(window, { key: "+", shiftKey: true, code: "Equal" });
+      expect(getFirstRow()).toHaveStyle({ height: "24px" });
+    } finally {
+      act(() => {
+        setSingleKeyShortcutsEnabled(true);
+      });
+    }
+  });
+
+  it("supports non-passive modifier wheel zoom (Ctrl/Cmd+Wheel, Alt+Wheel, and +Shift for vertical) while ignoring plain wheel", () => {
+    const props = makeProps({ isExpanded: true });
+    render(<PianoRoll {...props} />);
+
+    const viewport = screen.getByTestId("piano-roll-scroll-viewport");
+    const fitBtn = screen.getByRole("button", { name: /Fit loop to view/ });
+    const grid = screen.getByTestId("piano-roll-grid");
+    const getFirstRow = () => grid.querySelector("[data-midi]") as HTMLElement;
+
+    // Plain wheel does not zoom and is not prevented
+    const plainWheel = new WheelEvent("wheel", {
+      deltaY: -120,
+      bubbles: true,
+      cancelable: true,
+    });
+    viewport.dispatchEvent(plainWheel);
+    expect(plainWheel.defaultPrevented).toBe(false);
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Ctrl+Wheel up zooms horizontally in and calls preventDefault
+    const ctrlWheelIn = new WheelEvent("wheel", {
+      deltaY: -120,
+      ctrlKey: true,
+      clientX: 300,
+      clientY: 100,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      viewport.dispatchEvent(ctrlWheelIn);
+    });
+    expect(ctrlWheelIn.defaultPrevented).toBe(true);
+    expect(fitBtn).toHaveTextContent("150%");
+
+    // Alt+Wheel down zooms horizontally out
+    const altWheelOut = new WheelEvent("wheel", {
+      deltaY: 120,
+      altKey: true,
+      clientX: 300,
+      clientY: 100,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      viewport.dispatchEvent(altWheelOut);
+    });
+    expect(altWheelOut.defaultPrevented).toBe(true);
+    expect(fitBtn).toHaveTextContent("Fit");
+
+    // Ctrl+Shift+Wheel up zooms vertically in
+    const ctrlShiftWheelIn = new WheelEvent("wheel", {
+      deltaY: -120,
+      ctrlKey: true,
+      shiftKey: true,
+      clientX: 300,
+      clientY: 100,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      viewport.dispatchEvent(ctrlShiftWheelIn);
+    });
+    expect(ctrlShiftWheelIn.defaultPrevented).toBe(true);
+    expect(getFirstRow()).toHaveStyle({ height: "28px" });
+
+    // Alt+Shift+Wheel down zooms vertically out (including deltaX fallback)
+    const altShiftWheelOut = new WheelEvent("wheel", {
+      deltaY: 0,
+      deltaX: 120,
+      altKey: true,
+      shiftKey: true,
+      clientX: 300,
+      clientY: 100,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      viewport.dispatchEvent(altShiftWheelOut);
+    });
+    expect(altShiftWheelOut.defaultPrevented).toBe(true);
+    expect(getFirstRow()).toHaveStyle({ height: "24px" });
+  });
 });

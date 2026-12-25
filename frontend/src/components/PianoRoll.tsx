@@ -5,6 +5,8 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Circle,
   FoldVertical,
   Keyboard,
@@ -25,8 +27,10 @@ import {
   Undo2,
   Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   formatPlayheadTransform,
   usePlayheadTransform,
@@ -142,7 +146,17 @@ interface MarqueeRect {
   currentMidi: number;
 }
 
-const ROW_HEIGHT = 24;
+const DEFAULT_ROW_HEIGHT = 24;
+const MIN_ROW_HEIGHT = 14;
+const MAX_ROW_HEIGHT = 40;
+const ROW_HEIGHT_STEP = 4;
+const DEFAULT_HORIZONTAL_ZOOM = 1;
+const MIN_HORIZONTAL_ZOOM = 1;
+const MAX_HORIZONTAL_ZOOM = 4;
+const HORIZONTAL_ZOOM_STEP = 0.5;
+const MIN_TIMELINE_WIDTH_PX = 640;
+const PIANO_KEY_COLUMN_WIDTH_PX = 48;
+const RULER_HEIGHT_PX = 24;
 const VELOCITY_LANE_COMPACT_HEIGHT = 72;
 const VELOCITY_LANE_EXPANDED_HEIGHT = 96;
 
@@ -173,10 +187,11 @@ function clientToGridCoords(
   rect: DOMRect,
   trackBeats: number,
   midiRows: readonly number[],
+  rowHeight = DEFAULT_ROW_HEIGHT,
 ): { beat: number; midi: number } {
   const rowCount = Math.max(1, midiRows.length);
   const width = rect.width > 0 ? rect.width : 1;
-  const height = rect.height > 0 ? rect.height : rowCount * ROW_HEIGHT;
+  const height = rect.height > 0 ? rect.height : rowCount * rowHeight;
   const relX = Math.max(0, Math.min(width, clientX - rect.left));
   const relY = Math.max(0, Math.min(height - 1, clientY - rect.top));
   const beat = (relX / width) * trackBeats;
@@ -357,6 +372,9 @@ export function PianoRoll({
   const [foldToScale, setFoldToScale] = useState(false);
   const [showGhostNotes, setShowGhostNotes] = useState(true);
   const [velocityLaneOpen, setVelocityLaneOpen] = useState(() => isExpanded);
+  const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
+  const [horizontalZoom, setHorizontalZoom] = useState(DEFAULT_HORIZONTAL_ZOOM);
+  const [viewportWidthPx, setViewportWidthPx] = useState(0);
   const [scrollbarGutterPx, setScrollbarGutterPx] = useState(0);
   const [activeVelocityNoteIndex, setActiveVelocityNoteIndex] = useState<number | null>(null);
   const [velocityFocusState, setVelocityFocusState] = useState<{
@@ -402,6 +420,12 @@ export function PianoRoll({
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const hoveredVelocityNoteIndexRef = useRef<number | null>(null);
   const velocityReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const rowHeightRef = useRef(rowHeight);
+  const pendingScrollAnchorRef = useRef<{ scrollLeft?: number; scrollTop?: number } | null>(null);
+
+  useEffect(() => {
+    rowHeightRef.current = rowHeight;
+  }, [rowHeight]);
 
   useEffect(() => {
     return () => {
@@ -675,9 +699,162 @@ export function PianoRoll({
       return;
     }
     const centerRow = findClosestRowIndex(pitchRange.initialCenterMidi, midiRows, midiToRowIndex);
-    const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
+    const targetTop = Math.max(0, centerRow * rowHeightRef.current - container.clientHeight / 2);
     container.scrollTop = targetTop;
   }, [track.id, pitchRange.initialCenterMidi, midiRows, midiToRowIndex]);
+
+  const baseTimelineWidthPx = Math.max(MIN_TIMELINE_WIDTH_PX, viewportWidthPx);
+  const zoomedContentWidthPx =
+    horizontalZoom > DEFAULT_HORIZONTAL_ZOOM
+      ? Math.round(baseTimelineWidthPx * horizontalZoom)
+      : undefined;
+
+  const applyHorizontalZoom = useCallback(
+    (nextZoomRaw: number, anchorViewportX?: number) => {
+      const clampedZoom = Math.max(
+        MIN_HORIZONTAL_ZOOM,
+        Math.min(MAX_HORIZONTAL_ZOOM, Math.round(nextZoomRaw * 10) / 10),
+      );
+      if (clampedZoom === horizontalZoom) {
+        if (clampedZoom === DEFAULT_HORIZONTAL_ZOOM) {
+          const scroller = scrollContainerRef.current;
+          if (scroller) {
+            scroller.scrollLeft = 0;
+          }
+          if (velocityScrollRef.current) {
+            velocityScrollRef.current.scrollLeft = 0;
+          }
+        }
+        return;
+      }
+
+      const scroller = scrollContainerRef.current;
+      const measuredViewportWidth =
+        scroller && scroller.clientWidth > 0 ? scroller.clientWidth : viewportWidthPx;
+      const baseWidth = Math.max(MIN_TIMELINE_WIDTH_PX, measuredViewportWidth);
+      const oldTotalWidth = Math.round(baseWidth * horizontalZoom);
+      const newTotalWidth = Math.round(baseWidth * clampedZoom);
+
+      let nextScrollLeft = 0;
+      if (scroller && clampedZoom > DEFAULT_HORIZONTAL_ZOOM) {
+        const visibleViewportWidth =
+          scroller.clientWidth > 0 ? scroller.clientWidth : baseWidth;
+        const resolvedAnchorX =
+          anchorViewportX !== undefined
+            ? anchorViewportX
+            : PIANO_KEY_COLUMN_WIDTH_PX +
+              Math.max(0, visibleViewportWidth - PIANO_KEY_COLUMN_WIDTH_PX) / 2;
+        const offsetInTimeline = Math.max(0, resolvedAnchorX - PIANO_KEY_COLUMN_WIDTH_PX);
+        const oldTimelineWidth = Math.max(1, oldTotalWidth - PIANO_KEY_COLUMN_WIDTH_PX);
+        const newTimelineWidth = Math.max(1, newTotalWidth - PIANO_KEY_COLUMN_WIDTH_PX);
+        const beatRatio = (scroller.scrollLeft + offsetInTimeline) / oldTimelineWidth;
+        nextScrollLeft = Math.max(0, Math.round(beatRatio * newTimelineWidth - offsetInTimeline));
+      }
+
+      pendingScrollAnchorRef.current = {
+        ...pendingScrollAnchorRef.current,
+        scrollLeft: nextScrollLeft,
+      };
+      setHorizontalZoom(clampedZoom);
+      setLiveAnnouncement(
+        clampedZoom === DEFAULT_HORIZONTAL_ZOOM
+          ? "Horizontal zoom fit to loop (100%)"
+          : `Horizontal zoom ${Math.round(clampedZoom * 100)}%`,
+      );
+    },
+    [horizontalZoom, viewportWidthPx],
+  );
+
+  const stepHorizontalZoom = useCallback(
+    (direction: -1 | 1, anchorViewportX?: number) => {
+      applyHorizontalZoom(horizontalZoom + direction * HORIZONTAL_ZOOM_STEP, anchorViewportX);
+    },
+    [applyHorizontalZoom, horizontalZoom],
+  );
+
+  const handleFitHorizontalZoom = useCallback(() => {
+    applyHorizontalZoom(DEFAULT_HORIZONTAL_ZOOM);
+  }, [applyHorizontalZoom]);
+
+  const stepVerticalZoom = useCallback(
+    (direction: -1 | 1, anchorViewportY?: number) => {
+      const nextRowHeight = Math.max(
+        MIN_ROW_HEIGHT,
+        Math.min(MAX_ROW_HEIGHT, rowHeight + direction * ROW_HEIGHT_STEP),
+      );
+      if (nextRowHeight === rowHeight) {
+        return;
+      }
+
+      const scroller = scrollContainerRef.current;
+      if (scroller) {
+        const oldHeight = Math.max(1, midiRows.length * rowHeight);
+        const newHeight = Math.max(1, midiRows.length * nextRowHeight);
+        const resolvedAnchorY =
+          anchorViewportY !== undefined
+            ? anchorViewportY
+            : RULER_HEIGHT_PX + Math.max(0, scroller.clientHeight - RULER_HEIGHT_PX) / 2;
+        const offsetInGridY = Math.max(0, resolvedAnchorY - RULER_HEIGHT_PX);
+        const rowRatio = (scroller.scrollTop + offsetInGridY) / oldHeight;
+        const nextScrollTop = Math.max(0, Math.round(rowRatio * newHeight - offsetInGridY));
+        pendingScrollAnchorRef.current = {
+          ...pendingScrollAnchorRef.current,
+          scrollTop: nextScrollTop,
+        };
+      }
+
+      setRowHeight(nextRowHeight);
+      setLiveAnnouncement(`Vertical zoom ${nextRowHeight}px row height`);
+    },
+    [midiRows.length, rowHeight],
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingScrollAnchorRef.current;
+    if (!pending) {
+      return;
+    }
+    pendingScrollAnchorRef.current = null;
+    const scroller = scrollContainerRef.current;
+    if (!scroller) {
+      return;
+    }
+    if (pending.scrollLeft !== undefined) {
+      scroller.scrollLeft = pending.scrollLeft;
+      if (velocityScrollRef.current) {
+        velocityScrollRef.current.scrollLeft = scroller.scrollLeft;
+      }
+    }
+    if (pending.scrollTop !== undefined) {
+      scroller.scrollTop = pending.scrollTop;
+    }
+  }, [horizontalZoom, rowHeight]);
+
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (isDialogOpen || !(event.ctrlKey || event.metaKey || event.altKey)) {
+        return;
+      }
+      const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      const direction: -1 | 1 = delta < 0 ? 1 : -1;
+      const rect = scroller.getBoundingClientRect();
+      if (event.shiftKey) {
+        stepVerticalZoom(direction, event.clientY - rect.top);
+      } else {
+        stepHorizontalZoom(direction, event.clientX - rect.left);
+      }
+    };
+    scroller.addEventListener("wheel", handleWheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", handleWheel);
+  }, [isDialogOpen, stepHorizontalZoom, stepVerticalZoom]);
 
   const commitNotes = useCallback(
     (candidate: NoteEvent[], nextSelection?: Set<number>) => {
@@ -1190,6 +1367,45 @@ export function PianoRoll({
         return;
       }
 
+      if (!mod && !event.altKey) {
+        const isVerticalZoomOut =
+          event.shiftKey && (event.key === "_" || event.key === "-" || event.code === "Minus");
+        const isVerticalZoomIn =
+          event.shiftKey && (event.key === "+" || event.key === "=" || event.code === "Equal");
+        const isHorizontalZoomOut = !event.shiftKey && event.key === "-";
+        const isHorizontalZoomIn = !event.shiftKey && (event.key === "=" || event.key === "+");
+        const isZoomFit = !event.shiftKey && event.key === "0";
+
+        if (
+          isVerticalZoomOut ||
+          isVerticalZoomIn ||
+          isHorizontalZoomOut ||
+          isHorizontalZoomIn ||
+          isZoomFit
+        ) {
+          if (
+            !shortcutPreferences.singleKeyShortcutsEnabled ||
+            interactiveTarget ||
+            musicalTypingEnabled
+          ) {
+            return;
+          }
+          event.preventDefault();
+          if (isVerticalZoomOut) {
+            stepVerticalZoom(-1);
+          } else if (isVerticalZoomIn) {
+            stepVerticalZoom(1);
+          } else if (isHorizontalZoomOut) {
+            stepHorizontalZoom(-1);
+          } else if (isHorizontalZoomIn) {
+            stepHorizontalZoom(1);
+          } else if (isZoomFit) {
+            handleFitHorizontalZoom();
+          }
+          return;
+        }
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
         if (selectedIndices.size > 0) {
@@ -1253,6 +1469,7 @@ export function PianoRoll({
     handleCutSelected,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handleFitHorizontalZoom,
     handleJoinSelected,
     handleNudgeSelected,
     handlePasteClipboard,
@@ -1273,6 +1490,8 @@ export function PianoRoll({
     shortcutPreferences,
     snapEnabled,
     stepBeats,
+    stepHorizontalZoom,
+    stepVerticalZoom,
     track.id,
   ]);
 
@@ -1484,6 +1703,7 @@ export function PianoRoll({
       rect,
       trackBeats,
       midiRows,
+      rowHeight,
     );
     const handlers = setup(startCoords);
     if (!handlers) {
@@ -1499,6 +1719,7 @@ export function PianoRoll({
           currentRect,
           trackBeats,
           midiRows,
+          rowHeight,
         );
         handlers.onMove(moveEvent, moveCoords);
       },
@@ -1784,6 +2005,7 @@ export function PianoRoll({
       rect,
       trackBeats,
       midiRows,
+      rowHeight,
     );
     const added = addNoteAt(activeNotes, coords.midi, coords.beat, {
       snap: snapEnabled && !event.altKey,
@@ -1812,17 +2034,27 @@ export function PianoRoll({
     if (!scroller) {
       return;
     }
-    const updateGutter = () => {
-      const next = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
-      setScrollbarGutterPx((prev) => (prev === next ? prev : next));
+    const updateViewportMetrics = () => {
+      const nextGutter = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+      setScrollbarGutterPx((prev) => (prev === nextGutter ? prev : nextGutter));
+      const nextWidth = scroller.clientWidth;
+      setViewportWidthPx((prev) => (prev === nextWidth ? prev : nextWidth));
     };
-    updateGutter();
+    updateViewportMetrics();
     if (velocityLaneOpen && velocityScrollRef.current) {
       velocityScrollRef.current.scrollLeft = scroller.scrollLeft;
     }
-    window.addEventListener("resize", updateGutter);
-    return () => window.removeEventListener("resize", updateGutter);
-  }, [velocityLaneOpen, isExpanded, midiRows.length]);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(updateViewportMetrics);
+      resizeObserver.observe(scroller);
+    }
+    window.addEventListener("resize", updateViewportMetrics);
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", updateViewportMetrics);
+    };
+  }, [velocityLaneOpen, isExpanded, midiRows.length, horizontalZoom, rowHeight]);
 
   const startVelocityDrag = (
     event: React.PointerEvent<HTMLDivElement>,
@@ -2169,7 +2401,7 @@ export function PianoRoll({
     : VELOCITY_LANE_COMPACT_HEIGHT;
 
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
-  const totalHeight = midiRows.length * ROW_HEIGHT;
+  const totalHeight = midiRows.length * rowHeight;
 
   usePlayheadTransform(playheadRef, isPlaying, playheadStore, trackBeats);
   usePlayheadTransform(velocityPlayheadRef, isPlaying, playheadStore, trackBeats);
@@ -2208,8 +2440,8 @@ export function PianoRoll({
         return {
           leftPct: (Math.min(marquee.startBeat, marquee.currentBeat) / trackBeats) * 100,
           widthPct: (Math.abs(marquee.currentBeat - marquee.startBeat) / trackBeats) * 100,
-          topPx: topRowIdx * ROW_HEIGHT,
-          heightPx: (Math.abs(bottomRowIdx - topRowIdx) + 1) * ROW_HEIGHT,
+          topPx: topRowIdx * rowHeight,
+          heightPx: (Math.abs(bottomRowIdx - topRowIdx) + 1) * rowHeight,
         };
       })()
     : null;
@@ -2607,6 +2839,65 @@ export function PianoRoll({
             </div>
           )}
 
+          <div
+            role="group"
+            aria-label="Piano roll zoom"
+            className="inline-flex min-h-[26px] items-center gap-0.5 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border-caption)] bg-[var(--mc-control-bg-elevated)] px-1 text-[10px] text-[var(--mc-text-body)]"
+          >
+            <IconButton
+              disabled={horizontalZoom <= MIN_HORIZONTAL_ZOOM}
+              aria-label="Zoom out horizontally"
+              title="Zoom out horizontally (-)"
+              onClick={() => stepHorizontalZoom(-1)}
+              className={NOTE_ACTION_BUTTON_CLASS}
+            >
+              <ZoomOut className="h-3 w-3" aria-hidden="true" />
+            </IconButton>
+            <button
+              type="button"
+              aria-label={`Fit loop to view (${Math.round(horizontalZoom * 100)}%)`}
+              title="Fit loop to view (0)"
+              onClick={handleFitHorizontalZoom}
+              className={`${TOOL_BUTTON_BASE} min-h-6 border-transparent px-1.5 font-mono text-[9.5px] ${
+                horizontalZoom === DEFAULT_HORIZONTAL_ZOOM
+                  ? "text-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+                  : "bg-[#2c251d] text-[var(--mc-orange)] hover:bg-[#382e23]"
+              }`}
+            >
+              {horizontalZoom === DEFAULT_HORIZONTAL_ZOOM
+                ? "Fit"
+                : `${Math.round(horizontalZoom * 100)}%`}
+            </button>
+            <IconButton
+              disabled={horizontalZoom >= MAX_HORIZONTAL_ZOOM}
+              aria-label="Zoom in horizontally"
+              title="Zoom in horizontally (=)"
+              onClick={() => stepHorizontalZoom(1)}
+              className={NOTE_ACTION_BUTTON_CLASS}
+            >
+              <ZoomIn className="h-3 w-3" aria-hidden="true" />
+            </IconButton>
+            <span className="mx-0.5 h-3 w-px bg-[#34343c]" aria-hidden="true" />
+            <IconButton
+              disabled={rowHeight <= MIN_ROW_HEIGHT}
+              aria-label="Zoom out vertically"
+              title="Decrease pitch row height (Shift+-)"
+              onClick={() => stepVerticalZoom(-1)}
+              className={NOTE_ACTION_BUTTON_CLASS}
+            >
+              <ChevronsDownUp className="h-3 w-3" aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              disabled={rowHeight >= MAX_ROW_HEIGHT}
+              aria-label="Zoom in vertically"
+              title="Increase pitch row height (Shift+=)"
+              onClick={() => stepVerticalZoom(1)}
+              className={NOTE_ACTION_BUTTON_CLASS}
+            >
+              <ChevronsUpDown className="h-3 w-3" aria-hidden="true" />
+            </IconButton>
+          </div>
+
           <button
             type="button"
             disabled={!canUndo || isBusy}
@@ -2668,10 +2959,15 @@ export function PianoRoll({
       {/* Scrollable Piano Roll Viewport — scroll padding clears the 24px sticky bar ruler (h-6), 48px sticky keyboard (w-[48px]), and 3px focus outline */}
       <div
         ref={scrollContainerRef}
+        data-testid="piano-roll-scroll-viewport"
         onScroll={handleViewportScroll}
         className="relative min-h-0 flex-1 overflow-auto scroll-pt-7 scroll-pl-[52px] bg-[var(--mc-lane)] select-none"
       >
-        <div className="min-w-[640px]">
+        <div
+          data-testid="piano-roll-timeline-content"
+          className="min-w-[640px]"
+          style={zoomedContentWidthPx ? { width: `${zoomedContentWidthPx}px` } : undefined}
+        >
           {/* Sticky Bar/Beat Ruler */}
           <div className="sticky top-0 z-20 flex h-6 border-b border-[var(--mc-seam-2)] bg-[var(--mc-row)]">
             <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[var(--mc-seam-2)] bg-[var(--mc-header-sub)] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]">
@@ -2786,8 +3082,8 @@ export function PianoRoll({
                     data-live-active={isLiveHeld ? "true" : "false"}
                     data-out-of-scale={isFoldedOutOfScale ? "true" : "false"}
                     onClick={() => onPreviewNote(track.instrument_id, midi)}
-                    style={{ height: `${ROW_HEIGHT}px` }}
-                    className={`flex w-full items-center justify-between border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
+                    style={{ height: `${rowHeight}px` }}
+                    className={`flex w-full items-center justify-between overflow-hidden border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
                       isLiveHeld
                         ? "bg-[var(--mc-orange)] font-bold text-[#161618] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.4)]"
                         : isFoldedOutOfScale
@@ -2865,7 +3161,7 @@ export function PianoRoll({
                     data-in-scale={inScale ? "true" : "false"}
                     data-out-of-scale={isFoldedOutOfScale ? "true" : "false"}
                     data-live-active={isLiveHeld ? "true" : "false"}
-                    style={{ height: `${ROW_HEIGHT}px` }}
+                    style={{ height: `${rowHeight}px` }}
                     className={`border-b border-[#25252b] ${rowBg}`}
                   />
                 );
@@ -2902,7 +3198,7 @@ export function PianoRoll({
                 if (rowIdx === undefined) {
                   return null;
                 }
-                const topPx = rowIdx * ROW_HEIGHT + 2;
+                const topPx = rowIdx * rowHeight + 2;
                 const leftPct = (startBeat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - startBeat);
                 const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
@@ -2913,7 +3209,7 @@ export function PianoRoll({
                     aria-hidden="true"
                     style={{
                       top: `${topPx}px`,
-                      height: `${ROW_HEIGHT - 4}px`,
+                      height: `${Math.max(4, rowHeight - 4)}px`,
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                       backgroundColor: color,
@@ -2930,7 +3226,7 @@ export function PianoRoll({
                 if (rowIdx === undefined) {
                   return null;
                 }
-                const topPx = rowIdx * ROW_HEIGHT + 1;
+                const topPx = rowIdx * rowHeight + 1;
                 const leftPct = (note.start_beat / trackBeats) * 100;
                 const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
                 const widthPct = Math.max(0.75, (clippedDur / trackBeats) * 100);
@@ -2941,7 +3237,7 @@ export function PianoRoll({
                     aria-hidden="true"
                     style={{
                       top: `${topPx}px`,
-                      height: `${ROW_HEIGHT - 2}px`,
+                      height: `${Math.max(6, rowHeight - 2)}px`,
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                     }}
@@ -2958,8 +3254,8 @@ export function PianoRoll({
                   data-beat={cursor.beat}
                   aria-hidden="true"
                   style={{
-                    top: `${findClosestRowIndex(cursor.midi, midiRows, midiToRowIndex) * ROW_HEIGHT + 1}px`,
-                    height: `${ROW_HEIGHT - 2}px`,
+                    top: `${findClosestRowIndex(cursor.midi, midiRows, midiToRowIndex) * rowHeight + 1}px`,
+                    height: `${Math.max(6, rowHeight - 2)}px`,
                     left: `${(cursor.beat / trackBeats) * 100}%`,
                     width: `${Math.max(0.5, (Math.min(stepBeats, trackBeats - cursor.beat) / trackBeats) * 100)}%`,
                   }}
@@ -2972,11 +3268,12 @@ export function PianoRoll({
                 {activeNotes.map((note, idx) => {
                   const isSelected = selectedIndices.has(idx);
                   const rowIdx = midiToRowIndex.get(note.midi) ?? 0;
-                  const topPx = rowIdx * ROW_HEIGHT + 1;
+                  const topPx = rowIdx * rowHeight + 1;
                   const leftPct = (note.start_beat / trackBeats) * 100;
                   const clippedDur = Math.min(note.duration_beats, trackBeats - note.start_beat);
                   const widthPct = Math.max(0.5, (clippedDur / trackBeats) * 100);
                   const velocityPct = Math.max(0, Math.min(100, (note.velocity / 127) * 100));
+                  const showNotePitchText = rowHeight >= 18;
                   return (
                     <div
                       key={idx}
@@ -3005,20 +3302,22 @@ export function PianoRoll({
                       onContextMenu={(event) => handleNoteContextMenu(event, idx)}
                       style={{
                         top: `${topPx}px`,
-                        height: `${ROW_HEIGHT - 2}px`,
+                        height: `${Math.max(6, rowHeight - 2)}px`,
                         left: `${leftPct}%`,
                         width: `${widthPct}%`,
                         backgroundColor: accentColor,
                       }}
-                      className={`group absolute flex cursor-grab items-center rounded-[2px] px-1 text-[8.5px] font-bold leading-none text-[#111214] outline-none focus-visible:z-20 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-300 active:cursor-grabbing ${
+                      className={`group absolute flex cursor-grab items-center overflow-hidden rounded-[2px] px-1 text-[8.5px] font-bold leading-none text-[#111214] outline-none focus-visible:z-20 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-300 active:cursor-grabbing ${
                         isSelected
                           ? "ring-2 ring-white shadow-[0_0_0_1px_var(--mc-orange)] z-10"
                           : "border border-black/35"
                       }`}
                     >
-                      <span className="mc-mono pointer-events-none truncate">
-                        {note.pitch}
-                      </span>
+                      {showNotePitchText && (
+                        <span className="mc-mono pointer-events-none truncate">
+                          {note.pitch}
+                        </span>
+                      )}
                       <div
                         data-testid="note-velocity-bar"
                         aria-hidden="true"
@@ -3174,9 +3473,16 @@ export function PianoRoll({
             className="overflow-x-hidden"
             style={scrollbarGutterPx > 0 ? { paddingRight: `${scrollbarGutterPx}px` } : undefined}
           >
-            <div className="flex min-w-[640px]" style={{ height: `${velocityLaneHeight}px` }}>
+            <div
+              data-testid="velocity-lane-content"
+              className="flex min-w-[640px]"
+              style={{
+                height: `${velocityLaneHeight}px`,
+                ...(zoomedContentWidthPx ? { width: `${zoomedContentWidthPx}px` } : {}),
+              }}
+            >
               {/* 48px Left Gutter aligned with Piano Keyboard */}
-              <div className="mc-mono flex w-[48px] shrink-0 flex-col justify-between border-r border-[#2c2c32] bg-[#16161a] px-1.5 py-1 text-right text-[8px] leading-none text-[var(--mc-text-muted)]">
+              <div className="mc-mono sticky left-0 z-40 flex w-[48px] shrink-0 flex-col justify-between border-r border-[#2c2c32] bg-[#16161a] px-1.5 py-1 text-right text-[8px] leading-none text-[var(--mc-text-muted)]">
                 <span>127</span>
                 <span>64</span>
                 <span>1</span>
