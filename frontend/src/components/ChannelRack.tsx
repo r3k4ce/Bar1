@@ -28,6 +28,7 @@ import type {
   ChordAlternative,
   ChordProgressionItem,
   ChordSpice,
+  ConfigStatus,
   GenreOption,
   InstrumentOption,
   LoopBars,
@@ -111,6 +112,7 @@ export interface ChannelRackProps {
   isTransformingChords?: boolean;
   isAssistingChords?: boolean;
   isDetectingChords?: boolean;
+  configStatus?: ConfigStatus;
   apiKeyConfigured?: boolean;
   activeAlternativesBarIndex?: number | null;
   barAlternatives?: ChordAlternative[];
@@ -141,10 +143,21 @@ export interface ChannelRackProps {
   onCancelRegenerateUnlocked?: () => void;
   genres?: GenreOption[];
   isGeneratingStarter?: boolean;
+  activeStarterGenreId?: string | null;
   isComposingInstant?: boolean;
+  activeInstantRole?: SymbolicRole | null;
   onSelectGenre?: (genreId: string) => void;
   onComposeInstant?: (role: SymbolicRole, instrumentId: string | null) => Promise<void> | void;
 }
+
+const SKELETON_GENRE_BAR_WIDTHS: readonly (readonly [string, string])[] = [
+  ["w-28", "w-14"],
+  ["w-24", "w-16"],
+  ["w-32", "w-14"],
+  ["w-24", "w-16"],
+  ["w-20", "w-14"],
+  ["w-28", "w-16"],
+];
 
 const CAPTION_BUTTON_BASE_CLASS =
   "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 whitespace-nowrap rounded-[var(--mc-radius-compact)] border px-2 py-0.5 text-[0.53125rem] transition focus-visible:border-[var(--mc-control-border-focus)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
@@ -264,6 +277,7 @@ export function ChannelRack({
   isTransformingChords = false,
   isAssistingChords = false,
   isDetectingChords = false,
+  configStatus = "ready",
   apiKeyConfigured = true,
   activeAlternativesBarIndex = null,
   barAlternatives = EMPTY_ALTERNATIVES,
@@ -294,7 +308,9 @@ export function ChannelRack({
   onCancelRegenerateUnlocked,
   genres = EMPTY_GENRES,
   isGeneratingStarter = false,
+  activeStarterGenreId = null,
   isComposingInstant = false,
+  activeInstantRole = null,
   onSelectGenre,
   onComposeInstant,
 }: ChannelRackProps) {
@@ -533,6 +549,10 @@ export function ChannelRack({
     Boolean(onToggleAllTracksBarLock || onRegenerateUnlocked || onClearAllTrackBarLocks);
   const featuredGenres = useMemo(() => selectFeaturedGenres(genres, 6), [genres]);
   const isStarterBusy = isGeneratingStarter || isComposingInstant;
+  const showStarterGenreSkeletons = configStatus === "loading" && featuredGenres.length === 0;
+  const hasSpecificStarterTarget = Boolean(
+    (isGeneratingStarter && activeStarterGenreId) || (isComposingInstant && activeInstantRole),
+  );
 
   return (
     <section
@@ -935,34 +955,84 @@ export function ChannelRack({
               </p>
             </div>
 
-            {featuredGenres.length > 0 && (
-              <div className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                {featuredGenres.map((genre) => (
-                  <button
-                    key={genre.id}
-                    type="button"
-                    aria-disabled={isStarterBusy ? "true" : undefined}
-                    aria-busy={isStarterBusy ? "true" : undefined}
-                    onClick={(event) => {
-                      if (isStarterBusy) {
-                        event.preventDefault();
-                        return;
-                      }
-                      onSelectGenre?.(genre.id);
-                    }}
-                    className="group flex items-center justify-between rounded-[var(--mc-radius-standard)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] px-3.5 py-3 text-left transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            {showStarterGenreSkeletons ? (
+              <div
+                aria-busy="true"
+                aria-label="Loading genre starter packs"
+                data-testid="starter-genre-skeletons"
+                className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3"
+              >
+                {SKELETON_GENRE_BAR_WIDTHS.map(([titleWidth, bpmWidth], index) => (
+                  <div
+                    key={index}
+                    data-testid="starter-genre-skeleton-card"
+                    className="flex h-[62px] flex-col justify-center gap-2 rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-3.5"
+                    aria-hidden="true"
                   >
-                    <span className="text-xs font-medium text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
-                      {genre.label} ·{" "}
-                      <span className="whitespace-nowrap">{genre.default_bpm} BPM</span>
-                    </span>
-                    <Play
-                      className="ml-2 h-3.5 w-3.5 shrink-0 fill-current text-[var(--mc-green)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-                      aria-hidden="true"
+                    <div
+                      className={`mc-skeleton-shimmer h-2.5 ${titleWidth} max-w-full rounded bg-[var(--mc-border-strong)]`}
                     />
-                  </button>
+                    <div
+                      className={`mc-skeleton-shimmer h-2 ${bpmWidth} rounded bg-[var(--mc-border-default)]`}
+                    />
+                  </div>
                 ))}
               </div>
+            ) : (
+              featuredGenres.length > 0 && (
+                <div className="mb-5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                  {featuredGenres.map((genre) => {
+                    const isActiveGenre =
+                      isGeneratingStarter && activeStarterGenreId === genre.id;
+                    const isGenreBusy =
+                      isActiveGenre || (isStarterBusy && !hasSpecificStarterTarget);
+                    return (
+                      <button
+                        key={genre.id}
+                        type="button"
+                        aria-disabled={isStarterBusy ? "true" : undefined}
+                        aria-busy={isGenreBusy ? "true" : undefined}
+                        onClick={(event) => {
+                          if (isStarterBusy) {
+                            event.preventDefault();
+                            return;
+                          }
+                          onSelectGenre?.(genre.id);
+                        }}
+                        className={`group flex h-[62px] items-center justify-between rounded-[var(--mc-radius-standard)] border px-3.5 text-left transition ${
+                          isActiveGenre
+                            ? "border-[var(--mc-orange)] bg-[var(--mc-control-bg-elevated)] aria-disabled:cursor-wait"
+                            : "border-[var(--mc-control-border)] bg-[var(--mc-control-bg)] hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-elevated)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                        }`}
+                      >
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-xs font-medium leading-snug text-[var(--mc-text-body)] group-hover:text-[var(--mc-text-primary)]">
+                            {genre.label} ·{" "}
+                            <span className="whitespace-nowrap">{genre.default_bpm} BPM</span>
+                          </span>
+                          {isActiveGenre && (
+                            <span className="text-[10px] font-medium text-[var(--mc-orange)]">
+                              Generating…
+                            </span>
+                          )}
+                        </span>
+                        {isActiveGenre ? (
+                          <Loader2
+                            data-testid="starter-genre-spinner"
+                            className="ml-2 h-3.5 w-3.5 shrink-0 text-[var(--mc-orange)] motion-safe:animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Play
+                            className="ml-2 h-3.5 w-3.5 shrink-0 fill-current text-[var(--mc-green)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
             )}
 
             <div className="my-4 border-t border-[var(--mc-border-default)]" />
@@ -972,24 +1042,40 @@ export function ChannelRack({
                 OR BUILD TRACK BY TRACK
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                {STARTER_INSTANT_ROLES.map(({ role, label }) => (
-                  <button
-                    key={role}
-                    type="button"
-                    aria-disabled={isStarterBusy ? "true" : undefined}
-                    aria-busy={isStarterBusy ? "true" : undefined}
-                    onClick={(event) => {
-                      if (isStarterBusy) {
-                        event.preventDefault();
-                        return;
-                      }
-                      void onComposeInstant?.(role, null);
-                    }}
-                    className="min-h-[var(--mc-control-h-standard)] rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                  >
-                    {label}
-                  </button>
-                ))}
+                {STARTER_INSTANT_ROLES.map(({ role, label }) => {
+                  const isActiveRole = isComposingInstant && activeInstantRole === role;
+                  const isRoleBusy =
+                    isActiveRole || (isStarterBusy && !hasSpecificStarterTarget);
+                  return (
+                    <button
+                      key={role}
+                      type="button"
+                      aria-disabled={isStarterBusy ? "true" : undefined}
+                      aria-busy={isRoleBusy ? "true" : undefined}
+                      onClick={(event) => {
+                        if (isStarterBusy) {
+                          event.preventDefault();
+                          return;
+                        }
+                        void onComposeInstant?.(role, null);
+                      }}
+                      className={`inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 rounded-[var(--mc-radius-compact)] border px-3.5 py-1.5 text-xs font-medium transition ${
+                        isActiveRole
+                          ? "border-[var(--mc-orange)] bg-[var(--mc-control-bg-hover)] text-[var(--mc-text-primary)] aria-disabled:cursor-wait"
+                          : "border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-body)] hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                      }`}
+                    >
+                      {isActiveRole && (
+                        <Loader2
+                          data-testid="starter-instant-spinner"
+                          className="h-3 w-3 shrink-0 text-[var(--mc-orange)] motion-safe:animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {isActiveRole ? `${label}…` : label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
