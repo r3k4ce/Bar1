@@ -16,7 +16,9 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  MousePointer2,
   Music,
+  Pencil,
   Plus,
   Redo2,
   Scissors,
@@ -66,6 +68,7 @@ import {
   type QuantizeGrid,
   deduplicateAndSortNotes,
   getGridStepBeats,
+  notesMatchPosition,
   quantizeNotes,
   roundBeat,
   snapBeatToGrid,
@@ -282,6 +285,8 @@ function renderVerticalBeatGrid(options: {
   });
 }
 
+type PianoRollTool = "select" | "pencil";
+
 const TOOL_BUTTON_BASE =
   "mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40";
 
@@ -352,6 +357,7 @@ export function PianoRoll({
       setLocalSnapEnabled((prev) => !prev);
     }
   }, [onToggleSnapEnabled]);
+  const [activeTool, setActiveTool] = useState<PianoRollTool>("select");
   const [scaleHighlight, setScaleHighlight] = useState(true);
   const [scaleLock, setScaleLock] = useState(false);
   const [foldToScale, setFoldToScale] = useState(false);
@@ -678,6 +684,17 @@ export function PianoRoll({
     const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
     container.scrollTop = targetTop;
   }, [track.id, pitchRange.initialCenterMidi, midiRows, midiToRowIndex]);
+
+  const selectTool = useCallback(
+    (tool: PianoRollTool) => {
+      if (tool === activeTool) {
+        return;
+      }
+      setActiveTool(tool);
+      setLiveAnnouncement(tool === "pencil" ? "Pencil tool active" : "Select tool active");
+    },
+    [activeTool],
+  );
 
   const commitNotes = useCallback(
     (candidate: NoteEvent[], nextSelection?: Set<number>) => {
@@ -1164,6 +1181,32 @@ export function PianoRoll({
         return;
       }
 
+      if (!mod && !event.altKey && !event.shiftKey && (keyLower === "1" || keyLower === "v")) {
+        if (
+          !shortcutPreferences.singleKeyShortcutsEnabled ||
+          interactiveTarget ||
+          musicalTypingEnabled
+        ) {
+          return;
+        }
+        event.preventDefault();
+        selectTool("select");
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && (keyLower === "2" || keyLower === "b")) {
+        if (
+          !shortcutPreferences.singleKeyShortcutsEnabled ||
+          interactiveTarget ||
+          musicalTypingEnabled
+        ) {
+          return;
+        }
+        event.preventDefault();
+        selectTool("pencil");
+        return;
+      }
+
       if (!mod && !event.altKey && !event.shiftKey && keyLower === "s") {
         if (
           !shortcutPreferences.singleKeyShortcutsEnabled ||
@@ -1267,6 +1310,7 @@ export function PianoRoll({
     onClose,
     onRedo,
     onUndo,
+    selectTool,
     selectedIndices,
     setFocusedNoteIndex,
     setSelectedIndices,
@@ -1509,6 +1553,7 @@ export function PianoRoll({
   const startGridDraftDrag = (
     event: React.PointerEvent<HTMLDivElement>,
     setup: (ctx: { startCoords: { beat: number; midi: number }; snapshot: NoteEvent[] }) => {
+      initialNotes?: NoteEvent[];
       computeNextNotes: (
         moveCoords: { beat: number; midi: number },
         effectiveSnap: boolean,
@@ -1516,6 +1561,7 @@ export function PianoRoll({
       ) => NoteEvent[] | null;
       onDraftUpdated?: (nextNotes: NoteEvent[]) => void;
       getCommitSelection?: (latestNotes: NoteEvent[]) => Set<number> | undefined;
+      onCommit?: (latestNotes: NoteEvent[]) => void;
     } | null,
   ) => {
     startGridDrag(event, (startCoords) => {
@@ -1524,7 +1570,11 @@ export function PianoRoll({
       if (!config) {
         return null;
       }
-      let latestNotes = snapshot;
+      let latestNotes = config.initialNotes ?? snapshot;
+      if (config.initialNotes && !notesEqual(snapshot, config.initialNotes)) {
+        setDraftState({ trackId: track.id, baseNotes: track.notes, notes: config.initialNotes });
+        config.onDraftUpdated?.(config.initialNotes);
+      }
       return {
         onMove: (moveEvent, moveCoords) => {
           const effectiveSnap = snapEnabled && !moveEvent.altKey;
@@ -1540,6 +1590,7 @@ export function PianoRoll({
           setDraftState(null);
           if (!notesEqual(snapshot, latestNotes)) {
             commitNotes(latestNotes, config.getCommitSelection?.(latestNotes));
+            config.onCommit?.(latestNotes);
           }
         },
       };
@@ -1557,6 +1608,21 @@ export function PianoRoll({
 
     const clickedNote = activeNotes[noteIndex];
     if (!clickedNote) {
+      return;
+    }
+
+    if (activeTool === "pencil" && event.altKey) {
+      const targets = selectedIndices.has(noteIndex)
+        ? selectedIndices
+        : new Set([noteIndex]);
+      const result = deleteSelectedNotes(activeNotes, targets);
+      if (result.changed) {
+        onCommitNotes(track.id, result.notes);
+        setSelectedIndices(new Set());
+        setLiveAnnouncement(
+          `Deleted ${targets.size} ${targets.size === 1 ? "note" : "notes"}`,
+        );
+      }
       return;
     }
 
@@ -1716,6 +1782,84 @@ export function PianoRoll({
       return;
     }
 
+    if (activeTool === "pencil" && !event.shiftKey) {
+      startGridDraftDrag(event, ({ startCoords, snapshot }) => {
+        const effectiveInitialSnap = snapEnabled && !event.altKey;
+        const effectiveInitialScaleLock = scaleLock && !event.altKey;
+        const initialAdd = addNoteAt(snapshot, startCoords.midi, startCoords.beat, {
+          snap: effectiveInitialSnap,
+          stepBeats,
+          trackBeats,
+          scaleLock: effectiveInitialScaleLock ? { keyRoot, keyMode } : undefined,
+        });
+        const inserted = initialAdd.notes[initialAdd.insertedIndex];
+        if (!inserted) {
+          return null;
+        }
+
+        onPreviewNote(track.instrument_id, inserted.midi, inserted.velocity);
+        setCursor({ midi: inserted.midi, beat: inserted.start_beat });
+        if (initialAdd.insertedIndex >= 0) {
+          setSelectedIndices(new Set([initialAdd.insertedIndex]));
+          setFocusedNoteIndex(initialAdd.insertedIndex);
+        }
+
+        let lastAppliedDuration = inserted.duration_beats;
+
+        return {
+          initialNotes: initialAdd.notes,
+          computeNextNotes: (moveCoords, effectiveSnap) => {
+            let resolvedEndBeat: number;
+            if (effectiveSnap) {
+              const snappedEnd = roundBeat(Math.round(moveCoords.beat / stepBeats) * stepBeats);
+              const minEnd = roundBeat(
+                inserted.start_beat + Math.min(stepBeats, trackBeats - inserted.start_beat),
+              );
+              resolvedEndBeat = Math.max(minEnd, Math.min(trackBeats, snappedEnd));
+            } else {
+              resolvedEndBeat = Math.max(
+                roundBeat(inserted.start_beat + MIN_DURATION_BEATS),
+                Math.min(trackBeats, roundBeat(moveCoords.beat)),
+              );
+            }
+            const nextDuration = Math.max(
+              MIN_DURATION_BEATS,
+              roundBeat(resolvedEndBeat - inserted.start_beat),
+            );
+            if (Math.abs(nextDuration - lastAppliedDuration) < 1e-6) {
+              return null;
+            }
+            lastAppliedDuration = nextDuration;
+
+            return addNoteAt(snapshot, inserted.midi, inserted.start_beat, {
+              snap: false,
+              stepBeats,
+              trackBeats,
+              durationBeats: nextDuration,
+              velocity: inserted.velocity,
+            }).notes;
+          },
+          getCommitSelection: (latestNotes) => {
+            const finalized = deduplicateAndSortNotes(latestNotes);
+            const committedIndex = finalized.findIndex((note) =>
+              notesMatchPosition(note, inserted),
+            );
+            return committedIndex >= 0 ? new Set([committedIndex]) : undefined;
+          },
+          onCommit: (latestNotes) => {
+            const finalized = deduplicateAndSortNotes(latestNotes);
+            const committed = finalized.find((note) => notesMatchPosition(note, inserted));
+            if (committed) {
+              setLiveAnnouncement(
+                `Added ${committed.pitch} at beat ${formatBeatValue(committed.start_beat)}, duration ${formatBeatValue(committed.duration_beats)} beats`,
+              );
+            }
+          },
+        };
+      });
+      return;
+    }
+
     startGridDrag(event, (startCoords) => {
       const baseSelection = event.shiftKey ? new Set(selectedIndices) : new Set<number>();
       if (!event.shiftKey && selectedIndices.size > 0) {
@@ -1767,7 +1911,7 @@ export function PianoRoll({
   };
 
   const handleGridDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (isBusy) {
+    if (isBusy || activeTool !== "select") {
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -2264,6 +2408,49 @@ export function PianoRoll({
 
         {/* Center Controls */}
         <div className="flex flex-wrap items-center gap-1.5 sm:mx-auto">
+          <div
+            role="group"
+            aria-label="Piano roll tools"
+            className="inline-flex items-center overflow-hidden rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border-caption)] bg-[#1c1c20]"
+          >
+            <button
+              type="button"
+              aria-pressed={activeTool === "select"}
+              title={
+                shortcutPreferences.singleKeyShortcutsEnabled
+                  ? "Select tool (1 or V) — drag to marquee-select, double-click to add note"
+                  : "Select tool — drag to marquee-select, double-click to add note"
+              }
+              onClick={() => selectTool("select")}
+              className={`mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 border-r border-[var(--mc-control-border-caption)] px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-1px] focus-visible:outline-[var(--mc-orange)] ${
+                activeTool === "select"
+                  ? "bg-[#2c251d] text-[var(--mc-orange)]"
+                  : "text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
+              }`}
+            >
+              <MousePointer2 className="h-3 w-3" aria-hidden="true" />
+              Select
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTool === "pencil"}
+              title={
+                shortcutPreferences.singleKeyShortcutsEnabled
+                  ? "Pencil tool (2 or B) — click or drag to draw notes, Alt+click note to delete, Shift+drag to marquee-select"
+                  : "Pencil tool — click or drag to draw notes, Alt+click note to delete, Shift+drag to marquee-select"
+              }
+              onClick={() => selectTool("pencil")}
+              className={`mc-hit-target inline-flex min-h-[var(--mc-control-h-compact)] items-center gap-1 px-2 text-[10px] font-semibold transition focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-1px] focus-visible:outline-[var(--mc-orange)] ${
+                activeTool === "pencil"
+                  ? "bg-[#2c251d] text-[var(--mc-orange)]"
+                  : "text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
+              }`}
+            >
+              <Pencil className="h-3 w-3" aria-hidden="true" />
+              Pencil
+            </button>
+          </div>
+
           <StudioSelect
             size="compact"
             variant="caption"
@@ -2826,6 +3013,7 @@ export function PianoRoll({
               aria-describedby={gridInstructionsId}
               tabIndex={activeNotes.length === 0 ? 0 : -1}
               data-testid="piano-roll-grid"
+              data-tool={activeTool}
               onKeyDown={handleGridKeyDown}
               onFocus={() => setIsGridFocused(true)}
               onBlur={(event) => {
@@ -2835,7 +3023,9 @@ export function PianoRoll({
               }}
               onPointerDown={handleGridPointerDown}
               onDoubleClick={handleGridDoubleClick}
-              className="relative flex-1 cursor-crosshair overflow-hidden outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--mc-orange)]"
+              className={`relative flex-1 overflow-hidden outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--mc-orange)] ${
+                activeTool === "pencil" ? "cursor-crosshair" : "cursor-default"
+              }`}
               style={{ height: `${totalHeight}px` }}
             >
               {/* Pitch Rows */}
@@ -3069,10 +3259,10 @@ export function PianoRoll({
 
         {/* Screen reader instructions & polite announcements */}
         <div id={gridInstructionsId} className="sr-only">
-          Use arrow keys to navigate notes or move the insertion cursor. Press Enter to select a
-          note, Shift+Enter to toggle multi-selection, Insert to add a note, brackets to step focus
-          without clearing selection, Shift+Left or Shift+Right to resize selected notes, and Delete
-          to remove selected notes.
+          Use arrow keys to navigate notes or move the insertion cursor. Press 1 or V for the Select
+          tool and 2 or B for the Pencil tool. Press Enter to select a note, Shift+Enter to toggle
+          multi-selection, Insert to add a note, brackets to step focus without clearing selection,
+          Shift+Left or Shift+Right to resize selected notes, and Delete to remove selected notes.
         </div>
         <div
           aria-live="polite"

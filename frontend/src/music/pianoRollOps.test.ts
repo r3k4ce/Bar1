@@ -473,4 +473,59 @@ describe("pianoRollOps", () => {
     const octaveUp = transposeSelectedNotes([makeNote(61, 0, 0.5)], new Set([0]), 12, { scaleLock });
     expect(octaveUp.notes[0]?.midi).toBe(74); // C#5 -> snaps up to D5
   });
+
+  it("supports custom durationBeats in addNoteAt clamped by MIN_DURATION_BEATS and trackBeats", () => {
+    // Custom duration longer than stepBeats
+    const longAdd = addNoteAt([], 60, 2.1, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      durationBeats: 1.5,
+    });
+    expect(longAdd.insertedIndex).toBe(0);
+    expect(longAdd.notes[0]).toMatchObject({
+      midi: 60,
+      start_beat: 2.0,
+      duration_beats: 1.5,
+    });
+
+    // Too-short custom duration clamps up to MIN_DURATION_BEATS (0.0625)
+    const shortAdd = addNoteAt([], 64, 1.0, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      durationBeats: 0.01,
+    });
+    expect(shortAdd.notes[0]?.duration_beats).toBe(0.0625);
+
+    // Negative custom duration also clamps up to MIN_DURATION_BEATS
+    const negativeAdd = addNoteAt([], 64, 1.0, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      durationBeats: -2,
+    });
+    expect(negativeAdd.notes[0]?.duration_beats).toBe(0.0625);
+
+    // Duration exceeding remaining track length clamps to trackBeats - startBeat
+    const clampedEnd = addNoteAt([], 67, 15.0, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+      durationBeats: 4.0,
+    });
+    expect(clampedEnd.notes[0]).toMatchObject({
+      start_beat: 15.0,
+      duration_beats: 1.0,
+    });
+
+    // Non-finite duration falls back to stepBeats
+    const nonFinite = addNoteAt([], 60, 4.0, {
+      snap: true,
+      stepBeats: 0.5,
+      trackBeats: 16,
+      durationBeats: Number.NaN,
+    });
+    expect(nonFinite.notes[0]?.duration_beats).toBe(0.5);
+  });
 });

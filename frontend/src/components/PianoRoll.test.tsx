@@ -1919,4 +1919,242 @@ describe("PianoRoll", () => {
     expect(document.activeElement).toBe(notes[0]);
     expect(scrollIntoView0).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   });
+
+  it("renders Select and Pencil tool switcher, switches via click and 1/V/2/B shortcuts, and updates cursor and live announcements", () => {
+    render(<PianoRoll {...makeProps()} />);
+
+    const selectBtn = screen.getByRole("button", { name: "Select" });
+    const pencilBtn = screen.getByRole("button", { name: "Pencil" });
+    const grid = screen.getByTestId("piano-roll-grid");
+    const liveRegion = screen.getByTestId("piano-roll-live-region");
+
+    // Defaults to Select tool
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "false");
+    expect(selectBtn).toHaveAttribute("title", expect.stringContaining("1 or V"));
+    expect(pencilBtn).toHaveAttribute("title", expect.stringContaining("2 or B"));
+    expect(grid).toHaveAttribute("data-tool", "select");
+    expect(grid).toHaveClass("cursor-default");
+
+    // Click Pencil button
+    fireEvent.click(pencilBtn);
+    expect(selectBtn).toHaveAttribute("aria-pressed", "false");
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "true");
+    expect(grid).toHaveAttribute("data-tool", "pencil");
+    expect(grid).toHaveClass("cursor-crosshair");
+    expect(liveRegion).toHaveTextContent("Pencil tool active");
+
+    // Switch back to Select via 1
+    fireEvent.keyDown(window, { key: "1" });
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "false");
+    expect(liveRegion).toHaveTextContent("Select tool active");
+
+    // Switch to Pencil via B
+    fireEvent.keyDown(window, { key: "b" });
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "true");
+    expect(liveRegion).toHaveTextContent("Pencil tool active");
+
+    // Switch to Select via V
+    fireEvent.keyDown(window, { key: "v" });
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    expect(liveRegion).toHaveTextContent("Select tool active");
+
+    // Switch to Pencil via 2
+    fireEvent.keyDown(window, { key: "2" });
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("guards 1/V/2/B tool shortcuts for singleKeyShortcutsEnabled, musicalTypingEnabled, dialogs, editable inputs, and modifier keys", () => {
+    const clipboard: NoteClipboard = {
+      notes: [{ midi: 60, pitch: "C4", offset_beats: 0, duration_beats: 0.5, velocity: 90 }],
+    };
+    const onCommitNotes = vi.fn();
+
+    const { rerender } = render(
+      <PianoRoll {...makeProps({ musicalTypingEnabled: true, clipboard, onCommitNotes })} />,
+    );
+    const selectBtn = screen.getByRole("button", { name: "Select" });
+    const pencilBtn = screen.getByRole("button", { name: "Pencil" });
+
+    // Guarded when musicalTypingEnabled is true
+    fireEvent.keyDown(window, { key: "2" });
+    fireEvent.keyDown(window, { key: "b" });
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "false");
+
+    // Guarded when isDialogOpen is true
+    rerender(
+      <PianoRoll
+        {...makeProps({ musicalTypingEnabled: false, isDialogOpen: true, clipboard, onCommitNotes })}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "2" });
+    expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+
+    // Guarded when focus is inside an editable input
+    rerender(
+      <PianoRoll
+        {...makeProps({ musicalTypingEnabled: false, isDialogOpen: false, clipboard, onCommitNotes })}
+      />,
+    );
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    try {
+      fireEvent.keyDown(input, { key: "2" });
+      fireEvent.keyDown(input, { key: "b" });
+      expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      input.remove();
+    }
+
+    // Guarded when singleKeyShortcutsEnabled is false
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    try {
+      fireEvent.keyDown(window, { key: "2" });
+      fireEvent.keyDown(window, { key: "b" });
+      expect(selectBtn).toHaveAttribute("aria-pressed", "true");
+    } finally {
+      act(() => {
+        setSingleKeyShortcutsEnabled(true);
+      });
+    }
+
+    // Switch to Pencil, then verify Ctrl+V pastes rather than switching to Select
+    fireEvent.keyDown(window, { key: "2" });
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(pencilBtn).toHaveAttribute("aria-pressed", "true");
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws single-step and click-drag custom-duration notes in Pencil mode with single commit, snap/Alt bypass, and scale lock", () => {
+    const onCommitNotes = vi.fn();
+    const onPreviewNote = vi.fn();
+    const track = makeTrack({ notes: [] });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes, onPreviewNote })} />);
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    mockGridRect(grid);
+
+    // Switch to Pencil mode via shortcut
+    fireEvent.keyDown(window, { key: "2" });
+
+    // Single click on empty grid at beat 2.0 (x=100 on width=800 for 16 beats), row 36 (C4=60, y=584 on height=1168)
+    fireEvent.pointerDown(grid, { button: 0, clientX: 100, clientY: 584 });
+    expect(onPreviewNote).toHaveBeenCalledWith("electric_piano_1", 60, 92);
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    // Draft note is immediately visible before pointerUp
+    expect(screen.getAllByTestId("piano-roll-note")).toHaveLength(1);
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 584 });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 60, pitch: "C4", start_beat: 2, duration_beats: 0.25 }),
+    ]);
+
+    // Click-drag horizontally to draw a custom-duration snapped note: beat 2.0 (x=100) -> beat 3.5 (x=175)
+    onCommitNotes.mockClear();
+    onPreviewNote.mockClear();
+    fireEvent.pointerDown(grid, { button: 0, clientX: 100, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 175, clientY: 584 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 175, clientY: 584 });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 60, pitch: "C4", start_beat: 2, duration_beats: 1.5 }),
+    ]);
+
+    // Hold Alt while dragging to bypass grid snap for freehand duration sizing: beat 2.0 (x=100) -> beat 2.62 (x=131)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(grid, { button: 0, clientX: 100, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 131, clientY: 584, altKey: true });
+    fireEvent.pointerUp(window, { clientX: 131, clientY: 584, altKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 2, duration_beats: 0.62 }),
+    ]);
+
+    // Enable Scale Lock (C major) and click on C#4 (row 35 -> y=568): snaps to D4 (62)
+    onCommitNotes.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Scale lock" }));
+    fireEvent.pointerDown(grid, { button: 0, clientX: 100, clientY: 568 });
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 568 });
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 62, pitch: "D4", start_beat: 2, duration_beats: 0.25 }),
+    ]);
+
+    // Alt on pointerDown bypasses Scale Lock (stays C#4 = 61)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(grid, { button: 0, clientX: 100, clientY: 568, altKey: true });
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 568, altKey: true });
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 61, pitch: "C#4" }),
+    ]);
+  });
+
+  it("supports Alt-click deletion, normal note move, Shift-drag marquee in Pencil mode, and restores Select mode", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes })} />);
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    mockGridRect(grid);
+
+    // Switch to Pencil mode
+    fireEvent.click(screen.getByRole("button", { name: "Pencil" }));
+
+    // Normal click+drag on existing note moves it rather than duplicating
+    const notes = screen.getAllByTestId("piano-roll-note");
+    fireEvent.pointerDown(notes[0]!, { button: 0, clientX: 5, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 55, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 55, clientY: 584 });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 1 }),
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Alt-click on existing note deletes it immediately
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(notes[0]!, { button: 0, altKey: true, clientX: 5, clientY: 584 });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 64, start_beat: 2 }),
+    ]);
+
+    // Shift-drag on empty grid in Pencil mode performs temporary marquee selection without adding notes
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(grid, { button: 0, shiftKey: true, clientX: 0, clientY: 500 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 620, shiftKey: true });
+    expect(screen.getByTestId("piano-roll-marquee")).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 150, clientY: 620, shiftKey: true });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+
+    // Switch back to Select mode via V -> empty grid drag does marquee and double-click inserts a note
+    fireEvent.keyDown(window, { key: "v" });
+    expect(screen.getByRole("button", { name: "Select" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.pointerDown(grid, { button: 0, clientX: 0, clientY: 500 });
+    fireEvent.pointerMove(window, { clientX: 150, clientY: 620 });
+    expect(screen.getByTestId("piano-roll-marquee")).toBeInTheDocument();
+    fireEvent.pointerUp(window, { clientX: 150, clientY: 620 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(grid, { clientX: 200, clientY: 584 });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith(
+      "t1",
+      expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 4, duration_beats: 0.25 })]),
+    );
+  });
 });
