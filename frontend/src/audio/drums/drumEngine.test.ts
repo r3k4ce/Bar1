@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DrumEngine,
   buildDampedStereoImpulseResponse,
+  buildDampedStereoImpulseResponseAsync,
   computeVoiceAdsrSchedule,
 } from "./drumEngine";
 import { getGenreDrumMixProfile } from "./mixProfiles";
@@ -660,5 +661,90 @@ describe("DrumEngine", () => {
     expect(masterGain.connect).not.toHaveBeenCalledWith(webAudio.raw.destination);
 
     engine.dispose();
+  });
+
+  it("synthesizes bit-for-bit identical stereo impulse responses asynchronously for non-gated and gated profiles", async () => {
+    const webAudio = createMockWebAudioContext();
+    const profiles = [
+      getGenreDrumMixProfile("lofi_neosoul"),
+      getGenreDrumMixProfile("synthwave"),
+      getGenreDrumMixProfile("cinematic_ambient"),
+    ];
+
+    for (const profile of profiles) {
+      let yieldCount = 0;
+      const syncIr = buildDampedStereoImpulseResponse(webAudio.context, profile.reverb);
+      const asyncIr = await buildDampedStereoImpulseResponseAsync(webAudio.context, profile.reverb, {
+        chunkSize: 4096,
+        yieldFn: async () => {
+          yieldCount += 1;
+        },
+      });
+
+      expect(asyncIr).not.toBeNull();
+      expect(yieldCount).toBeGreaterThan(0);
+      expect(asyncIr!.length).toBe(syncIr.length);
+      for (let ch = 0; ch < 2; ch += 1) {
+        expect(Array.from(asyncIr!.getChannelData(ch))).toEqual(
+          Array.from(syncIr.getChannelData(ch)),
+        );
+      }
+    }
+  });
+
+  it("aborts async impulse synthesis early and returns null when shouldAbort triggers", async () => {
+    const webAudio = createMockWebAudioContext();
+    const profile = getGenreDrumMixProfile("cinematic_ambient");
+    let yields = 0;
+    const result = await buildDampedStereoImpulseResponseAsync(webAudio.context, profile.reverb, {
+      chunkSize: 4096,
+      shouldAbort: () => yields >= 2,
+      yieldFn: async () => {
+        yields += 1;
+      },
+    });
+    expect(result).toBeNull();
+    expect(yields).toBe(2);
+  });
+
+  it("wires genre bus without synchronous impulse synthesis in triggerHit, attaches buffer after warmup, and handles dispose mid-synthesis", async () => {
+    const webAudio = createMockWebAudioContext();
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(16),
+    })) as unknown as typeof fetch;
+
+    const engine = new DrumEngine(webAudio.context, { fetchFn });
+    await engine.preloadKit("acoustic_studio");
+
+    // 1. triggerHit wires the bus immediately without blocking on synchronous impulse synthesis
+    engine.triggerHit(
+      "acoustic_studio",
+      "acoustic_room",
+      { voice: "snare", velocity: 0.9, offsetBeats: 0, offsetMs: 0, pan: 0, rate: 1 },
+      5.1,
+      108,
+      "funk",
+    );
+    expect(webAudio.convolverNodes).toHaveLength(1);
+    expect(webAudio.convolverNodes[0]!.buffer).toBeNull();
+
+    // 2. Concurrent preloadGenreBus calls deduplicate and attach the synthesized buffer
+    expect(webAudio.raw.createBuffer).not.toHaveBeenCalled();
+    await Promise.all([
+      engine.preloadGenreBus("funk", "acoustic_room"),
+      engine.preloadGenreBus("funk", "acoustic_room"),
+    ]);
+    expect(webAudio.convolverNodes[0]!.buffer).not.toBeNull();
+    // Only 1 impulse buffer created for funk (started by triggerHit and deduplicated by preloadGenreBus)
+    expect(webAudio.raw.createBuffer).toHaveBeenCalledTimes(1);
+
+    // 3. Disposing mid-synthesis skips convolver.buffer assignment
+    const warmupPromise = engine.preloadGenreBus("cinematic_ambient", "cinematic_hall");
+    const ambientConvolver = webAudio.convolverNodes[1]!;
+    expect(ambientConvolver.buffer).toBeNull();
+    engine.dispose();
+    await warmupPromise;
+    expect(ambientConvolver.buffer).toBeNull();
   });
 });
