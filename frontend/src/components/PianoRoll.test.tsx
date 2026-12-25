@@ -1919,4 +1919,231 @@ describe("PianoRoll", () => {
     expect(document.activeElement).toBe(notes[0]);
     expect(scrollIntoView0).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
   });
+
+  it("keeps vertical scrollTop anchored during note draw, pointer drag, resize, velocity edit, and key changes", () => {
+    const rowHeight = 24;
+    const initialTrack = makeTrack({
+      id: "t1",
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+
+    function StatefulPianoRoll({
+      keyRoot = "C",
+      keyMode = "major",
+    }: {
+      keyRoot?: string;
+      keyMode?: PianoRollProps["keyMode"];
+    }) {
+      const [track, setTrack] = useState<TrackData>(initialTrack);
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            tracks: [track],
+            keyRoot,
+            keyMode,
+            onCommitNotes: (_trackId, notes) => {
+              setTrack((prev) => ({ ...prev, notes }));
+            },
+          })}
+        />
+      );
+    }
+
+    const { rerender } = render(<StatefulPianoRoll />);
+    const grid = screen.getByTestId("piano-roll-grid");
+    const viewport = grid.closest(".overflow-auto") as HTMLDivElement;
+    expect(viewport).not.toBeNull();
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 240 });
+
+    const rowCount = grid.querySelectorAll("[data-in-scale]").length;
+    expect(rowCount).toBe(73);
+    vi.spyOn(grid, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: rowCount * rowHeight,
+      right: 800,
+      bottom: rowCount * rowHeight,
+      toJSON: () => ({}),
+    });
+
+    // User scrolls manually away from the initial median pitch (C4/E4)
+    const userScrollTop = 180;
+    viewport.scrollTop = userScrollTop;
+
+    // 1. Note draw via double-click (inserts a high note around A5 = 81, shifting track median)
+    fireEvent.doubleClick(grid, { clientX: 200, clientY: (96 - 81) * rowHeight + 4 });
+    expect(screen.getAllByTestId("piano-roll-note")).toHaveLength(3);
+    expect(viewport.scrollTop).toBe(userScrollTop);
+
+    // 2. Pointer drag (both mid-drag draft frames and committed pointerUp)
+    const firstNote = screen.getAllByTestId("piano-roll-note")[0]!;
+    fireEvent.pointerDown(firstNote, {
+      button: 0,
+      clientX: 10,
+      clientY: (96 - 60) * rowHeight + 4,
+    });
+    fireEvent.pointerMove(window, {
+      clientX: 60,
+      clientY: (96 - 67) * rowHeight + 4,
+    });
+    expect(viewport.scrollTop).toBe(userScrollTop);
+    fireEvent.pointerUp(window);
+    expect(viewport.scrollTop).toBe(userScrollTop);
+
+    // 3. Note resize via right-edge handle (mid-resize draft and commit)
+    const resizeHandle = screen.getAllByTestId("note-resize-handle")[0]!;
+    fireEvent.pointerDown(resizeHandle, {
+      button: 0,
+      clientX: 75,
+      clientY: (96 - 67) * rowHeight + 4,
+    });
+    fireEvent.pointerMove(window, {
+      clientX: 150,
+      clientY: (96 - 67) * rowHeight + 4,
+    });
+    expect(viewport.scrollTop).toBe(userScrollTop);
+    fireEvent.pointerUp(window);
+    expect(viewport.scrollTop).toBe(userScrollTop);
+
+    // 4. Velocity change via selection slider
+    const velSlider = screen.getByLabelText("Selected note velocity");
+    fireEvent.pointerDown(velSlider);
+    fireEvent.change(velSlider, { target: { value: "112" } });
+    expect(viewport.scrollTop).toBe(userScrollTop);
+    fireEvent.pointerUp(window);
+    expect(viewport.scrollTop).toBe(userScrollTop);
+
+    // 5. Key change while unfolded
+    rerender(<StatefulPianoRoll keyRoot="F#" keyMode="minor" />);
+    expect(viewport.scrollTop).toBe(userScrollTop);
+  });
+
+  it("preserves visible center pitch across Fold to Scale toggles, folded key changes, and pitch range expansion", () => {
+    const rowHeight = 24;
+    const viewportHeight = 240;
+    const baseTrack = makeTrack({
+      id: "t1",
+      bars: 4,
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 61, pitch: "C#4", start_beat: 1, duration_beats: 0.5, velocity: 88 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+
+    const { rerender } = render(
+      <PianoRoll {...makeProps({ track: baseTrack, keyRoot: "C", keyMode: "major" })} />,
+    );
+    const grid = screen.getByTestId("piano-roll-grid");
+    const viewport = grid.closest(".overflow-auto") as HTMLDivElement;
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      value: viewportHeight,
+    });
+
+    // Scroll so G5 (MIDI 79, row index 96 - 79 = 17) is centered in the viewport
+    viewport.scrollTop = (96 - 79) * rowHeight - viewportHeight / 2;
+
+    // Toggle Fold to Scale ON -> G5 (79) stays centered
+    const foldBtn = screen.getByRole("button", { name: "Fold to scale" });
+    fireEvent.click(foldBtn);
+    const foldedCMajorMidis = Array.from(grid.querySelectorAll("[data-in-scale]")).map((el) =>
+      Number(el.getAttribute("data-midi")),
+    );
+    const g5FoldedIdx = foldedCMajorMidis.indexOf(79);
+    expect(g5FoldedIdx).toBeGreaterThanOrEqual(0);
+    expect(viewport.scrollTop).toBe(Math.max(0, g5FoldedIdx * rowHeight - viewportHeight / 2));
+
+    // Change key while folded to F# major (79 is out of scale; closest row is 80 / G#5)
+    rerender(<PianoRoll {...makeProps({ track: baseTrack, keyRoot: "F#", keyMode: "major" })} />);
+    const foldedFSharpMidis = Array.from(grid.querySelectorAll("[data-in-scale]")).map((el) =>
+      Number(el.getAttribute("data-midi")),
+    );
+    const closestToG5Idx = foldedFSharpMidis.indexOf(80);
+    expect(closestToG5Idx).toBeGreaterThanOrEqual(0);
+    expect(viewport.scrollTop).toBe(
+      Math.max(0, closestToG5Idx * rowHeight - viewportHeight / 2),
+    );
+
+    // Toggle Fold to Scale OFF -> G#5 (80) stays centered in full chromatic grid
+    fireEvent.click(foldBtn);
+    const unfoldedMidis = Array.from(grid.querySelectorAll("[data-in-scale]")).map((el) =>
+      Number(el.getAttribute("data-midi")),
+    );
+    const gSharp5UnfoldedIdx = unfoldedMidis.indexOf(80);
+    expect(gSharp5UnfoldedIdx).toBe(96 - 80);
+    const beforeExpandTop = Math.max(0, gSharp5UnfoldedIdx * rowHeight - viewportHeight / 2);
+    expect(viewport.scrollTop).toBe(beforeExpandTop);
+
+    // Expanding pitchRange.maxMidi on the same track prepends upper rows (96 -> 103, +7 rows)
+    // and re-anchors scrollTop so G#5 (80) stays centered instead of jumping
+    const expandedTrack = makeTrack({
+      id: "t1",
+      bars: 4,
+      notes: [
+        ...baseTrack.notes,
+        { midi: 100, pitch: "E7", start_beat: 3, duration_beats: 0.5, velocity: 90 },
+      ],
+    });
+    rerender(
+      <PianoRoll {...makeProps({ track: expandedTrack, keyRoot: "F#", keyMode: "major" })} />,
+    );
+    const expandedMidis = Array.from(grid.querySelectorAll("[data-in-scale]")).map((el) =>
+      Number(el.getAttribute("data-midi")),
+    );
+    const gSharp5ExpandedIdx = expandedMidis.indexOf(80);
+    expect(gSharp5ExpandedIdx).toBe(gSharp5UnfoldedIdx + 7);
+    expect(viewport.scrollTop).toBe(beforeExpandTop + 7 * rowHeight);
+
+    // Guard when clientHeight is 0 (jsdom default): scrollTop stays non-negative and deterministic
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 0 });
+    viewport.scrollTop = 0;
+    fireEvent.click(foldBtn);
+    expect(viewport.scrollTop).toBe(0);
+  });
+
+  it("re-centers vertical scroll to the new track median pitch when track.id changes", () => {
+    const rowHeight = 24;
+    const viewportHeight = 240;
+    const track1 = makeTrack({
+      id: "t1",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 1, duration_beats: 0.5, velocity: 95 },
+      ],
+    });
+    const track2 = makeTrack({
+      id: "t2",
+      name: "Deep Bass",
+      instrument_id: "electric_bass_finger",
+      notes: [
+        { midi: 36, pitch: "C2", start_beat: 0, duration_beats: 1.0, velocity: 100 },
+        { midi: 36, pitch: "C2", start_beat: 2, duration_beats: 1.0, velocity: 100 },
+      ],
+    });
+
+    const { rerender } = render(
+      <PianoRoll {...makeProps({ track: track1, tracks: [track1, track2] })} />,
+    );
+    const grid = screen.getByTestId("piano-roll-grid");
+    const viewport = grid.closest(".overflow-auto") as HTMLDivElement;
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      value: viewportHeight,
+    });
+
+    viewport.scrollTop = 120;
+
+    // Switching to track2 re-centers on track2's median pitch (C2 = 36, row 96 - 36 = 60)
+    rerender(<PianoRoll {...makeProps({ track: track2, tracks: [track1, track2] })} />);
+    expect(viewport.scrollTop).toBe((96 - 36) * rowHeight - viewportHeight / 2);
+  });
 });
