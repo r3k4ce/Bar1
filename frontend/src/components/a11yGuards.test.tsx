@@ -43,10 +43,24 @@ describe("Accessibility guards (axe-core)", () => {
 
     const slider = screen.getByRole("slider", { name: "Warm Rhodes volume" });
     expect(slider).not.toHaveAttribute("aria-expanded");
+    expect(slider).not.toHaveAttribute("aria-haspopup");
+    expect(slider).toHaveAttribute("aria-keyshortcuts", "Enter Space");
+    expect(slider).toHaveAttribute("aria-describedby");
     await expectNoA11yViolations(container);
 
     fireEvent.keyDown(slider, { key: "Enter" });
-    expect(screen.getByRole("dialog", { name: "Warm Rhodes volume controls" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Warm Rhodes volume" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute("aria-labelledby");
+    expect(slider).not.toHaveAttribute("aria-expanded");
+    expect(slider).not.toHaveAttribute("aria-haspopup");
+
+    const rangeInput = screen.getByRole("slider", { name: "Warm Rhodes volume slider" });
+    expect(rangeInput.id).toBeTruthy();
+    expect(document.querySelector(`label[for="${rangeInput.id}"]`)).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Reset, Warm Rhodes volume" }),
+    ).toBeInTheDocument();
     await expectNoA11yViolations(document.body);
   });
 
@@ -214,13 +228,45 @@ describe("Accessibility guards (axe-core)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Move Warm Rhodes up" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Move Warm Rhodes down" })).toBeInTheDocument();
-    expect(screen.getByRole("slider", { name: "Pan for Warm Rhodes" })).toBeInTheDocument();
+    const panSlider = screen.getByRole("slider", { name: "Pan for Warm Rhodes" });
+    expect(panSlider).toBeInTheDocument();
+    expect(panSlider).not.toHaveAttribute("aria-haspopup");
+    expect(panSlider).not.toHaveAttribute("aria-expanded");
+    expect(panSlider).toHaveAttribute("aria-keyshortcuts", "Enter Space");
+    expect(panSlider).toHaveAttribute("aria-describedby");
     await expectNoA11yViolations(container);
 
-    // Also open TrackFxPopover and verify portal dialog passes axe checks
+    // Open PanKnob popover and verify ARIA semantics, programmatic label, Center label-in-name, and axe rules
+    fireEvent.keyDown(panSlider, { key: "Enter" });
+    const panDialog = screen.getByRole("dialog", { name: "Pan for Warm Rhodes" });
+    expect(panDialog).toBeInTheDocument();
+    expect(panDialog).toHaveAttribute("aria-labelledby");
+    expect(panSlider).not.toHaveAttribute("aria-haspopup");
+    expect(panSlider).not.toHaveAttribute("aria-expanded");
+    const panRange = screen.getByRole("slider", { name: "Pan for Warm Rhodes slider" });
+    expect(panRange.id).toBeTruthy();
+    expect(document.querySelector(`label[for="${panRange.id}"]`)).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Center, reset Pan for Warm Rhodes" }),
+    ).toBeInTheDocument();
+    await expectNoA11yViolations(document.body);
+    fireEvent.keyDown(panDialog, { key: "Escape" });
+
+    // Also open TrackFxPopover and verify portal dialog, programmatic labels, and axe checks
     const fxButton = screen.getByRole("button", { name: /FX for Warm Rhodes/i });
     fireEvent.click(fxButton);
-    expect(screen.getByRole("dialog", { name: "FX controls for Warm Rhodes" })).toBeInTheDocument();
+    const fxDialog = screen.getByRole("dialog", { name: "FX · Warm Rhodes" });
+    expect(fxDialog).toBeInTheDocument();
+    expect(fxDialog).toHaveAttribute("aria-labelledby");
+
+    const reverbSlider = screen.getByRole("slider", { name: "Reverb Send for Warm Rhodes" });
+    const lowEqSlider = screen.getByRole("slider", { name: "Low EQ (250 Hz) for Warm Rhodes" });
+    const highEqSlider = screen.getByRole("slider", { name: "High EQ (4 kHz) for Warm Rhodes" });
+    for (const input of [reverbSlider, lowEqSlider, highEqSlider]) {
+      expect(input.id).toBeTruthy();
+      expect(document.querySelector(`label[for="${input.id}"]`)).not.toBeNull();
+    }
+    expect(screen.getByRole("button", { name: "Reset, FX for Warm Rhodes" })).toBeInTheDocument();
     await expectNoA11yViolations(document.body);
   });
 

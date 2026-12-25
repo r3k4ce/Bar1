@@ -31,6 +31,60 @@ export interface UseVerticalSliderResult<T extends HTMLElement = HTMLDivElement>
   onKeyDown: (event: KeyboardEvent<T>) => void;
 }
 
+export interface RotaryKnobAriaOptions {
+  label: string;
+  min: number;
+  max: number;
+  valueNow: number;
+  valueText: string;
+  isOpen: boolean;
+  popoverId: string;
+  hintId: string;
+}
+
+export interface RotaryKnobAriaProps {
+  role: "slider";
+  tabIndex: 0;
+  "aria-label": string;
+  "aria-valuemin": number;
+  "aria-valuemax": number;
+  "aria-valuenow": number;
+  "aria-valuetext": string;
+  "aria-controls": string | undefined;
+  "aria-keyshortcuts": "Enter Space";
+  "aria-describedby": string;
+}
+
+/**
+ * Shared WAI-ARIA 1.2 slider attributes for rotary mixer knobs (WCAG 2.2 SC 4.1.2).
+ * Intentionally omits `aria-haspopup` and `aria-expanded`, which are disallowed on
+ * `role="slider"`, and exposes the precision-dialog shortcut via `aria-keyshortcuts`
+ * and a visually hidden `aria-describedby` hint.
+ */
+export function getRotaryKnobAriaProps({
+  label,
+  min,
+  max,
+  valueNow,
+  valueText,
+  isOpen,
+  popoverId,
+  hintId,
+}: RotaryKnobAriaOptions): RotaryKnobAriaProps {
+  return {
+    role: "slider",
+    tabIndex: 0,
+    "aria-label": label,
+    "aria-valuemin": min,
+    "aria-valuemax": max,
+    "aria-valuenow": valueNow,
+    "aria-valuetext": valueText,
+    "aria-controls": isOpen ? popoverId : undefined,
+    "aria-keyshortcuts": "Enter Space",
+    "aria-describedby": hintId,
+  };
+}
+
 interface DragState {
   pointerId: number;
   startValue: number;

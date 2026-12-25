@@ -144,9 +144,13 @@ describe("VolumeKnob", () => {
     const knob = screen.getByRole("slider", { name: LABEL });
 
     expect(knob).not.toHaveAttribute("aria-expanded");
-    expect(knob).toHaveAttribute("aria-haspopup", "dialog");
+    expect(knob).not.toHaveAttribute("aria-haspopup");
     expect(knob).not.toHaveAttribute("aria-controls");
-    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+    expect(knob).toHaveAttribute("aria-keyshortcuts", "Enter Space");
+    const describedBy = knob.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)).toHaveTextContent(/Enter or Space/i);
+    expect(screen.queryByRole("dialog", { name: LABEL })).not.toBeInTheDocument();
 
     // Dragging beyond threshold should adjust volume without opening popover on click
     fireEvent.pointerDown(knob, { pointerId: 1, button: 0, clientX: 50, clientY: 100 });
@@ -154,22 +158,24 @@ describe("VolumeKnob", () => {
     fireEvent.pointerUp(knob, { pointerId: 1, clientX: 50, clientY: 90 });
     fireEvent.click(knob);
     expect(knob).toHaveAttribute("aria-valuenow", "55");
-    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: LABEL })).not.toBeInTheDocument();
 
     // Single click without dragging opens popover and focuses range input
     fireEvent.pointerDown(knob, { pointerId: 2, button: 0, clientX: 50, clientY: 100 });
     fireEvent.pointerUp(knob, { pointerId: 2, clientX: 50, clientY: 100 });
     fireEvent.click(knob);
 
-    const dialog = screen.getByRole("dialog", { name: `${LABEL} controls` });
+    const dialog = screen.getByRole("dialog", { name: LABEL });
     expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute("aria-labelledby");
     expect(knob).not.toHaveAttribute("aria-expanded");
+    expect(knob).not.toHaveAttribute("aria-haspopup");
     expect(knob).toHaveAttribute("aria-controls", dialog.id);
 
     const range = screen.getByRole("slider", { name: `${LABEL} slider` });
     const increaseBtn = screen.getByRole("button", { name: `Increase ${LABEL}` });
     const decreaseBtn = screen.getByRole("button", { name: `Decrease ${LABEL}` });
-    const resetBtn = screen.getByRole("button", { name: `Reset ${LABEL}` });
+    const resetBtn = screen.getByRole("button", { name: `Reset, ${LABEL}` });
 
     expect(range).toHaveFocus();
     expect(range).toHaveClass("mc-hit-target", "h-6");
@@ -200,7 +206,7 @@ describe("VolumeKnob", () => {
 
     // Escape closes popover and returns focus to knob
     fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: LABEL })).not.toBeInTheDocument();
     expect(knob).not.toHaveAttribute("aria-expanded");
     expect(knob).not.toHaveAttribute("aria-controls");
     expect(knob).toHaveFocus();
@@ -227,7 +233,7 @@ describe("VolumeKnob", () => {
 
       // 284 + 6 + 126 = 416 > 400 - 8 (392), so popover must flip above: 260 - 126 - 6 = 128px
       fireEvent.click(knob);
-      const dialog = screen.getByRole("dialog", { name: `${LABEL} controls` });
+      const dialog = screen.getByRole("dialog", { name: LABEL });
       expect(dialog.style.top).toBe("128px");
     } finally {
       Object.defineProperty(window, "innerHeight", {
@@ -242,13 +248,13 @@ describe("VolumeKnob", () => {
     const knob = screen.getByRole("slider", { name: LABEL });
 
     fireEvent.keyDown(knob, { key: "Enter" });
-    expect(screen.getByRole("dialog", { name: `${LABEL} controls` })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: LABEL })).toBeInTheDocument();
 
     fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("dialog", { name: `${LABEL} controls` })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: LABEL })).not.toBeInTheDocument();
 
     fireEvent.keyDown(knob, { key: " ", code: "Space" });
-    expect(screen.getByRole("dialog", { name: `${LABEL} controls` })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: LABEL })).toBeInTheDocument();
   });
 
   it("emits onVolumeChange only when the rounded integer percentage changes during pointermove", () => {
