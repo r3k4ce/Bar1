@@ -204,6 +204,7 @@ export default function App() {
 
   const stopChordPreviewRef = useRef<() => void>(() => {});
   const beforeStopLiveInputRef = useRef<() => void>(() => {});
+  const handleUndoRef = useRef<() => void>(() => {});
   const handleBeforeStartPlayback = useCallback(() => {
     stopChordPreviewRef.current();
   }, []);
@@ -371,6 +372,13 @@ export default function App() {
       if (!pendingMidiImport) {
         return;
       }
+      const selectedIdSet = new Set(options.selectedTrackIds);
+      const selectedTracks = pendingMidiImport.tracks.filter((track) =>
+        selectedIdSet.has(track.id),
+      );
+      if (selectedTracks.length === 0) {
+        return;
+      }
       chordStudio.stopChordPreview();
       transport.handleStop();
       setAppErrorMessage(null);
@@ -379,7 +387,7 @@ export default function App() {
         chordStudio.resetChordUiState({ resetSpice: false });
       }
       store.importMidiTracks({
-        tracks: pendingMidiImport.tracks,
+        tracks: selectedTracks,
         mode: options.mode,
         applyBpm: options.applyBpm,
         bpm: pendingMidiImport.bpm,
@@ -390,9 +398,13 @@ export default function App() {
         chords: pendingMidiImport.chords,
         bars: pendingMidiImport.bars,
       });
-      const count = pendingMidiImport.tracks.length;
+      const count = selectedTracks.length;
       showToast(
         `Imported ${count} ${count === 1 ? "track" : "tracks"} from ${pendingMidiImport.filename}`,
+        {
+          actionLabel: "Undo",
+          onAction: () => handleUndoRef.current(),
+        },
       );
       setPendingMidiImport(null);
     },
@@ -443,6 +455,10 @@ export default function App() {
   const handleUndo = useCallback(() => {
     applyHistoryTransition(store.nextUndoSnapshot, store.undo);
   }, [applyHistoryTransition, store.nextUndoSnapshot, store.undo]);
+
+  useLayoutEffect(() => {
+    handleUndoRef.current = handleUndo;
+  }, [handleUndo]);
 
   const handleRedo = useCallback(() => {
     applyHistoryTransition(store.nextRedoSnapshot, store.redo);
@@ -613,6 +629,7 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      isImportingMidi={isImportingMidi}
       onDropMidiFile={(file) => void handleImportMidiFile(file)}
       onCancelTrackOperation={trackOps.handleCancelTrackOperation}
       onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
@@ -922,6 +939,7 @@ export default function App() {
       <MidiImportDialog
         result={pendingMidiImport}
         hasExistingTracks={store.tracks.length > 0}
+        isDirty={store.isDirty}
         modeLabels={config.mode_labels}
         instrumentById={instrumentById}
         onClose={() => setPendingMidiImport(null)}

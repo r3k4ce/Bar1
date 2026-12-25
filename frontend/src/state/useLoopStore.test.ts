@@ -1690,4 +1690,147 @@ describe("useLoopStore", () => {
     expect(result.current.tracks[0]?.eq_low_db).toBe(0);
     expect(result.current.tracks[0]?.eq_high_db).toBe(0);
   });
+
+  it("makes replace MIDI import undoable/redoable while preserving prior undoHistory and pruning orphaned track undo", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const existing = makeTrack("orig-1", "Original Rhodes");
+    const refined = { ...existing, name: "Refined Rhodes" };
+
+    act(() => {
+      result.current.updateSettings({
+        bpm: 112,
+        key_root: "C",
+        key_mode: "major",
+        chords: ["Cmaj7", "Am7", "Dm7", "G7"],
+      });
+      result.current.setDrumsEnabled(true);
+      result.current.setDrumVariation("B");
+      result.current.setDrumVolume(0.65);
+      result.current.addTrack(existing);
+    });
+    act(() => {
+      result.current.updateTrackWithUndo(refined);
+    });
+
+    expect(result.current.undoByTrackId["orig-1"]?.name).toBe("Original Rhodes");
+    expect(result.current.canUndo).toBe(true);
+
+    const imported = [
+      makeTrack("imp-1", "Imported Bass"),
+      makeTrack("imp-2", "Imported Keys"),
+    ];
+
+    act(() => {
+      result.current.importMidiTracks({
+        tracks: imported,
+        mode: "replace",
+        applyBpm: true,
+        bpm: 128,
+        applyKey: true,
+        keyRoot: "F",
+        keyMode: "minor",
+        applyChords: true,
+        chords: ["Fm7", "Bbm7", "Eb7", "Abmaj7"],
+        bars: 8,
+      });
+    });
+
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Imported Bass", "Imported Keys"]);
+    expect(result.current.settings.bpm).toBe(128);
+    expect(result.current.settings.key_root).toBe("F");
+    expect(result.current.settings.key_mode).toBe("minor");
+    expect(result.current.settings.bars).toBe(8);
+    expect(result.current.settings.chords).toEqual(["Fm7", "Bbm7", "Eb7", "Abmaj7"]);
+    // Orphaned per-track undo pruned, but studio undo history preserved
+    expect(result.current.undoByTrackId["orig-1"]).toBeUndefined();
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(false);
+
+    // Undo restores exact pre-import arrangement
+    act(() => {
+      result.current.undo();
+    });
+
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Refined Rhodes"]);
+    expect(result.current.settings.bpm).toBe(112);
+    expect(result.current.settings.key_root).toBe("C");
+    expect(result.current.settings.key_mode).toBe("major");
+    expect(result.current.settings.bars).toBe(4);
+    expect(result.current.settings.chords).toEqual(["Cmaj7", "Am7", "Dm7", "G7"]);
+    expect(result.current.drumsEnabled).toBe(true);
+    expect(result.current.drumVariation).toBe("B");
+    expect(result.current.drumVolume).toBe(0.65);
+    expect(result.current.canRedo).toBe(true);
+
+    // Prior undoHistory before the import is still intact
+    expect(result.current.canUndo).toBe(true);
+    act(() => {
+      result.current.undo();
+    });
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Original Rhodes"]);
+
+    // Redo back to refined, then redo reapplies the replace MIDI import
+    act(() => {
+      result.current.redo();
+      result.current.redo();
+    });
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Imported Bass", "Imported Keys"]);
+    expect(result.current.settings.bpm).toBe(128);
+    expect(result.current.settings.key_root).toBe("F");
+  });
+
+  it("makes append MIDI import undoable/redoable and retains existing per-track undo entries", () => {
+    const { result } = renderHook(() => useLoopStore({ persistDebounceMs: 0 }));
+    const existing = makeTrack("orig-1", "Original Rhodes");
+    const refined = { ...existing, name: "Refined Rhodes" };
+
+    act(() => {
+      result.current.updateSettings({
+        bpm: 100,
+        key_root: "A",
+        key_mode: "minor",
+        chords: ["Am7", "Dm7", "G7", "Cmaj7"],
+      });
+      result.current.addTrack(existing);
+    });
+    act(() => {
+      result.current.updateTrackWithUndo(refined);
+    });
+
+    act(() => {
+      result.current.importMidiTracks({
+        tracks: [makeTrack("imp-1", "Appended Synth")],
+        mode: "append",
+        applyBpm: true,
+        bpm: 124,
+        applyKey: false,
+        keyRoot: "D",
+        keyMode: "dorian",
+        applyChords: false,
+        chords: [],
+        bars: 4,
+      });
+    });
+
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Refined Rhodes", "Appended Synth"]);
+    expect(result.current.settings.bpm).toBe(124);
+    expect(result.current.settings.key_root).toBe("A");
+    expect(result.current.undoByTrackId["orig-1"]?.name).toBe("Original Rhodes");
+    expect(result.current.canUndo).toBe(true);
+
+    act(() => {
+      result.current.undo();
+    });
+
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Refined Rhodes"]);
+    expect(result.current.settings.bpm).toBe(100);
+    expect(result.current.canRedo).toBe(true);
+
+    act(() => {
+      result.current.redo();
+    });
+
+    expect(result.current.tracks.map((t) => t.name)).toEqual(["Refined Rhodes", "Appended Synth"]);
+    expect(result.current.settings.bpm).toBe(124);
+  });
 });

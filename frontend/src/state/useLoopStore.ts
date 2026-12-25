@@ -1618,29 +1618,34 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           ...(payload.applyChords ? { chords: payload.chords.slice(0, 8) } : {}),
         };
 
-        return {
-          ...prev,
-          persisted: {
-            ...prev.persisted,
-            settings: nextSettings,
-            tracks: nextTracks,
-            keyLocked: payload.applyKey ? true : prev.persisted.keyLocked,
-            ...(payload.mode === "replace"
-              ? {
-                  activeArrangementId: null,
-                  activeArrangementName: null,
-                  savedSignature: null,
-                }
-              : {}),
-          },
-          undoByTrackId: payload.mode === "replace" ? {} : prev.undoByTrackId,
-          undoStacks: payload.mode === "replace" ? {} : prev.undoStacks,
-          undoHistory:
-            payload.mode === "replace" ? [] : prev.undoHistory,
-          redoHistory: [],
-          lastCoalesce: null,
-          savedSnapshot: payload.mode === "replace" ? null : prev.savedSnapshot,
+        const nextPersisted: PersistedLoopState = {
+          ...prev.persisted,
+          settings: nextSettings,
+          tracks: nextTracks,
+          keyLocked: payload.applyKey ? true : prev.persisted.keyLocked,
+          ...(payload.mode === "replace"
+            ? {
+                activeArrangementId: null,
+                activeArrangementName: null,
+                savedSignature: null,
+              }
+            : {}),
         };
+
+        const pruned = pruneOrphanedTrackUndo(
+          prev.undoStacks,
+          prev.undoByTrackId,
+          nextTracks,
+        );
+
+        const committed = commitWithHistory(prev, nextPersisted, {
+          undoStacks: pruned.undoStacks,
+          undoByTrackId: pruned.undoByTrackId,
+        });
+
+        return payload.mode === "replace"
+          ? { ...committed, savedSnapshot: null }
+          : committed;
       });
     },
     [],
