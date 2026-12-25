@@ -70,11 +70,13 @@ describe("responsive rack layout and reflow guardrails", () => {
     const trackBars = screen.getByRole("region", { name: "Track bar locks" });
     expect(trackBars.className).toContain(RACK_THREE_COL_ROW);
     expect(trackBars.children[0]?.className).toContain(RACK_LEFT_COL);
+    expect(trackBars.children[0]).toHaveClass("w-full", "lg:w-[21rem]", "xl:w-[23rem]");
     expect(trackBars.children[2]?.className).toContain(RACK_RIGHT_COL);
 
     const row = screen.getByLabelText("Select Warm Rhodes").closest("div")?.parentElement?.parentElement?.parentElement;
     expect(row?.className).toContain(RACK_THREE_COL_ROW);
     expect(row?.children[0]?.className).toContain(RACK_LEFT_COL);
+    expect(row?.children[0]).toHaveClass("w-full", "lg:w-[21rem]", "xl:w-[23rem]");
     expect(row?.children[1]?.className).toContain("overflow-x-auto");
     expect(row?.children[2]?.className).toContain(RACK_RIGHT_COL);
   });
