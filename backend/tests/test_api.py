@@ -2858,3 +2858,214 @@ def test_upload_reference_enforces_custom_name_length_cap(
     )
     assert ok_res.status_code == 200
     assert ok_res.json()["name"] == max_name
+
+
+def test_upload_reference_asgi_streaming_and_content_length_limits(
+    monkeypatch,
+    api_client: TestClient,
+    ref_library: ReferenceLibrary,
+) -> None:
+    from bar1_backend.main import _MAX_REFERENCE_UPLOAD_BODY_BYTES
+
+    monkeypatch.setattr("bar1_backend.main._get_reference_library", lambda: ref_library)
+
+    boundary = "----Bar1RefTestBoundary"
+
+    # 1. Invalid or negative Content-Length headers are rejected immediately with 413.
+    for bad_length in ("not-a-number", "-1", "+10", ""):
+        res = api_client.post(
+            "/api/references/upload",
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Content-Length": bad_length,
+            },
+            content=b"",
+        )
+        assert res.status_code == 413
+        assert "256 KB" in res.json()["detail"]
+
+    # 2. Chunked (no Content-Length) oversized upload is aborted mid-stream with 413.
+    import asyncio
+    import json
+
+    from starlette.types import Message, Scope
+
+    from bar1_backend.main import app
+
+    chunk_size = 64 * 1024
+    total_chunks = 20  # 1.25 MiB total, well above 256 KiB + 16 KiB
+    chunks_sent = 0
+    sent_messages: list[Message] = []
+
+    async def _run_chunked_ref() -> None:
+        nonlocal chunks_sent
+        prefix = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="stream.mid"\r\n'
+            "Content-Type: audio/midi\r\n\r\n"
+        ).encode()
+
+        async def _receive() -> Message:
+            nonlocal chunks_sent
+            if chunks_sent == 0:
+                chunks_sent += 1
+                return {"type": "http.request", "body": prefix, "more_body": True}
+            if chunks_sent <= total_chunks:
+                chunks_sent += 1
+                return {
+                    "type": "http.request",
+                    "body": b"\x00" * chunk_size,
+                    "more_body": True,
+                }
+            return {
+                "type": "http.request",
+                "body": f"\r\n--{boundary}--\r\n".encode(),
+                "more_body": False,
+            }
+
+        async def _send(message: Message) -> None:
+            sent_messages.append(message)
+
+        scope: Scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/references/upload",
+            "raw_path": b"/api/references/upload",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"localhost:8000"),
+                (b"content-type", f"multipart/form-data; boundary={boundary}".encode()),
+                (b"transfer-encoding", b"chunked"),
+            ],
+        }
+        await app(scope, _receive, _send)
+
+    asyncio.run(_run_chunked_ref())
+    start_msgs = [m for m in sent_messages if m["type"] == "http.response.start"]
+    body_bytes = b"".join(
+        m.get("body", b"") for m in sent_messages if m["type"] == "http.response.body"
+    )
+    assert len(start_msgs) == 1
+    assert start_msgs[0]["status"] == 413
+    assert "256 KB" in json.loads(body_bytes)["detail"]
+    assert chunks_sent < total_chunks
+
+    # 3. Valid chunked upload within ceiling succeeds.
+    mid = mido.MidiFile(type=1, ticks_per_beat=480)
+    tr = mido.MidiTrack(
+        [
+            mido.Message("note_on", note=60, velocity=85, channel=0, time=0),
+            mido.Message("note_off", note=60, velocity=0, channel=0, time=240),
+            mido.MetaMessage("end_of_track", time=0),
+        ]
+    )
+    mid.tracks.append(tr)
+    buf = io.BytesIO()
+    mid.save(file=buf)
+    raw_mid = buf.getvalue()
+
+    def _valid_stream():
+        yield (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="valid-chunked.mid"\r\n'
+            "Content-Type: audio/midi\r\n\r\n"
+        ).encode()
+        yield raw_mid
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    valid_res = api_client.post(
+        "/api/references/upload",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        content=_valid_stream(),
+    )
+    assert valid_res.status_code == 200
+    assert valid_res.json()["name"] == "valid-chunked"
+
+    # 4. Origin and Host checks still execute before body limit checks (400 / 403).
+    bad_host_res = api_client.post(
+        "/api/references/upload",
+        headers={
+            "Host": "evil.example",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(_MAX_REFERENCE_UPLOAD_BODY_BYTES + 1024),
+        },
+        content=b"",
+    )
+    assert bad_host_res.status_code == 400
+
+    bad_origin_res = api_client.post(
+        "/api/references/upload",
+        headers={
+            "Origin": "https://evil.example",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(_MAX_REFERENCE_UPLOAD_BODY_BYTES + 1024),
+        },
+        content=b"",
+    )
+    assert bad_origin_res.status_code == 403
+
+
+def test_upload_body_limit_middleware_avoids_duplicate_response_start() -> None:
+    import asyncio
+
+    from starlette.types import Message, Receive, Scope, Send
+
+    from bar1_backend.main import _UploadBodyLimitMiddleware
+
+    async def _run() -> None:
+        # Case 1: Downstream starts response before hitting the body limit -> no 2nd start.
+        sent_started: list[Message] = []
+
+        async def _app_starts_then_reads(scope: Scope, receive: Receive, send: Send) -> None:
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await receive()
+            await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+        middleware = _UploadBodyLimitMiddleware(
+            _app_starts_then_reads,
+            route_limits={("POST", "/test-upload"): (8, "Too large.")},
+        )
+        scope: Scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/test-upload",
+            "headers": [],
+        }
+
+        async def _oversized_receive() -> Message:
+            return {"type": "http.request", "body": b"0123456789", "more_body": False}
+
+        async def _capture_send(message: Message) -> None:
+            sent_started.append(message)
+
+        await middleware(scope, _oversized_receive, _capture_send)
+        starts = [m for m in sent_started if m["type"] == "http.response.start"]
+        assert len(starts) == 1
+        assert starts[0]["status"] == 200
+
+        # Case 2: Downstream wraps body-too-large into a disconnect error before starting response.
+        sent_wrapped: list[Message] = []
+
+        async def _app_wraps_exc(scope: Scope, receive: Receive, send: Send) -> None:
+            try:
+                await receive()
+            except Exception as exc:
+                raise RuntimeError("client disconnected") from exc
+
+        middleware2 = _UploadBodyLimitMiddleware(
+            _app_wraps_exc,
+            route_limits={("POST", "/test-upload"): (8, "Too large.")},
+        )
+
+        async def _capture_send2(message: Message) -> None:
+            sent_wrapped.append(message)
+
+        await middleware2(scope, _oversized_receive, _capture_send2)
+        starts2 = [m for m in sent_wrapped if m["type"] == "http.response.start"]
+        assert len(starts2) == 1
+        assert starts2[0]["status"] == 413
+
+    asyncio.run(_run())

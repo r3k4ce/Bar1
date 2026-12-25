@@ -253,3 +253,144 @@ def test_import_midi_works_without_openrouter_api_key(
     )
     assert res.status_code == 200
     assert len(res.json()["tracks"]) == 1
+
+
+def test_import_midi_asgi_body_limits_content_length_and_chunked(
+    api_client: TestClient,
+) -> None:
+    from bar1_backend.main import _MAX_MIDI_IMPORT_BODY_BYTES
+
+    boundary = "----Bar1MidiImportTestBoundary"
+
+    # 1. Oversized Content-Length (> 512 KiB + 16 KiB) is rejected immediately with 413.
+    res_cl = api_client.post(
+        "/api/import/midi",
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(_MAX_MIDI_IMPORT_BODY_BYTES + 1),
+        },
+        content=b"",
+    )
+    assert res_cl.status_code == 413
+    assert "512 KiB" in res_cl.json()["detail"]
+
+    # 2. Invalid or negative Content-Length headers are rejected immediately with 413.
+    for bad_length in ("not-a-number", "-5", ""):
+        res_bad = api_client.post(
+            "/api/import/midi",
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Content-Length": bad_length,
+            },
+            content=b"",
+        )
+        assert res_bad.status_code == 413
+        assert "512 KiB" in res_bad.json()["detail"]
+
+    # 3. Chunked (no Content-Length) oversized upload is aborted mid-stream with 413.
+    import asyncio
+    import json
+
+    from starlette.types import Message, Scope
+
+    from bar1_backend.main import app
+
+    chunk_size = 64 * 1024
+    total_chunks = 20  # 1.25 MiB total, well above 512 KiB + 16 KiB
+    chunks_sent = 0
+    sent_messages: list[Message] = []
+
+    async def _run_chunked_import() -> None:
+        nonlocal chunks_sent
+        prefix = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="stream.mid"\r\n'
+            "Content-Type: audio/midi\r\n\r\n"
+        ).encode()
+
+        async def _receive() -> Message:
+            nonlocal chunks_sent
+            if chunks_sent == 0:
+                chunks_sent += 1
+                return {"type": "http.request", "body": prefix, "more_body": True}
+            if chunks_sent <= total_chunks:
+                chunks_sent += 1
+                return {
+                    "type": "http.request",
+                    "body": b"\x00" * chunk_size,
+                    "more_body": True,
+                }
+            return {
+                "type": "http.request",
+                "body": f"\r\n--{boundary}--\r\n".encode(),
+                "more_body": False,
+            }
+
+        async def _send(message: Message) -> None:
+            sent_messages.append(message)
+
+        scope: Scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/import/midi",
+            "raw_path": b"/api/import/midi",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"localhost:8000"),
+                (b"content-type", f"multipart/form-data; boundary={boundary}".encode()),
+                (b"transfer-encoding", b"chunked"),
+            ],
+        }
+        await app(scope, _receive, _send)
+
+    asyncio.run(_run_chunked_import())
+    start_msgs = [m for m in sent_messages if m["type"] == "http.response.start"]
+    body_bytes = b"".join(
+        m.get("body", b"") for m in sent_messages if m["type"] == "http.response.body"
+    )
+    assert len(start_msgs) == 1
+    assert start_msgs[0]["status"] == 413
+    assert "512 KiB" in json.loads(body_bytes)["detail"]
+    assert chunks_sent < total_chunks
+
+    # 4. Valid chunked upload within ceiling succeeds.
+    settings = LoopSettings(key_root="C", key_mode="major", bpm=120, bars=4)
+    track = make_track(
+        [make_note("C4", 0.0, 1.0, 88), make_note("E4", 1.0, 1.0, 84)],
+        track_id="t1",
+        name="Piano",
+        instrument_id="acoustic_grand_piano",
+    )
+    raw = compile_loop_midi(settings=settings, tracks=[track])
+
+    def _valid_stream():
+        yield (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="chunked-valid.mid"\r\n'
+            "Content-Type: audio/midi\r\n\r\n"
+        ).encode()
+        yield raw
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    res_valid = api_client.post(
+        "/api/import/midi",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        content=_valid_stream(),
+    )
+    assert res_valid.status_code == 200
+    assert len(res_valid.json()["tracks"]) == 1
+
+    # 5. Cross-origin request with oversized Content-Length still returns 403 first.
+    res_origin = api_client.post(
+        "/api/import/midi",
+        headers={
+            "Origin": "https://evil.example",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(_MAX_MIDI_IMPORT_BODY_BYTES + 1024),
+        },
+        content=b"",
+    )
+    assert res_origin.status_code == 403
