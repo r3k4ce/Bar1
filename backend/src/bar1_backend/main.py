@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -17,6 +18,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bar1_backend.arrangements import ArrangementLibrary
 from bar1_backend.catalog import (
@@ -159,25 +161,110 @@ _MAX_REFERENCE_UPLOAD_BODY_BYTES = MAX_REFERENCE_BYTES + _MAX_REFERENCE_MULTIPAR
 _REFERENCE_UPLOAD_CHUNK_BYTES = 64 * 1024
 _REFERENCE_UPLOAD_SIZE_ERROR = "Reference MIDI file must be between 1 byte and 256 KB."
 
+_MAX_MIDI_IMPORT_BODY_BYTES = MAX_MIDI_IMPORT_BYTES + _MAX_REFERENCE_MULTIPART_OVERHEAD_BYTES
+_MIDI_IMPORT_CHUNK_BYTES = 64 * 1024
+_MIDI_IMPORT_SIZE_ERROR = f"MIDI file is too large (max {MAX_MIDI_IMPORT_BYTES // 1024} KiB)."
 
-@app.middleware("http")
-async def _limit_reference_upload_content_length(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
-    if request.method == "POST" and request.url.path == "/api/references/upload":
-        raw_content_length = request.headers.get("content-length")
-        if raw_content_length is not None:
-            try:
-                content_length = int(raw_content_length)
-            except ValueError:
-                content_length = -1
-            if content_length > _MAX_REFERENCE_UPLOAD_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": _REFERENCE_UPLOAD_SIZE_ERROR},
-                )
-    return await call_next(request)
+_UPLOAD_BODY_LIMITS: dict[tuple[str, str], tuple[int, str]] = {
+    ("POST", "/api/references/upload"): (
+        _MAX_REFERENCE_UPLOAD_BODY_BYTES,
+        _REFERENCE_UPLOAD_SIZE_ERROR,
+    ),
+    ("POST", "/api/import/midi"): (
+        _MAX_MIDI_IMPORT_BODY_BYTES,
+        _MIDI_IMPORT_SIZE_ERROR,
+    ),
+}
+
+
+class _UploadBodyTooLargeError(HTTPException):
+    """Internal signal raised when a streamed upload exceeds its ASGI byte ceiling."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(status_code=413, detail=detail)
+
+
+class _UploadBodyLimitMiddleware:
+    """Pure ASGI middleware enforcing per-route request body ceilings before multipart parsing."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        route_limits: dict[tuple[str, str], tuple[int, str]] | None = None,
+    ) -> None:
+        self.app = app
+        self.route_limits = _UPLOAD_BODY_LIMITS if route_limits is None else route_limits
+
+    @staticmethod
+    async def _send_too_large(
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        detail: str,
+    ) -> None:
+        response = JSONResponse(status_code=413, content={"detail": detail})
+        await response(scope, receive, send)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "")).upper()
+        path = str(scope.get("path", ""))
+        limit_spec = self.route_limits.get((method, path))
+        if limit_spec is None:
+            await self.app(scope, receive, send)
+            return
+
+        max_bytes, size_error = limit_spec
+        for header_name, header_value in scope.get("headers", ()):
+            if header_name.lower() == b"content-length":
+                raw_length = header_value.decode("latin-1").strip()
+                if not raw_length.isascii() or not raw_length.isdigit():
+                    await self._send_too_large(scope, receive, send, size_error)
+                    return
+                if int(raw_length) > max_bytes:
+                    await self._send_too_large(scope, receive, send, size_error)
+                    return
+
+        response_started = False
+        bytes_received = 0
+        limit_exceeded = False
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        async def bounded_receive() -> Message:
+            nonlocal bytes_received, limit_exceeded
+            if limit_exceeded:
+                raise _UploadBodyTooLargeError(size_error)
+            message = await receive()
+            if message["type"] == "http.request":
+                body = message.get("body", b"")
+                bytes_received += len(body)
+                if bytes_received > max_bytes:
+                    limit_exceeded = True
+                    raise _UploadBodyTooLargeError(size_error)
+            return message
+
+        try:
+            await self.app(scope, bounded_receive, guarded_send)
+        except _UploadBodyTooLargeError:
+            if not response_started:
+                await self._send_too_large(scope, receive, send, size_error)
+        except Exception:
+            if not limit_exceeded:
+                raise
+            if not response_started:
+                await self._send_too_large(scope, receive, send, size_error)
+
+
+app.add_middleware(_UploadBodyLimitMiddleware)
 
 
 _STATE_CHANGING_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -1504,6 +1591,8 @@ def _run_symbolic_tracks_batch(
         synced_symbolic_context.append(updated_track)
         updated_set.add(idx)
         total_clamped += clamped_count
+        # Release the GIL between tracks so the asyncio event loop stays responsive.
+        time.sleep(0)
 
     return updated_set, total_clamped
 
@@ -1625,16 +1714,20 @@ async def _run_track_batch(
     has_explicit_chords = any(symbol.strip() for symbol in settings.chords)
 
     working_tracks = list(tracks)
-    updated_set, total_clamped = _run_symbolic_tracks_batch(
-        symbolic_indices=symbolic_indices,
-        roles=roles,
-        working_tracks=working_tracks,
-        synced_symbolic_context=synced_symbolic_context,
-        settings=settings,
-        genre_pack=genre_pack,
-        has_explicit_chords=has_explicit_chords,
-        base_variation=base_variation,
-    )
+    if symbolic_indices:
+        updated_set, total_clamped = await asyncio.to_thread(
+            _run_symbolic_tracks_batch,
+            symbolic_indices=symbolic_indices,
+            roles=roles,
+            working_tracks=working_tracks,
+            synced_symbolic_context=synced_symbolic_context,
+            settings=settings,
+            genre_pack=genre_pack,
+            has_explicit_chords=has_explicit_chords,
+            base_variation=base_variation,
+        )
+    else:
+        updated_set, total_clamped = set(), 0
 
     failed_set: set[int] = set()
     warnings: list[str] = []
@@ -1895,10 +1988,6 @@ def export_track_midi(request: ExportTrackMidiRequest) -> Response:
         media_type="audio/midi",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-_MIDI_IMPORT_CHUNK_BYTES = 64 * 1024
-_MIDI_IMPORT_SIZE_ERROR = f"MIDI file is too large (max {MAX_MIDI_IMPORT_BYTES // 1024} KiB)."
 
 
 @app.post("/api/import/midi", response_model=ImportMidiResponse)

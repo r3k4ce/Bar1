@@ -36,19 +36,35 @@ export function useAudioTransport({
   const enginePromiseRef = useRef<Promise<LoopAudioEngine> | null>(null);
   const unmountedRef = useRef(false);
   const playRequestIdRef = useRef(0);
-  const pendingStateRef = useRef<EngineState>({
-    tracks,
-    bpm: settings.bpm,
-    bars: settings.bars,
-    genre: settings.genre,
-    drumsEnabled,
-    drumVariation,
-    drumVolume,
-    masterVolume,
-    swing: settings.swing,
-    swingGrid: settings.swing_grid,
-    humanize: settings.humanize,
-  });
+  const engineState = useMemo<EngineState>(
+    () => ({
+      tracks,
+      bpm: settings.bpm,
+      bars: settings.bars,
+      genre: settings.genre,
+      drumsEnabled,
+      drumVariation,
+      drumVolume,
+      masterVolume,
+      swing: settings.swing,
+      swingGrid: settings.swing_grid,
+      humanize: settings.humanize,
+    }),
+    [
+      tracks,
+      settings.bpm,
+      settings.bars,
+      settings.genre,
+      drumsEnabled,
+      drumVariation,
+      drumVolume,
+      masterVolume,
+      settings.swing,
+      settings.swing_grid,
+      settings.humanize,
+    ],
+  );
+  const pendingStateRef = useRef<EngineState>(engineState);
   const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop });
 
   useLayoutEffect(() => {
@@ -124,34 +140,9 @@ export function useAudioTransport({
   }, []);
 
   useEffect(() => {
-    const nextState: EngineState = {
-      tracks,
-      bpm: settings.bpm,
-      bars: settings.bars,
-      genre: settings.genre,
-      drumsEnabled,
-      drumVariation,
-      drumVolume,
-      masterVolume,
-      swing: settings.swing,
-      swingGrid: settings.swing_grid,
-      humanize: settings.humanize,
-    };
-    pendingStateRef.current = nextState;
-    engineRef.current?.updateState(nextState);
-  }, [
-    tracks,
-    settings.bpm,
-    settings.bars,
-    settings.genre,
-    drumsEnabled,
-    drumVariation,
-    drumVolume,
-    masterVolume,
-    settings.swing,
-    settings.swing_grid,
-    settings.humanize,
-  ]);
+    pendingStateRef.current = engineState;
+    engineRef.current?.updateState(engineState);
+  }, [engineState]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -162,32 +153,46 @@ export function useAudioTransport({
     );
   }, [isPlaying, playheadStore]);
 
+  const startPlayback = useCallback(
+    async (startBeat?: number) => {
+      latestRef.current.onBeforeStart?.();
+      const requestId = ++playRequestIdRef.current;
+      try {
+        setErrorMessage(null);
+        const engine = await getEngine();
+        if (playRequestIdRef.current !== requestId || unmountedRef.current) {
+          return;
+        }
+        if (startBeat === undefined) {
+          await engine.start();
+        } else {
+          await engine.start(startBeat);
+        }
+        if (playRequestIdRef.current !== requestId || unmountedRef.current) {
+          engine.stop();
+          return;
+        }
+        setIsPlaying(true);
+        if (startBeat !== undefined) {
+          playheadStore.setBeat(startBeat);
+        }
+      } catch (err: unknown) {
+        if (playRequestIdRef.current === requestId && !unmountedRef.current) {
+          setErrorMessage(getErrorMessage(err, "Audio playback failed."));
+          setIsPlaying(false);
+        }
+      }
+    },
+    [getEngine, playheadStore, setErrorMessage],
+  );
+
   const handlePlay = useCallback(async () => {
     const current = latestRef.current;
     if (current.isPlaying || (current.tracks.length === 0 && !current.drumsEnabled)) {
       return;
     }
-    current.onBeforeStart?.();
-    const requestId = ++playRequestIdRef.current;
-    try {
-      setErrorMessage(null);
-      const engine = await getEngine();
-      if (playRequestIdRef.current !== requestId || unmountedRef.current) {
-        return;
-      }
-      await engine.start();
-      if (playRequestIdRef.current !== requestId || unmountedRef.current) {
-        engine.stop();
-        return;
-      }
-      setIsPlaying(true);
-    } catch (err: unknown) {
-      if (playRequestIdRef.current === requestId && !unmountedRef.current) {
-        setErrorMessage(getErrorMessage(err, "Audio playback failed."));
-        setIsPlaying(false);
-      }
-    }
-  }, [getEngine, setErrorMessage]);
+    return startPlayback();
+  }, [startPlayback]);
 
   const handleStop = useCallback(() => {
     playRequestIdRef.current += 1;
@@ -216,30 +221,9 @@ export function useAudioTransport({
         playheadStore.setBeat(beat);
         return;
       }
-      current.onBeforeStart?.();
-      const requestId = ++playRequestIdRef.current;
-      setErrorMessage(null);
-      void getEngine()
-        .then(async (engine) => {
-          if (playRequestIdRef.current !== requestId || unmountedRef.current) {
-            return;
-          }
-          await engine.start(beat);
-          if (playRequestIdRef.current !== requestId || unmountedRef.current) {
-            engine.stop();
-            return;
-          }
-          setIsPlaying(true);
-          playheadStore.setBeat(beat);
-        })
-        .catch((err: unknown) => {
-          if (playRequestIdRef.current === requestId && !unmountedRef.current) {
-            setErrorMessage(getErrorMessage(err, "Audio playback failed."));
-            setIsPlaying(false);
-          }
-        });
+      void startPlayback(beat);
     },
-    [getEngine, playheadStore, setErrorMessage],
+    [playheadStore, startPlayback],
   );
 
   const handlePreviewNote = useCallback(

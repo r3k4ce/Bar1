@@ -234,4 +234,101 @@ describe("App live input (Web MIDI + QWERTY + Recording)", () => {
       expect(screen.getAllByTestId("piano-roll-note")).toHaveLength(initialCount);
     });
   });
+
+  it("opens VirtualKeyboardDrawer from Toolbar and PianoRoll, plays and records pointer glissando, releases notes on octave shift, and collapses independently", async () => {
+    seedWorkspaceWithTrack();
+    render(<App />);
+    await screen.findByRole("button", { name: `Edit notes for ${GENERATED_TRACK.name}` });
+
+    // Drawer is closed initially
+    expect(screen.queryByTestId("virtual-keyboard-drawer")).not.toBeInTheDocument();
+
+    // Enabling Keys in Toolbar opens VirtualKeyboardDrawer in Channel Rack view (PianoRoll closed)
+    const typingBtn = screen.getByRole("button", { name: "Keys, musical typing" });
+    fireEvent.click(typingBtn);
+    expect(screen.getByTestId("virtual-keyboard-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("virtual-keyboard-target")).toHaveTextContent(GENERATED_TRACK.name);
+    expect(screen.getByTestId("virtual-keyboard-octave")).toHaveTextContent("C4");
+
+    // Pointer press and glissando across keys triggers sustained audio and live illumination
+    const keyC4 = screen.getByRole("button", { name: "C4 (key A)" });
+    const keyE4 = screen.getByRole("button", { name: "E4 (key D)" });
+    fireEvent.pointerDown(keyC4, { pointerId: 1, pointerType: "mouse", button: 0 });
+    await waitFor(() =>
+      expect(engineMocks.liveNoteOn).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 60, 100),
+    );
+    expect(keyC4).toHaveAttribute("data-live-active", "true");
+
+    fireEvent.pointerEnter(keyE4, { pointerId: 1, pointerType: "mouse" });
+    await waitFor(() =>
+      expect(engineMocks.liveNoteOff).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 60),
+    );
+    expect(engineMocks.liveNoteOn).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 64, 100);
+    expect(keyC4).toHaveAttribute("data-live-active", "false");
+    expect(keyE4).toHaveAttribute("data-live-active", "true");
+
+    // Shifting octave with drawer stepper releases held notes cleanly and updates labels
+    engineMocks.liveNoteOff.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Virtual keyboard octave up" }));
+    expect(screen.getByTestId("virtual-keyboard-octave")).toHaveTextContent("C5");
+    expect(engineMocks.liveNoteOff).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 64);
+    expect(screen.getByRole("button", { name: "C5 (key A)" })).toHaveAttribute(
+      "data-live-active",
+      "false",
+    );
+
+    // Shift back to C4 and open Piano Roll; drawer remains visible above ComposerDock
+    fireEvent.click(screen.getByRole("button", { name: "Virtual keyboard octave down" }));
+    fireEvent.click(screen.getByRole("button", { name: `Edit notes for ${GENERATED_TRACK.name}` }));
+    expect(
+      await screen.findByRole("region", { name: `Piano Roll for ${GENERATED_TRACK.name}` }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("virtual-keyboard-drawer")).toBeInTheDocument();
+
+    // Collapse drawer -> hides piano strip while keeping musical typing active
+    fireEvent.click(screen.getByRole("button", { name: "Hide virtual keyboard" }));
+    expect(screen.queryByTestId("virtual-keyboard-drawer")).not.toBeInTheDocument();
+    expect(typingBtn).toHaveAttribute("aria-pressed", "true");
+
+    // QWERTY musical typing still plays while drawer is collapsed
+    engineMocks.liveNoteOn.mockClear();
+    fireEvent.keyDown(window, { code: "KeyA", key: "a" });
+    await waitFor(() =>
+      expect(engineMocks.liveNoteOn).toHaveBeenCalledWith(GENERATED_TRACK.instrument_id, 60, 100),
+    );
+    fireEvent.keyUp(window, { code: "KeyA", key: "a" });
+
+    // Reopen drawer from Toolbar toggle button
+    fireEvent.click(screen.getByRole("button", { name: "Show virtual keyboard drawer" }));
+    expect(screen.getByTestId("virtual-keyboard-drawer")).toBeInTheDocument();
+
+    // Record pointer performance into active track during playback
+    const initialCount = screen.getAllByTestId("piano-roll-note").length;
+    fireEvent.click(screen.getByRole("button", { name: "Rec, arm record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    });
+
+    engineMocks.getCurrentBeat.mockReturnValue(4.02);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "C4 (key A)" }), {
+      pointerId: 5,
+      pointerType: "touch",
+      button: 0,
+    });
+    engineMocks.getCurrentBeat.mockReturnValue(4.52);
+    fireEvent.pointerUp(window, { pointerId: 5 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("piano-roll-note")).toHaveLength(initialCount + 1);
+    });
+
+    // Toggling Keys off and back on from PianoRoll reopens the drawer
+    const pianoRollKeysBtn = screen.getByRole("button", { name: "Keys C4, toggle musical typing" });
+    fireEvent.click(pianoRollKeysBtn);
+    expect(screen.queryByTestId("virtual-keyboard-drawer")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keys, toggle musical typing" }));
+    expect(screen.getByTestId("virtual-keyboard-drawer")).toBeInTheDocument();
+  });
 });

@@ -324,10 +324,33 @@ describe("ChannelRow", () => {
   it("supports inline track rename via keyboard button or double-click with Enter commit and Escape cancel", () => {
     const onRename = vi.fn();
     const props = makeProps({ onRename });
-    render(<ChannelRow {...props} />);
+    const { rerender } = render(<ChannelRow {...props} />);
 
     const renameBtn = screen.getByRole("button", { name: "Rename Warm Rhodes" });
-    fireEvent.click(renameBtn);
+    expect(renameBtn).toHaveClass(
+      "mc-hit-target",
+      "h-6",
+      "w-6",
+      "absolute",
+      "right-0",
+      "opacity-0",
+      "bg-[var(--mc-row)]",
+      "group-hover:bg-[var(--mc-row-hover)]",
+      "group-hover:opacity-100",
+      "group-focus-within/title:opacity-100",
+      "focus-visible:opacity-100",
+    );
+    expect(renameBtn.parentElement).toHaveClass("relative");
+
+    rerender(<ChannelRow {...props} isSelected />);
+    expect(screen.getByRole("button", { name: "Rename Warm Rhodes" })).toHaveClass(
+      "bg-[var(--mc-row-selected)]",
+    );
+
+    const focusedRenameBtn = screen.getByRole("button", { name: "Rename Warm Rhodes" });
+    focusedRenameBtn.focus();
+    expect(focusedRenameBtn).toHaveFocus();
+    fireEvent.click(focusedRenameBtn);
     expect(props.onSelect).not.toHaveBeenCalled();
 
     const input = screen.getByRole("textbox", { name: "Rename Warm Rhodes" });

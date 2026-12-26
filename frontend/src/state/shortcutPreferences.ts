@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { QWERTY_SHORTCUT_HELP_KEYS } from "../audio/liveInput";
 
 export const SHORTCUT_PREFERENCES_STORAGE_KEY = "bar1:shortcuts:v1";
 
@@ -107,7 +108,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     kind: "fixed",
     id: "playMusicalTyping",
     scope: "studio",
-    keys: "A–K / W–P",
+    keys: QWERTY_SHORTCUT_HELP_KEYS,
     description: "Play musical typing keys",
   },
   {
