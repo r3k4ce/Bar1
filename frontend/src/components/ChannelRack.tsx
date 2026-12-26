@@ -137,6 +137,7 @@ export interface ChannelRackProps {
   onToggleAllTracksBarLock?: (barIndex: number) => void;
   onClearAllTrackBarLocks?: () => void;
   onRegenerateUnlocked?: () => void;
+  isImportingMidi?: boolean;
   onDropMidiFile?: (file: File) => void;
   onCancelTrackOperation?: (trackId: string) => void;
   onCancelRegenerateUnlocked?: () => void;
@@ -290,6 +291,7 @@ export const ChannelRack = memo(function ChannelRack({
   onToggleAllTracksBarLock,
   onClearAllTrackBarLocks,
   onRegenerateUnlocked,
+  isImportingMidi = false,
   onDropMidiFile,
   onCancelTrackOperation,
   onCancelRegenerateUnlocked,
@@ -918,6 +920,21 @@ export const ChannelRack = memo(function ChannelRack({
               Dismiss
             </button>
           </div>
+        </div>
+      )}
+
+      {isImportingMidi && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="midi-parsing-banner"
+          className="flex items-center gap-2 border-b border-[var(--mc-orange)]/40 bg-[var(--mc-orange)]/10 px-2.5 py-1.5 text-[0.6875rem] font-medium text-[var(--mc-text-primary)]"
+        >
+          <Loader2
+            className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--mc-orange)]"
+            aria-hidden="true"
+          />
+          <span>Parsing MIDI file…</span>
         </div>
       )}
 
