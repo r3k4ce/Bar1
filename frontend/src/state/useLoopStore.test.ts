@@ -3,10 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTrack as makeBaseTrack } from "../test/fixtures";
 import type { TrackData } from "../types/music";
 import {
+  areArrangementsEqual,
   computeArrangementSignature,
+  MAX_UNDO_HISTORY,
   PERSIST_DEBOUNCE_MS,
   STORAGE_KEY,
   useLoopStore,
+  type ArrangementSnapshot,
 } from "./useLoopStore";
 
 function makeTrack(id = "t1", name = "Rhodes"): TrackData {
@@ -1689,5 +1692,225 @@ describe("useLoopStore", () => {
     expect(result.current.tracks[0]?.reverb_send).toBe(0);
     expect(result.current.tracks[0]?.eq_low_db).toBe(0);
     expect(result.current.tracks[0]?.eq_high_db).toBe(0);
+  });
+
+  it("preserves strict equality semantics in areArrangementsEqual vs history-mode comparison", () => {
+    const baseTrack: TrackData = {
+      ...makeTrack("strict-1", "Rhodes"),
+      role: "chords",
+      is_starter: false,
+      notes: [{ midi: 57, pitch: "A3", start_beat: 0, duration_beats: 2, velocity: 80 }],
+    };
+    const makeSnapshot = (trackPatch: Partial<TrackData> = {}): ArrangementSnapshot => ({
+      settings: {
+        key_root: "A",
+        key_mode: "minor",
+        bpm: 110,
+        bars: 4,
+        genre: "auto",
+        swing: 0,
+        swing_grid: "16th",
+        humanize: 0,
+        chords: ["Am9", "Dm9"],
+      },
+      tracks: [{ ...baseTrack, ...trackPatch }],
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      masterVolume: 1.0,
+    });
+
+    const baseline = makeSnapshot();
+    expect(areArrangementsEqual(baseline, makeSnapshot())).toBe(true);
+
+    // Strict `role` comparison
+    expect(areArrangementsEqual(baseline, makeSnapshot({ role: "melody" }))).toBe(false);
+    expect(areArrangementsEqual(baseline, makeSnapshot({ role: undefined }))).toBe(false);
+
+    // Strict `is_starter` comparison (undefined !== false)
+    expect(areArrangementsEqual(baseline, makeSnapshot({ is_starter: undefined }))).toBe(false);
+    expect(areArrangementsEqual(baseline, makeSnapshot({ is_starter: true }))).toBe(false);
+
+    // Strict `locked_bars` comparison (undefined !== [])
+    expect(areArrangementsEqual(baseline, makeSnapshot({ locked_bars: [] }))).toBe(false);
+    expect(
+      areArrangementsEqual(
+        makeSnapshot({ locked_bars: [0, 2] }),
+        makeSnapshot({ locked_bars: [0, 2] }),
+      ),
+    ).toBe(true);
+    expect(
+      areArrangementsEqual(
+        makeSnapshot({ locked_bars: [0, 2] }),
+        makeSnapshot({ locked_bars: [0, 3] }),
+      ),
+    ).toBe(false);
+
+    // Exact note equality: pitch string difference and sub-1e-6 beat deltas are NOT equal
+    expect(
+      areArrangementsEqual(
+        baseline,
+        makeSnapshot({
+          notes: [{ midi: 57, pitch: "G##3", start_beat: 0, duration_beats: 2, velocity: 80 }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      areArrangementsEqual(
+        baseline,
+        makeSnapshot({
+          notes: [{ midi: 57, pitch: "A3", start_beat: 1e-7, duration_beats: 2, velocity: 80 }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      areArrangementsEqual(
+        baseline,
+        makeSnapshot({
+          notes: [
+            { midi: 57, pitch: "A3", start_beat: 0, duration_beats: 2 + 1e-7, velocity: 80 },
+          ],
+        }),
+      ),
+    ).toBe(false);
+
+    // History-mode comparison still uses notesEqual (1e-6 tolerance, ignores pitch) and treats
+    // locked_bars undefined vs [] as equivalent without pushing spurious undo entries.
+    const { result } = renderHook(() => useLoopStore());
+    act(() => {
+      result.current.addTrack({ ...baseTrack, locked_bars: undefined });
+    });
+    const undoSnapBefore = result.current.nextUndoSnapshot;
+    act(() => {
+      result.current.updateTrackNotesWithUndo("strict-1", [
+        { midi: 57, pitch: "G##3", start_beat: 1e-7, duration_beats: 2 + 1e-7, velocity: 80 },
+      ]);
+      result.current.clearAllTrackBarLocks();
+    });
+    expect(result.current.nextUndoSnapshot).toBe(undoSnapBefore);
+  });
+
+  it("maintains full undo and redo parity for snapshot restoration, track-undo pruning, coalescing, and history caps", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+
+    const { result } = renderHook(() => useLoopStore());
+    const t1 = makeTrack("t1", "Rhodes");
+    const t2 = makeTrack("t2", "Bass");
+
+    // Empty-stack undo and redo are safe no-ops
+    act(() => {
+      result.current.undo();
+      result.current.redo();
+    });
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(false);
+
+    // Build state with track undo on t1, then add t2 with track undo, then change drums + masterVolume
+    act(() => {
+      result.current.addTrack(t1);
+      result.current.updateTrackWithUndo({ ...t1, name: "Rhodes v2" });
+      result.current.addTrack(t2);
+      result.current.updateTrackWithUndo({ ...t2, name: "Bass v2" });
+      result.current.setDrumsEnabled(true);
+      result.current.setDrumVariation("B");
+      result.current.setDrumVolume(0.5);
+      result.current.setMasterVolume(0.8);
+      result.current.updateSettings({ bpm: 124 });
+    });
+
+    expect(result.current.undoByTrackId.t1?.name).toBe("Rhodes");
+    expect(result.current.undoByTrackId.t2?.name).toBe("Bass");
+    expect(result.current.drumsEnabled).toBe(true);
+    expect(result.current.drumVariation).toBe("B");
+    expect(result.current.drumVolume).toBe(0.5);
+    expect(result.current.masterVolume).toBe(0.8);
+    expect(result.current.settings.bpm).toBe(124);
+
+    // Undo resets lastCoalesce so a subsequent coalescable edit within the window creates a new entry
+    act(() => {
+      result.current.undo(); // reverts bpm 124 -> 110, resets lastCoalesce
+    });
+    expect(result.current.settings.bpm).toBe(110);
+    expect(result.current.canRedo).toBe(true);
+
+    act(() => {
+      result.current.redo(); // reapplies bpm 110 -> 124, resets lastCoalesce
+      vi.advanceTimersByTime(100);
+      result.current.updateSettings({ bpm: 130 }); // within coalesce window, must NOT coalesce with pre-redo edit
+    });
+    expect(result.current.settings.bpm).toBe(130);
+
+    act(() => {
+      result.current.undo(); // reverts 130 -> 124 (proves redo reset lastCoalesce)
+    });
+    expect(result.current.settings.bpm).toBe(124);
+
+    // Step back across settings, masterVolume, drumVolume, drumVariation, drumsEnabled, t2 edit, t2 add
+    act(() => {
+      result.current.undo(); // bpm -> 110
+      result.current.undo(); // masterVolume -> 1.0
+      result.current.undo(); // drumVolume -> 0.75
+      result.current.undo(); // drumVariation -> A
+      result.current.undo(); // drumsEnabled -> false
+      result.current.undo(); // t2 v2 -> Bass
+      result.current.undo(); // removes t2 -> prunes t2 track undo, keeps t1 track undo
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t1"]);
+    expect(result.current.undoByTrackId.t1?.name).toBe("Rhodes");
+    expect(result.current.undoByTrackId.t2).toBeUndefined();
+    expect(result.current.drumsEnabled).toBe(false);
+    expect(result.current.drumVariation).toBe("A");
+    expect(result.current.drumVolume).toBe(0.75);
+    expect(result.current.masterVolume).toBe(1);
+    expect(result.current.settings.bpm).toBe(110);
+
+    // Redo restores all snapshot fields symmetrically
+    act(() => {
+      for (let i = 0; i < 7; i += 1) {
+        result.current.redo();
+      }
+    });
+    expect(result.current.tracks.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(result.current.tracks[1]?.name).toBe("Bass v2");
+    expect(result.current.drumsEnabled).toBe(true);
+    expect(result.current.drumVariation).toBe("B");
+    expect(result.current.drumVolume).toBe(0.5);
+    expect(result.current.masterVolume).toBe(0.8);
+    expect(result.current.settings.bpm).toBe(124);
+
+    // Redo one more step brings back 130, exhausting redo stack
+    act(() => {
+      result.current.redo();
+    });
+    expect(result.current.settings.bpm).toBe(130);
+    expect(result.current.canRedo).toBe(false);
+
+    // Verify MAX_UNDO_HISTORY cap across both undo and redo stacks
+    const { result: capResult } = renderHook(() => useLoopStore());
+    act(() => {
+      for (let i = 1; i <= MAX_UNDO_HISTORY + 10; i += 1) {
+        vi.advanceTimersByTime(1000);
+        capResult.current.updateSettings({ bpm: 60 + i });
+      }
+    });
+    let undoCount = 0;
+    while (capResult.current.canUndo) {
+      act(() => {
+        capResult.current.undo();
+      });
+      undoCount += 1;
+    }
+    expect(undoCount).toBe(MAX_UNDO_HISTORY);
+
+    let redoCount = 0;
+    while (capResult.current.canRedo) {
+      act(() => {
+        capResult.current.redo();
+      });
+      redoCount += 1;
+    }
+    expect(redoCount).toBe(MAX_UNDO_HISTORY);
+    expect(capResult.current.settings.bpm).toBe(60 + MAX_UNDO_HISTORY + 10);
   });
 });
