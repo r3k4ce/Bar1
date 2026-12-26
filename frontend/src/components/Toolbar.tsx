@@ -22,7 +22,7 @@ import {
   Upload,
   Usb,
 } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -236,7 +236,9 @@ function PlaybackBeatDisplay({
   );
 }
 
-export function Toolbar({
+const EMPTY_MIDI_DEVICES: readonly MidiInputDeviceInfo[] = [];
+
+export const Toolbar = memo(function Toolbar({
   settings,
   displayBars,
   keyRoots,
@@ -269,7 +271,7 @@ export function Toolbar({
   keyboardDrawerOpen = false,
   typingOctave = 4,
   midiStatus,
-  midiDevices = [],
+  midiDevices = EMPTY_MIDI_DEVICES,
   selectedMidiDeviceId = "all",
   canUndo = false,
   canRedo = false,
@@ -1136,4 +1138,4 @@ export function Toolbar({
       </ModalDialog>
     </header>
   );
-}
+});
