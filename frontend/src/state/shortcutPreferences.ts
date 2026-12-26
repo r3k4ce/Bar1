@@ -318,6 +318,27 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   },
   {
     kind: "fixed",
+    id: "zoomHorizontal",
+    scope: "pianoRoll",
+    keys: "- / = / Ctrl/Cmd or Alt + Wheel",
+    description: "Zoom timeline out / in",
+  },
+  {
+    kind: "fixed",
+    id: "zoomVertical",
+    scope: "pianoRoll",
+    keys: "Shift + - / = / + Wheel",
+    description: "Zoom pitch rows out / in",
+  },
+  {
+    kind: "fixed",
+    id: "zoomFit",
+    scope: "pianoRoll",
+    keys: "0",
+    description: "Fit loop to view",
+  },
+  {
+    kind: "fixed",
     id: "escapePianoRoll",
     scope: "pianoRoll",
     keys: "Esc",
