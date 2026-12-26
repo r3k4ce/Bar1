@@ -2993,3 +2993,150 @@ def test_build_chord_assist_user_prompt_includes_locks_genre_spice_and_tracks() 
     assert "LOCKED" in prompt_text
     assert "Warm Rhodes" in prompt_text
     assert "give bar 4 a gospel turnaround" in prompt_text
+
+
+@pytest.mark.anyio
+async def test_concurrent_ai_batch_offloads_sync_stages_off_event_loop(monkeypatch) -> None:
+    import asyncio
+    import threading
+    import time
+
+    import bar1_backend.openrouter as or_mod
+
+    loop_thread_id = threading.get_ident()
+    stage_threads: dict[str, list[int]] = {
+        "analyze_arrangement": [],
+        "evaluate_candidate_metrics": [],
+        "clamp_track_violations": [],
+        "splice_track_locked_bars": [],
+    }
+
+    def _wrap(name: str):
+        orig = getattr(or_mod, name)
+
+        def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            stage_threads[name].append(threading.get_ident())
+            return orig(*args, **kwargs)
+
+        return _wrapped
+
+    for fn_name in stage_threads:
+        monkeypatch.setattr(or_mod, fn_name, _wrap(fn_name))
+
+    counter = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal counter
+        variant = counter
+        counter += 1
+        # Include an out-of-range note (C2 on lead) so critic clamping is exercised.
+        pitches = ["A4", "C5", "E5", "G5"] if variant % 2 == 0 else ["E5", "D5", "C5", "A4"]
+        bars: dict[str, list[list[object]]] = {}
+        for bar in range(1, 9):
+            bars[str(bar)] = [
+                [
+                    "C2" if (bar == 1 and step == 0) else pitches[(bar + step) % 4],
+                    step * 0.5,
+                    0.5,
+                    82,
+                ]
+                for step in range(8)
+            ]
+        return _chat_completion_response(
+            {
+                "name": f"Lead Take {variant}",
+                "instrument_id": "lead_2_sawtooth",
+                "musical_summary": "Expressive synth lead line",
+                "bars": bars,
+            },
+            prompt_tokens=180,
+            completion_tokens=90,
+            cost=0.0001,
+        )
+
+    settings = LoopSettings(
+        key_root="A",
+        key_mode="minor",
+        bpm=100,
+        bars=8,
+        genre="lofi_neosoul",
+        chords=["Am9", "Dm9", "G13", "Cmaj9", "Fmaj7", "Bm7b5", "E7#9", "Am9"],
+    )
+    existing_chords = TrackData(
+        id="t_chords",
+        name="Rhodes",
+        instrument_id="electric_piano_1",
+        role="chords",
+        prompt="warm chords",
+        musical_summary="Am9 groove",
+        bars=8,
+        notes=[
+            NoteEvent(midi=57, pitch="A3", start_beat=b * 4.0, duration_beats=3.5, velocity=78)
+            for b in range(8)
+        ],
+    )
+    locked_target = TrackData(
+        id="t_lead",
+        name="Lead",
+        instrument_id="lead_2_sawtooth",
+        role="melody",
+        prompt="synth lead",
+        musical_summary="lead",
+        bars=8,
+        locked_bars=[0],
+        notes=[
+            NoteEvent(midi=69, pitch="A4", start_beat=0.0, duration_beats=1.0, velocity=84),
+            NoteEvent(midi=72, pitch="C5", start_beat=4.0, duration_beats=1.0, velocity=84),
+        ],
+    )
+    genre = get_genre("lofi_neosoul")
+    cfg = OpenRouterConfig(api_key="sk-test", melody_best_of_n=3)
+
+    stop_probe = asyncio.Event()
+    probe_stalls_ms: list[float] = []
+
+    async def _probe_loop() -> None:
+        while not stop_probe.is_set():
+            t0 = time.perf_counter()
+            await asyncio.sleep(0.005)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            probe_stalls_ms.append(max(0.0, elapsed_ms - 5.0))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = OpenRouterClient(config=cfg, http_client=http_client)
+        probe_task = asyncio.create_task(_probe_loop())
+        await asyncio.sleep(0.006)
+        gen_results = await asyncio.gather(
+            *[
+                client.generate_track(
+                    settings=settings,
+                    prompt=f"expressive synth lead melody {i}",
+                    instrument_id="lead_2_sawtooth",
+                    existing_tracks=[existing_chords],
+                    jev_role="melody",
+                    genre=genre,
+                )
+                for i in range(4)
+            ]
+        )
+        refined_track, _refine_usage = await client.refine_track(
+            settings=settings,
+            target_track=locked_target,
+            refinement_prompt="add syncopation to unlocked bars",
+            other_tracks=[existing_chords],
+            genre=genre,
+        )
+        stop_probe.set()
+        await probe_task
+
+    assert len(gen_results) == 4
+    for track, usage in gen_results:
+        assert track.notes
+        assert usage.best_of_n == 3
+    assert refined_track.locked_bars == [0]
+    assert len(probe_stalls_ms) >= 2
+    for stage_name, thread_ids in stage_threads.items():
+        assert thread_ids, f"Expected {stage_name} to be exercised"
+        assert all(tid != loop_thread_id for tid in thread_ids), (
+            f"{stage_name} ran on the asyncio event loop thread"
+        )

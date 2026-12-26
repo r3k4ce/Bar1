@@ -996,7 +996,7 @@ describe("ChannelRack", () => {
     expect(bar1Lock.parentElement).toHaveClass("order-3", "w-full", "lg:order-2", "lg:flex-1");
   });
 
-  it("renders 24px native chord bar controls and aligns TRACK BARS columns with 16rem left and 18.125rem right widths", () => {
+  it("renders 24px native chord bar controls and aligns TRACK BARS columns with 21rem/23rem left and 18.125rem right widths", () => {
     render(
       <ChannelRack
         {...makeProps({
@@ -1015,7 +1015,7 @@ describe("ChannelRack", () => {
     expect(altBtn).toHaveClass("h-6", "w-6");
 
     const trackStrip = screen.getByRole("region", { name: "Track bar locks" });
-    expect(trackStrip.firstElementChild).toHaveClass("lg:w-[16rem]");
+    expect(trackStrip.firstElementChild).toHaveClass("lg:w-[21rem]", "xl:w-[23rem]");
     expect(trackStrip.lastElementChild).toHaveClass("lg:w-[18.125rem]");
   });
 

@@ -35,6 +35,39 @@ import { getErrorMessage, isAbortError } from "../utils/errors";
 import type { ToastOptions } from "./useToast";
 
 const EMPTY_PROGRESSIONS: ChordProgressionItem[] = [];
+const CHORD_LIBRARY_CACHE_MAX_ENTRIES = 64;
+const AUTO_BPM_DEBOUNCE_MS = 180;
+
+function writeChordLibraryCache(
+  cache: Map<string, ChordLibraryResponse>,
+  key: string,
+  value: ChordLibraryResponse,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, value);
+  if (cache.size > CHORD_LIBRARY_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+}
+
+function findCachedResponseForBaseKey(
+  cache: ReadonlyMap<string, ChordLibraryResponse>,
+  baseKey: string,
+): ChordLibraryResponse | null {
+  const prefix = `${baseKey}|`;
+  let match: ChordLibraryResponse | null = null;
+  for (const [key, value] of cache) {
+    if (key.startsWith(prefix)) {
+      match = value;
+    }
+  }
+  return match;
+}
 
 interface UseChordStudioOptions {
   settings: LoopSettings;
@@ -80,8 +113,10 @@ export function useChordStudio({
     () => new Set<number>(),
   );
   const [activeChordMeta, setActiveChordMeta] = useState<ActiveChordMeta | null>(null);
-  const [chordLibrary, setChordLibrary] = useState<ChordLibraryResponse | null>(null);
-  const [chordLibraryResolvedKey, setChordLibraryResolvedKey] = useState<string | null>(null);
+  const [chordLibraryCache, setChordLibraryCache] = useState<
+    ReadonlyMap<string, ChordLibraryResponse>
+  >(() => new Map());
+  const [chordLibraryFailedKey, setChordLibraryFailedKey] = useState<string | null>(null);
   const [isTransformingChords, setIsTransformingChords] = useState(false);
   const [isAssistingChords, setIsAssistingChords] = useState(false);
   const [isDetectingChords, setIsDetectingChords] = useState(false);
@@ -95,10 +130,23 @@ export function useChordStudio({
   const [previewChordBarIndex, setPreviewChordBarIndex] = useState<number | null>(null);
   const [previewingProgressionKey, setPreviewingProgressionKey] = useState<string | null>(null);
 
+  const roundedBpm = Math.round(settings.bpm);
+  const chordLibraryBaseKey = `${settings.genre}|${settings.key_root}|${settings.key_mode}|${masterBars}`;
+  const chordLibraryQueryKey =
+    settings.genre === "auto" ? `${chordLibraryBaseKey}|${roundedBpm}` : chordLibraryBaseKey;
+
   const chordPreviewRequestIdRef = useRef(0);
   const isPreviewingChordsRef = useRef(false);
   const chordLibraryRequestIdRef = useRef(0);
   const chordLibraryAbortRef = useRef<AbortController | null>(null);
+  const chordLibraryDebounceRef = useRef<number | null>(null);
+  const chordLibraryCacheRef = useRef<Map<string, ChordLibraryResponse>>(new Map());
+  const latestRoundedBpmRef = useRef(roundedBpm);
+  const prevChordLibraryEffectRef = useRef<{
+    open: boolean;
+    baseKey: string;
+    queryKey: string;
+  } | null>(null);
   const alternativesRequestIdRef = useRef(0);
   const alternativesAbortRef = useRef<AbortController | null>(null);
   const alternativesBarIndexRef = useRef<number | null>(null);
@@ -107,6 +155,10 @@ export function useChordStudio({
     alternativesBarIndexRef.current = alternativesBarIndex;
   }, [alternativesBarIndex]);
 
+  useLayoutEffect(() => {
+    latestRoundedBpmRef.current = roundedBpm;
+  }, [roundedBpm]);
+
   useEffect(() => {
     return () => {
       alternativesRequestIdRef.current += 1;
@@ -114,6 +166,23 @@ export function useChordStudio({
       alternativesAbortRef.current = null;
     };
   }, []);
+
+  const cachedChordLibrary = chordLibraryCache.get(chordLibraryQueryKey) ?? null;
+  const fallbackAutoLibrary = useMemo(
+    () =>
+      cachedChordLibrary === null && settings.genre === "auto"
+        ? findCachedResponseForBaseKey(chordLibraryCache, chordLibraryBaseKey)
+        : null,
+    [cachedChordLibrary, chordLibraryBaseKey, chordLibraryCache, settings.genre],
+  );
+  const chordLibrary = cachedChordLibrary ?? fallbackAutoLibrary;
+  const isAutoBpmRefreshWithCards =
+    settings.genre === "auto" && (fallbackAutoLibrary?.progressions.length ?? 0) > 0;
+  const isLoadingChordLibrary =
+    chordDrawerOpen &&
+    cachedChordLibrary === null &&
+    chordLibraryFailedKey !== chordLibraryQueryKey &&
+    !isAutoBpmRefreshWithCards;
 
   const chordGenreLabel = useMemo(() => {
     const genreId = settings.genre === "auto" ? (chordLibrary?.genre_used ?? null) : settings.genre;
@@ -130,9 +199,6 @@ export function useChordStudio({
     const modeLabel = modeLabels[settings.key_mode] ?? settings.key_mode;
     return `${settings.key_root} ${modeLabel}`;
   }, [modeLabels, settings.key_mode, settings.key_root]);
-
-  const chordLibraryQueryKey = `${settings.genre}|${settings.key_root}|${settings.key_mode}|${masterBars}|${Math.round(settings.bpm)}`;
-  const isLoadingChordLibrary = chordDrawerOpen && chordLibraryResolvedKey !== chordLibraryQueryKey;
 
   const visibleLockedChordBars = useMemo(() => {
     if (lockedChordBars.size === 0) {
@@ -213,60 +279,109 @@ export function useChordStudio({
 
   useEffect(() => {
     if (!chordDrawerOpen) {
+      prevChordLibraryEffectRef.current = {
+        open: false,
+        baseKey: chordLibraryBaseKey,
+        queryKey: chordLibraryQueryKey,
+      };
       return;
     }
 
-    chordLibraryAbortRef.current?.abort();
-    const controller = new AbortController();
-    chordLibraryAbortRef.current = controller;
-    const requestId = ++chordLibraryRequestIdRef.current;
-    const queryKey = chordLibraryQueryKey;
+    const prev = prevChordLibraryEffectRef.current;
+    const isAutoBpmOnlyChange =
+      settings.genre === "auto" &&
+      prev !== null &&
+      prev.open &&
+      prev.baseKey === chordLibraryBaseKey &&
+      prev.queryKey !== chordLibraryQueryKey;
+    prevChordLibraryEffectRef.current = {
+      open: true,
+      baseKey: chordLibraryBaseKey,
+      queryKey: chordLibraryQueryKey,
+    };
 
-    void fetchChordLibrary(
-      {
-        genre: settings.genre,
-        key_root: settings.key_root,
-        key_mode: settings.key_mode,
-        bars: masterBars,
-        bpm: Math.round(settings.bpm),
-      },
-      controller.signal,
-    )
-      .then((response) => {
-        if (chordLibraryRequestIdRef.current !== requestId) {
-          return;
-        }
-        setChordLibrary(response);
-        setChordLibraryResolvedKey(queryKey);
-      })
-      .catch((err: unknown) => {
-        if (chordLibraryRequestIdRef.current !== requestId || isAbortError(err, controller.signal)) {
-          return;
-        }
-        setChordLibraryResolvedKey(queryKey);
-        setErrorMessage(getErrorMessage(err, "Failed to load chord library."));
-      })
-      .finally(() => {
-        if (chordLibraryAbortRef.current === controller) {
-          chordLibraryAbortRef.current = null;
-        }
-      });
+    if (chordLibraryDebounceRef.current !== null) {
+      window.clearTimeout(chordLibraryDebounceRef.current);
+      chordLibraryDebounceRef.current = null;
+    }
+    chordLibraryAbortRef.current?.abort();
+    chordLibraryAbortRef.current = null;
+
+    const queryKey = chordLibraryQueryKey;
+    const cached = chordLibraryCacheRef.current.get(queryKey);
+    if (cached) {
+      chordLibraryRequestIdRef.current += 1;
+      writeChordLibraryCache(chordLibraryCacheRef.current, queryKey, cached);
+      return;
+    }
+
+    const runFetch = () => {
+      chordLibraryAbortRef.current?.abort();
+      const controller = new AbortController();
+      chordLibraryAbortRef.current = controller;
+      const requestId = ++chordLibraryRequestIdRef.current;
+
+      void fetchChordLibrary(
+        {
+          genre: settings.genre,
+          key_root: settings.key_root,
+          key_mode: settings.key_mode,
+          bars: masterBars,
+          bpm: latestRoundedBpmRef.current,
+        },
+        controller.signal,
+      )
+        .then((response) => {
+          if (chordLibraryRequestIdRef.current !== requestId) {
+            return;
+          }
+          writeChordLibraryCache(chordLibraryCacheRef.current, queryKey, response);
+          setChordLibraryCache(new Map(chordLibraryCacheRef.current));
+          setChordLibraryFailedKey((prevFailed) => (prevFailed === queryKey ? null : prevFailed));
+        })
+        .catch((err: unknown) => {
+          if (
+            chordLibraryRequestIdRef.current !== requestId ||
+            isAbortError(err, controller.signal)
+          ) {
+            return;
+          }
+          setChordLibraryFailedKey(queryKey);
+          setErrorMessage(getErrorMessage(err, "Failed to load chord library."));
+        })
+        .finally(() => {
+          if (chordLibraryAbortRef.current === controller) {
+            chordLibraryAbortRef.current = null;
+          }
+        });
+    };
+
+    if (isAutoBpmOnlyChange) {
+      chordLibraryDebounceRef.current = window.setTimeout(() => {
+        chordLibraryDebounceRef.current = null;
+        runFetch();
+      }, AUTO_BPM_DEBOUNCE_MS);
+    } else {
+      runFetch();
+    }
 
     return () => {
-      chordLibraryRequestIdRef.current += 1;
-      controller.abort();
-      if (chordLibraryAbortRef.current === controller) {
-        chordLibraryAbortRef.current = null;
+      if (chordLibraryDebounceRef.current !== null) {
+        window.clearTimeout(chordLibraryDebounceRef.current);
+        chordLibraryDebounceRef.current = null;
       }
+      chordLibraryRequestIdRef.current += 1;
+      chordLibraryAbortRef.current?.abort();
+      chordLibraryAbortRef.current = null;
     };
   }, [
     chordDrawerOpen,
+    chordLibraryBaseKey,
     chordLibraryQueryKey,
     settings.genre,
     settings.key_root,
     settings.key_mode,
     masterBars,
-    settings.bpm,
     setErrorMessage,
   ]);
 
@@ -564,12 +679,16 @@ export function useChordStudio({
 
   const handleToggleChordDrawer = useCallback(() => {
     if (chordDrawerOpen) {
+      if (chordLibraryDebounceRef.current !== null) {
+        window.clearTimeout(chordLibraryDebounceRef.current);
+        chordLibraryDebounceRef.current = null;
+      }
       chordLibraryRequestIdRef.current += 1;
       chordLibraryAbortRef.current?.abort();
       chordLibraryAbortRef.current = null;
       setChordDrawerOpen(false);
     } else {
-      setChordLibraryResolvedKey(null);
+      setChordLibraryFailedKey(null);
       setChordDrawerOpen(true);
     }
   }, [chordDrawerOpen]);

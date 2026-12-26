@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { QWERTY_SHORTCUT_HELP_KEYS } from "../audio/liveInput";
 
 export const SHORTCUT_PREFERENCES_STORAGE_KEY = "bar1:shortcuts:v1";
 
@@ -107,7 +108,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     kind: "fixed",
     id: "playMusicalTyping",
     scope: "studio",
-    keys: "A–K / W–P",
+    keys: QWERTY_SHORTCUT_HELP_KEYS,
     description: "Play musical typing keys",
   },
   {
@@ -156,10 +157,24 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   // Piano Roll shortcuts
   {
     kind: "fixed",
+    id: "selectTool",
+    scope: "pianoRoll",
+    keys: "1 / V",
+    description: "Select tool (marquee & double-click add)",
+  },
+  {
+    kind: "fixed",
+    id: "pencilTool",
+    scope: "pianoRoll",
+    keys: "2 / B",
+    description: "Pencil tool (click/drag draw, Alt-click delete)",
+  },
+  {
+    kind: "fixed",
     id: "addNote",
     scope: "pianoRoll",
-    keys: "Double-click / Insert",
-    description: "Add note (Enter on empty grid)",
+    keys: "Click (Pencil) / Double-click / Insert",
+    description: "Add note (drag in Pencil for duration, Enter on empty grid)",
   },
   {
     kind: "fixed",
@@ -179,7 +194,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     kind: "fixed",
     id: "deleteNotes",
     scope: "pianoRoll",
-    keys: "Right-click / Del",
+    keys: "Right-click / Alt-click (Pencil) / Del",
     description: "Delete note(s)",
   },
   {

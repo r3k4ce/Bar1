@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeSettings, makeTrack } from "../test/fixtures";
+import type { DrumVariation } from "../types/music";
 import { useAudioTransport } from "./useAudioTransport";
 
 const engineInstances = vi.hoisted(() => [] as Array<{
@@ -132,5 +133,491 @@ describe("useAudioTransport lazy audio engine loading", () => {
     await expect(pendingLoad).rejects.toThrow(/unmounted/i);
     expect(mockLoopAudioEngineCtor).toHaveBeenCalledTimes(1);
     expect(engineInstances[0]!.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs all 11 EngineState fields including humanize and masterVolume on initial load and updates", async () => {
+    const setErrorMessage = vi.fn();
+    const initialTrack = makeTrack({ id: "track-1" });
+    const updatedTrack = makeTrack({ id: "track-2" });
+    const initialSettings = makeSettings({
+      bpm: 112,
+      bars: 4,
+      genre: "Lo-Fi",
+      swing: 0.25,
+      swing_grid: "16th",
+      humanize: 0.3,
+    });
+    const updatedSettings = makeSettings({
+      bpm: 132,
+      bars: 8,
+      genre: "House",
+      swing: 0.5,
+      swing_grid: "8th",
+      humanize: 0.65,
+    });
+
+    const { result, rerender } = renderHook(
+      ({ tracks, settings, drumsEnabled, drumVariation, drumVolume, masterVolume }) =>
+        useAudioTransport({
+          tracks,
+          settings,
+          drumsEnabled,
+          drumVariation,
+          drumVolume,
+          masterVolume,
+          setErrorMessage,
+        }),
+      {
+        initialProps: {
+          tracks: [initialTrack],
+          settings: initialSettings,
+          drumsEnabled: true,
+          drumVariation: "A" as DrumVariation,
+          drumVolume: 0.7,
+          masterVolume: 0.85,
+        },
+      },
+    );
+
+    await act(async () => {
+      await result.current.getEngine();
+    });
+
+    const instance = engineInstances[0]!;
+    expect(instance.updateState).toHaveBeenCalledTimes(1);
+    expect(instance.updateState).toHaveBeenLastCalledWith({
+      tracks: [initialTrack],
+      bpm: 112,
+      bars: 4,
+      genre: "Lo-Fi",
+      drumsEnabled: true,
+      drumVariation: "A",
+      drumVolume: 0.7,
+      masterVolume: 0.85,
+      swing: 0.25,
+      swingGrid: "16th",
+      humanize: 0.3,
+    });
+
+    rerender({
+      tracks: [updatedTrack],
+      settings: updatedSettings,
+      drumsEnabled: false,
+      drumVariation: "B",
+      drumVolume: 0.4,
+      masterVolume: 0.6,
+    });
+
+    expect(instance.updateState).toHaveBeenCalledTimes(2);
+    expect(instance.updateState).toHaveBeenLastCalledWith({
+      tracks: [updatedTrack],
+      bpm: 132,
+      bars: 8,
+      genre: "House",
+      drumsEnabled: false,
+      drumVariation: "B",
+      drumVolume: 0.4,
+      masterVolume: 0.6,
+      swing: 0.5,
+      swingGrid: "8th",
+      humanize: 0.65,
+    });
+  });
+});
+
+function createDeferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("useAudioTransport playback startup, seek, races, and error handling", () => {
+  beforeEach(() => {
+    engineInstances.length = 0;
+    mockLoopAudioEngineCtor.mockClear();
+  });
+
+  it("starts playback with zero-argument engine.start() and ignores play when empty or already playing", async () => {
+    const setErrorMessage = vi.fn();
+    const onBeforeStart = vi.fn();
+    const track = makeTrack();
+
+    const { result, rerender } = renderHook(
+      ({ tracks, drumsEnabled }) =>
+        useAudioTransport({
+          tracks,
+          settings: makeSettings(),
+          drumsEnabled,
+          drumVariation: "A",
+          drumVolume: 0.75,
+          onBeforeStart,
+          setErrorMessage,
+        }),
+      {
+        initialProps: {
+          tracks: [] as ReturnType<typeof makeTrack>[],
+          drumsEnabled: false,
+        },
+      },
+    );
+
+    // No-op when neither tracks nor drums are enabled.
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    expect(onBeforeStart).not.toHaveBeenCalled();
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.isPlaying).toBe(false);
+
+    rerender({ tracks: [track], drumsEnabled: false });
+
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+
+    const instance = engineInstances[0]!;
+    expect(onBeforeStart).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledWith(null);
+    expect(instance.start).toHaveBeenCalledTimes(1);
+    expect(instance.start.mock.calls[0]).toEqual([]);
+    expect(result.current.isPlaying).toBe(true);
+
+    // Subsequent handlePlay while already playing is a no-op.
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    expect(onBeforeStart).toHaveBeenCalledTimes(1);
+    expect(instance.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles handleSeekToBeat from stopped state and while playing, and ignores when empty", async () => {
+    const setErrorMessage = vi.fn();
+    const onBeforeStart = vi.fn();
+    const track = makeTrack();
+
+    const { result, rerender } = renderHook(
+      ({ tracks, drumsEnabled }) =>
+        useAudioTransport({
+          tracks,
+          settings: makeSettings(),
+          drumsEnabled,
+          drumVariation: "A",
+          drumVolume: 0.75,
+          onBeforeStart,
+          setErrorMessage,
+        }),
+      {
+        initialProps: {
+          tracks: [] as ReturnType<typeof makeTrack>[],
+          drumsEnabled: false,
+        },
+      },
+    );
+
+    // Empty state no-op.
+    act(() => {
+      result.current.handleSeekToBeat(4);
+    });
+    expect(onBeforeStart).not.toHaveBeenCalled();
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+
+    rerender({ tracks: [track], drumsEnabled: false });
+
+    // Seek from stopped state starts playback at target beat and updates playhead.
+    await act(async () => {
+      result.current.handleSeekToBeat(6);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const instance = engineInstances[0]!;
+    expect(onBeforeStart).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledWith(null);
+    expect(instance.start).toHaveBeenCalledTimes(1);
+    expect(instance.start).toHaveBeenCalledWith(6);
+    expect(result.current.isPlaying).toBe(true);
+    expect(result.current.playheadStore.getBeat()).toBe(6);
+
+    // Seek while playing delegates to engine.seekToBeat without calling engine.start again.
+    act(() => {
+      result.current.handleSeekToBeat(2);
+    });
+    expect(instance.seekToBeat).toHaveBeenCalledWith(2);
+    expect(instance.start).toHaveBeenCalledTimes(1);
+    expect(result.current.playheadStore.getBeat()).toBe(2);
+  });
+
+  it("cancels startup when handleStop is called while getEngine() is still in flight", async () => {
+    const setErrorMessage = vi.fn();
+    const { result } = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    let playPromise!: Promise<void>;
+    act(() => {
+      playPromise = result.current.handlePlay();
+      // Stop synchronously before dynamic import / getEngine resolves.
+      result.current.handleStop();
+    });
+
+    await act(async () => {
+      await playPromise;
+    });
+
+    const instance = engineInstances[0]!;
+    expect(instance.start).not.toHaveBeenCalled();
+    expect(result.current.isPlaying).toBe(false);
+  });
+
+  it("stops the engine and ignores state updates when handleStop is called while engine.start() is pending", async () => {
+    const setErrorMessage = vi.fn();
+    const deferredStart = createDeferred();
+
+    const { result } = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    // Preload engine so we can control engine.start().
+    await act(async () => {
+      await result.current.getEngine();
+    });
+    const instance = engineInstances[0]!;
+    instance.start.mockReturnValueOnce(deferredStart.promise);
+
+    act(() => {
+      result.current.handleSeekToBeat(8);
+    });
+
+    // Wait for getEngine() microtask so engine.start(8) has been invoked.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(instance.start).toHaveBeenCalledWith(8);
+
+    // Stop while engine.start(8) is still pending.
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(instance.stop).toHaveBeenCalledTimes(1);
+
+    // Resolve the stale start promise: engine.stop() should be called again and playhead stays 0.
+    await act(async () => {
+      deferredStart.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(instance.stop).toHaveBeenCalledTimes(2);
+    expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+  });
+
+  it("cancels an earlier seek request when a newer handleSeekToBeat supersedes it during engine.start()", async () => {
+    const setErrorMessage = vi.fn();
+    const firstStart = createDeferred();
+    const secondStart = createDeferred();
+
+    const { result } = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.getEngine();
+    });
+    const instance = engineInstances[0]!;
+    instance.start
+      .mockReturnValueOnce(firstStart.promise)
+      .mockReturnValueOnce(secondStart.promise);
+
+    act(() => {
+      result.current.handleSeekToBeat(4);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Trigger a newer seek before the first start finishes.
+    act(() => {
+      result.current.handleSeekToBeat(12);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(instance.start).toHaveBeenNthCalledWith(1, 4);
+    expect(instance.start).toHaveBeenNthCalledWith(2, 12);
+
+    // Resolve the stale first request -> should stop and not set playhead to 4.
+    await act(async () => {
+      firstStart.resolve();
+      await Promise.resolve();
+    });
+    expect(instance.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+
+    // Resolve the latest request -> should start playing at beat 12.
+    await act(async () => {
+      secondStart.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.isPlaying).toBe(true);
+    expect(result.current.playheadStore.getBeat()).toBe(12);
+  });
+
+  it("stops the engine and suppresses errors when unmounted during engine.start() or getEngine()", async () => {
+    const setErrorMessage = vi.fn();
+    const deferredStart = createDeferred();
+
+    const { result, unmount } = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.getEngine();
+    });
+    const instance = engineInstances[0]!;
+    instance.start.mockReturnValueOnce(deferredStart.promise);
+
+    let playPromise!: Promise<void>;
+    act(() => {
+      playPromise = result.current.handlePlay();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    unmount();
+
+    await act(async () => {
+      deferredStart.resolve();
+      await playPromise;
+    });
+
+    expect(instance.stop).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledWith(null);
+
+    // Also verify unmount during getEngine() suppresses error reporting in handlePlay.
+    setErrorMessage.mockClear();
+    const secondHook = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    let secondPlayPromise!: Promise<void>;
+    act(() => {
+      secondPlayPromise = secondHook.result.current.handlePlay();
+      secondHook.unmount();
+    });
+    await act(async () => {
+      await secondPlayPromise;
+    });
+
+    // Only the initial setErrorMessage(null) before getEngine() should have been called.
+    expect(setErrorMessage).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledWith(null);
+  });
+
+  it("reports Error messages and fallback text on startup failure, and suppresses errors for stale requests", async () => {
+    const setErrorMessage = vi.fn();
+
+    const { result } = renderHook(() =>
+      useAudioTransport({
+        tracks: [makeTrack()],
+        settings: makeSettings(),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.getEngine();
+    });
+    const instance = engineInstances[0]!;
+
+    // Error instance preserves its message.
+    instance.start.mockRejectedValueOnce(new Error("AudioContext suspended"));
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    expect(setErrorMessage).toHaveBeenLastCalledWith("AudioContext suspended");
+    expect(result.current.isPlaying).toBe(false);
+
+    // Non-Error rejection falls back to default playback failure message.
+    instance.start.mockRejectedValueOnce("unexpected failure");
+    await act(async () => {
+      result.current.handleSeekToBeat(0);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(instance.start).toHaveBeenLastCalledWith(0);
+    expect(setErrorMessage).toHaveBeenLastCalledWith("Audio playback failed.");
+    expect(result.current.isPlaying).toBe(false);
+
+    // Stale rejection after handleStop suppresses error message update.
+    setErrorMessage.mockClear();
+    const deferredRejection = createDeferred();
+    instance.start.mockReturnValueOnce(deferredRejection.promise);
+
+    let stalePlayPromise!: Promise<void>;
+    act(() => {
+      stalePlayPromise = result.current.handlePlay();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.handleStop();
+    });
+
+    await act(async () => {
+      deferredRejection.reject(new Error("Should be suppressed"));
+      await stalePlayPromise;
+    });
+
+    expect(setErrorMessage).toHaveBeenCalledTimes(1);
+    expect(setErrorMessage).toHaveBeenCalledWith(null);
   });
 });

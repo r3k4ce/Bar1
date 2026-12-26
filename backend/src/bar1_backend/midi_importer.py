@@ -1,14 +1,11 @@
-"""Standard MIDI File (Type 0 & Type 1) importer built on mido."""
+"""Standard MIDI File (Type 0 & Type 1) streaming importer."""
 
 from __future__ import annotations
 
-import io
-import re
+import struct
 import unicodedata
 import uuid
 from collections import defaultdict, deque
-
-import mido
 
 from bar1_backend.catalog import (
     INSTRUMENTS,
@@ -37,9 +34,42 @@ MIN_BPM = 60
 MAX_BPM = 200
 DRUM_CHANNEL = 9
 
-_KEY_ROOT_PREFIX_RE = re.compile(r"^([A-G][#b]?)")
 _INSTRUMENT_BY_GM_PROGRAM: dict[int, InstrumentSpec] = {
     inst.gm_program: inst for inst in INSTRUMENTS
+}
+
+# SMF key signature meta event (0xFF 0x59): (signed sharps/flats, mode) -> (root, is_minor)
+_KEY_SIGNATURE_DECODE: dict[tuple[int, int], tuple[str, bool]] = {
+    (-7, 0): ("Cb", False),
+    (-6, 0): ("Gb", False),
+    (-5, 0): ("Db", False),
+    (-4, 0): ("Ab", False),
+    (-3, 0): ("Eb", False),
+    (-2, 0): ("Bb", False),
+    (-1, 0): ("F", False),
+    (0, 0): ("C", False),
+    (1, 0): ("G", False),
+    (2, 0): ("D", False),
+    (3, 0): ("A", False),
+    (4, 0): ("E", False),
+    (5, 0): ("B", False),
+    (6, 0): ("F#", False),
+    (7, 0): ("C#", False),
+    (-7, 1): ("Ab", True),
+    (-6, 1): ("Eb", True),
+    (-5, 1): ("Bb", True),
+    (-4, 1): ("F", True),
+    (-3, 1): ("C", True),
+    (-2, 1): ("G", True),
+    (-1, 1): ("D", True),
+    (0, 1): ("A", True),
+    (1, 1): ("E", True),
+    (2, 1): ("B", True),
+    (3, 1): ("F#", True),
+    (4, 1): ("C#", True),
+    (5, 1): ("G#", True),
+    (6, 1): ("D#", True),
+    (7, 1): ("A#", True),
 }
 
 
@@ -148,6 +178,41 @@ def _unique_track_name(base_name: str, used_names: set[str]) -> str:
     return candidate
 
 
+def _read_vlq(view: memoryview, pos: int, end: int) -> tuple[int, int]:
+    """Read a Standard MIDI File variable-length quantity (up to 4 bytes)."""
+    value = 0
+    for _ in range(4):
+        if pos >= end:
+            raise ValueError("Could not parse MIDI file: truncated variable-length quantity.")
+        byte = view[pos]
+        pos += 1
+        value = (value << 7) | (byte & 0x7F)
+        if not (byte & 0x80):
+            return value, pos
+    raise ValueError("Could not parse MIDI file: variable-length quantity exceeds 4 bytes.")
+
+
+def _parse_smf_header(view: memoryview) -> tuple[int, int]:
+    """Validate the MThd header and return (ticks_per_beat, first_chunk_offset)."""
+    total_len = len(view)
+    if total_len < 14:
+        raise ValueError("Could not parse MIDI file: truncated MThd header.")
+    if view[0:4] != b"MThd":
+        raise ValueError("Could not parse MIDI file: missing MThd header.")
+
+    header_len = struct.unpack_from(">I", view, 4)[0]
+    if header_len < 6 or 8 + header_len > total_len:
+        raise ValueError("Could not parse MIDI file: invalid MThd header length.")
+
+    file_format, _num_tracks, division = struct.unpack_from(">HHH", view, 8)
+    if file_format not in (0, 1, 2):
+        raise ValueError(f"Could not parse MIDI file: unsupported SMF format {file_format}.")
+    if (division & 0x8000) or division <= 0:
+        raise ValueError("MIDI file has an invalid ticks-per-beat header.")
+
+    return division, 8 + header_len
+
+
 def import_midi_bytes(
     raw_bytes: bytes,
     *,
@@ -157,14 +222,10 @@ def import_midi_bytes(
     if not raw_bytes:
         raise ValueError("Uploaded MIDI file is empty.")
 
-    try:
-        midi_file = mido.MidiFile(file=io.BytesIO(raw_bytes))
-    except Exception as exc:
-        raise ValueError(f"Could not parse MIDI file: {exc}") from exc
-
-    tpb = midi_file.ticks_per_beat
-    if not isinstance(tpb, int) or tpb <= 0:
-        raise ValueError("MIDI file has an invalid ticks-per-beat header.")
+    view = memoryview(raw_bytes)
+    tpb, offset = _parse_smf_header(view)
+    total_len = len(view)
+    max_ticks = int(MAX_IMPORT_BEATS * tpb)
 
     clean_filename = _sanitize_text(filename, max_length=255) or "imported.mid"
     warnings: list[str] = []
@@ -177,7 +238,7 @@ def import_midi_bytes(
     non_4_4_time_sig: tuple[int, int] | None = None
 
     skipped_drum_notes = 0
-    truncated_notes = 0
+    has_truncated_data = False
 
     # Keyed by (source_track_index, channel) -> list of raw (start_beat, midi, dur_beats, velocity)
     channel_notes: dict[tuple[int, int], list[tuple[float, int, float, int]]] = defaultdict(list)
@@ -186,66 +247,147 @@ def import_midi_bytes(
     track_channel_order: list[tuple[int, int]] = []
     seen_track_channels: set[tuple[int, int]] = set()
 
-    for track_idx, midi_track in enumerate(midi_file.tracks):
-        abs_ticks = 0
-        active: dict[tuple[int, int], deque[tuple[int, int]]] = defaultdict(deque)
-        for msg in midi_track:
-            abs_ticks += msg.time
-            msg_type = msg.type
-            if msg_type == "set_tempo" and detected_bpm is None:
-                raw_bpm = round(mido.tempo2bpm(msg.tempo))
-                if raw_bpm < MIN_BPM:
-                    bpm_clamped_from = raw_bpm
-                    detected_bpm = MIN_BPM
-                elif raw_bpm > MAX_BPM:
-                    bpm_clamped_from = raw_bpm
-                    detected_bpm = MAX_BPM
-                else:
-                    detected_bpm = raw_bpm
-            elif msg_type == "time_signature" and non_4_4_time_sig is None:
-                numerator = int(getattr(msg, "numerator", 4))
-                denominator = int(getattr(msg, "denominator", 4))
-                if numerator != 4 or denominator != 4:
-                    non_4_4_time_sig = (numerator, denominator)
-            elif msg_type == "key_signature" and not has_key_sig:
-                raw_key = str(getattr(msg, "key", "C"))
-                match = _KEY_ROOT_PREFIX_RE.match(raw_key)
-                if match:
-                    detected_root = _normalize_key_root(match.group(1))
-                    has_key_sig = True
-                    key_sig_is_minor = raw_key.endswith("m")
-            elif msg_type == "track_name" and track_idx not in track_names:
-                cleaned = _sanitize_text(str(getattr(msg, "name", "")), max_length=120)
-                if cleaned:
-                    track_names[track_idx] = cleaned
-            elif msg_type == "program_change":
-                channel = int(getattr(msg, "channel", 0))
-                if channel != DRUM_CHANNEL:
-                    key = (track_idx, channel)
-                    channel_programs.setdefault(key, int(msg.program))
-            elif msg_type == "note_on" and msg.velocity > 0:
-                channel = int(getattr(msg, "channel", 0))
-                if channel == DRUM_CHANNEL:
-                    skipped_drum_notes += 1
-                    continue
-                active[(channel, int(msg.note))].append((abs_ticks, int(msg.velocity)))
-            elif msg_type == "note_off" or (msg_type == "note_on" and msg.velocity == 0):
-                channel = int(getattr(msg, "channel", 0))
-                if channel == DRUM_CHANNEL:
-                    continue
-                queue = active.get((channel, int(msg.note)))
-                if not queue:
-                    continue
-                start_tick, velocity = queue.popleft()
-                start_beat = start_tick / tpb
-                dur_beats = max(MIN_DURATION_BEATS, (abs_ticks - start_tick) / tpb)
-                key = (track_idx, channel)
-                if key not in seen_track_channels:
-                    seen_track_channels.add(key)
-                    track_channel_order.append(key)
-                channel_notes[key].append((start_beat, int(msg.note), dur_beats, velocity))
+    track_idx = 0
+    while offset < total_len:
+        if offset + 8 > total_len:
+            raise ValueError("Could not parse MIDI file: truncated chunk header.")
+        chunk_type = view[offset : offset + 4]
+        chunk_len = struct.unpack_from(">I", view, offset + 4)[0]
+        chunk_start = offset + 8
+        chunk_end = chunk_start + chunk_len
+        if chunk_end > total_len:
+            raise ValueError("Could not parse MIDI file: truncated chunk payload.")
+        offset = chunk_end
 
-        # Flush any unterminated notes at end of track.
+        if chunk_type != b"MTrk":
+            continue
+
+        abs_ticks = 0
+        running_status = 0
+        pos = chunk_start
+        active: dict[tuple[int, int], deque[tuple[int, int]]] = defaultdict(deque)
+
+        while pos < chunk_end:
+            delta, pos = _read_vlq(view, pos, chunk_end)
+            abs_ticks += delta
+            if pos >= chunk_end:
+                raise ValueError("Could not parse MIDI file: unexpected end of track.")
+
+            if abs_ticks > max_ticks:
+                is_eot = (
+                    view[pos] == 0xFF
+                    and pos + 2 < chunk_end
+                    and view[pos + 1] == 0x2F
+                    and view[pos + 2] == 0x00
+                )
+                if not is_eot:
+                    has_truncated_data = True
+                break
+
+            first_byte = view[pos]
+            if first_byte >= 0x80:
+                status = first_byte
+                pos += 1
+                running_status = status if status < 0xF0 else 0
+            else:
+                if running_status == 0:
+                    raise ValueError("Could not parse MIDI file: invalid running status.")
+                status = running_status
+
+            if status < 0xF0:
+                event_type = status & 0xF0
+                channel = status & 0x0F
+                if event_type in (0xC0, 0xD0):
+                    if pos >= chunk_end:
+                        raise ValueError("Could not parse MIDI file: truncated channel message.")
+                    data1 = view[pos]
+                    pos += 1
+                    if event_type == 0xC0 and channel != DRUM_CHANNEL:
+                        channel_programs.setdefault((track_idx, channel), data1)
+                else:
+                    if pos + 2 > chunk_end:
+                        raise ValueError("Could not parse MIDI file: truncated channel message.")
+                    data1 = view[pos]
+                    data2 = view[pos + 1]
+                    pos += 2
+                    if event_type == 0x90 and data2 > 0:
+                        if channel == DRUM_CHANNEL:
+                            skipped_drum_notes += 1
+                        elif abs_ticks >= max_ticks:
+                            has_truncated_data = True
+                        else:
+                            active[(channel, data1)].append((abs_ticks, data2))
+                    elif event_type == 0x80 or (event_type == 0x90 and data2 == 0):
+                        if channel == DRUM_CHANNEL:
+                            continue
+                        queue = active.get((channel, data1))
+                        if not queue:
+                            continue
+                        start_tick, velocity = queue.popleft()
+                        start_beat = start_tick / tpb
+                        dur_beats = max(MIN_DURATION_BEATS, (abs_ticks - start_tick) / tpb)
+                        key = (track_idx, channel)
+                        if key not in seen_track_channels:
+                            seen_track_channels.add(key)
+                            track_channel_order.append(key)
+                        channel_notes[key].append((start_beat, data1, dur_beats, velocity))
+            elif status == 0xFF:
+                if pos >= chunk_end:
+                    raise ValueError("Could not parse MIDI file: truncated meta event.")
+                meta_type = view[pos]
+                pos += 1
+                meta_len, pos = _read_vlq(view, pos, chunk_end)
+                meta_end = pos + meta_len
+                if meta_end > chunk_end:
+                    raise ValueError("Could not parse MIDI file: truncated meta event payload.")
+                if meta_type == 0x2F:
+                    pos = meta_end
+                    break
+                if meta_type == 0x51 and detected_bpm is None and meta_len == 3:
+                    tempo = (view[pos] << 16) | (view[pos + 1] << 8) | view[pos + 2]
+                    if tempo > 0:
+                        raw_bpm = round(60_000_000 / tempo)
+                        if raw_bpm < MIN_BPM:
+                            bpm_clamped_from = raw_bpm
+                            detected_bpm = MIN_BPM
+                        elif raw_bpm > MAX_BPM:
+                            bpm_clamped_from = raw_bpm
+                            detected_bpm = MAX_BPM
+                        else:
+                            detected_bpm = raw_bpm
+                elif meta_type == 0x58 and non_4_4_time_sig is None and meta_len >= 2:
+                    numerator = view[pos]
+                    den_pow = view[pos + 1]
+                    if den_pow <= 16:
+                        denominator = 1 << den_pow
+                        if numerator != 4 or denominator != 4:
+                            non_4_4_time_sig = (numerator, denominator)
+                elif meta_type == 0x59 and not has_key_sig and meta_len == 2:
+                    sf_raw = view[pos]
+                    sf = sf_raw - 256 if sf_raw >= 128 else sf_raw
+                    mi = view[pos + 1]
+                    decoded_key = _KEY_SIGNATURE_DECODE.get((sf, mi))
+                    if decoded_key is not None:
+                        root_str, is_minor = decoded_key
+                        detected_root = _normalize_key_root(root_str)
+                        has_key_sig = True
+                        key_sig_is_minor = is_minor
+                elif meta_type == 0x03 and track_idx not in track_names and meta_len > 0:
+                    raw_name = bytes(view[pos:meta_end]).decode("latin1")
+                    cleaned = _sanitize_text(raw_name, max_length=120)
+                    if cleaned:
+                        track_names[track_idx] = cleaned
+                pos = meta_end
+            elif status in (0xF0, 0xF7):
+                sysex_len, pos = _read_vlq(view, pos, chunk_end)
+                sysex_end = pos + sysex_len
+                if sysex_end > chunk_end:
+                    raise ValueError("Could not parse MIDI file: truncated SysEx event.")
+                pos = sysex_end
+            else:
+                raise ValueError(f"Could not parse MIDI file: unsupported status 0x{status:02x}.")
+
+        # Flush any unterminated notes or notes still sounding past the 8-bar cutoff.
         for (channel, midi_note), queue in active.items():
             while queue:
                 start_tick, velocity = queue.popleft()
@@ -257,6 +399,8 @@ def import_midi_bytes(
                     seen_track_channels.add(key)
                     track_channel_order.append(key)
                 channel_notes[key].append((start_beat, midi_note, dur_beats, velocity))
+
+        track_idx += 1
 
     # Build clamped notes per track/channel.
     channels_per_source_track: dict[int, int] = defaultdict(int)
@@ -273,10 +417,10 @@ def import_midi_bytes(
                 start_beat, midi_note, dur_beats, velocity
             )
             if note_event is None:
-                truncated_notes += 1
+                has_truncated_data = True
                 continue
             if was_truncated:
-                truncated_notes += 1
+                has_truncated_data = True
             notes.append(note_event)
             all_key_events.append(
                 (
@@ -298,7 +442,7 @@ def import_midi_bytes(
                 "MIDI file only contains channel 9 drum/percussion notes and no pitched "
                 "tracks to import."
             )
-        if truncated_notes > 0:
+        if has_truncated_data:
             raise ValueError("MIDI file contains no pitched notes within the first 8 bars.")
         raise ValueError("MIDI file contains no pitched notes to import.")
 
@@ -349,11 +493,8 @@ def import_midi_bytes(
             f"Skipped {skipped_drum_notes} GM percussion note(s) on MIDI channel 9 "
             "(Bar1 uses its built-in drum engine)."
         )
-    if truncated_notes > 0:
-        warnings.append(
-            f"Clamped or omitted {truncated_notes} note(s) extending beyond Bar1's 8-bar "
-            "(32-beat) limit."
-        )
+    if has_truncated_data:
+        warnings.append("Clamped or omitted notes extending beyond Bar1's 8-bar (32-beat) limit.")
     if bpm_clamped_from is not None and detected_bpm is not None:
         warnings.append(
             f"Detected tempo {bpm_clamped_from} BPM was clamped to {detected_bpm} BPM "

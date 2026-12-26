@@ -330,6 +330,7 @@ export function addNoteAt(
     snap: boolean;
     stepBeats: number;
     trackBeats: number;
+    durationBeats?: number;
     velocity?: number;
     scaleLock?: ScaleLockConfig;
   },
@@ -344,7 +345,11 @@ export function addNoteAt(
   const startBeat = options.snap
     ? floorBeatToGrid(rawBeat, options.stepBeats, options.trackBeats)
     : Math.max(0, Math.min(maxStart, roundBeat(rawBeat)));
-  const durationBeats = clampNoteDuration(startBeat, options.stepBeats, options.trackBeats);
+  const requestedDuration =
+    options.durationBeats !== undefined && Number.isFinite(options.durationBeats)
+      ? Math.max(MIN_DURATION_BEATS, options.durationBeats)
+      : options.stepBeats;
+  const durationBeats = clampNoteDuration(startBeat, requestedDuration, options.trackBeats);
   const velocity = Math.max(1, Math.min(127, Math.round(options.velocity ?? DEFAULT_NOTE_VELOCITY)));
 
   const created: NoteEvent = {
