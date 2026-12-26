@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -1590,6 +1591,8 @@ def _run_symbolic_tracks_batch(
         synced_symbolic_context.append(updated_track)
         updated_set.add(idx)
         total_clamped += clamped_count
+        # Release the GIL between tracks so the asyncio event loop stays responsive.
+        time.sleep(0)
 
     return updated_set, total_clamped
 
@@ -1711,16 +1714,20 @@ async def _run_track_batch(
     has_explicit_chords = any(symbol.strip() for symbol in settings.chords)
 
     working_tracks = list(tracks)
-    updated_set, total_clamped = _run_symbolic_tracks_batch(
-        symbolic_indices=symbolic_indices,
-        roles=roles,
-        working_tracks=working_tracks,
-        synced_symbolic_context=synced_symbolic_context,
-        settings=settings,
-        genre_pack=genre_pack,
-        has_explicit_chords=has_explicit_chords,
-        base_variation=base_variation,
-    )
+    if symbolic_indices:
+        updated_set, total_clamped = await asyncio.to_thread(
+            _run_symbolic_tracks_batch,
+            symbolic_indices=symbolic_indices,
+            roles=roles,
+            working_tracks=working_tracks,
+            synced_symbolic_context=synced_symbolic_context,
+            settings=settings,
+            genre_pack=genre_pack,
+            has_explicit_chords=has_explicit_chords,
+            base_variation=base_variation,
+        )
+    else:
+        updated_set, total_clamped = set(), 0
 
     failed_set: set[int] = set()
     warnings: list[str] = []

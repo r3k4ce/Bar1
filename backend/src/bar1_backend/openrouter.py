@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -454,6 +455,133 @@ def _coerce_message_text(payload: dict[str, Any]) -> str:
     raise OpenRouterRequestError("OpenRouter message content was empty.")
 
 
+def _prepare_generate_prompt(
+    *,
+    settings: LoopSettings,
+    prompt: str,
+    instrument: InstrumentSpec | None,
+    existing_tracks: list[TrackData],
+    jev_role: str | None,
+    jev_density_label: str | None,
+    genre: GenrePack | None,
+    reference_name: str | None,
+    reference_bars_json: str | None,
+    resolved_role: MusicalRole | None,
+) -> tuple[list[str], ArrangementContext, str]:
+    effective_chords, chords_inferred = resolve_effective_chords(
+        settings=settings,
+        source_tracks=existing_tracks,
+        loop_bars=settings.bars,
+    )
+    arrangement = analyze_arrangement(
+        existing_tracks=existing_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=resolved_role,
+        loop_bars=settings.bars,
+    )
+    user_prompt = build_generate_user_prompt(
+        settings=settings,
+        prompt=prompt,
+        instrument=instrument,
+        existing_tracks=existing_tracks,
+        jev_role=jev_role,
+        jev_density_label=jev_density_label,
+        genre=genre,
+        reference_name=reference_name,
+        reference_bars_json=reference_bars_json,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+        resolved_role=resolved_role,
+        arrangement=arrangement,
+    )
+    return effective_chords, arrangement, user_prompt
+
+
+def _prepare_refine_prompt(
+    *,
+    settings: LoopSettings,
+    target_track: TrackData,
+    refinement_prompt: str,
+    other_tracks: list[TrackData],
+    instrument: InstrumentSpec,
+    genre: GenrePack | None,
+    reference_name: str | None,
+    reference_bars_json: str | None,
+    resolved_role: MusicalRole | None,
+) -> tuple[list[str], ArrangementContext, str]:
+    effective_chords, chords_inferred = resolve_effective_chords(
+        settings=settings,
+        source_tracks=other_tracks,
+        loop_bars=target_track.bars,
+    )
+    arrangement = analyze_arrangement(
+        existing_tracks=other_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=resolved_role,
+        loop_bars=target_track.bars,
+    )
+    user_prompt = build_refine_user_prompt(
+        settings=settings,
+        target_track=target_track,
+        refinement_prompt=refinement_prompt,
+        other_tracks=other_tracks,
+        instrument=instrument,
+        genre=genre,
+        reference_name=reference_name,
+        reference_bars_json=reference_bars_json,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+        resolved_role=resolved_role,
+        arrangement=arrangement,
+    )
+    return effective_chords, arrangement, user_prompt
+
+
+def _prepare_extend_prompt(
+    *,
+    settings: LoopSettings,
+    target_track: TrackData,
+    other_tracks: list[TrackData],
+    instrument: InstrumentSpec,
+    genre: GenrePack | None,
+    reference_name: str | None,
+    reference_bars_json: str | None,
+    resolved_role: MusicalRole | None,
+) -> tuple[list[str], ArrangementContext, str]:
+    source_tracks = other_tracks if any(track.notes for track in other_tracks) else [target_track]
+    effective_chords, chords_inferred = resolve_effective_chords(
+        settings=settings,
+        source_tracks=source_tracks,
+        loop_bars=8,
+    )
+    arrangement = analyze_arrangement(
+        existing_tracks=other_tracks,
+        settings=settings,
+        instrument=instrument,
+        genre=genre,
+        role=resolved_role,
+        loop_bars=8,
+    )
+    user_prompt = build_extend_user_prompt(
+        settings=settings,
+        target_track=target_track,
+        other_tracks=other_tracks,
+        instrument=instrument,
+        genre=genre,
+        reference_name=reference_name,
+        reference_bars_json=reference_bars_json,
+        effective_chords=effective_chords,
+        chords_inferred=chords_inferred,
+        resolved_role=resolved_role,
+        arrangement=arrangement,
+    )
+    return effective_chords, arrangement, user_prompt
+
+
 class OpenRouterClient:
     """Async OpenRouter Chat Completions client with validation and 1-shot repair retry."""
 
@@ -823,6 +951,84 @@ class OpenRouterClient:
             blueprint_mode=blueprint_mode,
         )
 
+    def _parse_and_score_candidates(
+        self,
+        *,
+        raw_texts: list[tuple[int, str]],
+        parse_initial: Callable[
+            [str], tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode | None]
+        ],
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        genre: GenrePack | None,
+        role: MusicalRole | None,
+        effective_chords: list[str] | None,
+        check_bar_range: tuple[int, int],
+        prompt: str,
+    ) -> tuple[list[_ParsedCandidate], GenerationParseError | None]:
+        candidates: list[_ParsedCandidate] = []
+        first_parse_err: GenerationParseError | None = None
+        for idx, raw_text in raw_texts:
+            try:
+                parsed_track, parsed_engine, parsed_chords, parsed_bp_mode = parse_initial(raw_text)
+            except GenerationParseError as exc:
+                if first_parse_err is None:
+                    first_parse_err = exc
+                continue
+            candidates.append(
+                self._build_parsed_candidate(
+                    index=idx,
+                    raw_text=raw_text,
+                    track=parsed_track,
+                    symbolic_engine=parsed_engine,
+                    candidate_chords=parsed_chords,
+                    blueprint_mode=parsed_bp_mode,
+                    settings=settings,
+                    existing_tracks=existing_tracks,
+                    genre=genre,
+                    role=role,
+                    effective_chords=effective_chords,
+                    check_bar_range=check_bar_range,
+                    prompt=prompt,
+                )
+            )
+            # Release the GIL between candidates so the event loop stays responsive.
+            time.sleep(0)
+        return candidates, first_parse_err
+
+    def _parse_and_score_single(
+        self,
+        *,
+        index: int,
+        raw_text: str,
+        parse_fn: Callable[
+            [str], tuple[TrackData, SymbolicRole | None, list[str] | None, BlueprintMode | None]
+        ],
+        settings: LoopSettings,
+        existing_tracks: list[TrackData],
+        genre: GenrePack | None,
+        role: MusicalRole | None,
+        effective_chords: list[str] | None,
+        check_bar_range: tuple[int, int],
+        prompt: str,
+    ) -> _ParsedCandidate:
+        rep_track, rep_engine, rep_chords, rep_bp_mode = parse_fn(raw_text)
+        return self._build_parsed_candidate(
+            index=index,
+            raw_text=raw_text,
+            track=rep_track,
+            symbolic_engine=rep_engine,
+            candidate_chords=rep_chords,
+            blueprint_mode=rep_bp_mode,
+            settings=settings,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=role,
+            effective_chords=effective_chords,
+            check_bar_range=check_bar_range,
+            prompt=prompt,
+        )
+
     async def _run_completion_with_critic(
         self,
         *,
@@ -854,32 +1060,18 @@ class OpenRouterClient:
         best_of_n, effort, temps = _select_sampling_policy(role, mode, self._config)
         raw_texts, total_usage = await self._sample_candidates(model, messages, temps, effort)
 
-        candidates: list[_ParsedCandidate] = []
-        first_parse_err: GenerationParseError | None = None
-        for idx, raw_text in raw_texts:
-            try:
-                parsed_track, parsed_engine, parsed_chords, parsed_bp_mode = parse_initial(raw_text)
-            except GenerationParseError as exc:
-                if first_parse_err is None:
-                    first_parse_err = exc
-                continue
-            candidates.append(
-                self._build_parsed_candidate(
-                    index=idx,
-                    raw_text=raw_text,
-                    track=parsed_track,
-                    symbolic_engine=parsed_engine,
-                    candidate_chords=parsed_chords,
-                    blueprint_mode=parsed_bp_mode,
-                    settings=settings,
-                    existing_tracks=existing_tracks,
-                    genre=genre,
-                    role=role,
-                    effective_chords=effective_chords,
-                    check_bar_range=check_bar_range,
-                    prompt=prompt,
-                )
-            )
+        candidates, first_parse_err = await asyncio.to_thread(
+            self._parse_and_score_candidates,
+            raw_texts=raw_texts,
+            parse_initial=parse_initial,
+            settings=settings,
+            existing_tracks=existing_tracks,
+            genre=genre,
+            role=role,
+            effective_chords=effective_chords,
+            check_bar_range=check_bar_range,
+            prompt=prompt,
+        )
 
         json_repair_used = False
         if candidates:
@@ -901,14 +1093,11 @@ class OpenRouterClient:
             )
             repair_text = _coerce_message_text(repair_payload)
             total_usage = _merge_usage(total_usage, _parse_usage(model, repair_payload))
-            rep_track, rep_engine, rep_chords, rep_bp_mode = parse_initial(repair_text)
-            winner = self._build_parsed_candidate(
+            winner = await asyncio.to_thread(
+                self._parse_and_score_single,
                 index=fallback_idx,
                 raw_text=repair_text,
-                track=rep_track,
-                symbolic_engine=rep_engine,
-                candidate_chords=rep_chords,
-                blueprint_mode=rep_bp_mode,
+                parse_fn=parse_initial,
                 settings=settings,
                 existing_tracks=existing_tracks,
                 genre=genre,
@@ -940,16 +1129,12 @@ class OpenRouterClient:
                 )
                 critic_text = _coerce_message_text(critic_payload)
                 total_usage = _merge_usage(total_usage, _parse_usage(model, critic_payload))
-                rep_track, rep_engine, rep_chords, rep_bp_mode = parse_musical_repair(
-                    critic_text, winner.instrument
-                )
-                repaired_candidate = self._build_parsed_candidate(
+                winner_instrument = winner.instrument
+                repaired_candidate = await asyncio.to_thread(
+                    self._parse_and_score_single,
                     index=winner.index,
                     raw_text=critic_text,
-                    track=rep_track,
-                    symbolic_engine=rep_engine,
-                    candidate_chords=rep_chords,
-                    blueprint_mode=rep_bp_mode,
+                    parse_fn=lambda text: parse_musical_repair(text, winner_instrument),
                     settings=settings,
                     existing_tracks=existing_tracks,
                     genre=genre,
@@ -973,7 +1158,8 @@ class OpenRouterClient:
         selected_track = winner.track
         clamped_count = 0
         if any(issue.category in CLAMPABLE_CATEGORIES for issue in winner.report.hard_issues):
-            selected_track, clamped_count = clamp_track_violations(
+            selected_track, clamped_count = await asyncio.to_thread(
+                clamp_track_violations,
                 track=selected_track,
                 settings=settings,
                 instrument=winner.instrument,
@@ -1080,33 +1266,19 @@ class OpenRouterClient:
         chosen_model = (model or "").strip() or self._config.default_model
         instrument = get_instrument(instrument_id) if instrument_id else None
         resolved_role = resolve_musical_role(jev_role, prompt, instrument)
-        effective_chords, chords_inferred = resolve_effective_chords(
-            settings=settings,
-            source_tracks=existing_tracks,
-            loop_bars=settings.bars,
-        )
-        arrangement = analyze_arrangement(
-            existing_tracks=existing_tracks,
-            settings=settings,
-            instrument=instrument,
-            genre=genre,
-            role=resolved_role,
-            loop_bars=settings.bars,
-        )
-        user_prompt = build_generate_user_prompt(
+        tracks_snapshot = list(existing_tracks)
+        effective_chords, arrangement, user_prompt = await asyncio.to_thread(
+            _prepare_generate_prompt,
             settings=settings,
             prompt=prompt,
             instrument=instrument,
-            existing_tracks=existing_tracks,
+            existing_tracks=tracks_snapshot,
             jev_role=jev_role,
             jev_density_label=jev_density_label,
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
-            effective_chords=effective_chords,
-            chords_inferred=chords_inferred,
             resolved_role=resolved_role,
-            arrangement=arrangement,
         )
         return await self._complete_with_repair(
             model=chosen_model,
@@ -1114,7 +1286,7 @@ class OpenRouterClient:
             requested_instrument=instrument,
             prompt_text=prompt,
             settings=settings,
-            existing_tracks=existing_tracks,
+            existing_tracks=tracks_snapshot,
             genre=genre,
             role=resolved_role,
             effective_chords=effective_chords,
@@ -1145,32 +1317,18 @@ class OpenRouterClient:
             instrument,
             requested_instrument_id=instrument_id,
         )
-        effective_chords, chords_inferred = resolve_effective_chords(
-            settings=settings,
-            source_tracks=other_tracks,
-            loop_bars=target_track.bars,
-        )
-        arrangement = analyze_arrangement(
-            existing_tracks=other_tracks,
-            settings=settings,
-            instrument=instrument,
-            genre=genre,
-            role=resolved_role,
-            loop_bars=target_track.bars,
-        )
-        user_prompt = build_refine_user_prompt(
+        other_tracks_snapshot = list(other_tracks)
+        effective_chords, arrangement, user_prompt = await asyncio.to_thread(
+            _prepare_refine_prompt,
             settings=settings,
             target_track=target_track,
             refinement_prompt=refinement_prompt,
-            other_tracks=other_tracks,
+            other_tracks=other_tracks_snapshot,
             instrument=instrument,
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
-            effective_chords=effective_chords,
-            chords_inferred=chords_inferred,
             resolved_role=resolved_role,
-            arrangement=arrangement,
         )
         updated_track, usage = await self._complete_with_repair(
             model=chosen_model,
@@ -1178,7 +1336,7 @@ class OpenRouterClient:
             requested_instrument=instrument,
             prompt_text=target_track.prompt.strip() or refinement_prompt,
             settings=settings,
-            existing_tracks=other_tracks,
+            existing_tracks=other_tracks_snapshot,
             genre=genre,
             role=resolved_role,
             effective_chords=effective_chords,
@@ -1191,12 +1349,14 @@ class OpenRouterClient:
             arrangement=arrangement,
             critic_prompt=f"{target_track.prompt} {refinement_prompt}".strip(),
         )
-        updated_track = splice_track_locked_bars(
-            updated_track,
-            target_track.notes,
-            target_track.locked_bars,
-            loop_bars=target_track.bars,
-        )
+        if target_track.locked_bars:
+            updated_track = await asyncio.to_thread(
+                splice_track_locked_bars,
+                updated_track,
+                target_track.notes,
+                target_track.locked_bars,
+                loop_bars=target_track.bars,
+            )
         return updated_track, usage
 
     async def extend_track(
@@ -1215,34 +1375,17 @@ class OpenRouterClient:
         resolved_role = target_track.role or resolve_musical_role(
             None, target_track.prompt, instrument
         )
-        source_tracks = (
-            other_tracks if any(track.notes for track in other_tracks) else [target_track]
-        )
-        effective_chords, chords_inferred = resolve_effective_chords(
-            settings=settings,
-            source_tracks=source_tracks,
-            loop_bars=8,
-        )
-        arrangement = analyze_arrangement(
-            existing_tracks=other_tracks,
-            settings=settings,
-            instrument=instrument,
-            genre=genre,
-            role=resolved_role,
-            loop_bars=8,
-        )
-        user_prompt = build_extend_user_prompt(
+        other_tracks_snapshot = list(other_tracks)
+        effective_chords, _arrangement, user_prompt = await asyncio.to_thread(
+            _prepare_extend_prompt,
             settings=settings,
             target_track=target_track,
-            other_tracks=other_tracks,
+            other_tracks=other_tracks_snapshot,
             instrument=instrument,
             genre=genre,
             reference_name=reference_name,
             reference_bars_json=reference_bars_json,
-            effective_chords=effective_chords,
-            chords_inferred=chords_inferred,
             resolved_role=resolved_role,
-            arrangement=arrangement,
         )
         return await self._run_completion_with_critic(
             model=chosen_model,
@@ -1267,7 +1410,7 @@ class OpenRouterClient:
             ),
             bars_spec="bars '5'..'8'",
             settings=settings,
-            existing_tracks=other_tracks,
+            existing_tracks=other_tracks_snapshot,
             genre=genre,
             role=resolved_role,
             effective_chords=effective_chords,
