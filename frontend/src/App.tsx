@@ -21,6 +21,7 @@ import { LiveAnnouncerProvider } from "./components/LiveAnnouncer";
 import { MidiImportDialog, type MidiImportCommitOptions } from "./components/MidiImportDialog";
 import { ToastBar } from "./components/ToastBar";
 import { Toolbar } from "./components/Toolbar";
+import { VirtualKeyboardDrawer } from "./components/VirtualKeyboardDrawer";
 import { useArrangementsLibrary } from "./state/useArrangementsLibrary";
 import { useAudioTransport } from "./state/useAudioTransport";
 import { useChordStudio } from "./state/useChordStudio";
@@ -37,6 +38,7 @@ import type {
   KeyMode,
   LoopSettings,
   ReferenceClip,
+  ResyncMode,
 } from "./types/music";
 import { getErrorMessage } from "./utils/errors";
 
@@ -300,23 +302,70 @@ export default function App() {
     setSelectedReferenceId: store.setSelectedReferenceId,
   });
 
+  const {
+    tracks: storeTracks,
+    drumsEnabled: storeDrumsEnabled,
+    autoGrooveEnabled: storeAutoGrooveEnabled,
+    keyLocked: storeKeyLocked,
+    resetLoop: storeResetLoop,
+    setDrumsEnabled: storeSetDrumsEnabled,
+    setAutoGrooveEnabled: storeSetAutoGrooveEnabled,
+    setKeyLocked: storeSetKeyLocked,
+    updateSettings: storeUpdateSettings,
+    importMidiTracks: storeImportMidiTracks,
+  } = store;
+
+  const {
+    handleStop: stopPlayback,
+    handleDismissAudioLoadError: dismissAudioLoadError,
+  } = transport;
+
+  const {
+    stopChordPreview,
+    pruneChordBarStateForBars,
+    resetChordUiState,
+    setChordsDirtyForSync,
+    handleSuggestChords: suggestChords,
+    handleToggleChordPreview: toggleChordPreview,
+    handleDetectChords: detectChords,
+    handleRespiceChords: respiceChords,
+    handlePreviewProgression: previewProgression,
+    handleAssistChords: assistChords,
+    handleResyncTracks: resyncTracks,
+  } = chordStudio;
+
+  const {
+    resetTrackState,
+    reconcileTrackSelection,
+    setPianoRollExpanded,
+    handleRegenerateUnlocked: regenerateUnlocked,
+    handleExportFullMidi: exportFullMidi,
+  } = trackOps;
+
   const resetWorkspaceState = useCallback(
     (resetVariations: boolean) => {
-      trackOps.resetTrackState(resetVariations);
-      chordStudio.stopChordPreview();
-      transport.handleStop();
+      resetTrackState(resetVariations);
+      stopChordPreview();
+      stopPlayback();
       setAppErrorMessage(null);
       setNoteClipboard(null);
-      transport.handleDismissAudioLoadError();
-      chordStudio.resetChordUiState({ resetSpice: true });
+      dismissAudioLoadError();
+      resetChordUiState({ resetSpice: true });
     },
-    [chordStudio, setAppErrorMessage, trackOps, transport],
+    [
+      dismissAudioLoadError,
+      resetChordUiState,
+      resetTrackState,
+      setAppErrorMessage,
+      stopChordPreview,
+      stopPlayback,
+    ],
   );
 
   const handleResetLoop = useCallback(() => {
     resetWorkspaceState(true);
-    store.resetLoop();
-  }, [resetWorkspaceState, store]);
+    storeResetLoop();
+  }, [resetWorkspaceState, storeResetLoop]);
 
   const handleBeforeLoadArrangement = useCallback(() => {
     resetWorkspaceState(false);
@@ -341,9 +390,19 @@ export default function App() {
     showToast,
   });
 
+  const { handleToolbarSave: toolbarSave } = arrangementsLib;
+
   const handleToggleDrums = useCallback(() => {
-    store.setDrumsEnabled(!store.drumsEnabled);
-  }, [store]);
+    storeSetDrumsEnabled(!storeDrumsEnabled);
+  }, [storeDrumsEnabled, storeSetDrumsEnabled]);
+
+  const handleToggleAutoGroove = useCallback(() => {
+    storeSetAutoGrooveEnabled(!storeAutoGrooveEnabled);
+  }, [storeAutoGrooveEnabled, storeSetAutoGrooveEnabled]);
+
+  const handleToggleKeyLock = useCallback(() => {
+    storeSetKeyLocked(!storeKeyLocked);
+  }, [storeKeyLocked, storeSetKeyLocked]);
 
   const handleImportMidiFile = useCallback(
     async (file: File) => {
@@ -367,6 +426,17 @@ export default function App() {
     [setAppErrorMessage],
   );
 
+  const handleImportMidiFileVoid = useCallback(
+    (file: File) => {
+      void handleImportMidiFile(file);
+    },
+    [handleImportMidiFile],
+  );
+
+  const handleCloseMidiImport = useCallback(() => {
+    setPendingMidiImport(null);
+  }, []);
+
   const handleConfirmMidiImport = useCallback(
     (options: MidiImportCommitOptions) => {
       if (!pendingMidiImport) {
@@ -379,14 +449,14 @@ export default function App() {
       if (selectedTracks.length === 0) {
         return;
       }
-      chordStudio.stopChordPreview();
-      transport.handleStop();
+      stopChordPreview();
+      stopPlayback();
       setAppErrorMessage(null);
       if (options.mode === "replace") {
-        trackOps.resetTrackState(false);
-        chordStudio.resetChordUiState({ resetSpice: false });
+        resetTrackState(false);
+        resetChordUiState({ resetSpice: false });
       }
-      store.importMidiTracks({
+      storeImportMidiTracks({
         tracks: selectedTracks,
         mode: options.mode,
         applyBpm: options.applyBpm,
@@ -408,7 +478,16 @@ export default function App() {
       );
       setPendingMidiImport(null);
     },
-    [chordStudio, pendingMidiImport, setAppErrorMessage, showToast, store, trackOps, transport],
+    [
+      pendingMidiImport,
+      resetChordUiState,
+      resetTrackState,
+      setAppErrorMessage,
+      showToast,
+      stopChordPreview,
+      stopPlayback,
+      storeImportMidiTracks,
+    ],
   );
 
   const activeLiveTrack = trackOps.editingTrack ?? trackOps.selectedTrack ?? store.tracks[0] ?? null;
@@ -426,6 +505,8 @@ export default function App() {
     onCommitNotes: store.updateTrackNotesWithUndo,
   });
 
+  const { enableMidi } = liveInput;
+
   useLayoutEffect(() => {
     beforeStopLiveInputRef.current = liveInput.handleBeforeStopPlayback;
   }, [liveInput.handleBeforeStopPlayback]);
@@ -440,16 +521,22 @@ export default function App() {
       }
       const nextBars = getMasterBars(target.tracks, target.settings.bars);
       if (nextBars !== masterBars) {
-        chordStudio.stopChordPreview();
-        chordStudio.pruneChordBarStateForBars(nextBars);
+        stopChordPreview();
+        pruneChordBarStateForBars(nextBars);
       }
       perform();
-      trackOps.reconcileTrackSelection(target.tracks);
+      reconcileTrackSelection(target.tracks);
       if (target.tracks.length === 0) {
-        chordStudio.setChordsDirtyForSync(false);
+        setChordsDirtyForSync(false);
       }
     },
-    [chordStudio, masterBars, trackOps],
+    [
+      masterBars,
+      pruneChordBarStateForBars,
+      reconcileTrackSelection,
+      setChordsDirtyForSync,
+      stopChordPreview,
+    ],
   );
 
   const handleUndo = useCallback(() => {
@@ -463,6 +550,75 @@ export default function App() {
   const handleRedo = useCallback(() => {
     applyHistoryTransition(store.nextRedoSnapshot, store.redo);
   }, [applyHistoryTransition, store.nextRedoSnapshot, store.redo]);
+
+  const handleOpenShortcuts = useCallback(() => {
+    setShortcutsOpen(true);
+  }, []);
+
+  const handleSuggestChords = useCallback(() => {
+    void suggestChords();
+  }, [suggestChords]);
+
+  const handleToggleChordPreview = useCallback(() => {
+    void toggleChordPreview();
+  }, [toggleChordPreview]);
+
+  const handleDetectChords = useCallback(() => {
+    void detectChords();
+  }, [detectChords]);
+
+  const handleRespiceChords = useCallback(() => {
+    void respiceChords();
+  }, [respiceChords]);
+
+  const handlePreviewProgression = useCallback(
+    (chords: string[]) => {
+      void previewProgression(chords);
+    },
+    [previewProgression],
+  );
+
+  const handleAssistChords = useCallback(
+    (prompt: string, forceLlm: boolean) => {
+      void assistChords(prompt, forceLlm);
+    },
+    [assistChords],
+  );
+
+  const handleResyncTracks = useCallback(
+    (mode: ResyncMode) => {
+      void resyncTracks(mode);
+    },
+    [resyncTracks],
+  );
+
+  const handleDismissResyncBanner = useCallback(() => {
+    setChordsDirtyForSync(false);
+  }, [setChordsDirtyForSync]);
+
+  const handleRegenerateUnlocked = useCallback(() => {
+    void regenerateUnlocked();
+  }, [regenerateUnlocked]);
+
+  const handleEnableMidi = useCallback(() => {
+    void enableMidi();
+  }, [enableMidi]);
+
+  const handleToolbarSave = useCallback(() => {
+    void toolbarSave();
+  }, [toolbarSave]);
+
+  const handleExportFullMidi = useCallback(() => {
+    void exportFullMidi();
+  }, [exportFullMidi]);
+
+  const handleToggleSnapEnabled = useCallback(() => {
+    setSnapEnabled((prev) => !prev);
+  }, []);
+
+  const handleTogglePianoRollExpanded = useCallback(() => {
+    setPianoRollExpanded((prev) => !prev);
+  }, [setPianoRollExpanded]);
 
   useGlobalShortcuts({
     dialogOpen: anyDialogOpen,
@@ -487,7 +643,7 @@ export default function App() {
     onUndo: handleUndo,
     onRedo: handleRedo,
     onToggleMusicalTyping: liveInput.toggleMusicalTyping,
-    onOpenShortcuts: () => setShortcutsOpen(true),
+    onOpenShortcuts: handleOpenShortcuts,
   });
 
   useEffect(() => {
@@ -515,18 +671,25 @@ export default function App() {
   const handleUpdateSettings = useCallback(
     (patch: Partial<LoopSettings>) => {
       if (patch.bars !== undefined) {
-        const nextBars = getMasterBars(store.tracks, patch.bars);
+        const nextBars = getMasterBars(storeTracks, patch.bars);
         if (nextBars !== masterBars) {
-          chordStudio.stopChordPreview();
-          chordStudio.pruneChordBarStateForBars(nextBars);
+          stopChordPreview();
+          pruneChordBarStateForBars(nextBars);
         }
       }
       if (patch.key_root !== undefined || patch.key_mode !== undefined) {
-        store.setKeyLocked(true);
+        storeSetKeyLocked(true);
       }
-      store.updateSettings(patch);
+      storeUpdateSettings(patch);
     },
-    [chordStudio, masterBars, store],
+    [
+      masterBars,
+      pruneChordBarStateForBars,
+      stopChordPreview,
+      storeSetKeyLocked,
+      storeTracks,
+      storeUpdateSettings,
+    ],
   );
 
   const audioLoadErrorMessage = useMemo(() => {
@@ -546,8 +709,8 @@ export default function App() {
 
   const handleDismissAlert = useCallback(() => {
     setAppErrorMessage(null);
-    transport.handleDismissAudioLoadError();
-  }, [setAppErrorMessage, transport]);
+    dismissAudioLoadError();
+  }, [dismissAudioLoadError, setAppErrorMessage]);
 
   const channelRackNode = (
     <ChannelRack
@@ -570,9 +733,9 @@ export default function App() {
       previewingProgressionKey={chordStudio.previewingProgressionKey}
       instrumentById={instrumentById}
       onUpdateChordBar={chordStudio.handleUpdateChordBar}
-      onSuggestChords={() => void chordStudio.handleSuggestChords()}
+      onSuggestChords={handleSuggestChords}
       onClearChords={chordStudio.handleClearChords}
-      onToggleChordPreview={() => void chordStudio.handleToggleChordPreview()}
+      onToggleChordPreview={handleToggleChordPreview}
       onToggleMute={store.toggleMute}
       onToggleSolo={store.toggleSolo}
       onVolumeChange={store.setVolume}
@@ -611,26 +774,26 @@ export default function App() {
       showResyncBanner={chordStudio.chordsDirtyForSync && store.tracks.length > 0}
       isResyncingTracks={chordStudio.isResyncingTracks}
       onToggleChordDrawer={chordStudio.handleToggleChordDrawer}
-      onDetectChords={() => void chordStudio.handleDetectChords()}
+      onDetectChords={handleDetectChords}
       onToggleChordLock={chordStudio.handleToggleChordLock}
       onOpenBarAlternatives={chordStudio.handleOpenBarAlternatives}
       onCloseBarAlternatives={chordStudio.handleCloseBarAlternatives}
       onPreviewSingleChord={chordStudio.handlePreviewSingleChord}
       onSelectAlternative={chordStudio.handleSelectAlternative}
       onChangeChordSpice={chordStudio.setChordSpice}
-      onRespiceChords={() => void chordStudio.handleRespiceChords()}
-      onPreviewProgression={(chords) => void chordStudio.handlePreviewProgression(chords)}
+      onRespiceChords={handleRespiceChords}
+      onPreviewProgression={handlePreviewProgression}
       onApplyProgression={chordStudio.handleApplyProgression}
-      onAssistChords={(prompt, forceLlm) => void chordStudio.handleAssistChords(prompt, forceLlm)}
-      onResyncTracks={(mode) => void chordStudio.handleResyncTracks(mode)}
-      onDismissResyncBanner={() => chordStudio.setChordsDirtyForSync(false)}
+      onAssistChords={handleAssistChords}
+      onResyncTracks={handleResyncTracks}
+      onDismissResyncBanner={handleDismissResyncBanner}
       isRegeneratingUnlocked={trackOps.isRegeneratingUnlocked}
       onToggleTrackBarLock={store.toggleTrackBarLock}
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
-      onRegenerateUnlocked={() => void trackOps.handleRegenerateUnlocked()}
+      onRegenerateUnlocked={handleRegenerateUnlocked}
       isImportingMidi={isImportingMidi}
-      onDropMidiFile={(file) => void handleImportMidiFile(file)}
+      onDropMidiFile={handleImportMidiFileVoid}
       onCancelTrackOperation={trackOps.handleCancelTrackOperation}
       onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
       genres={config.genres}
@@ -734,6 +897,7 @@ export default function App() {
         isRecordArmed={liveInput.isRecordArmed}
         isRecording={liveInput.isRecording}
         musicalTypingEnabled={liveInput.musicalTypingEnabled}
+        keyboardDrawerOpen={liveInput.keyboardDrawerOpen}
         typingOctave={liveInput.typingOctave}
         midiStatus={liveInput.midiStatus}
         midiDevices={liveInput.midiDevices}
@@ -743,8 +907,9 @@ export default function App() {
         onTogglePlay={transport.handleTogglePlay}
         onToggleRecordArm={liveInput.toggleRecordArm}
         onToggleMusicalTyping={liveInput.toggleMusicalTyping}
+        onToggleKeyboardDrawer={liveInput.toggleKeyboardDrawer}
         onShiftTypingOctave={liveInput.shiftTypingOctave}
-        onEnableMidi={() => void liveInput.enableMidi()}
+        onEnableMidi={handleEnableMidi}
         onSelectMidiDevice={liveInput.selectMidiDevice}
         onUpdateSettings={handleUpdateSettings}
         onSelectGenre={trackOps.handleSelectGenre}
@@ -752,17 +917,17 @@ export default function App() {
         onChangeDrumVariation={store.setDrumVariation}
         onChangeDrumVolume={store.setDrumVolume}
         onChangeMasterVolume={store.setMasterVolume}
-        onToggleAutoGroove={() => store.setAutoGrooveEnabled(!store.autoGrooveEnabled)}
-        onToggleKeyLock={() => store.setKeyLocked(!store.keyLocked)}
+        onToggleAutoGroove={handleToggleAutoGroove}
+        onToggleKeyLock={handleToggleKeyLock}
         onRegenerateStarter={trackOps.handleRegenerateStarter}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onSave={() => void arrangementsLib.handleToolbarSave()}
+        onSave={handleToolbarSave}
         onOpenLibrary={arrangementsLib.handleOpenLibrary}
-        onImportMidi={(file) => void handleImportMidiFile(file)}
-        onExportFullMidi={() => void trackOps.handleExportFullMidi()}
+        onImportMidi={handleImportMidiFileVoid}
+        onExportFullMidi={handleExportFullMidi}
         onConfirmResetLoop={handleResetLoop}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenShortcuts={handleOpenShortcuts}
       />
 
       {hasAlert && (
@@ -868,7 +1033,7 @@ export default function App() {
                 quantizeGrid={quantizeGrid}
                 snapEnabled={snapEnabled}
                 onChangeQuantizeGrid={setQuantizeGrid}
-                onToggleSnapEnabled={() => setSnapEnabled((prev) => !prev)}
+                onToggleSnapEnabled={handleToggleSnapEnabled}
                 onToggleMusicalTyping={liveInput.toggleMusicalTyping}
                 onToggleRecordArm={liveInput.toggleRecordArm}
                 onCommitNotes={store.updateTrackNotesWithUndo}
@@ -878,12 +1043,30 @@ export default function App() {
                 onSelectEditTrack={trackOps.handleOpenPianoRoll}
                 onSeekToBeat={transport.handleSeekToBeat}
                 onToggleBarLock={store.toggleTrackBarLock}
-                onToggleExpanded={() => trackOps.setPianoRollExpanded((prev) => !prev)}
+                onToggleExpanded={handleTogglePianoRollExpanded}
                 onClose={trackOps.handleClosePianoRoll}
               />
             </Suspense>
           </div>
         </main>
+      )}
+
+      {liveInput.keyboardDrawerOpen && (
+        <VirtualKeyboardDrawer
+          typingOctave={liveInput.typingOctave}
+          activeLivePitches={liveInput.activeLivePitches}
+          targetTrackName={activeLiveTrack?.name ?? null}
+          targetInstrumentLabel={
+            activeLiveTrack ? instrumentById(activeLiveTrack.instrument_id)?.label : null
+          }
+          isRecordArmed={liveInput.isRecordArmed}
+          isRecording={liveInput.isRecording}
+          onShiftTypingOctave={liveInput.shiftTypingOctave}
+          onNoteOn={liveInput.handlePointerNoteOn}
+          onNoteOff={liveInput.handlePointerNoteOff}
+          onReleasePointerNotes={liveInput.releasePointerNotes}
+          onCollapse={liveInput.closeKeyboardDrawer}
+        />
       )}
 
       <ComposerDock
@@ -942,7 +1125,7 @@ export default function App() {
         isDirty={store.isDirty}
         modeLabels={config.mode_labels}
         instrumentById={instrumentById}
-        onClose={() => setPendingMidiImport(null)}
+        onClose={handleCloseMidiImport}
         onConfirm={handleConfirmMidiImport}
       />
 

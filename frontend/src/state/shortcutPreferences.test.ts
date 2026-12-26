@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SHORTCUT_PREFERENCES,
   SHORTCUT_PREFERENCES_STORAGE_KEY,
+  SHORTCUT_REGISTRY,
   formatShortcutBinding,
   getEffectiveBinding,
   isCharacterShortcutActive,
@@ -305,5 +306,17 @@ describe("shortcutPreferences", () => {
 
     resetShortcutPreferences();
     expect(window.localStorage.getItem(SHORTCUT_PREFERENCES_STORAGE_KEY)).toBeNull();
+  });
+
+  it("lists all 18 chromatic QWERTY keys in the playMusicalTyping shortcut help entry", () => {
+    const entry = SHORTCUT_REGISTRY.find((item) => item.id === "playMusicalTyping");
+    expect(entry).toBeDefined();
+    expect(entry?.kind).toBe("fixed");
+    if (entry?.kind === "fixed") {
+      expect(entry.keys).toBe("ASDFGHJKL;' / WETYUOP");
+      for (const keyLabel of ["L", ";", "'", "A", "K", "W", "P"]) {
+        expect(entry.keys).toContain(keyLabel);
+      }
+    }
   });
 });
