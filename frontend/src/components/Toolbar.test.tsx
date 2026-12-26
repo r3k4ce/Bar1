@@ -169,7 +169,7 @@ describe("Toolbar", () => {
 
     const drumVol = screen.getByRole("slider", { name: "Drum volume" });
     fireEvent.click(drumVol);
-    expect(screen.getByRole("dialog", { name: "Drum volume controls" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Drum volume" })).toBeInTheDocument();
   });
 
   it("renders Loading audio state in the position LCD", () => {
