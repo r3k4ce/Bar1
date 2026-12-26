@@ -14,6 +14,7 @@ import type {
 
 export interface DrumEngineInterface {
   preloadKit(kitId: DrumKitId): Promise<void>;
+  preloadGenreBus(genreId?: string, fxPreset?: DrumFxPreset): Promise<void>;
   isKitReady(kitId: DrumKitId): boolean;
   triggerHit(
     kitId: DrumKitId,
@@ -55,6 +56,7 @@ interface ActiveVoice {
 
 interface GenreMixBus {
   groupInputs: Record<DrumVoiceGroup, GainNode>;
+  convolver?: ConvolverNode;
   dubDelay?: DelayNode;
   lastDubDelayTime?: number;
   cleanup: () => void;
@@ -62,9 +64,10 @@ interface GenreMixBus {
 
 const CHOKE_FADE_SECONDS = 0.015;
 const VOICE_GAIN_HEADROOM = 0.85;
+const DEFAULT_IMPULSE_CHUNK_SIZE = 4096;
 const MICRO_JITTER_PATTERN = [0.35, -0.65, 0.85, -0.25, -0.8, 0.55, -0.45, 0.7] as const;
 
-function disconnectNodes(nodes: readonly AudioNode[]): void {
+export function disconnectNodes(nodes: readonly AudioNode[]): void {
   for (const node of nodes) {
     try {
       node.disconnect();
@@ -221,6 +224,124 @@ export function buildDampedStereoImpulseResponse(
   return buffer;
 }
 
+export interface AsyncImpulseOptions {
+  chunkSize?: number;
+  shouldAbort?: () => boolean;
+  yieldFn?: () => Promise<void>;
+}
+
+function yieldMacrotask(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+export async function buildDampedStereoImpulseResponseAsync(
+  context: AudioContext,
+  spec: GenreReverbSpec,
+  options: AsyncImpulseOptions = {},
+): Promise<AudioBuffer | null> {
+  if (options.shouldAbort?.()) {
+    return null;
+  }
+
+  const chunkSize = Math.max(256, Math.floor(options.chunkSize ?? DEFAULT_IMPULSE_CHUNK_SIZE));
+  const yieldFn = options.yieldFn ?? yieldMacrotask;
+  await yieldFn();
+  if (options.shouldAbort?.()) {
+    return null;
+  }
+  const sampleRate = context.sampleRate || 44100;
+  const length = Math.max(64, Math.floor(sampleRate * Math.max(0.05, spec.durationSec)));
+  const buffer = context.createBuffer(2, length, sampleRate);
+  const preDelaySamples = Math.min(length - 1, Math.max(0, Math.floor(sampleRate * spec.preDelaySec)));
+  const tailLength = Math.max(1, length - preDelaySamples);
+  const earlyWindow = Math.floor(sampleRate * 0.035);
+  const plateauSamples = spec.gated ? Math.floor(sampleRate * spec.gated.plateauSec) : 0;
+  const gateDropSamples = spec.gated
+    ? Math.max(1, Math.floor(sampleRate * spec.gated.gateDropSec))
+    : 0;
+  const lpfRatio = Math.max(0.05, spec.lpfEndHz / Math.max(100, spec.lpfStartHz));
+  const dt = 1 / sampleRate;
+
+  let maxAbs = 0;
+  for (let ch = 0; ch < 2; ch += 1) {
+    const data = buffer.getChannelData(ch);
+    let seed = (0x51a7e123 ^ (ch * 0x9e3779b9)) >>> 0;
+    const nextNoise = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    };
+    let prevFiltered = 0;
+
+    for (let start = preDelaySamples; start < length; start += chunkSize) {
+      if (options.shouldAbort?.()) {
+        return null;
+      }
+      const end = Math.min(length, start + chunkSize);
+      for (let i = start; i < end; i += 1) {
+        const relIdx = i - preDelaySamples;
+        const progress = relIdx / tailLength;
+
+        let env: number;
+        if (spec.gated) {
+          if (relIdx < plateauSamples) {
+            env = 0.88 + 0.12 * Math.cos((relIdx / Math.max(1, plateauSamples)) * Math.PI * 0.25);
+          } else if (relIdx < plateauSamples + gateDropSamples) {
+            const dropFrac = (relIdx - plateauSamples) / gateDropSamples;
+            env = 0.88 * Math.pow(1 - dropFrac, 3);
+          } else {
+            env = 0;
+          }
+        } else {
+          const earlyBoost = relIdx < earlyWindow ? 1.25 : 1.0;
+          env = Math.pow(Math.max(0, 1 - progress), spec.decayPower) * earlyBoost;
+        }
+
+        const cutoff = Math.max(200, spec.lpfStartHz * Math.pow(lpfRatio, progress));
+        const rc = 1 / (2 * Math.PI * cutoff);
+        const alpha = dt / (rc + dt);
+        prevFiltered += alpha * (nextNoise() - prevFiltered);
+
+        const sample = prevFiltered * env;
+        data[i] = sample;
+        const absVal = Math.abs(sample);
+        if (absVal > maxAbs) {
+          maxAbs = absVal;
+        }
+      }
+      if (end < length || ch === 0) {
+        await yieldFn();
+      }
+    }
+  }
+
+  if (options.shouldAbort?.()) {
+    return null;
+  }
+
+  if (maxAbs > 0) {
+    const normScale = 0.9 / maxAbs;
+    for (let ch = 0; ch < 2; ch += 1) {
+      const data = buffer.getChannelData(ch);
+      for (let start = preDelaySamples; start < length; start += chunkSize) {
+        if (options.shouldAbort?.()) {
+          return null;
+        }
+        const end = Math.min(length, start + chunkSize);
+        for (let i = start; i < end; i += 1) {
+          data[i] = (data[i] ?? 0) * normScale;
+        }
+        if (end < length || ch === 0) {
+          await yieldFn();
+        }
+      }
+    }
+  }
+
+  return options.shouldAbort?.() ? null : buffer;
+}
+
 export class DrumEngine implements DrumEngineInterface {
   private readonly context: AudioContext;
   private readonly fetchFn: typeof fetch;
@@ -230,6 +351,8 @@ export class DrumEngine implements DrumEngineInterface {
   private readonly kits = new Map<DrumKitId, Map<string, AudioBuffer>>();
   private readonly loadingPromises = new Map<DrumKitId, Promise<void>>();
   private readonly genreBuses = new Map<string, GenreMixBus>();
+  private readonly reverbImpulseCache = new Map<string, AudioBuffer>();
+  private readonly reverbWarmupPromises = new Map<string, Promise<void>>();
   private readonly activeVoices = new Set<ActiveVoice>();
   private hitCounter = 0;
   private disposed = false;
@@ -265,6 +388,59 @@ export class DrumEngine implements DrumEngineInterface {
     });
     this.loadingPromises.set(kitId, loadTask);
     await loadTask;
+  }
+
+  async preloadGenreBus(genreId?: string, fxPreset?: DrumFxPreset): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    const profile = getGenreDrumMixProfile(genreId, fxPreset);
+    this.getOrCreateGenreBus(profile);
+    await this.ensureReverbImpulseAsync(profile);
+  }
+
+  private ensureReverbImpulseAsync(profile: GenreDrumMixProfile): Promise<void> {
+    if (
+      this.disposed ||
+      typeof this.context.createConvolver !== "function" ||
+      typeof this.context.createBuffer !== "function"
+    ) {
+      return Promise.resolve();
+    }
+
+    const cached = this.reverbImpulseCache.get(profile.id);
+    if (cached) {
+      const bus = this.genreBuses.get(profile.id);
+      if (bus?.convolver && !bus.convolver.buffer) {
+        bus.convolver.buffer = cached;
+      }
+      return Promise.resolve();
+    }
+
+    const existing = this.reverbWarmupPromises.get(profile.id);
+    if (existing) {
+      return existing;
+    }
+
+    const warmupPromise = buildDampedStereoImpulseResponseAsync(this.context, profile.reverb, {
+      shouldAbort: () => this.disposed,
+    })
+      .then((buffer) => {
+        if (this.disposed || !buffer) {
+          return;
+        }
+        this.reverbImpulseCache.set(profile.id, buffer);
+        const bus = this.genreBuses.get(profile.id);
+        if (bus?.convolver) {
+          bus.convolver.buffer = buffer;
+        }
+      })
+      .finally(() => {
+        this.reverbWarmupPromises.delete(profile.id);
+      });
+
+    this.reverbWarmupPromises.set(profile.id, warmupPromise);
+    return warmupPromise;
   }
 
   private async loadKitBuffers(kitId: DrumKitId): Promise<void> {
@@ -404,6 +580,7 @@ export class DrumEngine implements DrumEngineInterface {
 
     // Shared high-passed damped/gated stereo reverb send bus
     let reverbSendInput: AudioNode | undefined;
+    let convolver: ConvolverNode | undefined;
     if (typeof this.context.createConvolver === "function" && typeof this.context.createBuffer === "function") {
       const sendInput = this.context.createGain();
       cleanupNodes.push(sendInput);
@@ -417,8 +594,11 @@ export class DrumEngine implements DrumEngineInterface {
         });
       }
 
-      const convolver = this.context.createConvolver();
-      convolver.buffer = buildDampedStereoImpulseResponse(this.context, profile.reverb);
+      convolver = this.context.createConvolver();
+      const cachedImpulse = this.reverbImpulseCache.get(profile.id);
+      if (cachedImpulse) {
+        convolver.buffer = cachedImpulse;
+      }
       const wetGain = this.context.createGain();
       wetGain.gain.value = profile.reverb.wetGain;
       revTarget.connect(convolver);
@@ -471,10 +651,14 @@ export class DrumEngine implements DrumEngineInterface {
 
     const bus: GenreMixBus = {
       groupInputs,
+      convolver,
       dubDelay,
       cleanup: () => disconnectNodes(cleanupNodes),
     };
     this.genreBuses.set(profile.id, bus);
+    if (convolver && !convolver.buffer) {
+      void this.ensureReverbImpulseAsync(profile);
+    }
     return bus;
   }
 
@@ -663,6 +847,8 @@ export class DrumEngine implements DrumEngineInterface {
       bus.cleanup();
     }
     this.genreBuses.clear();
+    this.reverbImpulseCache.clear();
+    this.reverbWarmupPromises.clear();
     this.kits.clear();
     this.loadingPromises.clear();
     try {
