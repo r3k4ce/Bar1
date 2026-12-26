@@ -141,13 +141,14 @@ export function ChordBarAlternatives({
                   className="flex items-center gap-1 rounded-[2px] border border-[var(--mc-seam-2)] bg-[#1f1f22] transition hover:border-[#52525b]"
                 >
                   <IconButton
+                    variant="surface"
                     aria-label={`Preview ${alt.symbol}`}
                     title={`Audition ${alt.symbol}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onPreviewChord(alt.symbol);
                     }}
-                    className="ml-1 rounded-[2px] border-[#2f2f35] bg-[#2a2a2f] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#2a2a2f] hover:text-[var(--mc-orange)]"
+                    className="ml-1 rounded-[2px] bg-[#2a2a2f] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#2a2a2f] hover:text-[var(--mc-orange)]"
                   >
                     <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                   </IconButton>

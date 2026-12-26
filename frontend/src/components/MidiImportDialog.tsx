@@ -236,10 +236,10 @@ function MidiImportForm({
         </legend>
         <div className="mt-1.5 grid grid-cols-2 gap-1.5">
           <label
-            className={`mc-hit-target flex cursor-pointer items-center gap-2 rounded-[var(--mc-radius-standard)] border px-2.5 py-2 text-[11px] font-semibold transition ${
+            className={`mc-hit-target flex cursor-pointer items-center gap-2 rounded-[var(--mc-radius-standard)] px-2.5 py-2 text-[11px] font-semibold transition ${
               mode === "replace"
-                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[var(--mc-text-primary)]"
-                : "border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-border-strong)]"
+                ? "border border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[var(--mc-text-primary)]"
+                : "mc-control-card bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)]"
             }`}
           >
             <input
@@ -253,10 +253,10 @@ function MidiImportForm({
             <span>Replace loop</span>
           </label>
           <label
-            className={`mc-hit-target flex cursor-pointer items-center gap-2 rounded-[var(--mc-radius-standard)] border px-2.5 py-2 text-[11px] font-semibold transition ${
+            className={`mc-hit-target flex cursor-pointer items-center gap-2 rounded-[var(--mc-radius-standard)] px-2.5 py-2 text-[11px] font-semibold transition ${
               mode === "append"
-                ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[var(--mc-text-primary)]"
-                : "border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)] hover:border-[var(--mc-border-strong)]"
+                ? "border border-[var(--mc-orange)] bg-[var(--mc-orange)]/10 text-[var(--mc-text-primary)]"
+                : "mc-control-card bg-[var(--mc-control-bg)] text-[var(--mc-text-secondary)]"
             }`}
           >
             <input
@@ -339,7 +339,7 @@ function MidiImportForm({
         <button
           type="button"
           onClick={onClose}
-          className="h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3.5 text-[11px] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)]"
+          className="mc-control-dialog h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-3.5 text-[11px] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)]"
         >
           Cancel
         </button>

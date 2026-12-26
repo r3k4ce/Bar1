@@ -194,6 +194,7 @@ export function ChordDrawer({
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <IconButton
+                      variant={isPreviewingThis ? "ghost" : "surface"}
                       aria-pressed={isPreviewingThis}
                       aria-label={
                         isPreviewingThis
@@ -209,7 +210,7 @@ export function ChordDrawer({
                       className={`rounded-[2px] ${
                         isPreviewingThis
                           ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)] hover:bg-[var(--mc-orange)]/30"
-                          : "border-[#3a3a40] bg-[#303036] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#303036] hover:text-[var(--mc-orange)]"
+                          : "bg-[#303036] text-[#d4d4d8] hover:border-[var(--mc-orange)] hover:bg-[#303036] hover:text-[var(--mc-orange)]"
                       }`}
                     >
                       {isPreviewingThis ? (
@@ -222,10 +223,10 @@ export function ChordDrawer({
                       type="button"
                       aria-label={`Apply ${item.title}`}
                       onClick={() => onApplyProgression(item)}
-                      className={`mc-hit-target inline-flex h-6 items-center rounded-[2px] border px-2 text-[9px] font-bold uppercase tracking-[0.04em] transition ${
+                      className={`mc-hit-target inline-flex h-6 items-center rounded-[2px] px-2 text-[9px] font-bold uppercase tracking-[0.04em] transition ${
                         isActive
-                          ? "border-[#c97a1d] bg-[var(--mc-orange)] text-[#1c1c1c]"
-                          : "border-[#3a3a40] bg-[#34343a] text-[#e4e4e7] hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
+                          ? "border border-[#c97a1d] bg-[var(--mc-orange)] text-[#1c1c1c]"
+                          : "mc-control-surface bg-[#34343a] text-[#e4e4e7] hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)]"
                       }`}
                     >
                       Apply

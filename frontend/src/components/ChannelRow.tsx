@@ -547,7 +547,7 @@ export const ChannelRow = memo(function ChannelRow({
               event.stopPropagation();
               onEditNotes(track.id);
             }}
-            className="pointer-events-none absolute right-2 top-1/2 z-10 inline-flex min-h-6 -translate-y-1/2 items-center rounded-full border border-[#4a4e5a] bg-[#1a1c22]/95 px-2.5 py-1 text-[10px] font-medium leading-none text-[#f0f0f0] opacity-0 shadow-md transition hover:border-[var(--mc-orange)]/70 hover:text-[var(--mc-orange)] group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
+            className="mc-control-surface pointer-events-none absolute right-2 top-1/2 z-10 inline-flex min-h-6 -translate-y-1/2 items-center rounded-full bg-[#1a1c22]/95 px-2.5 py-1 text-[10px] font-medium leading-none text-[#f0f0f0] opacity-0 shadow-md transition hover:border-[var(--mc-orange)]/70 hover:text-[var(--mc-orange)] group-hover/strip:pointer-events-auto group-hover/strip:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-[var(--mc-orange)]"
           >
             <ButtonLabel visible="Edit Notes" srSuffix={`open Piano Roll for ${track.name}`} />
           </button>
@@ -567,7 +567,7 @@ export const ChannelRow = memo(function ChannelRow({
                   event.stopPropagation();
                   onCancelBusy(track.id);
                 }}
-                className="inline-flex h-[18px] items-center gap-0.5 rounded-[2px] border border-[#52525b] bg-[#1e1e24]/95 px-1.5 text-[9px] font-semibold text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
+                className="mc-control-surface inline-flex h-[18px] items-center gap-0.5 rounded-[2px] bg-[#1e1e24]/95 px-1.5 text-[9px] font-semibold text-[#e4e4e7] transition hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-rose-200"
               >
                 <X className="h-2.5 w-2.5" aria-hidden="true" />
                 Cancel
@@ -590,7 +590,7 @@ export const ChannelRow = memo(function ChannelRow({
             onClick={() => onExtend(track)}
             title="Extend to 8 bars with AI variation"
             aria-label={`+4 bars, extend ${track.name} to 8 bars`}
-            className="mc-hit-target mc-mono inline-flex min-h-[var(--mc-control-h-compact)] w-full items-center justify-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
+            className="mc-hit-target mc-mono mc-control-surface inline-flex min-h-[var(--mc-control-h-compact)] w-full items-center justify-center rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg)] px-1 py-0.5 text-[0.5625rem] font-semibold leading-none text-[#e8c47a] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[#ffd894] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-35"
           >
             +4
           </button>

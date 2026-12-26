@@ -494,10 +494,10 @@ export const Toolbar = memo(function Toolbar({
               type="button"
               aria-pressed={drumsEnabled}
               onClick={onToggleDrums}
-              className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
+              className={`mc-hit-target mc-control-header inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-medium transition ${
                 drumsEnabled
-                  ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
-                  : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
+                  ? "bg-[#24242b] text-[#f4f4f5]"
+                  : "bg-transparent text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
               }`}
             >
               <Drum className="h-3 w-3" aria-hidden="true" />
@@ -525,8 +525,8 @@ export const Toolbar = memo(function Toolbar({
                     onClick={() => onChangeDrumVariation(variation)}
                     className={`mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[3px] px-1.5 py-0.5 text-[0.625rem] font-semibold transition ${
                       active
-                        ? "bg-[#2a2a33] text-[var(--mc-orange)]"
-                        : "text-[#8a8a94] hover:text-[#d4d4d8]"
+                        ? "mc-segment-active-accent"
+                        : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                     }`}
                   >
                     {variation}
@@ -592,7 +592,7 @@ export const Toolbar = memo(function Toolbar({
               disabled={!hasTracks || isSaving}
               onClick={onSave}
               title={hasTracks ? "Save current arrangement" : "Add at least one track to save"}
-              className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="mc-control-header inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Save className="h-3 w-3 shrink-0" aria-hidden="true" />
               Save
@@ -608,10 +608,10 @@ export const Toolbar = memo(function Toolbar({
                   ? "Saved library unavailable — click to retry"
                   : "Open saved arrangements library"
               }
-              className={`inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border px-2.5 py-1 text-[0.6875rem] font-medium transition ${
+              className={`inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] px-2.5 py-1 text-[0.6875rem] font-medium transition ${
                 libraryLoadFailed
-                  ? "border-amber-500/55 bg-amber-500/10 text-amber-200 hover:border-amber-400 hover:bg-amber-500/20"
-                  : "border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] text-[var(--mc-text-body)] hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+                  ? "border border-amber-500/55 bg-amber-500/10 text-amber-200 hover:border-amber-400 hover:bg-amber-500/20"
+                  : "mc-control-header bg-[var(--mc-control-bg)] text-[var(--mc-text-body)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
               }`}
             >
               {libraryLoadFailed ? (
@@ -647,7 +647,7 @@ export const Toolbar = memo(function Toolbar({
                 disabled={isImportingMidi}
                 onClick={() => midiImportInputRef.current?.click()}
                 title="Import a Standard MIDI File (.mid/.midi) into editable tracks"
-                className="inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mc-control-header inline-flex min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:border-[var(--mc-orange)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isImportingMidi ? (
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -663,7 +663,7 @@ export const Toolbar = memo(function Toolbar({
             disabled={!hasTracks || isExportingFullMidi}
             aria-busy={isExportingFullMidi || undefined}
             onClick={onExportFullMidi}
-            className="hidden min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 xl:inline-flex"
+            className="mc-control-header hidden min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 xl:inline-flex"
           >
             {isExportingFullMidi ? (
               <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
@@ -675,7 +675,7 @@ export const Toolbar = memo(function Toolbar({
           <button
             type="button"
             onClick={openResetDialog}
-            className="hidden min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-subtle)] bg-transparent px-2.5 py-1 text-[0.6875rem] font-medium text-[var(--mc-text-muted)] transition hover:border-[var(--mc-border-default)] hover:bg-[var(--mc-control-bg-elevated)] hover:text-[var(--mc-text-primary)] xl:inline-flex"
+            className="mc-control-header hidden min-h-[var(--mc-control-h-standard)] items-center gap-1.5 whitespace-nowrap rounded-[var(--mc-radius-standard)] bg-transparent px-2.5 py-1 text-[0.6875rem] font-medium text-[var(--mc-text-muted)] transition hover:bg-[var(--mc-control-bg-elevated)] hover:text-[var(--mc-text-primary)] xl:inline-flex"
           >
             <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
             New Loop
@@ -686,7 +686,7 @@ export const Toolbar = memo(function Toolbar({
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
               onClick={onOpenShortcuts}
-              className="hidden min-h-[var(--mc-control-h-standard)] min-w-[var(--mc-control-h-standard)] items-center justify-center whitespace-nowrap rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-subtle)] bg-transparent text-[var(--mc-text-muted)] transition hover:border-[var(--mc-border-default)] hover:bg-[var(--mc-control-bg-elevated)] hover:text-[var(--mc-text-primary)] xl:inline-flex"
+              className="mc-control-header hidden min-h-[var(--mc-control-h-standard)] min-w-[var(--mc-control-h-standard)] items-center justify-center whitespace-nowrap rounded-[var(--mc-radius-standard)] bg-transparent text-[var(--mc-text-muted)] transition hover:bg-[var(--mc-control-bg-elevated)] hover:text-[var(--mc-text-primary)] xl:inline-flex"
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -698,10 +698,10 @@ export const Toolbar = memo(function Toolbar({
             triggerTitle="More"
             triggerContent={<MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />}
             triggerClassName={(isOpen) =>
-              `inline-flex min-h-[var(--mc-control-h-standard)] min-w-[var(--mc-control-h-standard)] items-center justify-center whitespace-nowrap rounded-[var(--mc-radius-standard)] border transition ${
+              `inline-flex min-h-[var(--mc-control-h-standard)] min-w-[var(--mc-control-h-standard)] items-center justify-center whitespace-nowrap rounded-[var(--mc-radius-standard)] transition ${
                 isOpen
-                  ? "border-[var(--mc-orange)]/70 bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-primary)]"
-                  : "border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] text-[var(--mc-text-body)] hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+                  ? "border border-[var(--mc-orange)]/70 bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-primary)]"
+                  : "mc-control-header bg-[var(--mc-control-bg)] text-[var(--mc-text-body)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
               }`
             }
             items={moreMenuItems}
@@ -751,7 +751,7 @@ export const Toolbar = memo(function Toolbar({
                   onClick={() => onUpdateSettings({ bars: barCount })}
                   className={`mc-hit-target min-h-6 whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
                     active
-                      ? "bg-[#2f2f36] text-[#f4f4f5]"
+                      ? "mc-segment-active-neutral"
                       : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
@@ -857,10 +857,10 @@ export const Toolbar = memo(function Toolbar({
                 aria-pressed={autoGrooveEnabled}
                 title="Automatically populate a starter groove when selecting a genre"
                 onClick={onToggleAutoGroove}
-                className={`mc-hit-target inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] border px-2 py-0.5 text-[0.6875rem] font-medium transition ${
+                className={`mc-hit-target mc-control-header inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-medium transition ${
                   autoGrooveEnabled
-                    ? "border-[#3c3c46] bg-[#24242b] text-[#f4f4f5]"
-                    : "border-transparent bg-transparent text-[#9a9aa3] hover:text-[#e4e4e7]"
+                    ? "bg-[#24242b] text-[#f4f4f5]"
+                    : "bg-transparent text-[var(--mc-text-secondary)] hover:text-[#e4e4e7]"
                 }`}
               >
                 <span
@@ -883,7 +883,7 @@ export const Toolbar = memo(function Toolbar({
                 }
                 disabled={settings.genre === "auto" || isGeneratingStarter}
                 onClick={onRegenerateStarter}
-                className="mc-hit-target inline-flex min-h-6 min-w-6 items-center justify-center rounded-[4px] border border-[#26262c] bg-[#101014] text-[#c4c4cc] transition hover:border-[#44444e] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="mc-hit-target mc-control-header inline-flex min-h-6 min-w-6 items-center justify-center rounded-[4px] bg-[#101014] text-[#c4c4cc] transition hover:border-[var(--mc-orange)] hover:text-[var(--mc-orange)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${isGeneratingStarter ? "animate-spin text-[var(--mc-orange)]" : ""}`}
@@ -919,7 +919,7 @@ export const Toolbar = memo(function Toolbar({
                   onClick={() => onUpdateSettings({ swing_grid: grid })}
                   className={`mc-hit-target min-h-6 rounded-[4px] px-2 py-0.5 text-[0.6875rem] font-semibold transition ${
                     active
-                      ? "bg-[#2f2f36] text-[#f4f4f5]"
+                      ? "mc-segment-active-neutral"
                       : "text-[var(--mc-text-muted)] hover:text-[#d4d4d8]"
                   }`}
                 >
@@ -1123,7 +1123,7 @@ export const Toolbar = memo(function Toolbar({
             type="button"
             autoFocus
             onClick={() => closeResetDialog("cancel")}
-            className="min-h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)]"
+            className="mc-control-dialog min-h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-3.5 py-1 text-[0.6875rem] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)]"
           >
             Cancel
           </button>
