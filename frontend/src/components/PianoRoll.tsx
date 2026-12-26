@@ -631,7 +631,10 @@ export const PianoRoll = memo(function PianoRoll({
   );
   const rootPc = useMemo(() => rootToPitchClass(keyRoot), [keyRoot]);
 
-  const occupiedMidis = useMemo(() => {
+  const occupiedMidisKey = useMemo(() => {
+    if (!foldToScale) {
+      return "";
+    }
     const set = new Set<number>();
     for (const note of track.notes) {
       set.add(note.midi);
@@ -639,31 +642,44 @@ export const PianoRoll = memo(function PianoRoll({
     for (const note of activeNotes) {
       set.add(note.midi);
     }
+    return Array.from(set)
+      .sort((a, b) => a - b)
+      .join(",");
+  }, [activeNotes, foldToScale, track.notes]);
+
+  const occupiedMidis = useMemo(() => {
+    const set = new Set<number>();
+    if (occupiedMidisKey) {
+      for (const part of occupiedMidisKey.split(",")) {
+        set.add(Number(part));
+      }
+    }
     return set;
-  }, [activeNotes, track.notes]);
+  }, [occupiedMidisKey]);
+
+  const foldedScalePitchClasses = foldToScale ? scalePitchClasses : null;
+  const foldedOccupiedMidis = foldToScale ? occupiedMidis : null;
 
   const midiRows = useMemo(() => {
     const rows: number[] = [];
     for (let midi = pitchRange.maxMidi; midi >= pitchRange.minMidi; midi -= 1) {
       if (
-        !foldToScale ||
-        scalePitchClasses.has(((midi % 12) + 12) % 12) ||
-        occupiedMidis.has(midi)
+        !foldedScalePitchClasses ||
+        foldedScalePitchClasses.has(((midi % 12) + 12) % 12) ||
+        foldedOccupiedMidis?.has(midi)
       ) {
         rows.push(midi);
       }
     }
     if (rows.length === 0) {
-      rows.push(pitchRange.initialCenterMidi);
+      rows.push(Math.round((pitchRange.minMidi + pitchRange.maxMidi) / 2));
     }
     return rows;
   }, [
-    foldToScale,
-    occupiedMidis,
-    pitchRange.initialCenterMidi,
+    foldedOccupiedMidis,
+    foldedScalePitchClasses,
     pitchRange.maxMidi,
     pitchRange.minMidi,
-    scalePitchClasses,
   ]);
 
   const midiToRowIndex = useMemo(() => {
@@ -674,15 +690,41 @@ export const PianoRoll = memo(function PianoRoll({
     return map;
   }, [midiRows]);
 
-  // Auto-scroll to the track's median pitch when opening or switching tracks.
+  const scrollAnchorRef = useRef<{ trackId: string; midiRows: readonly number[] } | null>(null);
+
+  // Auto-scroll to the track's median pitch on initial mount or track switch,
+  // and preserve the visible center pitch across same-track row layout changes.
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) {
       return;
     }
-    const centerRow = findClosestRowIndex(pitchRange.initialCenterMidi, midiRows, midiToRowIndex);
-    const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
-    container.scrollTop = targetTop;
+    const prev = scrollAnchorRef.current;
+    if (!prev || prev.trackId !== track.id) {
+      const centerRow = findClosestRowIndex(pitchRange.initialCenterMidi, midiRows, midiToRowIndex);
+      const targetTop = Math.max(0, centerRow * ROW_HEIGHT - container.clientHeight / 2);
+      container.scrollTop = targetTop;
+      scrollAnchorRef.current = { trackId: track.id, midiRows };
+      return;
+    }
+    if (prev.midiRows === midiRows) {
+      return;
+    }
+    if (prev.midiRows.length > 0) {
+      const prevCenterRow = Math.max(
+        0,
+        Math.min(
+          prev.midiRows.length - 1,
+          Math.round((container.scrollTop + container.clientHeight / 2) / ROW_HEIGHT),
+        ),
+      );
+      const anchorMidi = prev.midiRows[prevCenterRow];
+      if (anchorMidi !== undefined) {
+        const nextCenterRow = findClosestRowIndex(anchorMidi, midiRows, midiToRowIndex);
+        container.scrollTop = Math.max(0, nextCenterRow * ROW_HEIGHT - container.clientHeight / 2);
+      }
+    }
+    scrollAnchorRef.current = { trackId: track.id, midiRows };
   }, [track.id, pitchRange.initialCenterMidi, midiRows, midiToRowIndex]);
 
   const selectTool = useCallback(
