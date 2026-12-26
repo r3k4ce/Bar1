@@ -1292,4 +1292,69 @@ describe("ComposerDock", () => {
       screen.getByRole("button", { name: "Delete uploaded reference Jazz Turnaround" }),
     ).toHaveFocus();
   });
+
+  it("renders a neutral loading shell without Local Mode flash while configStatus is loading, then transitions cleanly to AI-ready or Local Mode", () => {
+    const onComposeInstant = vi.fn(async () => {});
+    const { props, rerender } = renderDock({
+      configStatus: "loading",
+      apiKeyConfigured: false,
+      onComposeInstant,
+    });
+
+    expect(screen.getByText("COMPOSER — ADD TRACK")).toBeInTheDocument();
+    const shell = screen.getByTestId("composer-loading-shell");
+    expect(shell).toHaveAttribute("aria-busy", "true");
+    expect(shell).toHaveAttribute("aria-label", "Loading composer controls");
+    expect(screen.queryByRole("button", { name: /Local Mode · AI Setup/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("INSTANT COMPOSER — ADD TRACK")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("AI prompt generation requires an OpenRouter API key."),
+    ).not.toBeInTheDocument();
+
+    // Transition to AI-ready
+    rerender(
+      <ComposerDock
+        {...props}
+        configStatus="ready"
+        apiKeyConfigured={true}
+        onComposeInstant={onComposeInstant}
+      />,
+    );
+    expect(screen.queryByTestId("composer-loading-shell")).not.toBeInTheDocument();
+    expect(screen.getByText("AI — ADD TRACK")).toBeInTheDocument();
+    expect(screen.getByLabelText("Track Prompt")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Local Mode · AI Setup/i })).not.toBeInTheDocument();
+
+    // Transition to Local Mode
+    rerender(
+      <ComposerDock
+        {...props}
+        configStatus="ready"
+        apiKeyConfigured={false}
+        onComposeInstant={onComposeInstant}
+      />,
+    );
+    expect(screen.queryByTestId("composer-loading-shell")).not.toBeInTheDocument();
+    expect(screen.getByText("INSTANT COMPOSER — ADD TRACK")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Local Mode · AI Setup/i })).toBeInTheDocument();
+    expect(
+      screen.getByText("AI prompt generation requires an OpenRouter API key."),
+    ).toBeInTheDocument();
+  });
+
+  it("hides Local Mode notices in refine mode while configStatus is loading", () => {
+    renderDock({
+      selectedTrack: TRACK,
+      selectedInstrument: INSTRUMENTS[0],
+      configStatus: "loading",
+      apiKeyConfigured: false,
+    });
+
+    expect(screen.getByLabelText("Refine Warm Rhodes")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Local Mode · AI Setup/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("AI refine requires an OpenRouter API key."),
+    ).not.toBeInTheDocument();
+  });
 });

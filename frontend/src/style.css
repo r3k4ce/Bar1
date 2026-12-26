@@ -189,3 +189,23 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+@keyframes mcSkeletonPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.65;
+  }
+}
+
+.mc-skeleton-shimmer {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mc-skeleton-shimmer {
+    animation: mcSkeletonPulse 1.8s ease-in-out infinite;
+  }
+}

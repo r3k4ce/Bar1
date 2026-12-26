@@ -534,4 +534,110 @@ describe("App starter groove and bar locking", () => {
     expect(screen.getByRole("button", { name: "Refine" })).toBeDisabled();
     expect(refineSpy).not.toHaveBeenCalled();
   });
+
+  it("avoids Local Mode flash on throttled cold start with API key configured and shows skeletons until config resolves", async () => {
+    let resolveConfig!: (value: typeof MOCK_CONFIG) => void;
+    vi.spyOn(client, "fetchConfig").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveConfig = resolve;
+        }),
+    );
+
+    render(<App />);
+
+    // While /api/config is pending: skeletons + neutral loading shell, zero Local Mode flash
+    expect(screen.getAllByTestId("starter-genre-skeleton-card")).toHaveLength(6);
+    expect(screen.getByTestId("composer-loading-shell")).toBeInTheDocument();
+    expect(screen.getByText("COMPOSER — ADD TRACK")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Local Mode · AI Setup/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("AI prompt generation requires an OpenRouter API key."),
+    ).not.toBeInTheDocument();
+
+    // Resolve config with api_key_configured: true
+    await act(async () => {
+      resolveConfig({ ...MOCK_CONFIG, api_key_configured: true });
+    });
+
+    expect(await screen.findByText("AI — ADD TRACK")).toBeInTheDocument();
+    expect(screen.queryByTestId("composer-loading-shell")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("starter-genre-skeletons")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Local Mode · AI Setup/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" })).toBeEnabled();
+  });
+
+  it("shows active spinner and highlight on clicked Starter Hub genre card and instant button until request resolves", async () => {
+    let resolveStarter!: (value: Awaited<ReturnType<typeof client.generateStarterGroove>>) => void;
+    vi.spyOn(client, "generateStarterGroove").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStarter = resolve;
+        }),
+    );
+
+    let resolveInstant!: (value: Awaited<ReturnType<typeof client.composeTrack>>) => void;
+    vi.spyOn(client, "composeTrack").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInstant = resolve;
+        }),
+    );
+
+    const { unmount } = render(<App />);
+
+    const lofiCard = await screen.findByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    const jazzCard = screen.getByRole("button", { name: "Jazz / Swing · 130 BPM" });
+    fireEvent.click(lofiCard);
+
+    expect(lofiCard).toHaveAttribute("aria-busy", "true");
+    expect(lofiCard).toHaveTextContent("Generating…");
+    expect(screen.getByTestId("starter-genre-spinner")).toBeInTheDocument();
+    expect(jazzCard).toHaveAttribute("aria-disabled", "true");
+    expect(jazzCard).not.toHaveAttribute("aria-busy");
+
+    await act(async () => {
+      resolveStarter({
+        genre_id: "lofi_neosoul",
+        chords: ["Am9", "Dm9", "G13", "Cmaj9"],
+        tracks: [{ ...GENERATED_TRACK, id: "starter-1", name: "Lo-Fi Rhodes", is_starter: true }],
+        drum_variation: "A",
+        starter_label: "Lo-Fi / Neo-Soul",
+        usage: DEFAULT_USAGE,
+      });
+    });
+
+    expect(await screen.findByText("Lo-Fi Rhodes")).toBeInTheDocument();
+    unmount();
+    localStorage.clear();
+
+    // Fresh render to test track-by-track instant button spinner
+    render(<App />);
+    await screen.findByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    const hub = screen.getByTestId("starter-hub");
+    const chordsBtn = Array.from(hub.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Chords",
+    )!;
+    const padBtn = Array.from(hub.querySelectorAll("button")).find(
+      (btn) => btn.textContent === "Pad",
+    )!;
+    fireEvent.click(chordsBtn);
+
+    expect(chordsBtn).toHaveAttribute("aria-busy", "true");
+    expect(chordsBtn).toHaveTextContent("Chords…");
+    expect(screen.getByTestId("starter-instant-spinner")).toBeInTheDocument();
+    expect(padBtn).toHaveAttribute("aria-disabled", "true");
+    expect(padBtn).not.toHaveAttribute("aria-busy");
+
+    await act(async () => {
+      resolveInstant({
+        track: { ...GENERATED_TRACK, id: "instant-1", name: "Instant Chords" },
+        chords_used: ["Am9", "Dm9", "G13", "Cmaj9"],
+        chords_auto_generated: true,
+        usage: DEFAULT_USAGE,
+      });
+    });
+
+    expect(await screen.findByText("Instant Chords")).toBeInTheDocument();
+  });
 });

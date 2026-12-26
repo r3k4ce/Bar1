@@ -23,6 +23,7 @@ import {
 import { normalizeLockedBars } from "../music/barLocks";
 import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import type {
+  ConfigStatus,
   GenreOption,
   InstrumentOption,
   LoopBars,
@@ -56,6 +57,7 @@ export interface ComposerDockProps {
   isUploadingRef: boolean;
   deletingReferenceIds?: ReadonlySet<string>;
   isRefiningSelected: boolean;
+  configStatus?: ConfigStatus;
   apiKeyConfigured?: boolean;
   ideas?: QuickIdea[];
   isSuggestingIdeas?: boolean;
@@ -261,6 +263,7 @@ export const ComposerDock = memo(function ComposerDock({
   isUploadingRef,
   deletingReferenceIds,
   isRefiningSelected,
+  configStatus = "ready",
   apiKeyConfigured = true,
   ideas,
   isSuggestingIdeas = false,
@@ -294,7 +297,8 @@ export const ComposerDock = memo(function ComposerDock({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackIdRef = useRef<string | null>(selectedTrack?.id ?? null);
   const isAddBusy = isGenerating || isComposingInstant;
-  const aiDisabled = !apiKeyConfigured;
+  const isConfigLoading = configStatus === "loading";
+  const aiDisabled = !isConfigLoading && !apiKeyConfigured;
 
   useAnnounceOnChange(isGenerating, "Composing part…");
   useAnnounceOnChange(isComposingInstant, "Composing instant layer…");
@@ -587,9 +591,11 @@ export const ComposerDock = memo(function ComposerDock({
           <h2 className="min-w-0 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-[var(--mc-text-on-caption)]">
             {selectedTrack
               ? `AI — REFINE: ${selectedTrack.name}`
-              : aiDisabled
-                ? "INSTANT COMPOSER — ADD TRACK"
-                : "AI — ADD TRACK"}
+              : isConfigLoading
+                ? "COMPOSER — ADD TRACK"
+                : aiDisabled
+                  ? "INSTANT COMPOSER — ADD TRACK"
+                  : "AI — ADD TRACK"}
           </h2>
           {selectedTrack && (
             <>
@@ -701,7 +707,7 @@ export const ComposerDock = memo(function ComposerDock({
             <input
               type="text"
               value={refinePrompt}
-              disabled={aiDisabled || isRefiningSelected || allSelectedBarsLocked}
+              disabled={isConfigLoading || aiDisabled || isRefiningSelected || allSelectedBarsLocked}
               title={aiDisabled ? AI_REFINE_DISABLED_TOOLTIP : undefined}
               aria-label={`Refine ${selectedTrack.name}`}
               placeholder={refinePlaceholder}
@@ -719,7 +725,11 @@ export const ComposerDock = memo(function ComposerDock({
           <button
             type="submit"
             disabled={
-              aiDisabled || isRefiningSelected || allSelectedBarsLocked || !refinePrompt.trim()
+              isConfigLoading ||
+              aiDisabled ||
+              isRefiningSelected ||
+              allSelectedBarsLocked ||
+              !refinePrompt.trim()
             }
             title={aiDisabled ? AI_REFINE_DISABLED_TOOLTIP : undefined}
             className={PRIMARY_BUTTON_CLASS}
@@ -747,6 +757,72 @@ export const ComposerDock = memo(function ComposerDock({
             </span>
           )}
         </form>
+      ) : isConfigLoading ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading composer controls"
+          data-testid="composer-loading-shell"
+        >
+          <div className="flex flex-wrap items-end gap-2 px-2.5 pt-2">
+            <div className="w-full min-w-0 sm:w-[11.25rem]">
+              <span className={`mb-0.5 block ${LABEL_CLASS}`}>Instrument</span>
+              <div className="flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-2 py-0.5">
+                <div className="mc-skeleton-shimmer h-2.5 w-24 rounded bg-[var(--mc-border-strong)]" />
+              </div>
+            </div>
+
+            <div className="w-full min-w-0 sm:w-[13.125rem]">
+              <div className="mb-0.5 flex min-h-[var(--mc-control-h-compact)] items-center justify-between gap-1">
+                <span className={LABEL_CLASS}>Reference .mid</span>
+              </div>
+              <div className="flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-2 py-0.5">
+                <div className="mc-skeleton-shimmer h-2.5 w-28 rounded bg-[var(--mc-border-strong)]" />
+              </div>
+            </div>
+
+            <div className="w-full min-w-0 sm:min-w-[15rem] sm:flex-1">
+              <span className={`mb-0.5 block ${LABEL_CLASS}`}>Track Prompt</span>
+              <div className="flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-2 py-0.5">
+                <div className="mc-skeleton-shimmer h-2.5 w-48 max-w-full rounded bg-[var(--mc-border-strong)]" />
+              </div>
+            </div>
+
+            <span
+              aria-hidden="true"
+              className="inline-flex min-h-[var(--mc-control-h-compact)] shrink-0 cursor-not-allowed items-center justify-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3 py-0.5 text-[0.625rem] font-bold uppercase tracking-[0.04em] text-[var(--mc-text-muted)] opacity-60"
+            >
+              <PlusCircle className="h-3 w-3" aria-hidden="true" />
+              Generate Track
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 px-2.5 pb-2 pt-1.5" aria-hidden="true">
+            <div className="mc-skeleton-shimmer min-h-[var(--mc-control-h-compact)] w-24 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)]" />
+            <div className="mc-skeleton-shimmer min-h-[var(--mc-control-h-compact)] w-20 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)]" />
+            <div className="mc-skeleton-shimmer min-h-[var(--mc-control-h-compact)] w-24 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)]" />
+            <div className="mc-skeleton-shimmer min-h-[var(--mc-control-h-compact)] w-28 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-subtle)] bg-[var(--mc-control-bg)]" />
+          </div>
+
+          {onComposeInstant && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 border-t border-[var(--mc-seam)] px-2.5 py-1.5"
+              aria-hidden="true"
+            >
+              <span className={`inline-flex items-center gap-1 ${LABEL_CLASS}`}>
+                <Zap className="h-2.5 w-2.5 text-[var(--mc-text-muted)]" aria-hidden="true" />
+                Instant
+              </span>
+              {INSTANT_ROLES.map(({ role, label }) => (
+                <span
+                  key={role}
+                  className="inline-flex min-h-[var(--mc-control-h-compact)] items-center rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-2 py-0.5 text-[0.5625rem] font-medium text-[var(--mc-text-muted)] opacity-60"
+                >
+                  + {label}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       ) : aiDisabled ? (
         <div className="flex flex-col gap-2 px-2.5 py-2">
           <div className="flex flex-wrap items-center gap-2.5">
