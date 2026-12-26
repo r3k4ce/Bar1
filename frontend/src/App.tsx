@@ -33,6 +33,7 @@ import { useTrackOperations } from "./state/useTrackOperations";
 import type { QuantizeGrid } from "./music/quantize";
 import type {
   AppConfig,
+  ConfigStatus,
   ImportMidiResponse,
   InstrumentOption,
   KeyMode,
@@ -127,7 +128,7 @@ const FALLBACK_CONFIG: AppConfig = {
 export default function App() {
   const store = useLoopStore();
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
-  const [configLoaded, setConfigLoaded] = useState(false);
+  const [configStatus, setConfigStatus] = useState<ConfigStatus>("loading");
   const [isConfigError, setIsConfigError] = useState(false);
   const [isRetryingConfig, setIsRetryingConfig] = useState(false);
   const [configReloadToken, setConfigReloadToken] = useState(0);
@@ -149,6 +150,7 @@ export default function App() {
 
   const handleRetryConfig = useCallback(() => {
     setIsRetryingConfig(true);
+    setConfigStatus("loading");
     setConfigReloadToken((token) => token + 1);
   }, []);
 
@@ -160,7 +162,7 @@ export default function App() {
           return;
         }
         setConfig(loaded);
-        setConfigLoaded(true);
+        setConfigStatus("ready");
         setIsConfigError(false);
         setErrorMessage(null);
       })
@@ -168,6 +170,7 @@ export default function App() {
         if (!active) {
           return;
         }
+        setConfigStatus("error");
         setIsConfigError(true);
         setErrorMessage(formatConfigLoadError(err));
       })
@@ -263,6 +266,9 @@ export default function App() {
     }));
   }, []);
 
+  const configReady = configStatus === "ready";
+  const apiKeyConfigured = configReady && config.api_key_configured;
+
   const trackOps = useTrackOperations({
     tracks: store.tracks,
     settings: store.settings,
@@ -275,7 +281,7 @@ export default function App() {
     genres: config.genres,
     keyRoots: config.key_roots,
     apiKeyConfigured: config.api_key_configured,
-    configLoaded,
+    configLoaded: configReady,
     instrumentMap,
     isPlaying: transport.isPlaying,
     isResyncingTracks: chordStudio.isResyncingTracks,
@@ -767,7 +773,8 @@ export default function App() {
       isTransformingChords={chordStudio.isTransformingChords}
       isAssistingChords={chordStudio.isAssistingChords}
       isDetectingChords={chordStudio.isDetectingChords}
-      apiKeyConfigured={configLoaded && config.api_key_configured}
+      configStatus={configStatus}
+      apiKeyConfigured={apiKeyConfigured}
       activeAlternativesBarIndex={chordStudio.visibleAlternativesBarIndex}
       barAlternatives={chordStudio.barAlternatives}
       isLoadingAlternatives={chordStudio.isLoadingAlternatives}
@@ -798,7 +805,9 @@ export default function App() {
       onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
       genres={config.genres}
       isGeneratingStarter={trackOps.isGeneratingStarter}
+      activeStarterGenreId={trackOps.activeStarterGenreId}
       isComposingInstant={trackOps.isComposingInstant}
+      activeInstantRole={trackOps.activeInstantRole}
       onSelectGenre={trackOps.handleSelectGenre}
       onComposeInstant={trackOps.handleComposeInstant}
     />
@@ -1082,7 +1091,8 @@ export default function App() {
         isUploadingRef={trackOps.isUploadingRef}
         deletingReferenceIds={trackOps.deletingReferenceIds}
         isRefiningSelected={trackOps.isRefiningSelected}
-        apiKeyConfigured={configLoaded && config.api_key_configured}
+        configStatus={configStatus}
+        apiKeyConfigured={apiKeyConfigured}
         ideas={trackOps.quickIdeas}
         isSuggestingIdeas={trackOps.isSuggestingIdeas}
         onRefreshIdeas={trackOps.handleRefreshIdeas}

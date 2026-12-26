@@ -673,6 +673,8 @@ describe("ChannelRow", () => {
     const panSlider = screen.getByRole("slider", { name: "Pan for Warm Rhodes" });
     expect(panSlider).toHaveAttribute("aria-valuenow", "40");
     expect(panSlider).toHaveAttribute("aria-valuetext", "40% Right");
+    expect(panSlider).not.toHaveAttribute("aria-haspopup");
+    expect(panSlider).not.toHaveAttribute("aria-expanded");
 
     fireEvent.keyDown(panSlider, { key: "ArrowRight" });
     expect(onPanChange).toHaveBeenCalledWith("track-1", 0.41);
@@ -680,15 +682,34 @@ describe("ChannelRow", () => {
     fireEvent.doubleClick(panSlider);
     expect(onPanChange).toHaveBeenLastCalledWith("track-1", 0);
 
+    // Open PanKnob popover and verify 24px target sizing and label-in-name
+    fireEvent.click(panSlider);
+    const panDialog = screen.getByRole("dialog", { name: "Pan for Warm Rhodes" });
+    const centerBtn = screen.getByRole("button", { name: "Center, reset Pan for Warm Rhodes" });
+    const panRange = screen.getByRole("slider", { name: "Pan for Warm Rhodes slider" });
+    const panLeftBtn = screen.getByRole("button", { name: "Pan left Pan for Warm Rhodes" });
+    const panRightBtn = screen.getByRole("button", { name: "Pan right Pan for Warm Rhodes" });
+    expect(centerBtn).toHaveClass("mc-hit-target", "min-h-6");
+    expect(panRange).toHaveClass("mc-hit-target", "h-6");
+    expect(panLeftBtn).toHaveClass("mc-hit-target", "h-6");
+    expect(panRightBtn).toHaveClass("mc-hit-target", "h-6");
+    fireEvent.keyDown(panDialog, { key: "Escape" });
+
     // Open TrackFxPopover
     const fxBtn = screen.getByRole("button", { name: /FX for Warm Rhodes/i });
     expect(fxBtn).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(fxBtn);
     expect(fxBtn).toHaveAttribute("aria-expanded", "true");
 
-    const reverbInput = screen.getByRole("slider", { name: "Reverb send for Warm Rhodes" });
-    const lowEqInput = screen.getByRole("slider", { name: "Low EQ for Warm Rhodes" });
-    const highEqInput = screen.getByRole("slider", { name: "High EQ for Warm Rhodes" });
+    const reverbInput = screen.getByRole("slider", { name: "Reverb Send for Warm Rhodes" });
+    const lowEqInput = screen.getByRole("slider", { name: "Low EQ (250 Hz) for Warm Rhodes" });
+    const highEqInput = screen.getByRole("slider", { name: "High EQ (4 kHz) for Warm Rhodes" });
+    const resetFxBtn = screen.getByRole("button", { name: "Reset, FX for Warm Rhodes" });
+
+    expect(reverbInput).toHaveClass("mc-hit-target", "h-6");
+    expect(lowEqInput).toHaveClass("mc-hit-target", "h-6");
+    expect(highEqInput).toHaveClass("mc-hit-target", "h-6");
+    expect(resetFxBtn).toHaveClass("mc-hit-target", "min-h-6");
 
     fireEvent.change(reverbInput, { target: { value: "60" } });
     expect(onReverbSendChange).toHaveBeenCalledWith("track-1", 0.6);
@@ -702,7 +723,7 @@ describe("ChannelRow", () => {
     fireEvent.doubleClick(lowEqInput);
     expect(onEqLowChange).toHaveBeenLastCalledWith("track-1", 0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reset FX for Warm Rhodes" }));
+    fireEvent.click(resetFxBtn);
     expect(onReverbSendChange).toHaveBeenLastCalledWith("track-1", 0);
     expect(onEqLowChange).toHaveBeenLastCalledWith("track-1", 0);
     expect(onEqHighChange).toHaveBeenLastCalledWith("track-1", 0);

@@ -37,6 +37,7 @@ function createMockSoundfont(): Soundfont & {
 function createMockDrumEngine() {
   return {
     preloadKit: vi.fn<DrumEngineInterface["preloadKit"]>().mockResolvedValue(undefined),
+    preloadGenreBus: vi.fn<DrumEngineInterface["preloadGenreBus"]>().mockResolvedValue(undefined),
     isKitReady: vi.fn<DrumEngineInterface["isKitReady"]>().mockReturnValue(true),
     triggerHit: vi.fn<DrumEngineInterface["triggerHit"]>(),
     setVolume: vi.fn<DrumEngineInterface["setVolume"]>(),
@@ -102,6 +103,7 @@ describe("LoopAudioEngine", () => {
 
     expect(mockContext.resume).toHaveBeenCalled();
     expect(drumEngine.preloadKit).toHaveBeenCalledWith("tr909");
+    expect(drumEngine.preloadGenreBus).toHaveBeenCalledWith("classic_trance", "club_glue");
     expect(drumEngine.setVolume).toHaveBeenCalledWith(0.75);
     expect(sf.start).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -144,6 +146,7 @@ describe("LoopAudioEngine", () => {
       swingGrid: "8th",
     });
     expect(drumEngine.preloadKit).toHaveBeenCalledWith("jazz_brush");
+    expect(drumEngine.preloadGenreBus).toHaveBeenCalledWith("jazz_swing", "acoustic_room");
 
     vi.advanceTimersByTime(30);
 
@@ -1226,6 +1229,7 @@ describe("LoopAudioEngine", () => {
         }
         drumReady = true;
       }),
+      preloadGenreBus: vi.fn(async () => undefined),
       isKitReady: vi.fn(() => drumReady),
       triggerHit: vi.fn(),
       setVolume: vi.fn(),
@@ -1591,5 +1595,239 @@ describe("LoopAudioEngine", () => {
     } finally {
       compileTrackSpy.mockRestore();
     }
+  });
+
+  it("hot-swaps a track instrument mid-playback, disposes the old soundfont, and ignores stale loads", async () => {
+    let resolveInitialLoad!: () => void;
+    const initialReady = new Promise<void>((resolve) => {
+      resolveInitialLoad = resolve;
+    });
+    const initialSf = {
+      ...createMockSoundfont(),
+      ready: initialReady,
+    } as ReturnType<typeof createMockSoundfont>;
+    const swappedSf = createMockSoundfont();
+    const created: Array<{ name: string; sf: ReturnType<typeof createMockSoundfont> }> = [];
+    const loadSuccesses: Array<{ kind: string; id: string }> = [];
+
+    const engine = new LoopAudioEngine({
+      onLoadSuccess: (asset) => loadSuccesses.push(asset),
+      createSoundfont: (_ctx, name) => {
+        const sf = name === "acoustic_grand_piano" ? initialSf : swappedSf;
+        created.push({ name, sf });
+        return sf;
+      },
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const track = makeTrack({
+      id: "t1",
+      name: "Keys",
+      instrument_id: "acoustic_grand_piano",
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 100 },
+        { midi: 64, pitch: "E4", start_beat: 1, duration_beats: 1, velocity: 100 },
+      ],
+      volume: 0.8,
+    });
+
+    engine.updateState({
+      tracks: [track],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Start playback while initial instrument is still loading, then swap instrument before it resolves
+    const startPromise = engine.start();
+    await Promise.resolve();
+
+    engine.updateState({
+      tracks: [{ ...track, instrument_id: "electric_piano_1" }],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // Old soundfont must be stopped & disposed immediately on hot-swap
+    expect(initialSf.stop).toHaveBeenCalledTimes(1);
+    expect(initialSf.dispose).toHaveBeenCalledTimes(1);
+
+    // Resolving the stale initial promise must not emit onLoadSuccess for the old instrument
+    resolveInitialLoad();
+    await startPromise;
+    expect(loadSuccesses).toEqual([{ kind: "instrument", id: "electric_piano_1" }]);
+
+    // Advance playback to beat 1 and verify the swapped soundfont plays
+    mockContext.currentTime = 10.5;
+    vi.advanceTimersByTime(25);
+    expect(swappedSf.start).toHaveBeenCalledWith(expect.objectContaining({ note: 64 }));
+    expect(initialSf.start).not.toHaveBeenCalled();
+
+    engine.dispose();
+  });
+
+  it("shares decoded SoundFont buffers across tracks, previews, and A->B->A switches by default and clears cache on dispose", async () => {
+    const noteNames = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"] as const;
+    const makeFixture = (name: string) => {
+      const lines: string[] = [];
+      for (let midi = 21; midi <= 108; midi += 1) {
+        const note = `${noteNames[midi % 12]!}${Math.floor(midi / 12) - 1}`;
+        lines.push(`  "${note}": "data:audio/mp3;base64,AAAA"`);
+      }
+      return `MIDI.Soundfont.${name} = {\n${lines.join(",\n")},\n};\n`;
+    };
+
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const match = /\/([^/]+)-(?:ogg|mp3)\.js$/.exec(url);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => makeFixture(match?.[1] ?? "acoustic_grand_piano"),
+      } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const decodeAudioData = vi.fn(async () => ({
+      duration: 1.0,
+      length: 44100,
+      sampleRate: 44100,
+      numberOfChannels: 1,
+      getChannelData: () => new Float32Array(44100),
+    }));
+
+    const fullCtx = {
+      state: "running" as AudioContextState,
+      currentTime: 0,
+      sampleRate: 44100,
+      destination: { kind: "destination" } as unknown as AudioDestinationNode,
+      resume: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn().mockResolvedValue(undefined),
+      createGain: vi.fn(() => ({
+        gain: {
+          value: 1,
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+          setTargetAtTime: vi.fn(),
+          cancelScheduledValues: vi.fn(),
+          cancelAndHoldAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+      createStereoPanner: vi.fn(() => ({
+        pan: { value: 0, setValueAtTime: vi.fn(), setTargetAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+      createBufferSource: vi.fn(() => ({
+        buffer: null as AudioBuffer | null,
+        playbackRate: { value: 1, setValueAtTime: vi.fn() },
+        detune: { value: 0, setValueAtTime: vi.fn() },
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        onended: null as (() => void) | null,
+      })),
+      decodeAudioData,
+    };
+
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return fullCtx;
+      }),
+    );
+
+    const engine = new LoopAudioEngine({
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+
+    const tracks = [1, 2, 3, 4].map((idx) =>
+      makeTrack({
+        id: `t${idx}`,
+        name: `Piano ${idx}`,
+        instrument_id: "acoustic_grand_piano",
+        notes: [{ midi: 60 + idx, pitch: "C4", start_beat: 0, duration_beats: 1, velocity: 90 }],
+        volume: 0.8,
+      }),
+    );
+
+    engine.updateState({
+      tracks,
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+
+    // 4 tracks + 1 preview of the same instrument -> 1 fetch, 88 decodes
+    await engine.start();
+    await engine.previewNote("acoustic_grand_piano", 60, 96, 0.25);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(decodeAudioData).toHaveBeenCalledTimes(88);
+
+    // Switch track 1 from A -> B -> A -> 2 total fetches, 176 total decodes
+    engine.updateState({
+      tracks: [{ ...tracks[0]!, instrument_id: "electric_piano_1" }, ...tracks.slice(1)],
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    await engine.preloadInstruments(["electric_piano_1"]);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(decodeAudioData).toHaveBeenCalledTimes(176);
+
+    engine.updateState({
+      tracks,
+      bpm: 120,
+      bars: 4,
+      genre: "auto",
+      drumsEnabled: false,
+      drumVariation: "A",
+      drumVolume: 0.75,
+      swing: 0,
+      swingGrid: "16th",
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(decodeAudioData).toHaveBeenCalledTimes(176);
+
+    // Dispose clears the cache before closing AudioContext
+    engine.dispose();
+    expect(fullCtx.close).toHaveBeenCalledTimes(1);
+
+    // A fresh engine / AudioContext does not reuse disposed buffers
+    const engine2 = new LoopAudioEngine({
+      createDrumEngine: () => createMockDrumEngine(),
+    });
+    await engine2.previewNote("acoustic_grand_piano", 60, 96, 0.25);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(decodeAudioData).toHaveBeenCalledTimes(264);
+    engine2.dispose();
   });
 });

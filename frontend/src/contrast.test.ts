@@ -191,6 +191,11 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
       ["--mc-control-border-focus", "--mc-header-sub", "focus border on header sub-bar"],
       ["--mc-control-border-focus", "--mc-caption-1", "focus border on caption-1"],
       ["--mc-control-border-focus", "--mc-caption-2", "focus border on caption-2"],
+      ["--mc-knob-border", "#16161a", "knob border on toolbar pill"],
+      ["--mc-knob-border", "--mc-row", "knob border on resting track row"],
+      ["--mc-knob-border", "--mc-row-hover", "knob border on hovered track row"],
+      ["--mc-knob-border", "--mc-row-selected", "knob border on selected track row"],
+      ["--mc-knob-border", "#3e3e46", "knob border on hovered selected track row"],
     ];
 
     for (const [borderRef, surfaceRef, label] of borderPairs) {
@@ -330,6 +335,43 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
         if (text.includes('role="switch"') && text.includes("bg-[var(--mc-border-default)]")) {
           violations.push(
             `${file}:${line} <${tag} role="switch"> uses decorative bg-[var(--mc-border-default)] for unchecked track (use StudioSwitch / --mc-control-border instead)`,
+          );
+        }
+      }
+    }
+
+    // Also guard visual dial `<span aria-hidden="true">` elements in rotary knob components
+    const disallowedDarkBorderHexes = new Set([
+      "#232323",
+      "#2a2a30",
+      "#2c2c34",
+      "#2e2e34",
+      "#32323a",
+      "#34343c",
+      "#3a3a42",
+    ]);
+    const knobComponents = ["VolumeKnob.tsx", "PanKnob.tsx", "RotaryKnob.tsx"];
+    const dialSpanRe = /<span\b[^>]*aria-hidden="true"[^>]*>/g;
+    for (const file of knobComponents) {
+      const source = getComponentSource(file);
+      for (const match of source.matchAll(dialSpanRe)) {
+        const line = source.slice(0, match.index ?? 0).split("\n").length;
+        for (const borderMatch of match[0].matchAll(restingBorderHexRe)) {
+          const hex = borderMatch[1].toLowerCase();
+          if (disallowedDarkBorderHexes.has(hex)) {
+            violations.push(
+              `${file}:${line} <span aria-hidden="true"> uses low-contrast hardcoded border-[${hex}] (use var(--mc-knob-border) instead)`,
+            );
+          }
+        }
+      }
+      // Also guard any dynamic border class expression in knob component files
+      for (const borderMatch of source.matchAll(restingBorderHexRe)) {
+        const hex = borderMatch[1].toLowerCase();
+        if (hex === "#232323") {
+          const line = source.slice(0, borderMatch.index ?? 0).split("\n").length;
+          violations.push(
+            `${file}:${line} uses disallowed knob border-[${hex}] (use var(--mc-knob-border) instead)`,
           );
         }
       }
