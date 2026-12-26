@@ -11,7 +11,7 @@ export const RACK_THREE_COL_ROW =
   "flex flex-col gap-1.5 lg:flex-row lg:items-center";
 
 export const RACK_LEFT_COL =
-  "flex w-full min-w-0 items-center gap-1.5 lg:w-[16rem] lg:shrink-0";
+  "flex w-full min-w-0 items-center gap-1.5 lg:w-[21rem] xl:w-[23rem] lg:shrink-0";
 
 export const RACK_CENTER_COL = "w-full min-w-0 lg:flex-1";
 
