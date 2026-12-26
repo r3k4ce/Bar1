@@ -41,6 +41,7 @@ export function useLiveInput({
   onCommitNotes,
 }: UseLiveInputOptions) {
   const [musicalTypingEnabled, setMusicalTypingEnabled] = useState(false);
+  const [keyboardDrawerOpen, setKeyboardDrawerOpen] = useState(false);
   const [typingOctave, setTypingOctave] = useState(DEFAULT_TYPING_OCTAVE);
   const [recordArmedState, setRecordArmedState] = useState(false);
   const isRecordArmed = Boolean(activeTrack) && recordArmedState;
@@ -76,6 +77,7 @@ export function useLiveInput({
     isRecordArmed,
     dialogOpen,
     musicalTypingEnabled,
+    keyboardDrawerOpen,
     typingOctave,
     quantizeGrid,
     snapToGrid,
@@ -91,6 +93,7 @@ export function useLiveInput({
       isRecordArmed,
       dialogOpen,
       musicalTypingEnabled,
+      keyboardDrawerOpen,
       typingOctave,
       quantizeGrid,
       snapToGrid,
@@ -104,6 +107,7 @@ export function useLiveInput({
     isRecordArmed,
     dialogOpen,
     musicalTypingEnabled,
+    keyboardDrawerOpen,
     typingOctave,
     quantizeGrid,
     snapToGrid,
@@ -196,7 +200,9 @@ export function useLiveInput({
         return;
       }
 
-      engine?.liveNoteOff?.(instrumentId, event.midi);
+      if (!service.getHeldPitches().includes(event.midi)) {
+        engine?.liveNoteOff?.(instrumentId, event.midi);
+      }
       if (current.isPlaying && current.isRecordArmed && current.activeTrack) {
         const recorder = getRecorder();
         const completed = recorder.noteOff(
@@ -241,6 +247,22 @@ export function useLiveInput({
     };
   }, [getService, syncHeldPitches]);
 
+  const shiftTypingOctave = useCallback(
+    (delta: -1 | 1) => {
+      const prev = latestRef.current.typingOctave;
+      const next = clampTypingOctave(prev + delta);
+      if (next === prev) {
+        return;
+      }
+      latestRef.current.typingOctave = next;
+      const service = getService();
+      service.releaseAll("qwerty");
+      service.releaseAll("pointer");
+      setTypingOctave(next);
+    },
+    [getService],
+  );
+
   // QWERTY musical typing keyboard listener.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -259,7 +281,7 @@ export function useLiveInput({
       if (octaveDelta !== null) {
         event.preventDefault();
         if (!event.repeat) {
-          setTypingOctave((prev) => clampTypingOctave(prev + octaveDelta));
+          shiftTypingOctave(octaveDelta);
         }
         return;
       }
@@ -288,7 +310,7 @@ export function useLiveInput({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [getService]);
+  }, [getService, shiftTypingOctave]);
 
   // Release all held notes and flush recording on window blur or tab visibility change.
   useEffect(() => {
@@ -314,10 +336,11 @@ export function useLiveInput({
     };
   }, [flushRecordingTake, releaseAllLiveNotes]);
 
-  // Release QWERTY notes when Musical Typing is turned off or a modal opens.
+  // Release QWERTY and pointer notes when Musical Typing is turned off or a modal opens.
   useEffect(() => {
     if (!musicalTypingEnabled) {
       getService().releaseAll("qwerty");
+      getService().releaseAll("pointer");
       latestRef.current.engineRef.current?.stopAllLiveNotes?.();
     }
   }, [getService, musicalTypingEnabled]);
@@ -354,13 +377,52 @@ export function useLiveInput({
     prevRecordingRef.current = isRecording;
   }, [activeTrack, flushRecordingTake, isRecording]);
 
-  const toggleMusicalTyping = useCallback(() => {
-    setMusicalTypingEnabled((prev) => !prev);
-  }, []);
+  const releasePointerNotes = useCallback(() => {
+    getService().releaseAll("pointer");
+  }, [getService]);
 
-  const shiftTypingOctave = useCallback((delta: -1 | 1) => {
-    setTypingOctave((prev) => clampTypingOctave(prev + delta));
-  }, []);
+  const handlePointerNoteOn = useCallback(
+    (pointerId: string | number, midi: number, velocity?: number) => {
+      if (latestRef.current.dialogOpen) {
+        return;
+      }
+      getService().handlePointerNoteOn(pointerId, midi, velocity);
+    },
+    [getService],
+  );
+
+  const handlePointerNoteOff = useCallback(
+    (pointerId: string | number) => {
+      getService().handlePointerNoteOff(pointerId);
+    },
+    [getService],
+  );
+
+  const toggleMusicalTyping = useCallback(() => {
+    const next = !latestRef.current.musicalTypingEnabled;
+    latestRef.current.musicalTypingEnabled = next;
+    latestRef.current.keyboardDrawerOpen = next;
+    setMusicalTypingEnabled(next);
+    setKeyboardDrawerOpen(next);
+    if (!next) {
+      getService().releaseAll("pointer");
+    }
+  }, [getService]);
+
+  const closeKeyboardDrawer = useCallback(() => {
+    latestRef.current.keyboardDrawerOpen = false;
+    setKeyboardDrawerOpen(false);
+    getService().releaseAll("pointer");
+  }, [getService]);
+
+  const toggleKeyboardDrawer = useCallback(() => {
+    const next = !latestRef.current.keyboardDrawerOpen;
+    latestRef.current.keyboardDrawerOpen = next;
+    setKeyboardDrawerOpen(next);
+    if (!next) {
+      getService().releaseAll("pointer");
+    }
+  }, [getService]);
 
   const toggleRecordArm = useCallback(() => {
     if (!latestRef.current.activeTrack) {
@@ -384,6 +446,7 @@ export function useLiveInput({
 
   return {
     musicalTypingEnabled,
+    keyboardDrawerOpen,
     typingOctave,
     isRecordArmed,
     isRecording,
@@ -393,10 +456,15 @@ export function useLiveInput({
     activeLivePitches,
     recordedPreviewNotes,
     toggleMusicalTyping,
+    closeKeyboardDrawer,
+    toggleKeyboardDrawer,
     shiftTypingOctave,
     toggleRecordArm,
     enableMidi,
     selectMidiDevice,
+    handlePointerNoteOn,
+    handlePointerNoteOff,
+    releasePointerNotes,
     releaseAllLiveNotes,
     handleBeforeStopPlayback,
   };
