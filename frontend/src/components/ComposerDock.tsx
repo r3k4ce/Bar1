@@ -10,6 +10,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -33,70 +34,14 @@ import type {
 import { ButtonLabel } from "./ButtonLabel";
 import { InstrumentOptions } from "./InstrumentOptions";
 import { StudioSelect } from "./StudioSelect";
+import {
+  groupBuiltinReferences,
+  resolveDisplayReferenceId,
+  type ReferenceGroup,
+} from "./composerDockReferences";
 import { useFocusReturn } from "./useFocusReturn";
 
-const LEGACY_REFERENCE_ALIASES: Record<string, string> = {
-  "builtin-lofi": "builtin-lofi-chords",
-  "builtin-deep-house": "builtin-deep-house-chords",
-  "builtin-jazz": "builtin-jazz-chords",
-  "builtin-bossa": "builtin-bossa-chords",
-  "builtin-funk": "builtin-funk-bass",
-  "builtin-synthwave": "builtin-synthwave-bass",
-  "builtin-classic-trance": "builtin-classic-trance-arp",
-};
-
-function resolveDisplayReferenceId(
-  selectedReferenceId: string,
-  references: ReferenceClip[],
-): string {
-  if (references.some((clip) => clip.id === selectedReferenceId)) {
-    return selectedReferenceId;
-  }
-  const aliased = LEGACY_REFERENCE_ALIASES[selectedReferenceId];
-  if (aliased && references.some((clip) => clip.id === aliased)) {
-    return aliased;
-  }
-  return selectedReferenceId;
-}
-
-interface ReferenceGroup {
-  key: string;
-  label: string;
-  clips: ReferenceClip[];
-}
-
-function groupBuiltinReferences(
-  builtinRefs: ReferenceClip[],
-  genres: GenreOption[],
-): ReferenceGroup[] {
-  const clipsByGenre = new Map<string, ReferenceClip[]>();
-  for (const clip of builtinRefs) {
-    const key = clip.genre_id ?? "__other__";
-    const bucket = clipsByGenre.get(key);
-    if (bucket) {
-      bucket.push(clip);
-    } else {
-      clipsByGenre.set(key, [clip]);
-    }
-  }
-
-  const groups: ReferenceGroup[] = [];
-  for (const genre of genres) {
-    const clips = clipsByGenre.get(genre.id);
-    if (clips && clips.length > 0) {
-      groups.push({ key: genre.id, label: genre.label, clips });
-      clipsByGenre.delete(genre.id);
-    }
-  }
-  for (const [key, clips] of clipsByGenre) {
-    groups.push({
-      key,
-      label: key === "__other__" ? "Other" : key,
-      clips,
-    });
-  }
-  return groups;
-}
+const EMPTY_GENRES: GenreOption[] = [];
 
 export interface ComposerDockProps {
   loopBars: LoopBars;
@@ -303,11 +248,11 @@ function InstantRoleButtons(props: {
   );
 }
 
-export function ComposerDock({
+export const ComposerDock = memo(function ComposerDock({
   loopBars,
   instruments,
   references,
-  genres = [],
+  genres = EMPTY_GENRES,
   selectedReferenceId,
   selectedTrack,
   selectedInstrument,
@@ -443,11 +388,18 @@ export function ComposerDock({
     () => references.filter((clip) => clip.source === "upload"),
     [references],
   );
-  const builtinReferenceGroups = groupBuiltinReferences(
-    references.filter((clip) => clip.source !== "upload"),
-    genres,
+  const builtinReferenceGroups = useMemo(
+    () =>
+      groupBuiltinReferences(
+        references.filter((clip) => clip.source !== "upload"),
+        genres,
+      ),
+    [references, genres],
   );
-  const displayReferenceId = resolveDisplayReferenceId(selectedReferenceId, references);
+  const displayReferenceId = useMemo(
+    () => resolveDisplayReferenceId(selectedReferenceId, references),
+    [selectedReferenceId, references],
+  );
 
   useLayoutEffect(() => {
     const pending = pendingDeleteFocusRef.current;
@@ -1011,4 +963,4 @@ export function ComposerDock({
       )}
     </section>
   );
-}
+});

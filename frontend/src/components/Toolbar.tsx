@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronUp,
   Circle,
   Download,
   Drum,
@@ -21,7 +22,7 @@ import {
   Upload,
   Usb,
 } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -84,6 +85,7 @@ export interface ToolbarProps {
   isRecordArmed?: boolean;
   isRecording?: boolean;
   musicalTypingEnabled?: boolean;
+  keyboardDrawerOpen?: boolean;
   typingOctave?: number;
   midiStatus?: MidiAccessStatus;
   midiDevices?: readonly MidiInputDeviceInfo[];
@@ -93,6 +95,7 @@ export interface ToolbarProps {
   onTogglePlay(): void;
   onToggleRecordArm?(): void;
   onToggleMusicalTyping?(): void;
+  onToggleKeyboardDrawer?(): void;
   onShiftTypingOctave?(delta: -1 | 1): void;
   onEnableMidi?(): void;
   onSelectMidiDevice?(deviceId: string): void;
@@ -233,7 +236,9 @@ function PlaybackBeatDisplay({
   );
 }
 
-export function Toolbar({
+const EMPTY_MIDI_DEVICES: readonly MidiInputDeviceInfo[] = [];
+
+export const Toolbar = memo(function Toolbar({
   settings,
   displayBars,
   keyRoots,
@@ -263,15 +268,17 @@ export function Toolbar({
   isRecordArmed = false,
   isRecording = false,
   musicalTypingEnabled = false,
+  keyboardDrawerOpen = false,
   typingOctave = 4,
   midiStatus,
-  midiDevices = [],
+  midiDevices = EMPTY_MIDI_DEVICES,
   selectedMidiDeviceId = "all",
   canUndo = false,
   canRedo = false,
   onTogglePlay,
   onToggleRecordArm,
   onToggleMusicalTyping,
+  onToggleKeyboardDrawer,
   onShiftTypingOctave,
   onEnableMidi,
   onSelectMidiDevice,
@@ -994,6 +1001,29 @@ export function Toolbar({
                       </IconButton>
                     </div>
                   )}
+                  {musicalTypingEnabled && onToggleKeyboardDrawer && (
+                    <IconButton
+                      aria-label={
+                        keyboardDrawerOpen
+                          ? "Collapse virtual keyboard drawer"
+                          : "Show virtual keyboard drawer"
+                      }
+                      aria-expanded={keyboardDrawerOpen}
+                      title={
+                        keyboardDrawerOpen
+                          ? "Hide virtual keyboard drawer"
+                          : "Show virtual keyboard drawer"
+                      }
+                      onClick={onToggleKeyboardDrawer}
+                      className="text-[var(--mc-text-muted)] hover:bg-[#232329] hover:text-[var(--mc-text-primary)]"
+                    >
+                      {keyboardDrawerOpen ? (
+                        <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </IconButton>
+                  )}
                 </div>
               )}
 
@@ -1108,4 +1138,4 @@ export function Toolbar({
       </ModalDialog>
     </header>
   );
-}
+});

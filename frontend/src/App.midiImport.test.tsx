@@ -160,16 +160,99 @@ describe("App MIDI import", () => {
     expect(screen.queryByTestId("midi-drop-overlay")).not.toBeInTheDocument();
 
     const dialog = await screen.findByRole("dialog", { name: /Import MIDI/i });
-    fireEvent.click(within(dialog).getByLabelText(/Append tracks/i));
+    expect(within(dialog).getByLabelText(/Append tracks/i)).toBeChecked();
     fireEvent.click(within(dialog).getByLabelText(/Apply detected tempo/i));
     fireEvent.click(within(dialog).getByLabelText(/Apply detected key/i));
-    fireEvent.click(within(dialog).getByRole("button", { name: /Import 1 Track/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Append 1 Track/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Imported Rhodes")).toBeInTheDocument();
     });
     // Existing track preserved, key and BPM stayed at A minor / 110 BPM
     expect(screen.getByText(GENERATED_TRACK.name)).toBeInTheDocument();
+    expect(screen.getByLabelText("Key")).toHaveValue("A");
+    expect(screen.getByLabelText("BPM")).toHaveAttribute("aria-valuenow", "110");
+  });
+
+  it("shows a rack parsing banner while uploading, filters deselected tracks, and undoes replace import via toast Undo", async () => {
+    window.localStorage.setItem(
+      "bar1:loop:v1",
+      JSON.stringify({
+        settings: {
+          key_root: "A",
+          key_mode: "minor",
+          bpm: 110,
+          bars: 4,
+          genre: "auto",
+          swing: 0,
+          swing_grid: "16th",
+          humanize: 0,
+          chords: ["Am7", "Dm7", "G7", "Cmaj7"],
+        },
+        autoGrooveEnabled: true,
+        keyLocked: false,
+        drumsEnabled: true,
+        drumVariation: "B",
+        drumVolume: 0.75,
+        selectedReferenceId: "auto",
+        tracks: [GENERATED_TRACK],
+        undoByTrackId: {},
+        activeArrangementId: null,
+        activeArrangementName: null,
+        savedSignature: null,
+      }),
+    );
+
+    let resolveImport!: (value: ImportMidiResponse) => void;
+    const pendingPromise = new Promise<ImportMidiResponse>((resolve) => {
+      resolveImport = resolve;
+    });
+    vi.spyOn(client, "importMidiFile").mockReturnValue(pendingPromise);
+
+    render(<App />);
+    await screen.findByText(GENERATED_TRACK.name);
+
+    const rack = screen.getByRole("region", { name: /TRACK RACK/i });
+    const droppedFile = new File(["MThd"], "groove.mid", { type: "audio/midi" });
+    fireEvent.drop(rack, {
+      dataTransfer: { types: ["Files"], files: [droppedFile] },
+    });
+
+    // Inline parsing banner appears in ChannelRack while importMidiFile is pending
+    const parsingBanner = await within(rack).findByTestId("midi-parsing-banner");
+    expect(parsingBanner).toHaveTextContent(/Parsing MIDI file/i);
+
+    resolveImport(IMPORTED_RESPONSE);
+
+    const dialog = await screen.findByRole("dialog", { name: /Import MIDI/i });
+    expect(within(rack).queryByTestId("midi-parsing-banner")).not.toBeInTheDocument();
+
+    // Uncheck Imported Bass, switch to Replace loop (dirty -> shows unsaved warning)
+    fireEvent.click(within(dialog).getByLabelText(/Imported Bass/i));
+    fireEvent.click(within(dialog).getByLabelText(/Replace loop/i));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      /Unsaved changes in the current loop will be replaced/i,
+    );
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace & Import 1 Track" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Imported Rhodes")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Imported Bass")).not.toBeInTheDocument();
+    expect(screen.queryByText(GENERATED_TRACK.name)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Key")).toHaveValue("D");
+    expect(screen.getByLabelText("BPM")).toHaveAttribute("aria-valuenow", "128");
+
+    // Click Undo in the post-import toast to restore pre-import arrangement
+    const toastStatus = screen.getByText(/Imported 1 track from sketch\.mid/i).closest("[role='status']");
+    expect(toastStatus).not.toBeNull();
+    fireEvent.click(within(toastStatus as HTMLElement).getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(GENERATED_TRACK.name)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Imported Rhodes")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Key")).toHaveValue("A");
     expect(screen.getByLabelText("BPM")).toHaveAttribute("aria-valuenow", "110");
   });

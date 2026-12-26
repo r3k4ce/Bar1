@@ -26,7 +26,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   formatPlayheadTransform,
   usePlayheadTransform,
@@ -288,7 +288,7 @@ const TOOL_BUTTON_BASE =
 const NOTE_ACTION_BUTTON_CLASS =
   "rounded-[var(--mc-radius-compact)] text-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)] disabled:opacity-40";
 
-export function PianoRoll({
+export const PianoRoll = memo(function PianoRoll({
   track,
   tracks,
   trackIndex,
@@ -3345,4 +3345,4 @@ export function PianoRoll({
       </div>
     </section>
   );
-}
+});

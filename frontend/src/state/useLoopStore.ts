@@ -160,29 +160,20 @@ function createArrangementSnapshot(
   };
 }
 
-function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i] !== b[i]) {
-      return false;
-    }
-  }
-  return true;
-}
+type ComparisonMode = "strict" | "history";
 
-function numberArraysEqual(
-  a: readonly number[] | undefined,
-  b: readonly number[] | undefined,
+function arraysEqual<T>(
+  a: readonly T[] | undefined,
+  b: readonly T[] | undefined,
+  treatUndefinedAsEmpty = false,
 ): boolean {
   if (a === b) {
     return true;
   }
-  if (!a || !b || a.length !== b.length) {
+  if (!a || !b) {
+    return treatUndefinedAsEmpty && (a?.length ?? 0) === 0 && (b?.length ?? 0) === 0;
+  }
+  if (a.length !== b.length) {
     return false;
   }
   for (let i = 0; i < a.length; i += 1) {
@@ -232,21 +223,22 @@ function settingsEqual(a: LoopSettings, b: LoopSettings): boolean {
     a.swing === b.swing &&
     a.swing_grid === b.swing_grid &&
     a.humanize === b.humanize &&
-    stringArraysEqual(a.chords, b.chords)
+    arraysEqual(a.chords, b.chords)
   );
 }
 
-function tracksEqual(a: TrackData, b: TrackData): boolean {
+function tracksEqual(a: TrackData, b: TrackData, mode: ComparisonMode): boolean {
   if (a === b) {
     return true;
   }
+  const strict = mode === "strict";
   return (
     a.id === b.id &&
     a.name === b.name &&
     a.instrument_id === b.instrument_id &&
     a.prompt === b.prompt &&
     a.musical_summary === b.musical_summary &&
-    a.role === b.role &&
+    (!strict || a.role === b.role) &&
     a.bars === b.bars &&
     a.muted === b.muted &&
     a.solo === b.solo &&
@@ -255,15 +247,16 @@ function tracksEqual(a: TrackData, b: TrackData): boolean {
     normalizeReverbSend(a.reverb_send) === normalizeReverbSend(b.reverb_send) &&
     normalizeEqDb(a.eq_low_db) === normalizeEqDb(b.eq_low_db) &&
     normalizeEqDb(a.eq_high_db) === normalizeEqDb(b.eq_high_db) &&
-    a.is_starter === b.is_starter &&
-    numberArraysEqual(a.locked_bars, b.locked_bars) &&
-    notesExactEqual(a.notes, b.notes)
+    (strict ? a.is_starter === b.is_starter : Boolean(a.is_starter) === Boolean(b.is_starter)) &&
+    arraysEqual(a.locked_bars, b.locked_bars, !strict) &&
+    (strict ? notesExactEqual(a.notes, b.notes) : notesEqual(a.notes, b.notes))
   );
 }
 
-export function areArrangementsEqual(
+function compareArrangements(
   a: ArrangementSnapshot,
   b: ArrangementSnapshot,
+  mode: ComparisonMode,
 ): boolean {
   if (
     a.drumsEnabled !== b.drumsEnabled ||
@@ -281,11 +274,18 @@ export function areArrangementsEqual(
     return false;
   }
   for (let i = 0; i < a.tracks.length; i += 1) {
-    if (!tracksEqual(a.tracks[i]!, b.tracks[i]!)) {
+    if (!tracksEqual(a.tracks[i]!, b.tracks[i]!, mode)) {
       return false;
     }
   }
   return true;
+}
+
+export function areArrangementsEqual(
+  a: ArrangementSnapshot,
+  b: ArrangementSnapshot,
+): boolean {
+  return compareArrangements(a, b, "strict");
 }
 
 const HASH_FLOAT64 = new Float64Array(1);
@@ -341,7 +341,7 @@ function hydrateSavedSnapshot(
     : parsed.settings;
   const tracks = parsed.tracks.map((savedTrack, idx) => {
     const currentTrack = persisted.tracks[idx];
-    return currentTrack && tracksEqual(currentTrack, savedTrack) ? currentTrack : savedTrack;
+    return currentTrack && tracksEqual(currentTrack, savedTrack, "strict") ? currentTrack : savedTrack;
   });
   return {
     settings,
@@ -498,82 +498,19 @@ function normalizeTrackBars(track: TrackData, fallbackBars: LoopBars): TrackData
   return withLockedBars(withBars, normalizeLockedBars(withBars.locked_bars, resolvedBars));
 }
 
-function extractSnapshot(state: PersistedLoopState): ArrangementSnapshot {
+function createEmptyHistoryStoreState(
+  persisted: PersistedLoopState,
+  savedSnapshot: ArrangementSnapshot | null = null,
+): LoopStoreState {
   return {
-    settings: state.settings,
-    tracks: state.tracks,
-    drumsEnabled: state.drumsEnabled,
-    drumVariation: state.drumVariation,
-    drumVolume: state.drumVolume,
-    masterVolume: state.masterVolume,
+    persisted,
+    undoByTrackId: {},
+    undoStacks: {},
+    undoHistory: [],
+    redoHistory: [],
+    lastCoalesce: null,
+    savedSnapshot,
   };
-}
-
-function lockedBarsEqual(a?: readonly number[], b?: readonly number[]): boolean {
-  if (a === b) {
-    return true;
-  }
-  const lenA = a?.length ?? 0;
-  const lenB = b?.length ?? 0;
-  if (lenA !== lenB) {
-    return false;
-  }
-  for (let i = 0; i < lenA; i += 1) {
-    if (a![i] !== b![i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function trackEqual(a: TrackData, b: TrackData): boolean {
-  if (a === b) {
-    return true;
-  }
-  return (
-    a.id === b.id &&
-    a.name === b.name &&
-    a.instrument_id === b.instrument_id &&
-    a.prompt === b.prompt &&
-    a.musical_summary === b.musical_summary &&
-    a.bars === b.bars &&
-    a.muted === b.muted &&
-    a.solo === b.solo &&
-    a.volume === b.volume &&
-    normalizePan(a.pan) === normalizePan(b.pan) &&
-    normalizeReverbSend(a.reverb_send) === normalizeReverbSend(b.reverb_send) &&
-    normalizeEqDb(a.eq_low_db) === normalizeEqDb(b.eq_low_db) &&
-    normalizeEqDb(a.eq_high_db) === normalizeEqDb(b.eq_high_db) &&
-    Boolean(a.is_starter) === Boolean(b.is_starter) &&
-    lockedBarsEqual(a.locked_bars, b.locked_bars) &&
-    notesEqual(a.notes, b.notes)
-  );
-}
-
-function trackListsEqual(a: readonly TrackData[], b: readonly TrackData[]): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i = 0; i < a.length; i += 1) {
-    if (!trackEqual(a[i]!, b[i]!)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function snapshotsEqual(a: ArrangementSnapshot, b: ArrangementSnapshot): boolean {
-  return (
-    a.drumsEnabled === b.drumsEnabled &&
-    a.drumVariation === b.drumVariation &&
-    a.drumVolume === b.drumVolume &&
-    clampMasterVolume(a.masterVolume) === clampMasterVolume(b.masterVolume) &&
-    settingsEqual(a.settings, b.settings) &&
-    trackListsEqual(a.tracks, b.tracks)
-  );
 }
 
 function writePersistedState(persisted: PersistedLoopState): void {
@@ -599,15 +536,7 @@ function loadInitialStoreState(): LoopStoreState {
       }
     }
     if (!raw) {
-      return {
-        persisted: DEFAULT_PERSISTED_STATE,
-        undoByTrackId: {},
-        undoStacks: {},
-        undoHistory: [],
-        redoHistory: [],
-        lastCoalesce: null,
-        savedSnapshot: null,
-      };
+      return createEmptyHistoryStoreState(DEFAULT_PERSISTED_STATE);
     }
     const parsed = JSON.parse(raw) as Partial<PersistedLoopState>;
     const mergedSettings = normalizeSettings(parsed.settings);
@@ -644,29 +573,16 @@ function loadInitialStoreState(): LoopStoreState {
           : null,
       savedSignature,
     };
-    const initialStoreState: LoopStoreState = {
-      persisted: hydratedState,
-      undoByTrackId: {},
-      undoStacks: {},
-      undoHistory: [],
-      redoHistory: [],
-      lastCoalesce: null,
-      savedSnapshot: hydrateSavedSnapshot(hydratedState, legacySavedSnapshot),
-    };
+    const initialStoreState = createEmptyHistoryStoreState(
+      hydratedState,
+      hydrateSavedSnapshot(hydratedState, legacySavedSnapshot),
+    );
     if (migratedFromLegacy) {
       writePersistedState(hydratedState);
     }
     return initialStoreState;
   } catch {
-    return {
-      persisted: DEFAULT_PERSISTED_STATE,
-      undoByTrackId: {},
-      undoStacks: {},
-      undoHistory: [],
-      redoHistory: [],
-      lastCoalesce: null,
-      savedSnapshot: null,
-    };
+    return createEmptyHistoryStoreState(DEFAULT_PERSISTED_STATE);
   }
 }
 
@@ -701,9 +617,9 @@ function commitWithHistory(
     now?: number;
   },
 ): LoopStoreState {
-  const prevSnap = extractSnapshot(prev.persisted);
-  const nextSnap = extractSnapshot(nextPersisted);
-  if (snapshotsEqual(prevSnap, nextSnap)) {
+  const prevSnap = createArrangementSnapshot(prev.persisted);
+  const nextSnap = createArrangementSnapshot(nextPersisted);
+  if (compareArrangements(prevSnap, nextSnap, "history")) {
     if (
       nextPersisted === prev.persisted &&
       (options?.undoStacks === undefined || options.undoStacks === prev.undoStacks) &&
@@ -733,7 +649,7 @@ function commitWithHistory(
 
   if (canCoalesce) {
     const topSnap = prev.undoHistory[prev.undoHistory.length - 1]!;
-    if (snapshotsEqual(topSnap, nextSnap)) {
+    if (compareArrangements(topSnap, nextSnap, "history")) {
       nextUndoHistory = prev.undoHistory.slice(0, -1);
       nextCoalesce = null;
     } else {
@@ -753,6 +669,36 @@ function commitWithHistory(
     undoHistory: nextUndoHistory,
     redoHistory: [],
     lastCoalesce: nextCoalesce,
+  };
+}
+
+function transitionHistory(prev: LoopStoreState, direction: "undo" | "redo"): LoopStoreState {
+  const sourceHistory = direction === "undo" ? prev.undoHistory : prev.redoHistory;
+  if (sourceHistory.length === 0) {
+    return prev;
+  }
+  const target = sourceHistory[sourceHistory.length - 1]!;
+  const currentSnap = createArrangementSnapshot(prev.persisted);
+  const pruned = pruneOrphanedTrackUndo(prev.undoStacks, prev.undoByTrackId, target.tracks);
+  const nextSource = sourceHistory.slice(0, -1);
+  const oppositeHistory = direction === "undo" ? prev.redoHistory : prev.undoHistory;
+  const nextOpposite = [...oppositeHistory, currentSnap].slice(-MAX_UNDO_HISTORY);
+  return {
+    ...prev,
+    persisted: {
+      ...prev.persisted,
+      settings: target.settings,
+      tracks: target.tracks,
+      drumsEnabled: target.drumsEnabled,
+      drumVariation: target.drumVariation,
+      drumVolume: target.drumVolume,
+      masterVolume: clampMasterVolume(target.masterVolume),
+    },
+    undoByTrackId: pruned.undoByTrackId,
+    undoStacks: pruned.undoStacks,
+    undoHistory: direction === "undo" ? nextSource : nextOpposite,
+    redoHistory: direction === "undo" ? nextOpposite : nextSource,
+    lastCoalesce: null,
   };
 }
 
@@ -1268,67 +1214,11 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
   }, []);
 
   const undo = useCallback(() => {
-    setStoreState((prev) => {
-      if (prev.undoHistory.length === 0) {
-        return prev;
-      }
-      const target = prev.undoHistory[prev.undoHistory.length - 1]!;
-      const currentSnap = extractSnapshot(prev.persisted);
-      const pruned = pruneOrphanedTrackUndo(
-        prev.undoStacks,
-        prev.undoByTrackId,
-        target.tracks,
-      );
-      return {
-        ...prev,
-        persisted: {
-          ...prev.persisted,
-          settings: target.settings,
-          tracks: target.tracks,
-          drumsEnabled: target.drumsEnabled,
-          drumVariation: target.drumVariation,
-          drumVolume: target.drumVolume,
-          masterVolume: clampMasterVolume(target.masterVolume),
-        },
-        undoByTrackId: pruned.undoByTrackId,
-        undoStacks: pruned.undoStacks,
-        undoHistory: prev.undoHistory.slice(0, -1),
-        redoHistory: [...prev.redoHistory, currentSnap].slice(-MAX_UNDO_HISTORY),
-        lastCoalesce: null,
-      };
-    });
+    setStoreState((prev) => transitionHistory(prev, "undo"));
   }, []);
 
   const redo = useCallback(() => {
-    setStoreState((prev) => {
-      if (prev.redoHistory.length === 0) {
-        return prev;
-      }
-      const target = prev.redoHistory[prev.redoHistory.length - 1]!;
-      const currentSnap = extractSnapshot(prev.persisted);
-      const pruned = pruneOrphanedTrackUndo(
-        prev.undoStacks,
-        prev.undoByTrackId,
-        target.tracks,
-      );
-      return {
-        ...prev,
-        persisted: {
-          ...prev.persisted,
-          settings: target.settings,
-          tracks: target.tracks,
-          drumsEnabled: target.drumsEnabled,
-          drumVariation: target.drumVariation,
-          drumVolume: target.drumVolume,
-          masterVolume: clampMasterVolume(target.masterVolume),
-        },
-        undoByTrackId: pruned.undoByTrackId,
-        undoStacks: pruned.undoStacks,
-        undoHistory: [...prev.undoHistory, currentSnap].slice(-MAX_UNDO_HISTORY),
-        redoHistory: prev.redoHistory.slice(0, -1),
-        lastCoalesce: null,
-      };
-    });
+    setStoreState((prev) => transitionHistory(prev, "redo"));
   }, []);
 
   const deleteTrack = useCallback((trackId: string) => {
@@ -1551,19 +1441,13 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
   );
 
   const resetLoop = useCallback(() => {
-    setStoreState((prev) => ({
-      persisted: {
+    setStoreState((prev) =>
+      createEmptyHistoryStoreState({
         ...DEFAULT_PERSISTED_STATE,
         autoGrooveEnabled: prev.persisted.autoGrooveEnabled,
         selectedReferenceId: prev.persisted.selectedReferenceId,
-      },
-      undoByTrackId: {},
-      undoStacks: {},
-      undoHistory: [],
-      redoHistory: [],
-      lastCoalesce: null,
-      savedSnapshot: null,
-    }));
+      }),
+    );
   }, []);
 
   const importMidiTracks = useCallback(
@@ -1618,29 +1502,34 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
           ...(payload.applyChords ? { chords: payload.chords.slice(0, 8) } : {}),
         };
 
-        return {
-          ...prev,
-          persisted: {
-            ...prev.persisted,
-            settings: nextSettings,
-            tracks: nextTracks,
-            keyLocked: payload.applyKey ? true : prev.persisted.keyLocked,
-            ...(payload.mode === "replace"
-              ? {
-                  activeArrangementId: null,
-                  activeArrangementName: null,
-                  savedSignature: null,
-                }
-              : {}),
-          },
-          undoByTrackId: payload.mode === "replace" ? {} : prev.undoByTrackId,
-          undoStacks: payload.mode === "replace" ? {} : prev.undoStacks,
-          undoHistory:
-            payload.mode === "replace" ? [] : prev.undoHistory,
-          redoHistory: [],
-          lastCoalesce: null,
-          savedSnapshot: payload.mode === "replace" ? null : prev.savedSnapshot,
+        const nextPersisted: PersistedLoopState = {
+          ...prev.persisted,
+          settings: nextSettings,
+          tracks: nextTracks,
+          keyLocked: payload.applyKey ? true : prev.persisted.keyLocked,
+          ...(payload.mode === "replace"
+            ? {
+                activeArrangementId: null,
+                activeArrangementName: null,
+                savedSignature: null,
+              }
+            : {}),
         };
+
+        const pruned = pruneOrphanedTrackUndo(
+          prev.undoStacks,
+          prev.undoByTrackId,
+          nextTracks,
+        );
+
+        const committed = commitWithHistory(prev, nextPersisted, {
+          undoStacks: pruned.undoStacks,
+          undoByTrackId: pruned.undoByTrackId,
+        });
+
+        return payload.mode === "replace"
+          ? { ...committed, savedSnapshot: null }
+          : committed;
       });
     },
     [],
@@ -1691,18 +1580,13 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
         activeArrangementName: arrangement.name,
       };
       const snapshot = createArrangementSnapshot(nextPersisted);
-      return {
-        persisted: {
+      return createEmptyHistoryStoreState(
+        {
           ...nextPersisted,
           savedSignature: computeArrangementSignature(snapshot),
         },
-        undoByTrackId: {},
-        undoStacks: {},
-        undoHistory: [],
-        redoHistory: [],
-        lastCoalesce: null,
-        savedSnapshot: snapshot,
-      };
+        snapshot,
+      );
     });
   }, []);
 
@@ -1740,39 +1624,12 @@ export function useLoopStore(options?: UseLoopStoreOptions) {
     if (state.activeArrangementId === null) {
       return state.tracks.length > 0;
     }
+    const currentSnapshot = createArrangementSnapshot(state);
     if (storeState.savedSnapshot !== null) {
-      return !areArrangementsEqual(
-        {
-          settings: state.settings,
-          tracks: state.tracks,
-          drumsEnabled: state.drumsEnabled,
-          drumVariation: state.drumVariation,
-          drumVolume: state.drumVolume,
-          masterVolume: state.masterVolume,
-        },
-        storeState.savedSnapshot,
-      );
+      return !areArrangementsEqual(currentSnapshot, storeState.savedSnapshot);
     }
-    const currentSignature = computeArrangementSignature({
-      settings: state.settings,
-      tracks: state.tracks,
-      drumsEnabled: state.drumsEnabled,
-      drumVariation: state.drumVariation,
-      drumVolume: state.drumVolume,
-      masterVolume: state.masterVolume,
-    });
-    return currentSignature !== state.savedSignature;
-  }, [
-    state.activeArrangementId,
-    state.savedSignature,
-    state.settings,
-    state.tracks,
-    state.drumsEnabled,
-    state.drumVariation,
-    state.drumVolume,
-    state.masterVolume,
-    storeState.savedSnapshot,
-  ]);
+    return computeArrangementSignature(currentSnapshot) !== state.savedSignature;
+  }, [state, storeState.savedSnapshot]);
 
   const canUndo = storeState.undoHistory.length > 0;
   const canRedo = storeState.redoHistory.length > 0;

@@ -447,7 +447,7 @@ export const ChannelRow = memo(function ChannelRow({
               className="mc-focus-ring min-h-[var(--mc-control-h-compact)] w-full min-w-0 rounded-[var(--mc-radius-compact)] border border-[var(--mc-orange)] bg-[var(--mc-control-bg)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--mc-text-primary)]"
             />
           ) : (
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="group/title relative flex min-h-6 min-w-0 items-center">
               <button
                 ref={selectButtonRef}
                 type="button"
@@ -479,7 +479,11 @@ export const ChannelRow = memo(function ChannelRow({
                     event.stopPropagation();
                     startRename("rename");
                   }}
-                  className="text-[var(--mc-text-muted)] opacity-0 transition hover:text-[var(--mc-orange)] group-hover:opacity-100 focus-visible:opacity-100"
+                  className={`pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-[var(--mc-text-muted)] opacity-0 transition hover:bg-[var(--mc-control-bg-hover)]! hover:text-[var(--mc-orange)] focus-visible:pointer-events-auto focus-visible:bg-[var(--mc-control-bg-hover)]! focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within/title:pointer-events-auto group-focus-within/title:opacity-100 ${
+                    isSelected
+                      ? "bg-[var(--mc-row-selected)]"
+                      : "bg-[var(--mc-row)] group-hover:bg-[var(--mc-row-hover)]"
+                  }`}
                 >
                   <Pencil className="h-3 w-3" aria-hidden="true" />
                 </IconButton>
