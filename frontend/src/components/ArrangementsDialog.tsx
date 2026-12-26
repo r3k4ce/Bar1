@@ -280,7 +280,7 @@ function ArrangementsDialogBody({
               type="button"
               disabled={isBusy}
               onClick={onClose}
-              className="h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg-elevated)] px-3.5 text-[11px] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
+              className="mc-control-dialog h-[var(--mc-control-h-dialog)] rounded-[var(--mc-radius-standard)] bg-[var(--mc-control-bg-elevated)] px-3.5 text-[11px] font-semibold text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:opacity-40"
             >
               Cancel
             </button>

@@ -217,7 +217,7 @@ export function VirtualKeyboardDrawer({
             onClick={onCollapse}
             aria-label="Hide virtual keyboard"
             title="Hide virtual keyboard (musical typing stays active)"
-            className="mc-hit-target inline-flex h-6 items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-border-default)] bg-[var(--mc-control-bg)] px-2 text-[10px] font-medium text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-border-strong)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+            className="mc-control-surface mc-hit-target inline-flex h-6 items-center gap-1 rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg)] px-2 text-[10px] font-medium text-[var(--mc-text-secondary)] transition hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
           >
             <ChevronDown className="h-3 w-3" aria-hidden="true" />
             <span>Hide</span>

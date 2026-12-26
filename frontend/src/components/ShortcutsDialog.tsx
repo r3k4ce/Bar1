@@ -14,6 +14,7 @@ import {
 } from "../state/shortcutPreferences";
 import { IconButton } from "./IconButton";
 import { ModalDialog } from "./ModalDialog";
+import { StudioSwitch } from "./StudioSwitch";
 
 interface ShortcutsDialogProps {
   open: boolean;
@@ -81,7 +82,7 @@ function ShortcutColumn({
                     <button
                       type="button"
                       onClick={onCancelCapture}
-                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
+                      className="mc-control-dialog rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:text-[var(--mc-text-primary)]"
                     >
                       Cancel
                     </button>
@@ -106,7 +107,7 @@ function ShortcutColumn({
                       type="button"
                       aria-label={`Remap ${item.description}`}
                       onClick={() => onStartCapture(item.id)}
-                      className="rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+                      className="mc-control-dialog rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--mc-text-secondary)] transition hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
                     >
                       Remap
                     </button>
@@ -229,9 +230,10 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           </h2>
         </div>
         <IconButton
+          variant="dialog"
           aria-label="Close shortcuts"
           onClick={handleClose}
-          className="rounded-[var(--mc-radius-compact)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
+          className="rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg-elevated)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-control-bg-hover)] hover:text-[var(--mc-text-primary)]"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </IconButton>
@@ -239,26 +241,12 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--mc-border-subtle)] bg-[var(--mc-header-top)] px-4 py-2.5">
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={preferences.singleKeyShortcutsEnabled}
+          <StudioSwitch
+            checked={preferences.singleKeyShortcutsEnabled}
+            onCheckedChange={setSingleKeyShortcutsEnabled}
             aria-label="Single-character shortcuts"
-            onClick={() => setSingleKeyShortcutsEnabled(!preferences.singleKeyShortcutsEnabled)}
-            className={
-              preferences.singleKeyShortcutsEnabled
-                ? "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--mc-orange)] transition"
-                : "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-[var(--mc-border-default)] transition"
-            }
-          >
-            <span
-              className={
-                preferences.singleKeyShortcutsEnabled
-                  ? "inline-block h-3.5 w-3.5 translate-x-4.5 rounded-full bg-[var(--mc-surface-well)] transition"
-                  : "inline-block h-3.5 w-3.5 translate-x-1 rounded-full bg-[var(--mc-text-secondary)] transition"
-              }
-            />
-          </button>
+            showStateLabel
+          />
           <div>
             <div className="text-[11px] font-semibold text-[var(--mc-text-primary)]">
               Single-character shortcuts
@@ -273,7 +261,7 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
           type="button"
           onClick={handleReset}
           disabled={isAtDefaults}
-          className="inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] border border-[var(--mc-control-border)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] font-medium text-[var(--mc-text-body)] transition hover:border-[var(--mc-text-secondary)] hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="mc-control-dialog inline-flex h-[var(--mc-control-h-compact)] items-center gap-1 rounded-[var(--mc-radius-compact)] bg-[var(--mc-control-bg-elevated)] px-2 text-[10px] font-medium text-[var(--mc-text-body)] transition hover:bg-[var(--mc-control-bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3 w-3" aria-hidden="true" />
           Reset defaults

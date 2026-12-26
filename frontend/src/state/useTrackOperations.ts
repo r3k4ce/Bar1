@@ -155,7 +155,9 @@ export function useTrackOperations({
 }: UseTrackOperationsOptions) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isGeneratingStarter, setIsGeneratingStarter] = useState(false);
+  const [activeStarterGenreId, setActiveStarterGenreId] = useState<string | null>(null);
   const [isComposingInstant, setIsComposingInstant] = useState(false);
+  const [activeInstantRole, setActiveInstantRole] = useState<SymbolicRole | null>(null);
   const [instantVariationByRole, setInstantVariationByRole] = useState<
     Record<SymbolicRole, number>
   >(INITIAL_INSTANT_VARIATIONS);
@@ -382,6 +384,7 @@ export function useTrackOperations({
     starterAbortRef.current?.abort();
     starterAbortRef.current = null;
     setIsGeneratingStarter(false);
+    setActiveStarterGenreId(null);
     if (resetVariations) {
       starterVariationByGenreRef.current = {};
     }
@@ -493,6 +496,7 @@ export function useTrackOperations({
       starterAbortRef.current = controller;
       const requestId = ++starterRequestIdRef.current;
       setIsGeneratingStarter(true);
+      setActiveStarterGenreId(targetSettings.genre);
       setErrorMessage(null);
 
       try {
@@ -542,6 +546,7 @@ export function useTrackOperations({
       } finally {
         if (starterRequestIdRef.current === requestId) {
           setIsGeneratingStarter(false);
+          setActiveStarterGenreId(null);
           if (starterAbortRef.current === controller) {
             starterAbortRef.current = null;
           }
@@ -741,6 +746,7 @@ export function useTrackOperations({
       }
       setErrorMessage(null);
       setIsComposingInstant(true);
+      setActiveInstantRole(role);
       const variation = instantVariationByRole[role];
       try {
         const response = await composeTrack({
@@ -763,6 +769,7 @@ export function useTrackOperations({
         setErrorMessage(getErrorMessage(err, "Failed to compose instant track."));
       } finally {
         setIsComposingInstant(false);
+        setActiveInstantRole(null);
       }
     },
     [
@@ -1102,7 +1109,9 @@ export function useTrackOperations({
   return {
     isGenerating,
     isGeneratingStarter,
+    activeStarterGenreId,
     isComposingInstant,
+    activeInstantRole,
     quickIdeas,
     isSuggestingIdeas,
     isUploadingRef,

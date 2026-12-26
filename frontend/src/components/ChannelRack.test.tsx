@@ -1236,4 +1236,134 @@ describe("ChannelRack", () => {
     fireEvent.click(chordsBtn);
     expect(onComposeInstant).toHaveBeenCalledTimes(1);
   });
+
+  it("renders 6 fixed-height genre skeleton cards while configStatus is loading and genres are empty", () => {
+    const genres = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96] as [number, number],
+        default_bpm: 84,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.35,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.018,
+      },
+    ];
+    const baseProps = makeProps({
+      tracks: [],
+      genres: [],
+      configStatus: "loading",
+    });
+
+    const { rerender } = render(<ChannelRack {...baseProps} />);
+
+    const skeletonGrid = screen.getByTestId("starter-genre-skeletons");
+    expect(skeletonGrid).toHaveAttribute("aria-busy", "true");
+    expect(skeletonGrid).toHaveAttribute("aria-label", "Loading genre starter packs");
+    const skeletonCards = screen.getAllByTestId("starter-genre-skeleton-card");
+    expect(skeletonCards).toHaveLength(6);
+    for (const card of skeletonCards) {
+      expect(card).toHaveClass("h-[62px]");
+    }
+
+    // Error state with empty genres does not stay stuck on loading skeletons
+    rerender(<ChannelRack {...baseProps} configStatus="error" genres={[]} />);
+    expect(screen.queryByTestId("starter-genre-skeletons")).not.toBeInTheDocument();
+
+    // Ready state replaces skeletons with real fixed-height genre cards
+    rerender(<ChannelRack {...baseProps} configStatus="ready" genres={genres} />);
+    expect(screen.queryByTestId("starter-genre-skeletons")).not.toBeInTheDocument();
+    const genreCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+    expect(genreCard).toHaveClass("h-[62px]");
+  });
+
+  it("highlights and spins only the active Starter Hub genre card or instant button while dimming siblings", () => {
+    const genres = [
+      {
+        id: "lofi_neosoul",
+        label: "Lo-Fi / Neo-Soul",
+        description: "Warm 9ths",
+        bpm_range: [72, 96] as [number, number],
+        default_bpm: 84,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.35,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.018,
+      },
+      {
+        id: "deep_house",
+        label: "Deep House",
+        description: "Club chords",
+        bpm_range: [118, 126] as [number, number],
+        default_bpm: 122,
+        recommended_modes: ["minor" as const],
+        default_swing: 0.18,
+        default_swing_grid: "16th" as const,
+        default_humanize: 0.01,
+      },
+    ];
+    const baseProps = makeProps({
+      tracks: [],
+      genres,
+      configStatus: "ready",
+    });
+
+    const { rerender } = render(
+      <ChannelRack
+        {...baseProps}
+        isGeneratingStarter
+        activeStarterGenreId="lofi_neosoul"
+      />,
+    );
+
+    const activeGenreCard = screen.getByRole("button", {
+      name: /Lo-Fi \/ Neo-Soul · 84 BPM/i,
+    });
+    const siblingGenreCard = screen.getByRole("button", {
+      name: "Deep House · 122 BPM",
+    });
+    const chordsBtn = screen.getByRole("button", { name: "Chords" });
+
+    expect(activeGenreCard).toHaveAttribute("aria-busy", "true");
+    expect(activeGenreCard).toHaveAttribute("aria-disabled", "true");
+    expect(activeGenreCard).toHaveClass("border-[var(--mc-orange)]");
+    expect(activeGenreCard).not.toHaveClass("aria-disabled:opacity-50");
+    expect(activeGenreCard).toHaveTextContent("Generating…");
+    expect(screen.getByTestId("starter-genre-spinner")).toHaveClass("motion-safe:animate-spin");
+
+    expect(siblingGenreCard).toHaveAttribute("aria-disabled", "true");
+    expect(siblingGenreCard).not.toHaveAttribute("aria-busy");
+    expect(siblingGenreCard).toHaveClass("aria-disabled:opacity-50");
+    expect(chordsBtn).toHaveAttribute("aria-disabled", "true");
+    expect(chordsBtn).not.toHaveAttribute("aria-busy");
+
+    // Active instant role button
+    rerender(
+      <ChannelRack
+        {...baseProps}
+        isGeneratingStarter={false}
+        activeStarterGenreId={null}
+        isComposingInstant
+        activeInstantRole="chords"
+      />,
+    );
+
+    const activeChordsBtn = screen.getByRole("button", { name: "Chords…" });
+    const siblingPadBtn = screen.getByRole("button", { name: "Pad" });
+    const idleLofiCard = screen.getByRole("button", { name: "Lo-Fi / Neo-Soul · 84 BPM" });
+
+    expect(activeChordsBtn).toHaveAttribute("aria-busy", "true");
+    expect(activeChordsBtn).toHaveAttribute("aria-disabled", "true");
+    expect(activeChordsBtn).toHaveClass("border-[var(--mc-orange)]");
+    expect(activeChordsBtn).not.toHaveClass("aria-disabled:opacity-50");
+    expect(screen.getByTestId("starter-instant-spinner")).toHaveClass("motion-safe:animate-spin");
+
+    expect(siblingPadBtn).toHaveAttribute("aria-disabled", "true");
+    expect(siblingPadBtn).not.toHaveAttribute("aria-busy");
+    expect(siblingPadBtn).toHaveClass("aria-disabled:opacity-50");
+    expect(idleLofiCard).toHaveAttribute("aria-disabled", "true");
+    expect(idleLofiCard).not.toHaveAttribute("aria-busy");
+  });
 });

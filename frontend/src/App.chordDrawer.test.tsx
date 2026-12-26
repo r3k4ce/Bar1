@@ -654,4 +654,306 @@ describe("App chord drawer and resync", () => {
     );
   });
 
+  function dragBpmSlider(slider: HTMLElement, steps: number) {
+    fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientX: 100, clientY: 200 });
+    for (let step = 1; step <= steps; step += 1) {
+      fireEvent.pointerMove(slider, {
+        pointerId: 1,
+        button: 0,
+        clientX: 100,
+        clientY: 200 - step * 4,
+      });
+    }
+    fireEvent.pointerUp(slider, {
+      pointerId: 1,
+      button: 0,
+      clientX: 100,
+      clientY: 200 - steps * 4,
+    });
+  }
+
+  it("emits zero chord library fetches during a 40-step BPM drag for an explicit genre and sends latest BPM on subsequent key changes", async () => {
+    const jazzResponse: ChordLibraryResponse = {
+      genre_used: "jazz_swing",
+      genre_inferred: false,
+      progressions: [
+        {
+          id: "jazz-1",
+          genre_id: "jazz_swing",
+          title: "Blue Note Turn",
+          feeling: "Warm swing ii-V-I",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Bm7b5", "E7alt", "Am9", "F#m7b5"],
+          roman_numerals: ["iiø7", "V7alt", "i9", "viø7"],
+        },
+      ],
+    };
+    const librarySpy = vi.spyOn(client, "fetchChordLibrary").mockResolvedValue(jazzResponse);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Track/i });
+    fireEvent.click(screen.getByRole("button", { name: "Lock key" }));
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Blue Note Turn")).toBeInTheDocument();
+
+    const bpmSlider = screen.getByRole("slider", { name: "BPM" });
+    const startBpm = Number(bpmSlider.getAttribute("aria-valuenow"));
+    dragBpmSlider(bpmSlider, 40);
+    expect(Number(bpmSlider.getAttribute("aria-valuenow"))).toBe(startBpm + 40);
+
+    // Wait beyond the debounce window to confirm zero fetches fired for explicit genre.
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(librarySpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Blue Note Turn")).toBeInTheDocument();
+
+    // Changing a non-BPM parameter still passes the latest rounded BPM from the ref.
+    fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "C" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(2));
+    expect(librarySpy.mock.calls[1]?.[0]).toMatchObject({
+      genre: "jazz_swing",
+      key_root: "C",
+      bpm: startBpm + 40,
+    });
+  });
+
+  it("debounces a 40-step BPM drag in auto mode to 1 trailing fetch without unmounting progression cards", async () => {
+    const initialResponse: ChordLibraryResponse = {
+      genre_used: "lofi_neosoul",
+      genre_inferred: true,
+      progressions: [
+        {
+          id: "auto-lofi-1",
+          genre_id: "lofi_neosoul",
+          title: "Velvet Midnight",
+          feeling: "Lush neo-soul sway",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Am11", "Fmaj9", "Dm9", "E7alt"],
+          roman_numerals: ["i11", "bVImaj9", "iv9", "V7alt"],
+        },
+      ],
+    };
+    let resolveTrailingFetch!: (value: ChordLibraryResponse) => void;
+    const trailingFetchPromise = new Promise<ChordLibraryResponse>((resolve) => {
+      resolveTrailingFetch = resolve;
+    });
+    const librarySpy = vi
+      .spyOn(client, "fetchChordLibrary")
+      .mockResolvedValueOnce(initialResponse)
+      .mockReturnValueOnce(trailingFetchPromise);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Track/i });
+
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Velvet Midnight")).toBeInTheDocument();
+
+    const drawer = screen.getByRole("region", { name: "Chord progression drawer" });
+
+    const bpmSlider = screen.getByRole("slider", { name: "BPM" });
+    dragBpmSlider(bpmSlider, 40);
+    expect(bpmSlider).toHaveAttribute("aria-valuenow", "150");
+
+    // Immediately after the 40-step drag, no fetch has fired yet and cards remain mounted with no spinner.
+    expect(librarySpy).toHaveBeenCalledTimes(1);
+    expect(within(drawer).getByText("Velvet Midnight")).toBeInTheDocument();
+    expect(within(drawer).queryByText(/Loading progressions/i)).not.toBeInTheDocument();
+
+    // After the debounce window, exactly 1 trailing fetch fires for BPM 150.
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(2), { timeout: 1000 });
+    expect(librarySpy.mock.calls[1]?.[0]).toMatchObject({
+      genre: "auto",
+      bpm: 150,
+    });
+
+    // While the trailing fetch is in flight, progression cards stay visible without spinner flicker.
+    expect(within(drawer).getByText("Velvet Midnight")).toBeInTheDocument();
+    expect(within(drawer).queryByText(/Loading progressions/i)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveTrailingFetch({
+        genre_used: "drum_and_bass",
+        genre_inferred: true,
+        progressions: [
+          {
+            id: "auto-fast-1",
+            genre_id: "drum_and_bass",
+            title: "Liquid Horizon",
+            feeling: "Fast atmospheric rollers",
+            mode: "minor",
+            spice: "lush",
+            mode_match: "exact",
+            chords: ["Am9", "Cmaj9", "Dm9", "Em9"],
+            roman_numerals: ["i9", "bIIImaj9", "iv9", "v9"],
+          },
+        ],
+      });
+      await trailingFetchPromise;
+    });
+
+    expect(await screen.findByText("Liquid Horizon")).toBeInTheDocument();
+  });
+
+  it("caches successful responses across drawer reopens and revisited keys, and retries cleanly after a failed fetch", async () => {
+    const autoResponse: ChordLibraryResponse = {
+      genre_used: "lofi_neosoul",
+      genre_inferred: true,
+      progressions: [
+        {
+          id: "cached-auto-1",
+          genre_id: "lofi_neosoul",
+          title: "Cached Auto Pocket",
+          feeling: "Instant reopen card",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Am9", "Fmaj9", "Dm9", "E7alt"],
+          roman_numerals: ["i9", "bVImaj9", "iv9", "V7alt"],
+        },
+      ],
+    };
+    const jazzResponse: ChordLibraryResponse = {
+      genre_used: "jazz_swing",
+      genre_inferred: false,
+      progressions: [
+        {
+          id: "cached-jazz-1",
+          genre_id: "jazz_swing",
+          title: "Cached Jazz Swing",
+          feeling: "Smooth walking changes",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Bm7b5", "E7", "Am9", "Am9"],
+          roman_numerals: ["iiø7", "V7", "i9", "i9"],
+        },
+      ],
+    };
+    const retrySuccessResponse: ChordLibraryResponse = {
+      genre_used: "lofi_neosoul",
+      genre_inferred: true,
+      progressions: [
+        {
+          id: "retried-d-minor-1",
+          genre_id: "lofi_neosoul",
+          title: "Recovered D Minor",
+          feeling: "Loaded after retry",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Dm9", "Bbmaj9", "Gm9", "A7alt"],
+          roman_numerals: ["i9", "bVImaj9", "iv9", "V7alt"],
+        },
+      ],
+    };
+    const librarySpy = vi
+      .spyOn(client, "fetchChordLibrary")
+      .mockResolvedValueOnce(autoResponse)
+      .mockResolvedValueOnce(jazzResponse)
+      .mockRejectedValueOnce(new Error("Chord library unavailable"))
+      .mockResolvedValueOnce(retrySuccessResponse);
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Track/i });
+    fireEvent.click(screen.getByRole("button", { name: "Lock key" }));
+
+    // Initial open -> 1 fetch.
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Cached Auto Pocket")).toBeInTheDocument();
+
+    // Close and reopen with unchanged settings -> 0 additional fetches.
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    expect(screen.queryByRole("region", { name: "Chord progression drawer" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    const reopenedDrawer = screen.getByRole("region", { name: "Chord progression drawer" });
+    expect(within(reopenedDrawer).getByText("Cached Auto Pocket")).toBeInTheDocument();
+    expect(within(reopenedDrawer).queryByText(/Loading progressions/i)).not.toBeInTheDocument();
+    expect(librarySpy).toHaveBeenCalledTimes(1);
+
+    // Switch to jazz_swing (2nd fetch), then revisit auto (0 additional fetches).
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "jazz_swing" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Cached Jazz Swing")).toBeInTheDocument();
+
+    // Reset BPM back to 110 before switching back to auto so query key matches cached auto|A|minor|4|110.
+    const bpmSlider = screen.getByRole("slider", { name: "BPM" });
+    fireEvent.pointerDown(bpmSlider, { pointerId: 2, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(bpmSlider, { pointerId: 2, button: 0, clientX: 100, clientY: 180 });
+    fireEvent.pointerUp(bpmSlider, { pointerId: 2, button: 0, clientX: 100, clientY: 180 });
+    expect(bpmSlider).toHaveAttribute("aria-valuenow", "110");
+
+    fireEvent.change(screen.getByLabelText(/^Genre$/i), { target: { value: "auto" } });
+    expect(screen.getByText("Cached Auto Pocket")).toBeInTheDocument();
+    expect(librarySpy).toHaveBeenCalledTimes(2);
+
+    // Switch key to D -> fails (3rd fetch) -> error is NOT cached.
+    fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "D" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Chord library unavailable");
+
+    // Close and reopen drawer -> retries cleanly (4th fetch) and renders recovered cards.
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(4));
+    expect(await screen.findByText("Recovered D Minor")).toBeInTheDocument();
+  });
+
+  it("cancels pending auto-mode BPM debounce when closing the drawer or switching key before the timer fires", async () => {
+    const librarySpy = vi.spyOn(client, "fetchChordLibrary").mockResolvedValue({
+      genre_used: "lofi_neosoul",
+      genre_inferred: true,
+      progressions: [
+        {
+          id: "cancel-test-1",
+          genre_id: "lofi_neosoul",
+          title: "Debounce Guard",
+          feeling: "Steady pocket",
+          mode: "minor",
+          spice: "lush",
+          mode_match: "exact",
+          chords: ["Am7", "Fmaj7", "Dm7", "E7"],
+          roman_numerals: ["i7", "bVImaj7", "iv7", "V7"],
+        },
+      ],
+    });
+
+    render(<App />);
+    await screen.findByRole("button", { name: /Generate Track/i });
+
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Debounce Guard")).toBeInTheDocument();
+
+    // Drag BPM in auto mode and close drawer before debounce fires -> pending timer must be canceled.
+    const bpmSlider = screen.getByRole("slider", { name: "BPM" });
+    dragBpmSlider(bpmSlider, 10);
+    expect(bpmSlider).toHaveAttribute("aria-valuenow", "120");
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(librarySpy).toHaveBeenCalledTimes(1);
+
+    // Reopen drawer at BPM 120 -> immediate fetch (2nd call).
+    fireEvent.click(screen.getByRole("button", { name: "Chords drawer" }));
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(2));
+    expect(librarySpy.mock.calls[1]?.[0]).toMatchObject({ key_root: "A", bpm: 120 });
+
+    // Drag BPM to 125, then immediately change Key to C before debounce fires -> immediate fetch for C@125, no fetch for A@125.
+    dragBpmSlider(bpmSlider, 5);
+    expect(bpmSlider).toHaveAttribute("aria-valuenow", "125");
+    fireEvent.change(screen.getByLabelText(/^Key$/i), { target: { value: "C" } });
+    await waitFor(() => expect(librarySpy).toHaveBeenCalledTimes(3));
+    expect(librarySpy.mock.calls[2]?.[0]).toMatchObject({ key_root: "C", bpm: 125 });
+
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(librarySpy).toHaveBeenCalledTimes(3);
+  });
+
 });

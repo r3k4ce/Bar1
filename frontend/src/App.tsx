@@ -33,6 +33,7 @@ import { useTrackOperations } from "./state/useTrackOperations";
 import type { QuantizeGrid } from "./music/quantize";
 import type {
   AppConfig,
+  ConfigStatus,
   ImportMidiResponse,
   InstrumentOption,
   KeyMode,
@@ -127,7 +128,7 @@ const FALLBACK_CONFIG: AppConfig = {
 export default function App() {
   const store = useLoopStore();
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
-  const [configLoaded, setConfigLoaded] = useState(false);
+  const [configStatus, setConfigStatus] = useState<ConfigStatus>("loading");
   const [isConfigError, setIsConfigError] = useState(false);
   const [isRetryingConfig, setIsRetryingConfig] = useState(false);
   const [configReloadToken, setConfigReloadToken] = useState(0);
@@ -149,6 +150,7 @@ export default function App() {
 
   const handleRetryConfig = useCallback(() => {
     setIsRetryingConfig(true);
+    setConfigStatus("loading");
     setConfigReloadToken((token) => token + 1);
   }, []);
 
@@ -160,7 +162,7 @@ export default function App() {
           return;
         }
         setConfig(loaded);
-        setConfigLoaded(true);
+        setConfigStatus("ready");
         setIsConfigError(false);
         setErrorMessage(null);
       })
@@ -168,6 +170,7 @@ export default function App() {
         if (!active) {
           return;
         }
+        setConfigStatus("error");
         setIsConfigError(true);
         setErrorMessage(formatConfigLoadError(err));
       })
@@ -206,6 +209,7 @@ export default function App() {
 
   const stopChordPreviewRef = useRef<() => void>(() => {});
   const beforeStopLiveInputRef = useRef<() => void>(() => {});
+  const handleUndoRef = useRef<() => void>(() => {});
   const handleBeforeStartPlayback = useCallback(() => {
     stopChordPreviewRef.current();
   }, []);
@@ -262,6 +266,9 @@ export default function App() {
     }));
   }, []);
 
+  const configReady = configStatus === "ready";
+  const apiKeyConfigured = configReady && config.api_key_configured;
+
   const trackOps = useTrackOperations({
     tracks: store.tracks,
     settings: store.settings,
@@ -274,7 +281,7 @@ export default function App() {
     genres: config.genres,
     keyRoots: config.key_roots,
     apiKeyConfigured: config.api_key_configured,
-    configLoaded,
+    configLoaded: configReady,
     instrumentMap,
     isPlaying: transport.isPlaying,
     isResyncingTracks: chordStudio.isResyncingTracks,
@@ -441,6 +448,13 @@ export default function App() {
       if (!pendingMidiImport) {
         return;
       }
+      const selectedIdSet = new Set(options.selectedTrackIds);
+      const selectedTracks = pendingMidiImport.tracks.filter((track) =>
+        selectedIdSet.has(track.id),
+      );
+      if (selectedTracks.length === 0) {
+        return;
+      }
       stopChordPreview();
       stopPlayback();
       setAppErrorMessage(null);
@@ -449,7 +463,7 @@ export default function App() {
         resetChordUiState({ resetSpice: false });
       }
       storeImportMidiTracks({
-        tracks: pendingMidiImport.tracks,
+        tracks: selectedTracks,
         mode: options.mode,
         applyBpm: options.applyBpm,
         bpm: pendingMidiImport.bpm,
@@ -460,9 +474,13 @@ export default function App() {
         chords: pendingMidiImport.chords,
         bars: pendingMidiImport.bars,
       });
-      const count = pendingMidiImport.tracks.length;
+      const count = selectedTracks.length;
       showToast(
         `Imported ${count} ${count === 1 ? "track" : "tracks"} from ${pendingMidiImport.filename}`,
+        {
+          actionLabel: "Undo",
+          onAction: () => handleUndoRef.current(),
+        },
       );
       setPendingMidiImport(null);
     },
@@ -530,6 +548,10 @@ export default function App() {
   const handleUndo = useCallback(() => {
     applyHistoryTransition(store.nextUndoSnapshot, store.undo);
   }, [applyHistoryTransition, store.nextUndoSnapshot, store.undo]);
+
+  useLayoutEffect(() => {
+    handleUndoRef.current = handleUndo;
+  }, [handleUndo]);
 
   const handleRedo = useCallback(() => {
     applyHistoryTransition(store.nextRedoSnapshot, store.redo);
@@ -751,7 +773,8 @@ export default function App() {
       isTransformingChords={chordStudio.isTransformingChords}
       isAssistingChords={chordStudio.isAssistingChords}
       isDetectingChords={chordStudio.isDetectingChords}
-      apiKeyConfigured={configLoaded && config.api_key_configured}
+      configStatus={configStatus}
+      apiKeyConfigured={apiKeyConfigured}
       activeAlternativesBarIndex={chordStudio.visibleAlternativesBarIndex}
       barAlternatives={chordStudio.barAlternatives}
       isLoadingAlternatives={chordStudio.isLoadingAlternatives}
@@ -776,12 +799,15 @@ export default function App() {
       onToggleAllTracksBarLock={store.toggleAllTracksBarLock}
       onClearAllTrackBarLocks={store.clearAllTrackBarLocks}
       onRegenerateUnlocked={handleRegenerateUnlocked}
+      isImportingMidi={isImportingMidi}
       onDropMidiFile={handleImportMidiFileVoid}
       onCancelTrackOperation={trackOps.handleCancelTrackOperation}
       onCancelRegenerateUnlocked={trackOps.handleCancelRegenerateUnlocked}
       genres={config.genres}
       isGeneratingStarter={trackOps.isGeneratingStarter}
+      activeStarterGenreId={trackOps.activeStarterGenreId}
       isComposingInstant={trackOps.isComposingInstant}
+      activeInstantRole={trackOps.activeInstantRole}
       onSelectGenre={trackOps.handleSelectGenre}
       onComposeInstant={trackOps.handleComposeInstant}
     />
@@ -1065,7 +1091,8 @@ export default function App() {
         isUploadingRef={trackOps.isUploadingRef}
         deletingReferenceIds={trackOps.deletingReferenceIds}
         isRefiningSelected={trackOps.isRefiningSelected}
-        apiKeyConfigured={configLoaded && config.api_key_configured}
+        configStatus={configStatus}
+        apiKeyConfigured={apiKeyConfigured}
         ideas={trackOps.quickIdeas}
         isSuggestingIdeas={trackOps.isSuggestingIdeas}
         onRefreshIdeas={trackOps.handleRefreshIdeas}
@@ -1105,6 +1132,7 @@ export default function App() {
       <MidiImportDialog
         result={pendingMidiImport}
         hasExistingTracks={store.tracks.length > 0}
+        isDirty={store.isDirty}
         modeLabels={config.mode_labels}
         instrumentById={instrumentById}
         onClose={handleCloseMidiImport}

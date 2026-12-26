@@ -10,6 +10,7 @@ export type KeyMode =
 
 export type SwingGrid = "8th" | "16th";
 export type LoopBars = 4 | 8;
+export type ConfigStatus = "loading" | "ready" | "error";
 
 export type InstrumentCategory = "Keys" | "Guitar" | "Bass" | "Orchestral" | "Synth";
 

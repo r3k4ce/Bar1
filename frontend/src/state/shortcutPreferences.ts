@@ -157,10 +157,24 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   // Piano Roll shortcuts
   {
     kind: "fixed",
+    id: "selectTool",
+    scope: "pianoRoll",
+    keys: "1 / V",
+    description: "Select tool (marquee & double-click add)",
+  },
+  {
+    kind: "fixed",
+    id: "pencilTool",
+    scope: "pianoRoll",
+    keys: "2 / B",
+    description: "Pencil tool (click/drag draw, Alt-click delete)",
+  },
+  {
+    kind: "fixed",
     id: "addNote",
     scope: "pianoRoll",
-    keys: "Double-click / Insert",
-    description: "Add note (Enter on empty grid)",
+    keys: "Click (Pencil) / Double-click / Insert",
+    description: "Add note (drag in Pencil for duration, Enter on empty grid)",
   },
   {
     kind: "fixed",
@@ -180,7 +194,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     kind: "fixed",
     id: "deleteNotes",
     scope: "pianoRoll",
-    keys: "Right-click / Del",
+    keys: "Right-click / Alt-click (Pencil) / Del",
     description: "Delete note(s)",
   },
   {

@@ -62,14 +62,14 @@ function getComponentSource(filename: string): string {
 
 /**
  * Extracts opening JSX tags for interactive elements (<button ...>, <input ...>,
- * <select ...>, <textarea ...>), balancing `{...}` JSX expressions so `=>` inside
- * event handlers does not prematurely terminate the tag.
+ * <select ...>, <textarea ...>, <IconButton ...>, <label ...>), balancing `{...}`
+ * JSX expressions so `=>` inside event handlers does not prematurely terminate the tag.
  */
 function extractInteractiveOpeningTags(
   source: string,
 ): Array<{ tag: string; line: number; text: string }> {
   const results: Array<{ tag: string; line: number; text: string }> = [];
-  const tagStartRe = /<(button|input|select|textarea)\b/g;
+  const tagStartRe = /<(button|input|select|textarea|IconButton|label)\b/g;
 
   for (const match of source.matchAll(tagStartRe)) {
     const startIndex = match.index ?? 0;
@@ -147,6 +147,7 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
       ["--mc-text-placeholder", "--mc-lane", "placeholder text on lane"],
       ["--mc-text-placeholder", "--mc-header-control", "placeholder text on header control"],
       ["--mc-text-placeholder", "#1c1c21", "placeholder text on dialog input"],
+      ["--mc-text-muted", "#101014", "inactive Drum variation text on dark well"],
     ];
 
     for (const [fgRef, bgRef, label] of textPairs) {
@@ -169,14 +170,19 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
     const borderPairs: Array<[string, string, string]> = [
       ["--mc-control-border", "--mc-panel", "control border on panel"],
       ["--mc-control-border", "--mc-lane", "control border on lane"],
+      ["--mc-control-border", "--mc-row", "control border on track row"],
+      ["--mc-control-border", "--mc-header-top", "unchecked switch border on header-top"],
+      ["--mc-control-border", "--mc-dialog-bg", "dialog control and switch border on dialog-bg"],
       ["--mc-control-border", "#232328", "control border on Starter Hub"],
       ["--mc-control-border", "#1c1c21", "control border on VolumeKnob popover"],
       ["--mc-control-border", "#121216", "control border on popover input fill"],
       ["--mc-control-border", "#222227", "control border on arrangement card"],
+      ["--mc-control-border-header", "--mc-header-top", "header control border on header top"],
       ["--mc-control-border-header", "--mc-header-sub", "header control border on header sub-bar"],
       ["--mc-control-border-header", "--mc-header-well", "header control border on header well"],
       ["--mc-control-border-header", "--mc-header-control", "header control border on header control"],
-      ["--mc-control-border-header", "#16161a", "header control border on Keys pill"],
+      ["--mc-control-border-header", "#16161a", "header control border on Keys/Drums/Auto-Groove pill"],
+      ["--mc-control-border-header", "#101014", "header control border on Regenerate button fill"],
       ["--mc-control-border-caption", "--mc-caption-1", "caption control border on caption-1"],
       ["--mc-control-border-caption", "--mc-caption-2", "caption control border on caption-2"],
       ["--mc-control-border-caption", "#232327", "caption control border on button fill"],
@@ -185,6 +191,11 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
       ["--mc-control-border-focus", "--mc-header-sub", "focus border on header sub-bar"],
       ["--mc-control-border-focus", "--mc-caption-1", "focus border on caption-1"],
       ["--mc-control-border-focus", "--mc-caption-2", "focus border on caption-2"],
+      ["--mc-knob-border", "#16161a", "knob border on toolbar pill"],
+      ["--mc-knob-border", "--mc-row", "knob border on resting track row"],
+      ["--mc-knob-border", "--mc-row-hover", "knob border on hovered track row"],
+      ["--mc-knob-border", "--mc-row-selected", "knob border on selected track row"],
+      ["--mc-knob-border", "#3e3e46", "knob border on hovered selected track row"],
     ];
 
     for (const [borderRef, surfaceRef, label] of borderPairs) {
@@ -197,6 +208,54 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
         ratio,
         `${label} (${borderRef}=${border} on ${surfaceRef}=${surface}) computed ${ratio.toFixed(2)}:1`,
       ).toBeGreaterThanOrEqual(3.0);
+    }
+  });
+
+  it("defines passing WCAG 2.2 SC 1.4.11 (>= 3.0:1) and SC 1.4.3 (>= 4.5:1) active-state token pairs in style.css", () => {
+    const resolve = (value: string) =>
+      value.startsWith("--") ? tokens[value] : value;
+
+    const nonTextPairs: Array<[string, string, string]> = [
+      ["--mc-toggle-green-border", "--mc-toggle-green-bg", "green toggle border vs fill"],
+      ["--mc-toggle-green-border", "--mc-caption-1", "green toggle border vs caption-1"],
+      ["--mc-toggle-green-border", "--mc-caption-2", "green toggle border vs caption-2"],
+      ["--mc-toggle-blue-border", "--mc-toggle-blue-bg", "blue toggle border vs fill"],
+      ["--mc-toggle-blue-border", "--mc-caption-1", "blue toggle border vs caption-1"],
+      ["--mc-toggle-blue-border", "--mc-caption-2", "blue toggle border vs caption-2"],
+      ["--mc-segment-accent-bg", "#101014", "accent segment fill vs Drum variation well"],
+      ["--mc-segment-accent-bg", "--mc-header-well", "accent segment fill vs header well"],
+      ["--mc-segment-active-bg", "--mc-header-well", "neutral active segment fill vs header well"],
+    ];
+
+    for (const [fgRef, bgRef, label] of nonTextPairs) {
+      const fg = resolve(fgRef);
+      const bg = resolve(bgRef);
+      expect(fg, `missing token ${fgRef}`).toBeDefined();
+      expect(bg, `missing token ${bgRef}`).toBeDefined();
+      const ratio = contrastRatio(fg, bg);
+      expect(
+        ratio,
+        `${label} (${fgRef}=${fg} on ${bgRef}=${bg}) computed ${ratio.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(3.0);
+    }
+
+    const activeTextPairs: Array<[string, string, string]> = [
+      ["--mc-toggle-green-text", "--mc-toggle-green-bg", "green toggle text vs fill"],
+      ["--mc-toggle-blue-text", "--mc-toggle-blue-bg", "blue toggle text vs fill"],
+      ["--mc-segment-accent-text", "--mc-segment-accent-bg", "accent segment text vs fill"],
+      ["--mc-segment-active-text", "--mc-segment-active-bg", "neutral segment text vs fill"],
+    ];
+
+    for (const [fgRef, bgRef, label] of activeTextPairs) {
+      const fg = resolve(fgRef);
+      const bg = resolve(bgRef);
+      expect(fg, `missing token ${fgRef}`).toBeDefined();
+      expect(bg, `missing token ${bgRef}`).toBeDefined();
+      const ratio = contrastRatio(fg, bg);
+      expect(
+        ratio,
+        `${label} (${fgRef}=${fg} on ${bgRef}=${bg}) computed ${ratio.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 
@@ -226,19 +285,64 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
     ).not.toBeNull();
   });
 
-  it("forbids low-contrast hardcoded dark border hex classes on interactive controls in audited components", () => {
-    const auditedComponents = [
-      "ArrangementsDialog.tsx",
-      "ChannelRack.tsx",
-      "ComposerDock.tsx",
-      "ErrorBoundary.tsx",
-      "PianoRoll.tsx",
-      "ShortcutsDialog.tsx",
-      "Toolbar.tsx",
-      "VolumeKnob.tsx",
-    ];
+  it("forbids decorative seam tokens and low-contrast dark hex borders on interactive controls across all components", () => {
+    const violations: string[] = [];
+    // Matches resting decorative seam border tokens (not prefixed by hover:/focus:/etc.)
+    const decorativeSeamBorderRe = /(?<![:\w-])border-\[var\(--mc-border-(subtle|default)\)\]/g;
+    // Matches resting `border-[#xxxxxx]` (not prefixed by hover:/focus:/active:/etc.)
+    const restingBorderHexRe = /(?<![:\w-])border-\[(#[0-9a-f]{6})\]/gi;
+    // High-contrast filled controls whose solid background already satisfies SC 1.4.11 (>= 3:1)
+    const highContrastFillRe = /(?<![:\w-])bg-\[(#57b447|var\(--mc-orange\)|var\(--mc-danger-bg\))\]/;
+    const laneSurface = tokens["--mc-lane"];
+    expect(laneSurface, "missing token --mc-lane").toBeDefined();
 
+    for (const [key, source] of Object.entries(componentSources)) {
+      if (key.endsWith(".test.tsx")) {
+        continue;
+      }
+      const file = key.replace("./components/", "");
+
+      for (const { tag, line, text } of extractInteractiveOpeningTags(source)) {
+        // For <label>, only audit interactive card labels that explicitly render a border
+        if (tag === "label" && !/\bborder\b|\bmc-control-card\b/.test(text)) {
+          continue;
+        }
+
+        // Ignore directional internal divider borders (e.g. `border-b border-[#242429]` on piano keys)
+        const isDirectionalOnly =
+          /\bborder-[tblr]\b/.test(text) && !/(?<![:\w-])border(?![-:\w])/.test(text);
+
+        if (!isDirectionalOnly) {
+          for (const match of text.matchAll(decorativeSeamBorderRe)) {
+            violations.push(
+              `${file}:${line} <${tag}> uses decorative seam token ${match[0]} (use mc-control-* or var(--mc-control-border*) instead)`,
+            );
+          }
+
+          if (!highContrastFillRe.test(text)) {
+            for (const match of text.matchAll(restingBorderHexRe)) {
+              const hex = match[1].toLowerCase();
+              const ratio = contrastRatio(hex, laneSurface);
+              if (ratio < 3.0) {
+                violations.push(
+                  `${file}:${line} <${tag}> uses low-contrast hardcoded border-[${hex}] (${ratio.toFixed(2)}:1 on --mc-lane; use mc-control-* or var(--mc-control-border*) instead)`,
+                );
+              }
+            }
+          }
+        }
+
+        if (text.includes('role="switch"') && text.includes("bg-[var(--mc-border-default)]")) {
+          violations.push(
+            `${file}:${line} <${tag} role="switch"> uses decorative bg-[var(--mc-border-default)] for unchecked track (use StudioSwitch / --mc-control-border instead)`,
+          );
+        }
+      }
+    }
+
+    // Also guard visual dial `<span aria-hidden="true">` elements in rotary knob components
     const disallowedDarkBorderHexes = new Set([
+      "#232323",
       "#2a2a30",
       "#2c2c34",
       "#2e2e34",
@@ -246,26 +350,54 @@ describe("WCAG 2.2 semantic contrast tokens and regression guards", () => {
       "#34343c",
       "#3a3a42",
     ]);
-
-    const violations: string[] = [];
-    // Matches resting `border-[#xxxxxx]` (not prefixed by hover:/focus:/active:/etc.)
-    const restingBorderHexRe = /(?<![:\w-])border-\[(#[0-9a-f]{6})\]/gi;
-
-    for (const file of auditedComponents) {
+    const knobComponents = ["VolumeKnob.tsx", "PanKnob.tsx", "RotaryKnob.tsx"];
+    const dialSpanRe = /<span\b[^>]*aria-hidden="true"[^>]*>/g;
+    for (const file of knobComponents) {
       const source = getComponentSource(file);
-      for (const { tag, line, text } of extractInteractiveOpeningTags(source)) {
-        for (const match of text.matchAll(restingBorderHexRe)) {
-          const hex = match[1].toLowerCase();
+      for (const match of source.matchAll(dialSpanRe)) {
+        const line = source.slice(0, match.index ?? 0).split("\n").length;
+        for (const borderMatch of match[0].matchAll(restingBorderHexRe)) {
+          const hex = borderMatch[1].toLowerCase();
           if (disallowedDarkBorderHexes.has(hex)) {
             violations.push(
-              `${file}:${line} <${tag}> uses low-contrast hardcoded border-[${hex}] (use var(--mc-control-border*) instead)`,
+              `${file}:${line} <span aria-hidden="true"> uses low-contrast hardcoded border-[${hex}] (use var(--mc-knob-border) instead)`,
             );
           }
+        }
+      }
+      // Also guard any dynamic border class expression in knob component files
+      for (const borderMatch of source.matchAll(restingBorderHexRe)) {
+        const hex = borderMatch[1].toLowerCase();
+        if (hex === "#232323") {
+          const line = source.slice(0, borderMatch.index ?? 0).split("\n").length;
+          violations.push(
+            `${file}:${line} uses disallowed knob border-[${hex}] (use var(--mc-knob-border) instead)`,
+          );
         }
       }
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it("forbids regressions to low-contrast active-state classes in PianoRoll.tsx and Toolbar.tsx", () => {
+    const pianoRoll = getComponentSource("PianoRoll.tsx");
+    for (const forbidden of ["#4b7c35", "#4c5564"]) {
+      expect(pianoRoll, `PianoRoll.tsx must not regress to ${forbidden}`).not.toContain(forbidden);
+    }
+    expect(pianoRoll).toContain("mc-toggle-active-green");
+    expect(pianoRoll).toContain("mc-toggle-active-blue");
+
+    const toolbar = getComponentSource("Toolbar.tsx");
+    for (const forbidden of ["bg-[#2a2a33]", "bg-[#2f2f36]"]) {
+      expect(toolbar, `Toolbar.tsx must not regress to ${forbidden}`).not.toContain(forbidden);
+    }
+    expect(toolbar).toContain("mc-segment-active-accent");
+    expect(toolbar).toContain("mc-segment-active-neutral");
+
+    const shortcutsDialog = getComponentSource("ShortcutsDialog.tsx");
+    expect(shortcutsDialog).toContain("StudioSwitch");
+    expect(shortcutsDialog).not.toContain("bg-[var(--mc-border-default)]");
   });
 
   it("uses surface-matched semantic border tokens on audited control containers in Toolbar.tsx and PianoRoll.tsx", () => {
