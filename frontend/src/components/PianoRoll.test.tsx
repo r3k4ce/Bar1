@@ -237,6 +237,112 @@ describe("PianoRoll", () => {
     ]);
   });
 
+  it("resizes note start beat via left-edge handle in snapped and free modes while keeping release beat fixed", () => {
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      notes: [{ midi: 60, pitch: "C4", start_beat: 1.0, duration_beats: 1.0, velocity: 90 }],
+    });
+    render(<PianoRoll {...makeProps({ track, onCommitNotes })} />);
+
+    const grid = screen.getByTestId("piano-roll-grid");
+    mockGridRect(grid);
+
+    const startHandle = screen.getByTestId("note-resize-start-handle");
+    const endHandle = screen.getByTestId("note-resize-handle");
+    expect(startHandle).toHaveClass("max-w-[30%]");
+    expect(endHandle).toHaveClass("max-w-[30%]");
+
+    // 800px / 16 beats = 50px per beat. Original note: start=1.0 (50px), end=2.0 (100px).
+    // Drag left to x=24 (0.48 beats -> snaps to 0.5). Release beat stays 2.0 -> duration=1.5.
+    fireEvent.pointerDown(startHandle, { button: 0, clientX: 50, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 24, clientY: 584 });
+    expect(onCommitNotes).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { clientX: 24, clientY: 584 });
+
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0.5, duration_beats: 1.5 }),
+    ]);
+
+    // Hold Alt for free mode and drag right past release beat -> clamps to MIN_DURATION_BEATS (0.0625)
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(startHandle, { button: 0, clientX: 50, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: 110, clientY: 584, altKey: true });
+    fireEvent.pointerUp(window, { clientX: 110, clientY: 584, altKey: true });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 1.9375, duration_beats: 0.0625 }),
+    ]);
+
+    // Drag left past beat 0 -> clamps to start_beat 0 with fixed end beat 2.0
+    onCommitNotes.mockClear();
+    fireEvent.pointerDown(startHandle, { button: 0, clientX: 50, clientY: 584 });
+    fireEvent.pointerMove(window, { clientX: -20, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: -20, clientY: 584 });
+
+    expect(onCommitNotes).toHaveBeenCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2.0 }),
+    ]);
+  });
+
+  it("resizes multi-selected notes via left-edge handle and remaps selection after reordering on commit", () => {
+    function StatefulRoll() {
+      const [track, setTrack] = useState<TrackData>(() =>
+        makeTrack({
+          notes: [
+            { midi: 60, pitch: "C4", start_beat: 0.5, duration_beats: 0.5, velocity: 90 },
+            { midi: 64, pitch: "E4", start_beat: 1.0, duration_beats: 1.0, velocity: 95 },
+            { midi: 67, pitch: "G4", start_beat: 2.0, duration_beats: 1.0, velocity: 95 },
+          ],
+        }),
+      );
+      return (
+        <PianoRoll
+          {...makeProps({
+            track,
+            tracks: [track],
+            onCommitNotes: (_trackId, nextNotes) =>
+              setTrack((prev) => ({ ...prev, notes: nextNotes })),
+          })}
+        />
+      );
+    }
+
+    render(<StatefulRoll />);
+    const grid = screen.getByTestId("piano-roll-grid");
+    mockGridRect(grid);
+
+    // Select notes 1 (E4 @ 1.0) and 2 (G4 @ 2.0), leaving note 0 (C4 @ 0.5) unselected
+    const initialNotes = screen.getAllByTestId("piano-roll-note");
+    fireEvent.pointerDown(initialNotes[1]!, { button: 0, clientX: 50, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 50, clientY: 520 });
+    fireEvent.pointerDown(initialNotes[2]!, { button: 0, shiftKey: true, clientX: 100, clientY: 472 });
+    fireEvent.pointerUp(window, { clientX: 100, clientY: 472 });
+
+    // Drag note 1's left handle from beat 1.0 (50px) to beat 0.25 (12.5px -> 13px)
+    // deltaStart = -0.75: E4 becomes start=0.25, dur=1.75 (reorders BEFORE C4 @ 0.5!),
+    // G4 becomes start=1.25, dur=1.75.
+    const startHandles = screen.getAllByTestId("note-resize-start-handle");
+    fireEvent.pointerDown(startHandles[1]!, { button: 0, clientX: 50, clientY: 520 });
+    fireEvent.pointerMove(window, { clientX: 13, clientY: 520 });
+    fireEvent.pointerUp(window, { clientX: 13, clientY: 520 });
+
+    const reorderedNotes = screen.getAllByTestId("piano-roll-note");
+    expect(reorderedNotes).toHaveLength(3);
+    // Index 0 is now E4 @ 0.25 (selected)
+    expect(reorderedNotes[0]).toHaveAttribute("data-midi", "64");
+    expect(reorderedNotes[0]).toHaveAttribute("data-start-beat", "0.25");
+    expect(reorderedNotes[0]).toHaveAttribute("data-selected", "true");
+    // Index 1 is now C4 @ 0.5 (unselected)
+    expect(reorderedNotes[1]).toHaveAttribute("data-midi", "60");
+    expect(reorderedNotes[1]).toHaveAttribute("data-start-beat", "0.5");
+    expect(reorderedNotes[1]).toHaveAttribute("data-selected", "false");
+    // Index 2 is G4 @ 1.25 (selected)
+    expect(reorderedNotes[2]).toHaveAttribute("data-midi", "67");
+    expect(reorderedNotes[2]).toHaveAttribute("data-start-beat", "1.25");
+    expect(reorderedNotes[2]).toHaveAttribute("data-selected", "true");
+  });
+
   it("adds notes on double-click, deletes via right-click or Delete key, and marquee selects", () => {
     const onCommitNotes = vi.fn();
     const onPreviewNote = vi.fn();

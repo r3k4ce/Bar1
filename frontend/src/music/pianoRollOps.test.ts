@@ -18,6 +18,7 @@ import {
   nudgeSelectedNotes,
   pasteClipboardNotes,
   resizeSelectedNotes,
+  resizeSelectedNotesStart,
   setNoteVelocities,
   setSelectedNotesVelocity,
   splitNotesAtBeat,
@@ -131,6 +132,74 @@ describe("pianoRollOps", () => {
       trackBeats: 16,
     });
     expect(freeShrink[0]?.duration_beats).toBe(0.0625);
+  });
+
+  it("resizes single and multi-selected notes from the left edge while keeping release beats fixed", () => {
+    const notes = [
+      makeNote(60, 0.25, 0.5), // end = 0.75
+      makeNote(64, 1.0, 1.0), // end = 2.0 (anchor)
+      makeNote(67, 3.0, 0.5), // unselected
+    ];
+
+    // No-op when selection is empty or anchor is invalid
+    expect(
+      resizeSelectedNotesStart(notes, new Set(), 1, 0.5, {
+        snap: true,
+        stepBeats: 0.25,
+        trackBeats: 16,
+      }),
+    ).toEqual(notes);
+    expect(
+      resizeSelectedNotesStart(notes, new Set([1]), 99, 0.5, {
+        snap: true,
+        stepBeats: 0.25,
+        trackBeats: 16,
+      }),
+    ).toEqual(notes);
+
+    // Snapped drag earlier: anchor moves 1.0 -> 0.5 (deltaStart = -0.5); note 0 clamps at beat 0
+    const snappedEarlier = resizeSelectedNotesStart(notes, new Set([0, 1]), 1, 0.58, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(snappedEarlier[0]).toMatchObject({ start_beat: 0, duration_beats: 0.75 });
+    expect(snappedEarlier[1]).toMatchObject({ start_beat: 0.5, duration_beats: 1.5 });
+    expect(snappedEarlier[2]).toMatchObject({ start_beat: 3.0, duration_beats: 0.5 });
+
+    // Snapped drag later: anchor moves 1.0 -> 1.75 (clamped to end - stepBeats = 1.75);
+    // note 0 clamps to end - MIN_DURATION_BEATS (0.75 - 0.0625 = 0.6875)
+    const snappedLater = resizeSelectedNotesStart(notes, new Set([0, 1]), 1, 1.95, {
+      snap: true,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(snappedLater[0]).toMatchObject({ start_beat: 0.6875, duration_beats: 0.0625 });
+    expect(snappedLater[1]).toMatchObject({ start_beat: 1.75, duration_beats: 0.25 });
+
+    // Free mode drag earlier off-grid keeps release beat fixed
+    const freeEarlier = resizeSelectedNotesStart(notes, new Set([1]), 1, 0.63, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(freeEarlier[1]).toMatchObject({ start_beat: 0.63, duration_beats: 1.37 });
+
+    // Free mode drag later clamps to MIN_DURATION_BEATS (0.0625)
+    const freeShrink = resizeSelectedNotesStart(notes, new Set([1]), 1, 1.99, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(freeShrink[1]).toMatchObject({ start_beat: 1.9375, duration_beats: 0.0625 });
+
+    // Dragging anchor past beat 0 clamps start_beat to 0 with fixed end beat
+    const clampedZero = resizeSelectedNotesStart(notes, new Set([1]), 1, -1.5, {
+      snap: false,
+      stepBeats: 0.25,
+      trackBeats: 16,
+    });
+    expect(clampedZero[1]).toMatchObject({ start_beat: 0, duration_beats: 2.0 });
   });
 
   it("nudges and transposes selected notes cleanly", () => {
