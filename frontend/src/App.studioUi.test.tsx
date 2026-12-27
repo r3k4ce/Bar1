@@ -388,9 +388,12 @@ describe("App studio UI", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Chord progression drawer" })).not.toBeInTheDocument();
 
-    // 6. PianoRoll bar ruler click-to-seek when stopped and while playing
+    // 6. PianoRoll bar ruler click parks edit cursor when stopped, Play starts from it, and click while playing live-seeks
     fireEvent.click(screen.getByRole("button", { name: "Edit notes for Warm Rhodes" }));
     fireEvent.click(screen.getByRole("button", { name: "Bar 2, play from this bar" }));
+    expect(engineMocks.start).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Play/i }));
     await waitFor(() => expect(engineMocks.start).toHaveBeenCalledWith(4));
     await waitFor(() => expect(document.title).toMatch(/^▶ /));
 

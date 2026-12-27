@@ -74,7 +74,8 @@ export function usePlayheadTransform(
   totalBeats: number,
 ): void {
   useEffect(() => {
-    if (!isPlaying || !playheadStore) {
+    void isPlaying;
+    if (!playheadStore) {
       return;
     }
     const syncPlayhead = (beat: number) => {

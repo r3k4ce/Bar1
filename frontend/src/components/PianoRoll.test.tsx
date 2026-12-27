@@ -2635,4 +2635,195 @@ describe("PianoRoll", () => {
       expect.arrayContaining([expect.objectContaining({ midi: 60, start_beat: 4, duration_beats: 0.25 })]),
     );
   });
+
+  it("keeps playhead visible in note grid and velocity lane while stopped and scrubs smoothly without React re-renders", () => {
+    const playheadStore = createPlayheadStore(0);
+    const onSeekToBeat = vi.fn();
+    const onRender = vi.fn();
+    const track = makeTrack({ bars: 4 });
+
+    render(
+      <Profiler id="piano-roll-ruler-scrub" onRender={onRender}>
+        <PianoRoll
+          {...makeProps({
+            track,
+            isPlaying: false,
+            isExpanded: true,
+            playheadStore,
+            onSeekToBeat,
+            snapEnabled: true,
+            quantizeGrid: "1/16",
+          })}
+        />
+      </Profiler>,
+    );
+
+    const gridPlayhead = screen.getByTestId("piano-roll-playhead");
+    const velocityPlayhead = screen.getByTestId("piano-roll-velocity-playhead");
+    expect(gridPlayhead).toBeInTheDocument();
+    expect(velocityPlayhead).toBeInTheDocument();
+    expect(gridPlayhead.style.transform).toBe("translateX(0%)");
+    expect(velocityPlayhead.style.transform).toBe("translateX(0%)");
+
+    const ruler = screen.getByTestId("piano-roll-ruler");
+    vi.spyOn(ruler, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 24,
+      right: 800,
+      bottom: 24,
+      toJSON: () => ({}),
+    });
+
+    const rendersBeforeDrag = onRender.mock.calls.length;
+
+    // Click at 128px on 800px / 16 beats = 2.56 beats -> snaps to 2.5 (1/16th grid)
+    fireEvent.pointerDown(ruler, { button: 0, clientX: 128, clientY: 12 });
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(2.5);
+    expect(playheadStore.getBeat()).toBe(2.5);
+    expect(gridPlayhead.style.transform).toBe("translateX(15.625%)");
+    expect(velocityPlayhead.style.transform).toBe("translateX(15.625%)");
+
+    // Drag to 400px -> beat 8 (50%)
+    fireEvent.pointerMove(window, { clientX: 400, clientY: 12 });
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(8);
+    expect(playheadStore.getBeat()).toBe(8);
+    expect(gridPlayhead.style.transform).toBe("translateX(50%)");
+    expect(velocityPlayhead.style.transform).toBe("translateX(50%)");
+
+    // Drag past right edge -> clamps strictly inside [0, trackBeats) to 15.75
+    fireEvent.pointerMove(window, { clientX: 900, clientY: 12 });
+    fireEvent.pointerUp(window, { clientX: 900, clientY: 12 });
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(15.75);
+    expect(playheadStore.getBeat()).toBe(15.75);
+
+    // Zero React re-renders triggered by ruler scrubbing
+    expect(onRender.mock.calls.length).toBe(rendersBeforeDrag);
+  });
+
+  it("supports free-mode ruler scrubbing clamped inside [0, trackBeats) and isolates bar-lock pointer events", () => {
+    const playheadStore = createPlayheadStore(0);
+    const onSeekToBeat = vi.fn();
+    const onToggleBarLock = vi.fn();
+    const track = makeTrack({ bars: 4 });
+
+    render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          isPlaying: false,
+          playheadStore,
+          onSeekToBeat,
+          onToggleBarLock,
+          snapEnabled: false,
+        })}
+      />,
+    );
+
+    const ruler = screen.getByTestId("piano-roll-ruler");
+    vi.spyOn(ruler, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 24,
+      right: 800,
+      bottom: 24,
+      toJSON: () => ({}),
+    });
+
+    // Free mode: 117px / 800 * 16 = 2.34 beats (not snapped to 0.25)
+    fireEvent.pointerDown(ruler, { button: 0, clientX: 117, clientY: 12 });
+    expect(onSeekToBeat).toHaveBeenLastCalledWith(2.34);
+    expect(playheadStore.getBeat()).toBe(2.34);
+
+    // Past right edge in free mode clamps strictly below 16
+    fireEvent.pointerMove(window, { clientX: 950, clientY: 12 });
+    fireEvent.pointerUp(window, { clientX: 950, clientY: 12 });
+    expect(playheadStore.getBeat()).toBeLessThan(16);
+    expect(playheadStore.getBeat()).toBeGreaterThan(15.99);
+
+    // Bar-lock pointerDown + click must not scrub or shift the playhead
+    onSeekToBeat.mockClear();
+    const beatBeforeLock = playheadStore.getBeat();
+    const lockBar2 = screen.getByRole("button", { name: "Lock Bar 2 of Warm Rhodes" });
+    fireEvent.pointerDown(lockBar2, { button: 0, clientX: 250, clientY: 12 });
+    fireEvent.pointerUp(window, { clientX: 250, clientY: 12 });
+    fireEvent.click(lockBar2);
+
+    expect(onToggleBarLock).toHaveBeenCalledWith("t1", 1);
+    expect(onSeekToBeat).not.toHaveBeenCalled();
+    expect(playheadStore.getBeat()).toBe(beatBeforeLock);
+  });
+
+  it("anchors stopped Ctrl+V paste and S split to the beat parked via ruler scrubbing", () => {
+    const playheadStore = createPlayheadStore(0);
+    const onCommitNotes = vi.fn();
+    const track = makeTrack({
+      bars: 4,
+      notes: [{ midi: 60, pitch: "C4", start_beat: 0, duration_beats: 4, velocity: 90 }],
+    });
+    const clipboard: NoteClipboard = {
+      notes: [{ midi: 67, pitch: "G4", offset_beats: 0, duration_beats: 0.5, velocity: 100 }],
+    };
+
+    render(
+      <PianoRoll
+        {...makeProps({
+          track,
+          isPlaying: false,
+          playheadStore,
+          onCommitNotes,
+          clipboard,
+          snapEnabled: true,
+          quantizeGrid: "1/16",
+        })}
+      />,
+    );
+
+    const ruler = screen.getByTestId("piano-roll-ruler");
+    vi.spyOn(ruler, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 24,
+      right: 800,
+      bottom: 24,
+      toJSON: () => ({}),
+    });
+
+    // Park stopped playhead at beat 2.5 (125px on 800px / 16 beats)
+    fireEvent.pointerDown(ruler, { button: 0, clientX: 125, clientY: 12 });
+    fireEvent.pointerUp(window, { clientX: 125, clientY: 12 });
+    expect(playheadStore.getBeat()).toBe(2.5);
+
+    // Select the 4-beat note and press S to split at beat 2.5
+    const noteEl = screen.getAllByTestId("piano-roll-note")[0]!;
+    fireEvent.pointerDown(noteEl, { button: 0, clientX: 10, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 10, clientY: 584 });
+
+    fireEvent.keyDown(window, { key: "s" });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith("t1", [
+      expect.objectContaining({ midi: 60, start_beat: 0, duration_beats: 2.5 }),
+      expect.objectContaining({ midi: 60, start_beat: 2.5, duration_beats: 1.5 }),
+    ]);
+
+    // Press Ctrl+V to paste clipboard at beat 2.5 while still stopped
+    onCommitNotes.mockClear();
+    fireEvent.keyDown(window, { key: "v", ctrlKey: true });
+    expect(onCommitNotes).toHaveBeenCalledTimes(1);
+    expect(onCommitNotes).toHaveBeenLastCalledWith(
+      "t1",
+      expect.arrayContaining([
+        expect.objectContaining({ midi: 67, start_beat: 2.5, duration_beats: 0.5 }),
+      ]),
+    );
+  });
 });
