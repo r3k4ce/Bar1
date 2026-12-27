@@ -319,4 +319,14 @@ describe("shortcutPreferences", () => {
       }
     }
   });
+
+  it("documents piano key click and Shift-click pitch-row selection in SHORTCUT_REGISTRY", () => {
+    const entry = SHORTCUT_REGISTRY.find((item) => item.id === "selectPitchRow");
+    expect(entry).toBeDefined();
+    expect(entry?.scope).toBe("pianoRoll");
+    expect(entry?.kind).toBe("fixed");
+    if (entry?.kind === "fixed") {
+      expect(entry.keys).toContain("Shift");
+    }
+  });
 });

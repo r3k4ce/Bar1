@@ -58,6 +58,7 @@ import {
   copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
+  findNotesByMidi,
   findNotesInMarquee,
   getTrackAccentColor,
   humanizeNotes,
@@ -70,6 +71,7 @@ import {
   setNoteVelocities,
   setSelectedNotesVelocity,
   splitNotesAtBeat,
+  togglePitchRowSelection,
   transposeSelectedNotes,
 } from "../music/pianoRollOps";
 import { midiToPitch } from "../music/pitch";
@@ -606,6 +608,74 @@ export const PianoRoll = memo(function PianoRoll({
       setCursorState({ trackId: track.id, midi: next.midi, beat: next.beat });
     },
     [track.id],
+  );
+
+  const handlePianoKeyClick = useCallback(
+    (midi: number, event: React.MouseEvent<HTMLButtonElement>) => {
+      onPreviewNote(track.instrument_id, midi);
+      const pitchLabel = midiToPitch(midi);
+      const rowIndices = findNotesByMidi(activeNotes, midi);
+      const nextSelection = togglePitchRowSelection(
+        activeNotes,
+        selectedIndices,
+        midi,
+        event.shiftKey,
+      );
+      setSelectedIndices(nextSelection);
+
+      if (nextSelection.size > 0) {
+        const sortedRow = Array.from(rowIndices).sort((a, b) => a - b);
+        const focusCandidate =
+          sortedRow.find((idx) => nextSelection.has(idx)) ??
+          Math.min(...Array.from(nextSelection));
+        const focusNote = activeNotes[focusCandidate];
+        if (focusNote) {
+          setFocusedNoteIndex(focusCandidate);
+          setCursor({ midi: focusNote.midi, beat: focusNote.start_beat });
+        } else {
+          setCursor({ midi, beat: cursor.beat });
+        }
+      } else {
+        setCursor({ midi, beat: cursor.beat });
+      }
+
+      if (event.shiftKey) {
+        if (rowIndices.size === 0) {
+          setLiveAnnouncement(`No notes on ${pitchLabel}`);
+        } else {
+          const allWereSelected = Array.from(rowIndices).every((idx) =>
+            selectedIndices.has(idx),
+          );
+          if (allWereSelected) {
+            setLiveAnnouncement(
+              nextSelection.size === 0
+                ? `Deselected ${pitchLabel}; selection cleared`
+                : `Deselected ${pitchLabel}; ${nextSelection.size} ${nextSelection.size === 1 ? "note" : "notes"} selected`,
+            );
+          } else {
+            setLiveAnnouncement(
+              `Selected ${pitchLabel}; ${nextSelection.size} ${nextSelection.size === 1 ? "note" : "notes"} selected`,
+            );
+          }
+        }
+      } else if (nextSelection.size === 0) {
+        setLiveAnnouncement(`No notes on ${pitchLabel}; selection cleared`);
+      } else {
+        setLiveAnnouncement(
+          `Selected ${nextSelection.size} ${nextSelection.size === 1 ? "note" : "notes"} on ${pitchLabel}`,
+        );
+      }
+    },
+    [
+      activeNotes,
+      cursor.beat,
+      onPreviewNote,
+      selectedIndices,
+      setCursor,
+      setFocusedNoteIndex,
+      setSelectedIndices,
+      track.instrument_id,
+    ],
   );
 
   const isFocusInsideGrid = useCallback(() => {
@@ -3333,10 +3403,14 @@ export const PianoRoll = memo(function PianoRoll({
                         ? `Audition ${pitchLabel} (out of scale)`
                         : `Audition ${pitchLabel}`
                     }
-                    title={isFoldedOutOfScale ? `${pitchLabel} (out of scale)` : undefined}
+                    title={
+                      isFoldedOutOfScale
+                        ? `${pitchLabel} (out of scale) — Click to audition & select row, Shift+Click to toggle row`
+                        : `${pitchLabel} — Click to audition & select row, Shift+Click to toggle row`
+                    }
                     data-live-active={isLiveHeld ? "true" : "false"}
                     data-out-of-scale={isFoldedOutOfScale ? "true" : "false"}
-                    onClick={() => onPreviewNote(track.instrument_id, midi)}
+                    onClick={(event) => handlePianoKeyClick(midi, event)}
                     style={{ height: `${rowHeight}px` }}
                     className={`flex w-full items-center justify-between overflow-hidden border-b border-[#242429] px-1.5 text-left text-[8.5px] leading-none transition hover:brightness-125 ${
                       isLiveHeld
