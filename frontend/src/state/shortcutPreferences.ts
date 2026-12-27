@@ -8,6 +8,7 @@ export type ShortcutScope = "studio" | "pianoRoll";
 export type CharacterShortcutId =
   | "toggleMusicalTyping"
   | "toggleDrums"
+  | "tapTempo"
   | "muteTrack"
   | "soloTrack"
   | "showShortcuts"
@@ -65,6 +66,7 @@ export const CHARACTER_SHORTCUT_DEFAULTS: Record<CharacterShortcutId, ShortcutBi
     shift: true,
   },
   toggleDrums: bareKey("d"),
+  tapTempo: bareKey("t"),
   muteTrack: bareKey("m"),
   soloTrack: bareKey("s"),
   showShortcuts: bareKey("?"),
@@ -124,6 +126,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     scope: "studio",
     description: "Toggle drums",
     defaultBinding: CHARACTER_SHORTCUT_DEFAULTS.toggleDrums,
+  },
+  {
+    kind: "character",
+    id: "tapTempo",
+    scope: "studio",
+    description: "Tap tempo",
+    defaultBinding: CHARACTER_SHORTCUT_DEFAULTS.tapTempo,
   },
   {
     kind: "character",

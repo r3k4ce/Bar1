@@ -2,6 +2,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_TYPING_OCTAVE, MIN_TYPING_OCTAVE } from "../audio/liveInput";
 import { createPlayheadStore } from "../audio/playheadStore";
+import {
+  resetShortcutPreferences,
+  setCharacterShortcutOverride,
+  setSingleKeyShortcutsEnabled,
+} from "../state/shortcutPreferences";
 import { MOCK_GENRES, MODE_LABELS, makeSettings } from "../test/fixtures";
 import { Toolbar, type ToolbarProps } from "./Toolbar";
 
@@ -190,6 +195,10 @@ describe("Toolbar", () => {
   });
 
   afterEach(() => {
+    act(() => {
+      resetShortcutPreferences();
+    });
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -715,5 +724,55 @@ describe("Toolbar", () => {
     rerender(<Toolbar {...props} onImportMidi={onImportMidi} isImportingMidi={true} />);
     expect(screen.getByRole("button", { name: "Import MIDI" })).toBeDisabled();
     expect(screen.getByLabelText("Import MIDI file")).toBeDisabled();
+  });
+
+  it("renders a compact Tap button in the BPM group with pulse state and active shortcut tooltip", () => {
+    vi.useFakeTimers();
+    const onTapTempo = vi.fn();
+    renderToolbar({ onTapTempo });
+
+    const tapBtn = screen.getByRole("button", { name: "Tap, tempo" });
+    expect(tapBtn).toHaveAttribute("title", "Tap tempo (T)");
+    expect(tapBtn).not.toHaveAttribute("data-pulsing");
+
+    fireEvent.click(tapBtn);
+    expect(onTapTempo).toHaveBeenCalledTimes(1);
+    expect(tapBtn).toHaveAttribute("data-pulsing", "true");
+
+    act(() => {
+      vi.advanceTimersByTime(160);
+    });
+    expect(tapBtn).not.toHaveAttribute("data-pulsing");
+
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+    expect(tapBtn).toHaveAttribute("title", "Tap tempo");
+
+    act(() => {
+      setCharacterShortcutOverride("tapTempo", {
+        key: "t",
+        ctrl: false,
+        alt: true,
+        meta: false,
+        shift: false,
+      });
+    });
+    expect(tapBtn).toHaveAttribute("title", "Tap tempo (Alt + T)");
+  });
+
+  it("updates BPM via onUpdateSettings when Tap is clicked without an external onTapTempo handler", () => {
+    vi.useFakeTimers();
+    const { props } = renderToolbar();
+    const tapBtn = screen.getByRole("button", { name: "Tap, tempo" });
+
+    fireEvent.click(tapBtn);
+    expect(props.onUpdateSettings).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    fireEvent.click(tapBtn);
+    expect(props.onUpdateSettings).toHaveBeenCalledWith({ bpm: 120 });
   });
 });

@@ -319,4 +319,46 @@ describe("shortcutPreferences", () => {
       }
     }
   });
+
+  it("registers tapTempo as a remappable studio shortcut defaulting to T", () => {
+    const entry = SHORTCUT_REGISTRY.find((item) => item.id === "tapTempo");
+    expect(entry).toBeDefined();
+    expect(entry?.kind).toBe("character");
+    expect(entry?.scope).toBe("studio");
+
+    const defaults = DEFAULT_SHORTCUT_PREFERENCES;
+    expect(formatShortcutBinding(getEffectiveBinding("tapTempo", defaults))).toBe("T");
+    expect(
+      matchesShortcutBinding(new KeyboardEvent("keydown", { key: "t" }), "tapTempo", defaults),
+    ).toBe(true);
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "T", shiftKey: true }),
+        "tapTempo",
+        defaults,
+      ),
+    ).toBe(false);
+
+    const disabled = { singleKeyShortcutsEnabled: false, overrides: {} };
+    expect(isCharacterShortcutActive("tapTempo", disabled)).toBe(false);
+    expect(
+      matchesShortcutBinding(new KeyboardEvent("keydown", { key: "t" }), "tapTempo", disabled),
+    ).toBe(false);
+
+    const remapped = {
+      singleKeyShortcutsEnabled: false,
+      overrides: {
+        tapTempo: { key: "t", ctrl: false, alt: true, meta: false, shift: false },
+      },
+    };
+    expect(isCharacterShortcutActive("tapTempo", remapped)).toBe(true);
+    expect(formatShortcutBinding(getEffectiveBinding("tapTempo", remapped))).toBe("Alt + T");
+    expect(
+      matchesShortcutBinding(
+        new KeyboardEvent("keydown", { key: "t", code: "KeyT", altKey: true }),
+        "tapTempo",
+        remapped,
+      ),
+    ).toBe(true);
+  });
 });
