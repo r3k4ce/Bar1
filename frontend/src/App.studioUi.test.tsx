@@ -136,11 +136,13 @@ describe("App studio UI", () => {
     expect(screen.queryByText(/TRACK RACK/)).not.toBeInTheDocument();
     expect(screen.getByText(/AI — REFINE: Warm Rhodes/)).toBeInTheDocument();
 
-    // Auditioning a piano key calls engine.previewNote
+    // Auditioning a piano key calls engine.previewNote and selects that pitch row
     fireEvent.click(screen.getByRole("button", { name: "Audition C4" }));
     await waitFor(() =>
       expect(engineMocks.previewNote).toHaveBeenCalledWith("electric_piano_1", 60, undefined),
     );
+    expect(screen.getByRole("button", { name: "Quantize (1)" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
 
     // Spacebar still toggles playback while PianoRoll is open
     fireEvent.keyDown(document, { code: "Space", key: " " });

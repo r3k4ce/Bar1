@@ -2826,4 +2826,97 @@ describe("PianoRoll", () => {
       ]),
     );
   });
+
+  it("auditions and selects pitch-row notes on piano key click and supports Shift-click multi-row add/toggle", () => {
+    const onPreviewNote = vi.fn();
+    const track = makeTrack({
+      notes: [
+        { midi: 60, pitch: "C4", start_beat: 0, duration_beats: 0.5, velocity: 90 },
+        { midi: 64, pitch: "E4", start_beat: 0.5, duration_beats: 0.5, velocity: 92 },
+        { midi: 60, pitch: "C4", start_beat: 1, duration_beats: 0.5, velocity: 88 },
+        { midi: 64, pitch: "E4", start_beat: 2, duration_beats: 0.5, velocity: 95 },
+        { midi: 67, pitch: "G4", start_beat: 3, duration_beats: 0.5, velocity: 85 },
+      ],
+    });
+    render(<PianoRoll {...makeProps({ track, onPreviewNote })} />);
+
+    const notes = screen.getAllByTestId("piano-roll-note");
+    const liveRegion = screen.getByTestId("piano-roll-live-region");
+    const c4Key = screen.getByRole("button", { name: "Audition C4" });
+    const e4Key = screen.getByRole("button", { name: "Audition E4" });
+    const d4Key = screen.getByRole("button", { name: "Audition D4" });
+
+    // Tooltip hint is present while preserving exact Audition aria-label
+    expect(c4Key).toHaveAttribute(
+      "title",
+      expect.stringContaining("Shift+Click to toggle row"),
+    );
+
+    // Plain click on C4 auditions C4 and selects both C4 notes (indices 0 and 2)
+    fireEvent.click(c4Key);
+    expect(onPreviewNote).toHaveBeenLastCalledWith("electric_piano_1", 60);
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "false");
+    expect(notes[2]).toHaveAttribute("data-selected", "true");
+    expect(notes[3]).toHaveAttribute("data-selected", "false");
+    expect(notes[4]).toHaveAttribute("data-selected", "false");
+    expect(liveRegion).toHaveTextContent("Selected 2 notes on C4");
+
+    // Shift-click on E4 auditions E4 and adds both E4 notes (indices 1 and 3)
+    fireEvent.click(e4Key, { shiftKey: true });
+    expect(onPreviewNote).toHaveBeenLastCalledWith("electric_piano_1", 64);
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+    expect(notes[2]).toHaveAttribute("data-selected", "true");
+    expect(notes[3]).toHaveAttribute("data-selected", "true");
+    expect(notes[4]).toHaveAttribute("data-selected", "false");
+    expect(liveRegion).toHaveTextContent("Selected E4; 4 notes selected");
+
+    // Shift-click on empty row D4 auditions D4 and leaves selection unchanged
+    fireEvent.click(d4Key, { shiftKey: true });
+    expect(onPreviewNote).toHaveBeenLastCalledWith("electric_piano_1", 62);
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+    expect(notes[2]).toHaveAttribute("data-selected", "true");
+    expect(notes[3]).toHaveAttribute("data-selected", "true");
+    expect(notes[4]).toHaveAttribute("data-selected", "false");
+    expect(liveRegion).toHaveTextContent("No notes on D4");
+
+    // Shift-click on C4 again (fully selected) toggles C4 off while keeping E4
+    fireEvent.click(c4Key, { shiftKey: true });
+    expect(onPreviewNote).toHaveBeenLastCalledWith("electric_piano_1", 60);
+    expect(notes[0]).toHaveAttribute("data-selected", "false");
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+    expect(notes[2]).toHaveAttribute("data-selected", "false");
+    expect(notes[3]).toHaveAttribute("data-selected", "true");
+    expect(liveRegion).toHaveTextContent("Deselected C4; 2 notes selected");
+
+    // Partial selection on C4: select only first C4 note, then Shift-click C4 selects all C4 notes
+    fireEvent.pointerDown(notes[0]!, { button: 0, clientX: 10, clientY: 584 });
+    fireEvent.pointerUp(window, { clientX: 10, clientY: 584 });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[2]).toHaveAttribute("data-selected", "false");
+
+    fireEvent.click(c4Key, { shiftKey: true });
+    expect(notes[0]).toHaveAttribute("data-selected", "true");
+    expect(notes[2]).toHaveAttribute("data-selected", "true");
+
+    // Second Shift-click on C4 toggles C4 off completely
+    fireEvent.click(c4Key, { shiftKey: true });
+    expect(notes[0]).toHaveAttribute("data-selected", "false");
+    expect(notes[2]).toHaveAttribute("data-selected", "false");
+    expect(liveRegion).toHaveTextContent("Deselected C4; selection cleared");
+
+    // Plain click on empty row D4 auditions D4 and clears any existing selection
+    fireEvent.click(e4Key);
+    expect(notes[1]).toHaveAttribute("data-selected", "true");
+    expect(notes[3]).toHaveAttribute("data-selected", "true");
+
+    fireEvent.click(d4Key);
+    expect(onPreviewNote).toHaveBeenLastCalledWith("electric_piano_1", 62);
+    for (const note of notes) {
+      expect(note).toHaveAttribute("data-selected", "false");
+    }
+    expect(liveRegion).toHaveTextContent("No notes on D4; selection cleared");
+  });
 });

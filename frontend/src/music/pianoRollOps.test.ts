@@ -10,6 +10,7 @@ import {
   copySelectedNotes,
   deleteSelectedNotes,
   duplicateSelectedNotes,
+  findNotesByMidi,
   findNotesInMarquee,
   humanizeNotes,
   joinSelectedNotes,
@@ -21,6 +22,7 @@ import {
   setNoteVelocities,
   setSelectedNotesVelocity,
   splitNotesAtBeat,
+  togglePitchRowSelection,
   transposeSelectedNotes,
 } from "./pianoRollOps";
 import { deduplicateAndSortNotes } from "./quantize";
@@ -527,5 +529,61 @@ describe("pianoRollOps", () => {
       durationBeats: Number.NaN,
     });
     expect(nonFinite.notes[0]?.duration_beats).toBe(0.5);
+  });
+
+  it("finds all note indices on a pitch row with findNotesByMidi", () => {
+    const notes = [
+      makeNote(60, 0, 0.5),
+      makeNote(64, 0.5, 0.5),
+      makeNote(60, 1, 0.5),
+      makeNote(67, 2, 0.5),
+      makeNote(60, 3, 0.5),
+    ];
+
+    expect(Array.from(findNotesByMidi(notes, 60))).toEqual([0, 2, 4]);
+    expect(Array.from(findNotesByMidi(notes, 64))).toEqual([1]);
+    expect(Array.from(findNotesByMidi(notes, 62))).toEqual([]);
+    expect(Array.from(findNotesByMidi([], 60))).toEqual([]);
+  });
+
+  it("handles plain click, Shift-click add/toggle, partial selection, and empty rows in togglePitchRowSelection", () => {
+    const notes = [
+      makeNote(60, 0, 0.5), // 0: C4
+      makeNote(64, 0.5, 0.5), // 1: E4
+      makeNote(60, 1, 0.5), // 2: C4
+      makeNote(64, 2, 0.5), // 3: E4
+      makeNote(67, 3, 0.5), // 4: G4
+    ];
+
+    // Plain click selects all notes on C4 and replaces previous selection
+    const plainC4 = togglePitchRowSelection(notes, new Set([4]), 60, false);
+    expect(Array.from(plainC4).sort((a, b) => a - b)).toEqual([0, 2]);
+
+    // Plain click on empty pitch row clears selection
+    const plainEmpty = togglePitchRowSelection(notes, plainC4, 62, false);
+    expect(plainEmpty.size).toBe(0);
+
+    // Shift-click adds another pitch row to existing selection without mutating input
+    const beforeShift = new Set([0, 2]);
+    const addedE4 = togglePitchRowSelection(notes, beforeShift, 64, true);
+    expect(Array.from(beforeShift)).toEqual([0, 2]);
+    expect(Array.from(addedE4).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
+
+    // Shift-click on empty pitch row leaves existing selection unchanged
+    const shiftEmpty = togglePitchRowSelection(notes, addedE4, 62, true);
+    expect(Array.from(shiftEmpty).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
+
+    // Shift-click on a partially selected row selects all notes on that row first
+    const partialC4AndG4 = new Set([0, 4]);
+    const fullC4AndG4 = togglePitchRowSelection(notes, partialC4AndG4, 60, true);
+    expect(Array.from(fullC4AndG4).sort((a, b) => a - b)).toEqual([0, 2, 4]);
+
+    // Second Shift-click when all notes on C4 are selected toggles C4 off while keeping G4
+    const toggledC4Off = togglePitchRowSelection(notes, fullC4AndG4, 60, true);
+    expect(Array.from(toggledC4Off)).toEqual([4]);
+
+    // Shift-click on the only selected row clears selection
+    const cleared = togglePitchRowSelection(notes, toggledC4Off, 67, true);
+    expect(cleared.size).toBe(0);
   });
 });
