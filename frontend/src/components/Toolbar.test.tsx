@@ -716,4 +716,41 @@ describe("Toolbar", () => {
     expect(screen.getByRole("button", { name: "Import MIDI" })).toBeDisabled();
     expect(screen.getByLabelText("Import MIDI file")).toBeDisabled();
   });
+
+  it("renders a Return to start button when onReturnToStart is provided and disables it only when empty and stopped", () => {
+    const onReturnToStart = vi.fn();
+    const { props, rerender } = renderToolbar({
+      onReturnToStart,
+      isPlaying: false,
+      hasTracks: true,
+    });
+
+    const returnBtn = screen.getByRole("button", { name: "Return to start" });
+    expect(returnBtn).toBeEnabled();
+    expect(returnBtn).toHaveAttribute("title", "Return to start (Home)");
+    fireEvent.click(returnBtn);
+    expect(onReturnToStart).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Toolbar
+        {...props}
+        onReturnToStart={onReturnToStart}
+        isPlaying={false}
+        hasTracks={false}
+        drumsEnabled={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Return to start" })).toBeDisabled();
+
+    rerender(
+      <Toolbar
+        {...props}
+        onReturnToStart={onReturnToStart}
+        isPlaying={false}
+        hasTracks={false}
+        drumsEnabled
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Return to start" })).toBeEnabled();
+  });
 });

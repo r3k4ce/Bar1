@@ -402,6 +402,20 @@ describe("App studio UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bar 3, play from this bar" }));
     expect(engineMocks.seekToBeat).toHaveBeenCalledWith(8);
 
+    // Stop returns playhead to parked Bar 2; Return to start button resets to Bar 1; Home shortcut also resets to Bar 1
+    fireEvent.click(screen.getByRole("button", { name: /^Stop/i }));
+    const positionLcd = screen.getByRole("status", { name: "Loop playback position" });
+    expect(positionLcd).toHaveTextContent("Bar 2 · Beat 1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Return to start" }));
+    expect(positionLcd).toHaveTextContent("Bar 1 · Beat 1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Bar 3, play from this bar" }));
+    expect(positionLcd).toHaveTextContent("Bar 3 · Beat 1");
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document, { key: "Home" });
+    expect(positionLcd).toHaveTextContent("Bar 1 · Beat 1");
+
     // 7. Quick deselect: Esc in PianoRoll closes + deselects; clicking main background and Esc in Refine input deselect
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Piano Roll for Warm Rhodes" })).not.toBeInTheDocument();
