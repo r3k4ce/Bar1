@@ -241,7 +241,7 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     mockLoopAudioEngineCtor.mockClear();
   });
 
-  it("starts playback with zero-argument engine.start() and ignores play when empty or already playing", async () => {
+  it("starts playback from the current playhead beat (default 0) and ignores play when empty or already playing", async () => {
     const setErrorMessage = vi.fn();
     const onBeforeStart = vi.fn();
     const track = makeTrack();
@@ -283,7 +283,7 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     expect(onBeforeStart).toHaveBeenCalledTimes(1);
     expect(setErrorMessage).toHaveBeenCalledWith(null);
     expect(instance.start).toHaveBeenCalledTimes(1);
-    expect(instance.start.mock.calls[0]).toEqual([]);
+    expect(instance.start).toHaveBeenCalledWith(0);
     expect(result.current.isPlaying).toBe(true);
 
     // Subsequent handlePlay while already playing is a no-op.
@@ -294,7 +294,7 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     expect(instance.start).toHaveBeenCalledTimes(1);
   });
 
-  it("handles handleSeekToBeat from stopped state and while playing, and ignores when empty", async () => {
+  it("parks the edit cursor on stopped handleSeekToBeat without starting audio, plays from it, returns on stop, resets on second stop, and live-seeks while playing", async () => {
     const setErrorMessage = vi.fn();
     const onBeforeStart = vi.fn();
     const track = makeTrack();
@@ -324,31 +324,65 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     });
     expect(onBeforeStart).not.toHaveBeenCalled();
     expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.playheadStore.getBeat()).toBe(0);
 
     rerender({ tracks: [track], drumsEnabled: false });
 
-    // Seek from stopped state starts playback at target beat and updates playhead.
+    // Seek from stopped state parks the edit cursor without instantiating or starting audio.
+    act(() => {
+      result.current.handleSeekToBeat(6.5);
+    });
+    expect(onBeforeStart).not.toHaveBeenCalled();
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(6.5);
+
+    // Pressing Play starts playback from the parked edit cursor beat.
     await act(async () => {
-      result.current.handleSeekToBeat(6);
-      await Promise.resolve();
-      await Promise.resolve();
+      await result.current.handlePlay();
     });
 
     const instance = engineInstances[0]!;
     expect(onBeforeStart).toHaveBeenCalledTimes(1);
     expect(setErrorMessage).toHaveBeenCalledWith(null);
     expect(instance.start).toHaveBeenCalledTimes(1);
-    expect(instance.start).toHaveBeenCalledWith(6);
+    expect(instance.start).toHaveBeenCalledWith(6.5);
     expect(result.current.isPlaying).toBe(true);
-    expect(result.current.playheadStore.getBeat()).toBe(6);
+    expect(result.current.playheadStore.getBeat()).toBe(6.5);
 
-    // Seek while playing delegates to engine.seekToBeat without calling engine.start again.
+    // Live seek while playing delegates to engine.seekToBeat without calling engine.start again.
     act(() => {
       result.current.handleSeekToBeat(2);
     });
     expect(instance.seekToBeat).toHaveBeenCalledWith(2);
     expect(instance.start).toHaveBeenCalledTimes(1);
     expect(result.current.playheadStore.getBeat()).toBe(2);
+
+    // First Stop returns playhead to the last parked edit cursor beat (6.5).
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(instance.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(6.5);
+
+    // Repeated Play starts again from the parked edit cursor beat (6.5).
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    expect(instance.start).toHaveBeenCalledTimes(2);
+    expect(instance.start).toHaveBeenLastCalledWith(6.5);
+
+    // Stop again -> returns to 6.5; second Stop while already stopped resets to 0.
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(6.5);
+
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(0);
   });
 
   it("cancels startup when handleStop is called while getEngine() is still in flight", async () => {
@@ -405,6 +439,9 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     act(() => {
       result.current.handleSeekToBeat(8);
     });
+    act(() => {
+      void result.current.handlePlay();
+    });
 
     // Wait for getEngine() microtask so engine.start(8) has been invoked.
     await act(async () => {
@@ -412,13 +449,14 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     });
     expect(instance.start).toHaveBeenCalledWith(8);
 
-    // Stop while engine.start(8) is still pending.
+    // Stop while engine.start(8) is still pending returns playhead to parked beat 8.
     act(() => {
       result.current.handleStop();
     });
     expect(instance.stop).toHaveBeenCalledTimes(1);
+    expect(result.current.playheadStore.getBeat()).toBe(8);
 
-    // Resolve the stale start promise: engine.stop() should be called again and playhead stays 0.
+    // Resolve the stale start promise: engine.stop() should be called again and playhead stays at 8.
     await act(async () => {
       deferredStart.resolve();
       await Promise.resolve();
@@ -427,10 +465,16 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
 
     expect(instance.stop).toHaveBeenCalledTimes(2);
     expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(8);
+
+    // Second stop while already stopped resets edit cursor and playhead to 0.
+    act(() => {
+      result.current.handleStop();
+    });
     expect(result.current.playheadStore.getBeat()).toBe(0);
   });
 
-  it("cancels an earlier seek request when a newer handleSeekToBeat supersedes it during engine.start()", async () => {
+  it("cancels an earlier play request when a newer handlePlay supersedes it during engine.start()", async () => {
     const setErrorMessage = vi.fn();
     const firstStart = createDeferred();
     const secondStart = createDeferred();
@@ -456,14 +500,16 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
 
     act(() => {
       result.current.handleSeekToBeat(4);
+      void result.current.handlePlay();
     });
     await act(async () => {
       await Promise.resolve();
     });
 
-    // Trigger a newer seek before the first start finishes.
+    // Park at a newer beat and trigger a newer play request before the first start finishes.
     act(() => {
       result.current.handleSeekToBeat(12);
+      void result.current.handlePlay();
     });
     await act(async () => {
       await Promise.resolve();
@@ -472,14 +518,14 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     expect(instance.start).toHaveBeenNthCalledWith(1, 4);
     expect(instance.start).toHaveBeenNthCalledWith(2, 12);
 
-    // Resolve the stale first request -> should stop and not set playhead to 4.
+    // Resolve the stale first request -> should stop and not overwrite playhead to 4.
     await act(async () => {
       firstStart.resolve();
       await Promise.resolve();
     });
     expect(instance.stop).toHaveBeenCalledTimes(1);
     expect(result.current.isPlaying).toBe(false);
-    expect(result.current.playheadStore.getBeat()).toBe(0);
+    expect(result.current.playheadStore.getBeat()).toBe(12);
 
     // Resolve the latest request -> should start playing at beat 12.
     await act(async () => {
@@ -588,8 +634,7 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     instance.start.mockRejectedValueOnce("unexpected failure");
     await act(async () => {
       result.current.handleSeekToBeat(0);
-      await Promise.resolve();
-      await Promise.resolve();
+      await result.current.handlePlay();
     });
     expect(instance.start).toHaveBeenLastCalledWith(0);
     expect(setErrorMessage).toHaveBeenLastCalledWith("Audio playback failed.");

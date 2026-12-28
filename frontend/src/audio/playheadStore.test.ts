@@ -1,5 +1,10 @@
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { createPlayheadStore } from "./playheadStore";
+import {
+  createPlayheadStore,
+  formatPlayheadTransform,
+  usePlayheadTransform,
+} from "./playheadStore";
 
 describe("createPlayheadStore", () => {
   it("tracks beat updates, deduplicates identical values, and supports unsubscribing", () => {
@@ -78,5 +83,35 @@ describe("createPlayheadStore", () => {
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
     }
+  });
+});
+
+describe("usePlayheadTransform", () => {
+  it("synchronizes DOM transform with playheadStore both when stopped and when playing", () => {
+    const store = createPlayheadStore(2);
+    const el = document.createElement("div");
+    const ref = { current: el };
+
+    const { rerender, unmount } = renderHook(
+      ({ isPlaying, totalBeats }) => usePlayheadTransform(ref, isPlaying, store, totalBeats),
+      { initialProps: { isPlaying: false, totalBeats: 16 } },
+    );
+
+    expect(el.style.transform).toBe(formatPlayheadTransform(2, 16));
+    expect(el.style.transform).toBe("translateX(12.5%)");
+
+    // Updates while stopped must continue syncing DOM transform directly.
+    store.setBeat(6);
+    expect(el.style.transform).toBe("translateX(37.5%)");
+
+    // Transitions to playing keep syncing and wrap across loop length.
+    rerender({ isPlaying: true, totalBeats: 16 });
+    store.setBeat(20);
+    expect(el.style.transform).toBe("translateX(25%)");
+
+    // Unmount unsubscribes cleanly.
+    unmount();
+    store.setBeat(12);
+    expect(el.style.transform).toBe("translateX(25%)");
   });
 });

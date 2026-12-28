@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AudioLoadError, EngineState, LoopAudioEngine } from "../audio/engine";
 import { createPlayheadStore } from "../audio/playheadStore";
+import { wrapBeat } from "../audio/scheduler";
 import type { DrumVariation, LoopSettings, TrackData } from "../types/music";
 import { getErrorMessage } from "../utils/errors";
 
@@ -36,6 +37,8 @@ export function useAudioTransport({
   const enginePromiseRef = useRef<Promise<LoopAudioEngine> | null>(null);
   const unmountedRef = useRef(false);
   const playRequestIdRef = useRef(0);
+  const editCursorBeatRef = useRef(0);
+  const isStartingRef = useRef(false);
   const engineState = useMemo<EngineState>(
     () => ({
       tracks,
@@ -65,11 +68,25 @@ export function useAudioTransport({
     ],
   );
   const pendingStateRef = useRef<EngineState>(engineState);
-  const latestRef = useRef({ tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop });
+  const latestRef = useRef({
+    tracks,
+    bars: settings.bars,
+    drumsEnabled,
+    isPlaying,
+    onBeforeStart,
+    onBeforeStop,
+  });
 
   useLayoutEffect(() => {
-    latestRef.current = { tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop };
-  }, [tracks, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop]);
+    latestRef.current = {
+      tracks,
+      bars: settings.bars,
+      drumsEnabled,
+      isPlaying,
+      onBeforeStart,
+      onBeforeStop,
+    };
+  }, [tracks, settings.bars, drumsEnabled, isPlaying, onBeforeStart, onBeforeStop]);
 
   const getEngine = useCallback((): Promise<LoopAudioEngine> => {
     if (engineRef.current != null) {
@@ -157,6 +174,7 @@ export function useAudioTransport({
     async (startBeat?: number) => {
       latestRef.current.onBeforeStart?.();
       const requestId = ++playRequestIdRef.current;
+      isStartingRef.current = true;
       try {
         setErrorMessage(null);
         const engine = await getEngine();
@@ -172,14 +190,18 @@ export function useAudioTransport({
           engine.stop();
           return;
         }
+        isStartingRef.current = false;
         setIsPlaying(true);
         if (startBeat !== undefined) {
           playheadStore.setBeat(startBeat);
         }
       } catch (err: unknown) {
-        if (playRequestIdRef.current === requestId && !unmountedRef.current) {
-          setErrorMessage(getErrorMessage(err, "Audio playback failed."));
-          setIsPlaying(false);
+        if (playRequestIdRef.current === requestId) {
+          isStartingRef.current = false;
+          if (!unmountedRef.current) {
+            setErrorMessage(getErrorMessage(err, "Audio playback failed."));
+            setIsPlaying(false);
+          }
         }
       }
     },
@@ -191,15 +213,28 @@ export function useAudioTransport({
     if (current.isPlaying || (current.tracks.length === 0 && !current.drumsEnabled)) {
       return;
     }
-    return startPlayback();
-  }, [startPlayback]);
+    const masterBeats = current.bars * 4;
+    const startBeat = wrapBeat(Math.max(0, playheadStore.getBeat()), masterBeats);
+    editCursorBeatRef.current = startBeat;
+    return startPlayback(startBeat);
+  }, [playheadStore, startPlayback]);
 
   const handleStop = useCallback(() => {
+    const wasActive = latestRef.current.isPlaying || isStartingRef.current;
+    isStartingRef.current = false;
     playRequestIdRef.current += 1;
     latestRef.current.onBeforeStop?.();
     engineRef.current?.stop();
     setIsPlaying(false);
-    playheadStore.setBeat(0);
+    if (wasActive) {
+      const masterBeats = latestRef.current.bars * 4;
+      const parkedBeat = wrapBeat(Math.max(0, editCursorBeatRef.current), masterBeats);
+      editCursorBeatRef.current = parkedBeat;
+      playheadStore.setBeat(parkedBeat);
+    } else {
+      editCursorBeatRef.current = 0;
+      playheadStore.setBeat(0);
+    }
   }, [playheadStore]);
 
   const handleTogglePlay = useCallback(() => {
@@ -216,14 +251,17 @@ export function useAudioTransport({
       if (current.tracks.length === 0 && !current.drumsEnabled) {
         return;
       }
+      const masterBeats = current.bars * 4;
+      const targetBeat = Number.isFinite(beat) ? wrapBeat(Math.max(0, beat), masterBeats) : 0;
       if (current.isPlaying) {
-        engineRef.current?.seekToBeat(beat);
-        playheadStore.setBeat(beat);
+        engineRef.current?.seekToBeat(targetBeat);
+        playheadStore.setBeat(targetBeat);
         return;
       }
-      void startPlayback(beat);
+      editCursorBeatRef.current = targetBeat;
+      playheadStore.setBeat(targetBeat);
     },
-    [playheadStore, startPlayback],
+    [playheadStore],
   );
 
   const handlePreviewNote = useCallback(

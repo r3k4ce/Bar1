@@ -79,6 +79,7 @@ import {
 import { midiToPitch } from "../music/pitch";
 import { useAnnounceOnChange } from "../state/useLiveAnnouncer";
 import {
+  COLLISION_EPSILON,
   FINE_NUDGE_BEATS,
   MIN_DURATION_BEATS,
   QUANTIZE_GRIDS,
@@ -187,6 +188,21 @@ function clientXToBeat(clientX: number, rect: DOMRect, trackBeats: number): numb
   const width = rect.width > 0 ? rect.width : 1;
   const relX = Math.max(0, Math.min(width, clientX - rect.left));
   return (relX / width) * trackBeats;
+}
+
+function clientXToRulerBeat(
+  clientX: number,
+  rect: DOMRect,
+  trackBeats: number,
+  snapEnabled: boolean,
+  stepBeats: number,
+): number {
+  const rawBeat = clientXToBeat(clientX, rect, trackBeats);
+  if (snapEnabled) {
+    return snapBeatToGrid(rawBeat, stepBeats, trackBeats);
+  }
+  const maxFreeBeat = Math.max(0, roundBeat(trackBeats - COLLISION_EPSILON));
+  return roundBeat(Math.max(0, Math.min(maxFreeBeat, rawBeat)));
 }
 
 function formatBeatValue(beat: number): string {
@@ -429,11 +445,14 @@ export const PianoRoll = memo(function PianoRoll({
   const velocityScrollRef = useRef<HTMLDivElement | null>(null);
   const velocityCanvasRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
   const noteRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const velocityStalkRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const pendingFocusRef = useRef<{ type: "note"; index: number } | { type: "grid" } | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const velocityPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const rulerPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const suppressNextBarButtonClickRef = useRef(false);
   const velDraggingRef = useRef(false);
   const velLatestNotesRef = useRef<NoteEvent[] | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
@@ -2708,8 +2727,63 @@ export const PianoRoll = memo(function PianoRoll({
   const subdivisionCount = Math.max(1, Math.round(trackBeats / stepBeats));
   const totalHeight = midiRows.length * rowHeight;
 
+  const seekToRulerBeat = useCallback(
+    (beat: number) => {
+      const targetBeat = Number.isFinite(beat) ? wrapBeat(Math.max(0, beat), trackBeats) : 0;
+      playheadStore?.setBeat(targetBeat);
+      onSeekToBeat?.(targetBeat);
+    },
+    [onSeekToBeat, playheadStore, trackBeats],
+  );
+
+  const handleRulerPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        return;
+      }
+      const targetEl = event.target as HTMLElement | null;
+      if (targetEl?.closest('[data-ruler-lock="true"]')) {
+        return;
+      }
+      const rect = rulerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) {
+        return;
+      }
+      suppressNextBarButtonClickRef.current = true;
+      event.preventDefault();
+
+      const updateFromClientX = (clientX: number, currentRect: DOMRect) => {
+        const targetBeat = clientXToRulerBeat(
+          clientX,
+          currentRect,
+          trackBeats,
+          snapEnabled,
+          stepBeats,
+        );
+        seekToRulerBeat(targetBeat);
+      };
+
+      updateFromClientX(event.clientX, rect);
+
+      startRafDrag({
+        elementRef: rulerRef,
+        initialRect: rect,
+        onMove: (moveEvent, currentRect) => {
+          updateFromClientX(moveEvent.clientX, currentRect);
+        },
+        onEnd: () => {
+          window.setTimeout(() => {
+            suppressNextBarButtonClickRef.current = false;
+          }, 0);
+        },
+      });
+    },
+    [seekToRulerBeat, snapEnabled, startRafDrag, stepBeats, trackBeats],
+  );
+
   usePlayheadTransform(playheadRef, isPlaying, playheadStore, trackBeats);
   usePlayheadTransform(velocityPlayheadRef, isPlaying, playheadStore, trackBeats);
+  usePlayheadTransform(rulerPlayheadRef, isPlaying, playheadStore, trackBeats);
 
   const initialBeat = playheadStore ? playheadStore.getBeat() : currentBeat;
   const playheadTransform = formatPlayheadTransform(initialBeat, trackBeats);
@@ -3336,7 +3410,12 @@ export const PianoRoll = memo(function PianoRoll({
             <div className="sticky left-0 z-30 flex w-[48px] shrink-0 items-center justify-center border-r border-[var(--mc-seam-2)] bg-[var(--mc-header-sub)] text-[8.5px] font-semibold uppercase tracking-[0.06em] text-[var(--mc-text-muted)]">
               Pitch
             </div>
-            <div className="relative flex-1">
+            <div
+              ref={rulerRef}
+              data-testid="piano-roll-ruler"
+              onPointerDown={handleRulerPointerDown}
+              className="relative flex-1 cursor-ew-resize select-none"
+            >
               {Array.from({ length: trackBeats }, (_, beat) => {
                 const leftPct = (beat / trackBeats) * 100;
                 const isBar = beat % 4 === 0;
@@ -3359,7 +3438,15 @@ export const PianoRoll = memo(function PianoRoll({
                             ? `Play from Bar ${barIndex + 1} (${barChord})`
                             : `Play from Bar ${barIndex + 1}`
                         }
-                        onClick={() => onSeekToBeat?.(beat)}
+                        onClick={(event) => {
+                          if (suppressNextBarButtonClickRef.current) {
+                            suppressNextBarButtonClickRef.current = false;
+                            if (event.detail > 0) {
+                              return;
+                            }
+                          }
+                          seekToRulerBeat(beat);
+                        }}
                         className="flex h-6 min-w-0 flex-1 items-center gap-1.5 pl-1 pr-1 text-left font-bold text-[#d4d4d8] transition hover:bg-[#2a2a30] hover:text-white"
                       >
                         <ButtonLabel
@@ -3379,6 +3466,7 @@ export const PianoRoll = memo(function PianoRoll({
                       </button>
                       {onToggleBarLock && (
                         <IconButton
+                          data-ruler-lock="true"
                           aria-pressed={isLocked}
                           aria-label={`${isLocked ? "Unlock" : "Lock"} Bar ${barIndex + 1} of ${track.name}`}
                           title={
@@ -3386,6 +3474,9 @@ export const PianoRoll = memo(function PianoRoll({
                               ? `Unlock Bar ${barIndex + 1} (locked for AI regeneration)`
                               : `Lock Bar ${barIndex + 1} for AI regeneration`
                           }
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                          }}
                           onClick={(event) => {
                             event.stopPropagation();
                             onToggleBarLock(track.id, barIndex);
@@ -3411,12 +3502,25 @@ export const PianoRoll = memo(function PianoRoll({
                   <div
                     key={beat}
                     style={{ left: `${leftPct}%` }}
-                    className="mc-mono absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[24px] text-[var(--mc-text-muted)]"
+                    className="mc-mono pointer-events-none absolute top-0 bottom-0 border-l border-[#2b2b31] pl-1 text-[9px] leading-[24px] text-[var(--mc-text-muted)]"
                   >
                     {(beat % 4) + 1}
                   </div>
                 );
               })}
+              {/* Ruler Playhead Cap */}
+              <div
+                ref={rulerPlayheadRef}
+                aria-hidden="true"
+                style={{ transform: playheadTransform }}
+                className="pointer-events-none absolute inset-0 z-10 will-change-transform"
+              >
+                <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+                <div
+                  className="absolute top-0 -left-[4px] h-0 w-0 border-x-[5px] border-t-[6px] border-x-transparent"
+                  style={{ borderTopColor: "var(--mc-playhead)" }}
+                />
+              </div>
             </div>
           </div>
 
@@ -3726,18 +3830,16 @@ export const PianoRoll = memo(function PianoRoll({
                 />
               )}
 
-              {/* Live Playhead */}
-              {isPlaying && (
-                <div
-                  ref={playheadRef}
-                  data-testid="piano-roll-playhead"
-                  aria-hidden="true"
-                  style={{ transform: playheadTransform }}
-                  className="pointer-events-none absolute inset-0 z-20 will-change-transform"
-                >
-                  <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
-                </div>
-              )}
+              {/* Persistent Playhead / Edit Cursor */}
+              <div
+                ref={playheadRef}
+                data-testid="piano-roll-playhead"
+                aria-hidden="true"
+                style={{ transform: playheadTransform }}
+                className="pointer-events-none absolute inset-0 z-20 will-change-transform"
+              >
+                <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+              </div>
             </div>
           </div>
         </div>
@@ -3994,17 +4096,16 @@ export const PianoRoll = memo(function PianoRoll({
                   })}
                 </div>
 
-                {/* Live Playhead in Velocity Lane */}
-                {isPlaying && (
-                  <div
-                    ref={velocityPlayheadRef}
-                    aria-hidden="true"
-                    style={{ transform: playheadTransform }}
-                    className="pointer-events-none absolute inset-0 z-40 will-change-transform"
-                  >
-                    <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
-                  </div>
-                )}
+                {/* Persistent Playhead in Velocity Lane */}
+                <div
+                  ref={velocityPlayheadRef}
+                  data-testid="piano-roll-velocity-playhead"
+                  aria-hidden="true"
+                  style={{ transform: playheadTransform }}
+                  className="pointer-events-none absolute inset-0 z-40 will-change-transform"
+                >
+                  <div className="h-full w-[2px] bg-[var(--mc-playhead)]" />
+                </div>
               </div>
             </div>
           </div>
