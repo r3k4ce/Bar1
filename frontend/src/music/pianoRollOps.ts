@@ -398,6 +398,59 @@ export function findNotesInMarquee(
   return result;
 }
 
+/** Return indices of all notes matching the given MIDI pitch. */
+export function findNotesByMidi(notes: readonly NoteEvent[], midi: number): Set<number> {
+  const result = new Set<number>();
+  for (let i = 0; i < notes.length; i += 1) {
+    if (notes[i]!.midi === midi) {
+      result.add(i);
+    }
+  }
+  return result;
+}
+
+/**
+ * Compute the next selection set when clicking a piano key for `midi`.
+ * - Plain click (`additive = false`): selects all notes on that pitch row (or clears selection if empty).
+ * - Shift-click (`additive = true`): if every note on that row is already selected, removes the row;
+ *   otherwise (including partial row selection), adds all notes on that row. Empty rows leave selection unchanged.
+ */
+export function togglePitchRowSelection(
+  notes: readonly NoteEvent[],
+  currentSelection: ReadonlySet<number>,
+  midi: number,
+  additive: boolean,
+): Set<number> {
+  const rowIndices = findNotesByMidi(notes, midi);
+  if (!additive) {
+    return rowIndices;
+  }
+
+  const next = new Set(currentSelection);
+  if (rowIndices.size === 0) {
+    return next;
+  }
+
+  let allSelected = true;
+  for (const idx of rowIndices) {
+    if (!currentSelection.has(idx)) {
+      allSelected = false;
+      break;
+    }
+  }
+
+  if (allSelected) {
+    for (const idx of rowIndices) {
+      next.delete(idx);
+    }
+  } else {
+    for (const idx of rowIndices) {
+      next.add(idx);
+    }
+  }
+  return next;
+}
+
 /** Update velocity (1..127) for all selected notes while preserving array order. */
 export function setSelectedNotesVelocity(
   notes: readonly NoteEvent[],
