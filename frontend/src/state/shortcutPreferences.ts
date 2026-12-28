@@ -185,6 +185,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   },
   {
     kind: "fixed",
+    id: "selectPitchRow",
+    scope: "pianoRoll",
+    keys: "Click key / Shift + Click key",
+    description: "Audition & select / toggle pitch row",
+  },
+  {
+    kind: "fixed",
     id: "stepNoteFocus",
     scope: "pianoRoll",
     keys: "[ / ]",
