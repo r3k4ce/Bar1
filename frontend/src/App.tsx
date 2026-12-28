@@ -14,6 +14,7 @@ import { DRUM_KITS } from "./audio/drums/kits";
 import type { DrumKitId } from "./audio/drums/types";
 import { getMasterBars } from "./audio/scheduler";
 import type { NoteClipboard } from "./music/pianoRollOps";
+import { createTapTempoTracker, type TapTempoTracker } from "./music/tapTempo";
 import { ChannelRack } from "./components/ChannelRack";
 import { ComposerDock } from "./components/ComposerDock";
 import { IconButton } from "./components/IconButton";
@@ -626,6 +627,15 @@ export default function App() {
     setPianoRollExpanded((prev) => !prev);
   }, [setPianoRollExpanded]);
 
+  const tapTempoTrackerRef = useRef<TapTempoTracker | null>(null);
+  const handleTapTempo = useCallback(() => {
+    tapTempoTrackerRef.current ??= createTapTempoTracker();
+    const nextBpm = tapTempoTrackerRef.current.tap();
+    if (nextBpm !== null) {
+      storeUpdateSettings({ bpm: nextBpm });
+    }
+  }, [storeUpdateSettings]);
+
   useGlobalShortcuts({
     dialogOpen: anyDialogOpen,
     hasTracks: store.tracks.length > 0,
@@ -645,6 +655,7 @@ export default function App() {
     onToggleChordDrawer: chordStudio.handleToggleChordDrawer,
     onClearSelection: trackOps.handleClearSelection,
     onToggleDrums: handleToggleDrums,
+    onTapTempo: handleTapTempo,
     onToggleMute: store.toggleMute,
     onToggleSolo: store.toggleSolo,
     onUndo: handleUndo,
@@ -923,6 +934,7 @@ export default function App() {
         onEnableMidi={handleEnableMidi}
         onSelectMidiDevice={liveInput.selectMidiDevice}
         onUpdateSettings={handleUpdateSettings}
+        onTapTempo={handleTapTempo}
         onSelectGenre={trackOps.handleSelectGenre}
         onToggleDrums={handleToggleDrums}
         onChangeDrumVariation={store.setDrumVariation}

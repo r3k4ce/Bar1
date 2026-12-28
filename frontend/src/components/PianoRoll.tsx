@@ -68,6 +68,8 @@ import {
   nudgeSelectedNotes,
   pasteClipboardNotes,
   resizeSelectedNotes,
+  resizeSelectedNotesStart,
+  resolveResizeStartBeat,
   setNoteVelocities,
   setSelectedNotesVelocity,
   splitNotesAtBeat,
@@ -2072,6 +2074,7 @@ export const PianoRoll = memo(function PianoRoll({
   const handleResizePointerDown = (
     event: React.PointerEvent<HTMLDivElement>,
     noteIndex: number,
+    edge: "start" | "end" = "end",
   ) => {
     if (event.button !== 0 || isBusy) {
       return;
@@ -2088,6 +2091,41 @@ export const PianoRoll = memo(function PianoRoll({
       if (!anchorOrig) {
         return null;
       }
+
+      if (edge === "start") {
+        let lastAppliedStartBeat = anchorOrig.start_beat;
+
+        return {
+          computeNextNotes: (moveCoords, effectiveSnap) => {
+            const resolvedStartBeat = resolveResizeStartBeat(anchorOrig, moveCoords.beat, {
+              snap: effectiveSnap,
+              stepBeats,
+            });
+
+            if (Math.abs(resolvedStartBeat - lastAppliedStartBeat) < 1e-6) {
+              return null;
+            }
+            lastAppliedStartBeat = resolvedStartBeat;
+
+            return resizeSelectedNotesStart(
+              snapshot,
+              workingSelection,
+              noteIndex,
+              moveCoords.beat,
+              {
+                snap: effectiveSnap,
+                stepBeats,
+                trackBeats,
+              },
+            );
+          },
+          getCommitSelection: (latestNotes) => {
+            const finalized = deduplicateAndSortNotes(latestNotes);
+            return remapSelectionToFinalized(latestNotes, workingSelection, finalized);
+          },
+        };
+      }
+
       let lastAppliedEndBeat = roundBeat(anchorOrig.start_beat + anchorOrig.duration_beats);
 
       return {
@@ -3761,10 +3799,16 @@ export const PianoRoll = memo(function PianoRoll({
                         className="pointer-events-none absolute bottom-0 left-0 h-[2px] rounded-bl-[2px] bg-[#111214]/70"
                       />
                       <div
+                        data-testid="note-resize-start-handle"
+                        aria-hidden="true"
+                        onPointerDown={(event) => handleResizePointerDown(event, idx, "start")}
+                        className="absolute top-0 bottom-0 left-0 w-[6px] max-w-[30%] cursor-ew-resize rounded-l-[2px] bg-black/20 opacity-0 transition group-hover:opacity-100"
+                      />
+                      <div
                         data-testid="note-resize-handle"
                         aria-hidden="true"
-                        onPointerDown={(event) => handleResizePointerDown(event, idx)}
-                        className="absolute top-0 right-0 bottom-0 w-[6px] cursor-ew-resize rounded-r-[2px] bg-black/20 opacity-0 transition group-hover:opacity-100"
+                        onPointerDown={(event) => handleResizePointerDown(event, idx, "end")}
+                        className="absolute top-0 right-0 bottom-0 w-[6px] max-w-[30%] cursor-ew-resize rounded-r-[2px] bg-black/20 opacity-0 transition group-hover:opacity-100"
                       />
                     </div>
                   );

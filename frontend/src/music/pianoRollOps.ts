@@ -212,6 +212,59 @@ export function resizeSelectedNotes(
   });
 }
 
+/** Resolve an anchor note's target start beat for a left-edge resize, clamped to [0, end - minDuration]. */
+export function resolveResizeStartBeat(
+  anchor: NoteEvent,
+  rawTargetStartBeat: number,
+  options: { snap: boolean; stepBeats: number },
+): number {
+  const anchorEnd = roundBeat(anchor.start_beat + anchor.duration_beats);
+  const minDuration = options.snap
+    ? Math.max(MIN_DURATION_BEATS, Math.min(options.stepBeats, anchorEnd))
+    : MIN_DURATION_BEATS;
+  const maxStart = Math.max(0, roundBeat(anchorEnd - minDuration));
+  const candidate = options.snap
+    ? roundBeat(Math.round(rawTargetStartBeat / options.stepBeats) * options.stepBeats)
+    : roundBeat(rawTargetStartBeat);
+  return clamp(candidate, 0, maxStart);
+}
+
+/** Resize selected notes together from an anchor's target start beat while keeping release beats fixed. */
+export function resizeSelectedNotesStart(
+  notes: readonly NoteEvent[],
+  selectedIndices: ReadonlySet<number>,
+  anchorIndex: number,
+  rawTargetStartBeat: number,
+  options: { snap: boolean; stepBeats: number; trackBeats: number },
+): NoteEvent[] {
+  const anchor = notes[anchorIndex];
+  if (!anchor || selectedIndices.size === 0) {
+    return notes.map((note) => ({ ...note }));
+  }
+
+  const targetStartBeat = resolveResizeStartBeat(anchor, rawTargetStartBeat, options);
+  const deltaStart = roundBeat(targetStartBeat - anchor.start_beat);
+
+  return notes.map((note, idx) => {
+    if (!selectedIndices.has(idx)) {
+      return { ...note };
+    }
+    const noteEnd = roundBeat(note.start_beat + note.duration_beats);
+    const maxNoteStart = Math.max(0, roundBeat(noteEnd - MIN_DURATION_BEATS));
+    const nextStart = clamp(roundBeat(note.start_beat + deltaStart), 0, maxNoteStart);
+    const nextDuration = clampNoteDuration(
+      nextStart,
+      roundBeat(noteEnd - nextStart),
+      options.trackBeats,
+    );
+    return {
+      ...note,
+      start_beat: nextStart,
+      duration_beats: nextDuration,
+    };
+  });
+}
+
 /** Nudge selected notes horizontally with group clamping and return sorted notes. */
 export function nudgeSelectedNotes(
   notes: readonly NoteEvent[],

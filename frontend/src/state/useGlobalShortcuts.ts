@@ -26,6 +26,7 @@ interface UseGlobalShortcutsOptions {
   onToggleChordDrawer: () => void;
   onClearSelection: () => void;
   onToggleDrums: () => void;
+  onTapTempo?: () => void;
   onToggleMute: (trackId: string) => void;
   onToggleSolo: (trackId: string) => void;
   onUndo: () => void;
@@ -90,7 +91,13 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
       }
 
       const canTriggerCharacterShortcut = (
-        id: "showShortcuts" | "toggleMusicalTyping" | "toggleDrums" | "muteTrack" | "soloTrack",
+        id:
+          | "showShortcuts"
+          | "toggleMusicalTyping"
+          | "toggleDrums"
+          | "tapTempo"
+          | "muteTrack"
+          | "soloTrack",
       ) => {
         if (!matchesShortcutBinding(event, id, preferences)) {
           return false;
@@ -141,6 +148,14 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
       if (canTriggerCharacterShortcut("toggleDrums")) {
         event.preventDefault();
         options.onToggleDrums();
+        return;
+      }
+
+      if (options.onTapTempo && canTriggerCharacterShortcut("tapTempo")) {
+        event.preventDefault();
+        if (!event.repeat) {
+          options.onTapTempo();
+        }
         return;
       }
 

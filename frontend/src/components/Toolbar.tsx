@@ -23,7 +23,15 @@ import {
   Upload,
   Usb,
 } from "lucide-react";
-import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   MAX_TYPING_OCTAVE,
   MIN_TYPING_OCTAVE,
@@ -32,6 +40,7 @@ import {
 } from "../audio/liveInput";
 import type { PlayheadStore } from "../audio/playheadStore";
 import { barsToBeats, formatBarBeat, wrapBeat } from "../audio/scheduler";
+import { createTapTempoTracker, type TapTempoTracker } from "../music/tapTempo";
 import {
   formatShortcutBinding,
   getEffectiveBinding,
@@ -102,6 +111,7 @@ export interface ToolbarProps {
   onEnableMidi?(): void;
   onSelectMidiDevice?(deviceId: string): void;
   onUpdateSettings(patch: Partial<LoopSettings>): void;
+  onTapTempo?(): void;
   onSelectGenre(genreId: string): void;
   onToggleDrums(): void;
   onChangeDrumVariation(variation: DrumVariation): void;
@@ -286,6 +296,7 @@ export const Toolbar = memo(function Toolbar({
   onEnableMidi,
   onSelectMidiDevice,
   onUpdateSettings,
+  onTapTempo,
   onSelectGenre,
   onToggleDrums,
   onChangeDrumVariation,
@@ -306,8 +317,45 @@ export const Toolbar = memo(function Toolbar({
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [resetReturnValue, setResetReturnValue] = useState<"cancel" | "confirm">("cancel");
   const midiImportInputRef = useRef<HTMLInputElement | null>(null);
+  const tapTempoTrackerRef = useRef<TapTempoTracker | null>(null);
+  const tapPulseTimeoutRef = useRef<number | null>(null);
+  const [isTapPulsing, setIsTapPulsing] = useState(false);
   const [isParamsOpen, setIsParamsOpen] = useState(false);
   const { preferences: shortcutPreferences } = useShortcutPreferences();
+
+  useEffect(() => {
+    return () => {
+      if (tapPulseTimeoutRef.current !== null) {
+        window.clearTimeout(tapPulseTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const handleTapTempoClick = useCallback(() => {
+    setIsTapPulsing(true);
+    if (tapPulseTimeoutRef.current !== null) {
+      window.clearTimeout(tapPulseTimeoutRef.current);
+    }
+    tapPulseTimeoutRef.current = window.setTimeout(() => {
+      setIsTapPulsing(false);
+      tapPulseTimeoutRef.current = null;
+    }, 160);
+
+    if (onTapTempo) {
+      onTapTempo();
+      return;
+    }
+
+    tapTempoTrackerRef.current ??= createTapTempoTracker();
+    const nextBpm = tapTempoTrackerRef.current.tap();
+    if (nextBpm !== null) {
+      onUpdateSettings({ bpm: nextBpm });
+    }
+  }, [onTapTempo, onUpdateSettings]);
+
+  const tapTempoTitle = isCharacterShortcutActive("tapTempo", shortcutPreferences)
+    ? `Tap tempo (${formatShortcutBinding(getEffectiveBinding("tapTempo", shortcutPreferences))})`
+    : "Tap tempo";
 
   const activeModeLabel = modeLabels[settings.key_mode] ?? settings.key_mode;
   const activeGenreLabel =
@@ -498,9 +546,23 @@ export const Toolbar = memo(function Toolbar({
               className="min-h-6 w-[3.25rem] border-0 bg-transparent px-1 py-0.5 text-[0.8125rem] font-bold text-[var(--mc-orange)]"
               onValueChange={(value) => onUpdateSettings({ bpm: Math.round(value) })}
             />
-            <span className="pr-1 text-[0.59375rem] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
+            <span className="pr-0.5 text-[0.59375rem] font-semibold uppercase tracking-[0.06em] text-[#8c8c94]">
               BPM
             </span>
+            <span className="h-3.5 w-px bg-[#27272c]" aria-hidden="true" />
+            <button
+              type="button"
+              data-pulsing={isTapPulsing ? "true" : undefined}
+              title={tapTempoTitle}
+              onClick={handleTapTempoClick}
+              className={`mc-hit-target inline-flex min-h-6 items-center justify-center rounded-[4px] border px-1.5 py-0.5 text-[0.625rem] font-semibold uppercase tracking-[0.04em] transition ${
+                isTapPulsing
+                  ? "border-[var(--mc-orange)] bg-[var(--mc-orange)]/20 text-[var(--mc-orange)]"
+                  : "border-[#2c2c34] bg-[#141418] text-[var(--mc-text-secondary)] hover:border-[var(--mc-orange)]/60 hover:text-[var(--mc-text-primary)]"
+              }`}
+            >
+              <ButtonLabel visible="Tap" srSuffix="tempo" />
+            </button>
           </div>
 
           <span className="mc-mono px-1 text-[0.6875rem] font-semibold text-[#8a8a93]">4/4</span>
