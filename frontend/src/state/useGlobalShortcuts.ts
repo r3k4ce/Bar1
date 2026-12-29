@@ -22,6 +22,7 @@ interface UseGlobalShortcutsOptions {
   canRedo: boolean;
   onSave: () => Promise<void>;
   onTogglePlay: () => void;
+  onReturnToStart?: () => void;
   onToggleChordDrawer: () => void;
   onClearSelection: () => void;
   onToggleDrums: () => void;
@@ -71,6 +72,21 @@ export function useGlobalShortcuts(options: UseGlobalShortcutsOptions) {
         }
         event.preventDefault();
         options.onTogglePlay();
+        return;
+      }
+
+      if (event.key === "Home") {
+        if (mod || event.altKey || event.shiftKey || interactiveTarget) {
+          return;
+        }
+        if (
+          !options.onReturnToStart ||
+          (!options.hasTracks && !options.drumsEnabled && !options.isPlaying)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        options.onReturnToStart();
         return;
       }
 

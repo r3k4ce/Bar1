@@ -80,6 +80,13 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
   { kind: "fixed", id: "playToggle", scope: "studio", keys: "Space", description: "Play / Stop" },
   {
     kind: "fixed",
+    id: "returnToStart",
+    scope: "studio",
+    keys: "Home",
+    description: "Return to start (Bar 1)",
+  },
+  {
+    kind: "fixed",
     id: "saveArrangement",
     scope: "studio",
     keys: "Ctrl/Cmd + S",

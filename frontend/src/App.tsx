@@ -651,6 +651,7 @@ export default function App() {
     canRedo: store.canRedo,
     onSave: arrangementsLib.handleToolbarSave,
     onTogglePlay: transport.handleTogglePlay,
+    onReturnToStart: transport.handleReturnToStart,
     onToggleChordDrawer: chordStudio.handleToggleChordDrawer,
     onClearSelection: trackOps.handleClearSelection,
     onToggleDrums: handleToggleDrums,
@@ -925,6 +926,7 @@ export default function App() {
         canUndo={store.canUndo}
         canRedo={store.canRedo}
         onTogglePlay={transport.handleTogglePlay}
+        onReturnToStart={transport.handleReturnToStart}
         onToggleRecordArm={liveInput.toggleRecordArm}
         onToggleMusicalTyping={liveInput.toggleMusicalTyping}
         onToggleKeyboardDrawer={liveInput.toggleKeyboardDrawer}

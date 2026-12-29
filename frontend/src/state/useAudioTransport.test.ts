@@ -385,6 +385,131 @@ describe("useAudioTransport playback startup, seek, races, and error handling", 
     expect(result.current.playheadStore.getBeat()).toBe(0);
   });
 
+  it("uses getMasterBars so an 8-bar track can seek, play, and stop in bars 5-8 when settings.bars is 4", async () => {
+    const setErrorMessage = vi.fn();
+    const eightBarTrack = makeTrack({ id: "track-8bar", bars: 8 });
+
+    const { result } = renderHook(() =>
+      useAudioTransport({
+        tracks: [eightBarTrack],
+        settings: makeSettings({ bars: 4 }),
+        drumsEnabled: false,
+        drumVariation: "A",
+        drumVolume: 0.75,
+        setErrorMessage,
+      }),
+    );
+
+    // Seeking into bar 6 (beat 22.5) must not wrap back into bars 1-4 (6.5).
+    act(() => {
+      result.current.handleSeekToBeat(22.5);
+    });
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.playheadStore.getBeat()).toBe(22.5);
+
+    // Playing starts from beat 22.5 without wrapping to 6.5.
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    const instance = engineInstances[0]!;
+    expect(instance.start).toHaveBeenCalledWith(22.5);
+    expect(result.current.isPlaying).toBe(true);
+    expect(result.current.playheadStore.getBeat()).toBe(22.5);
+
+    // Live-seeking into bar 7 (beat 26) does not wrap.
+    act(() => {
+      result.current.handleSeekToBeat(26);
+    });
+    expect(instance.seekToBeat).toHaveBeenCalledWith(26);
+    expect(result.current.playheadStore.getBeat()).toBe(26);
+
+    // First Stop returns to parked edit cursor beat 22.5 (still in bars 5-8).
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(result.current.isPlaying).toBe(false);
+    expect(result.current.playheadStore.getBeat()).toBe(22.5);
+
+    // Second Stop resets to 0.
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+
+    // Beats beyond 8 bars (32 beats) still wrap cleanly at 32.
+    act(() => {
+      result.current.handleSeekToBeat(34);
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(2);
+  });
+
+  it("resets edit cursor and playhead to 0 on handleReturnToStart while stopped or playing", async () => {
+    const setErrorMessage = vi.fn();
+    const track = makeTrack();
+
+    const { result, rerender } = renderHook(
+      ({ tracks, drumsEnabled }) =>
+        useAudioTransport({
+          tracks,
+          settings: makeSettings({ bars: 4 }),
+          drumsEnabled,
+          drumVariation: "A",
+          drumVolume: 0.75,
+          setErrorMessage,
+        }),
+      {
+        initialProps: {
+          tracks: [] as ReturnType<typeof makeTrack>[],
+          drumsEnabled: false,
+        },
+      },
+    );
+
+    // Empty state no-op
+    act(() => {
+      result.current.handleReturnToStart();
+    });
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+
+    rerender({ tracks: [track], drumsEnabled: false });
+
+    // Park at beat 6.5 while stopped, then return to start without instantiating audio engine
+    act(() => {
+      result.current.handleSeekToBeat(6.5);
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(6.5);
+
+    act(() => {
+      result.current.handleReturnToStart();
+    });
+    expect(mockLoopAudioEngineCtor).not.toHaveBeenCalled();
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+
+    // Play from beat 8, then return to start while playing -> seeks to 0 and resets parked cursor to 0
+    act(() => {
+      result.current.handleSeekToBeat(8);
+    });
+    await act(async () => {
+      await result.current.handlePlay();
+    });
+    const instance = engineInstances[0]!;
+    expect(instance.start).toHaveBeenCalledWith(8);
+
+    act(() => {
+      result.current.handleReturnToStart();
+    });
+    expect(instance.seekToBeat).toHaveBeenCalledWith(0);
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+    expect(result.current.isPlaying).toBe(true);
+
+    // Stopping after return-to-start stays at beat 0
+    act(() => {
+      result.current.handleStop();
+    });
+    expect(result.current.playheadStore.getBeat()).toBe(0);
+  });
+
   it("cancels startup when handleStop is called while getEngine() is still in flight", async () => {
     const setErrorMessage = vi.fn();
     const { result } = renderHook(() =>

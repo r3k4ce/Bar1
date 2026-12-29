@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  SkipBack,
   Square,
   Undo2,
   Unlock,
@@ -102,6 +103,7 @@ export interface ToolbarProps {
   canUndo?: boolean;
   canRedo?: boolean;
   onTogglePlay(): void;
+  onReturnToStart?(): void;
   onToggleRecordArm?(): void;
   onToggleMusicalTyping?(): void;
   onToggleKeyboardDrawer?(): void;
@@ -286,6 +288,7 @@ export const Toolbar = memo(function Toolbar({
   canUndo = false,
   canRedo = false,
   onTogglePlay,
+  onReturnToStart,
   onToggleRecordArm,
   onToggleMusicalTyping,
   onToggleKeyboardDrawer,
@@ -442,6 +445,19 @@ export const Toolbar = memo(function Toolbar({
         </div>
 
         <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-[var(--mc-radius-standard)] border border-[var(--mc-border-subtle)] bg-[var(--mc-header-well)] px-2 py-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)]">
+          {onReturnToStart && (
+            <IconButton
+              variant="surface"
+              disabled={!isPlaying && !hasTracks && !drumsEnabled}
+              onClick={onReturnToStart}
+              aria-label="Return to start"
+              title="Return to start (Home)"
+              className="min-h-[var(--mc-control-h-compact)] min-w-[var(--mc-control-h-compact)] rounded-[var(--mc-radius-compact)] text-[var(--mc-text-secondary)] hover:text-[var(--mc-text-primary)]"
+            >
+              <SkipBack className="h-3 w-3" aria-hidden="true" />
+            </IconButton>
+          )}
+
           <button
             type="button"
             disabled={!isPlaying && !hasTracks && !drumsEnabled}
